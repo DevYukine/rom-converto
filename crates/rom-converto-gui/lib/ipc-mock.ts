@@ -664,8 +664,20 @@ const PS5_PKG_INFO = {
 	file_size: 9_200_100_000,
 };
 
+const NX_FIRMWARE_INFO = {
+	kind: "nx_firmware",
+	version: "23.0.1",
+	major: 23,
+	minor: 0,
+	micro: 1,
+	nca_count: 238,
+	title_count: 121,
+	decrypted: false,
+};
+
 const INFO_SAMPLES: Record<string, unknown> = {
 	nx: NX_INFO,
+	nx_firmware: NX_FIRMWARE_INFO,
 	ctr: CTR_INFO,
 	"ctr-bundle": CTR_BUNDLE_INFO,
 	dol: DOL_INFO,
@@ -685,6 +697,7 @@ const INFO_SAMPLES: Record<string, unknown> = {
 };
 
 function infoKindFor(path: string): string {
+	if (baseName(path).toLowerCase().includes("firmware")) return "nx_firmware";
 	const e = extOf(path);
 	if (["nsp", "xci", "nsz", "xcz"].includes(e)) return "nx";
 	if (["bcia", "bcci", "bcxi"].includes(e)) return "ctr-bundle";

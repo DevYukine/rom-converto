@@ -5,6 +5,7 @@ import { useWupDecryptStore } from "~/stores/wup-decrypt";
 import { usePs3DecryptStore } from "~/stores/ps3-decrypt";
 import { useNtrDecryptStore } from "~/stores/ntr-decrypt";
 import { useNxDecryptStore } from "~/stores/nx-decrypt";
+import { useNxFirmwareDecryptStore } from "~/stores/nx-firmware-decrypt";
 import { basename, deriveDecryptedPath, deriveDnspPath, hasArchiveExt, withOutputDir } from "~/composables/useDerivedPath";
 
 const ARCHIVE_EXTS = ["zip", "7z", "rar", "tar", "tgz", "gz"];
@@ -328,4 +329,62 @@ const nx: OpDef = {
 	chips: (store) => (store.keys ? "keys" : ""),
 };
 
-export const decryptOps: OpDef[] = [ctr, wup, ps3, ntr, nx];
+const nxFirmware: OpDef = {
+	op: "decrypt",
+	console: "nx-firmware",
+	opLabel: "Decrypt",
+	storeId: "nx-firmware-decrypt",
+	useStore: useNxFirmwareDecryptStore,
+	command: "cmd_run",
+	resultKind: "convert",
+	title: "Decrypt Switch firmware for NxEmu",
+	subtitle: "Writes a DNSP with every firmware NCA in plaintext.",
+	dropText: "Drop a firmware folder or .zip",
+	acceptedExts: [],
+	browseFilters: [{ name: "Firmware", extensions: ["zip"] }],
+	browseAlsoDirectory: true,
+	singleInput: true,
+	fields: [
+		{
+			kind: "file",
+			key: "keys",
+			label: "prod.keys",
+			tooltip: NX_KEYS_TOOLTIP,
+			filters: [{ name: "prod.keys", extensions: ["keys", "txt"] }],
+			display: nxKeysDisplay,
+			placeholder: NX_KEYS_AUTO,
+			color: nxKeysColor,
+		},
+	],
+	note: "Needs prod.keys. Takes a firmware folder or .zip of .nca files.",
+	outputRows: [
+		{
+			kind: "directory",
+			label: "Directory",
+			display: (s) => s.outputDir || "",
+			placeholder: "Same as source",
+			value: (s) => s.outputDir,
+			set: (s, v) => { s.outputDir = v; },
+			tooltip: "Where the decrypted firmware is written. Leave empty to write it next to the source. The file is named after the firmware folder or zip.",
+		},
+	],
+	showConflict: true,
+	actionNote: "Output only loads in NxEmu.",
+	buildArgs: (store, item, taskId) =>
+		runArgs(
+			"nx.decrypt_firmware",
+			item.path,
+			null,
+			{
+				keys: store.keys || null,
+				output_dir: store.outputDir || null,
+				on_conflict: store.onConflict,
+				skip_space_check: store.skipSpaceCheck,
+			},
+			false,
+			taskId,
+		),
+	chips: (store) => (store.keys ? "keys" : ""),
+};
+
+export const decryptOps: OpDef[] = [ctr, wup, ps3, ntr, nx, nxFirmware];

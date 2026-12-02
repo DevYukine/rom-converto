@@ -88,6 +88,8 @@ function sizeOf(i: InfoResult): number {
 	if (i.kind === "retro") return i.file_size;
 	if (i.kind === "vpk" || i.kind === "pkg") return i.total_size;
 	if (i.kind === "ps4_pkg" || i.kind === "ps5_pkg") return i.file_size;
+	// Firmware info carries no byte count.
+	if (i.kind === "nx_firmware") return 0;
 	return i.physical_bytes;
 }
 

@@ -12,7 +12,7 @@ and `info` extensions in the installed build.
 | GameCube (`dol`) | `.iso`, `.gcm`, `.rvz`, `.gcz`, `.nkit.iso`, `.nkit.gcz` | `.iso`, `.gcz`, `.rvz` | convert, compress, migrate, decompress |
 | Wii (`rvl`) | `.iso`, `.wbfs`, `.rvz`, `.gcz`, `.wia`, `.nkit.iso`, `.nkit.gcz` | `.iso`, `.wbfs`, `.gcz`, `.wia`, `.rvz` | convert, compress, migrate, decompress |
 | Wii U (`wup`) | NUS or loadiine title directory, `.wud`, `.wux` | `.wua`; `.wux` or `.wud` | compress, to-wux, to-wud, decrypt NUS to loadiine |
-| Switch (`nx`) | `.nsp`, `.xci` | `.nsz`, `.xcz`, merged NSP/XCI, per-title NSPs, `.dnsp`/`.dxci` | compress, decompress, decrypt, merge, split |
+| Switch (`nx`) | `.nsp`, `.xci`; firmware folder or `.zip` | `.nsz`, `.xcz`, merged NSP/XCI, per-title NSPs, `.dnsp`/`.dxci`, firmware `.dnsp` | compress, decompress, decrypt, decrypt firmware, merge, split |
 | CHD (`chd`) | `.cue` with tracks, Dreamcast `.gdi` sets, suitable `.iso` (including decrypted PS3), LaserDisc `.avi`, or legacy CHD v1 to v4 | CHD v5 | compress, migrate, extract, convert DVD CHD to CSO/ZSO |
 | CSO (`cso`) | `.iso` | `.cso` or `.zso` | compress, decompress, convert to CHD |
 | CUE (`cue`) | Multi-file `.cue`/`.bin` | single `.cue`/`.bin`, `.iso`, CSO/ZSO | merge, to-iso, to-cso |
@@ -191,6 +191,20 @@ accepts hactool plaintext NSPs and rewrites only the NCA headers. Compressing, m
 or splitting a decrypted container keeps its NCAs decrypted but does not produce a
 DNSP/DXCI.
 
+`nx decrypt-firmware` reads a system firmware dump, a folder or `.zip` of `<id>.nca` and
+`<id>.cnmt.nca` files as firmware dump tools write it, and writes one firmware DNSP for
+NxEmu's firmware install: a PFS0 that holds every NCA under its original name, decrypted
+with the `DNCA` magic. NxEmu accepts a firmware package only when it holds the
+SystemUpdate meta (`0100000000000816`) and the version title (`0100000000000809`), so the
+command checks for both first. Subfolders are read, OS junk such as `._*` files and
+`__MACOSX` is skipped, and NCA names must be 32 hex digits followed by `.nca` or
+`.cnmt.nca`. Each
+firmware release encrypts its NCAs with its own master key, so `prod.keys` must come from
+that release or a newer one (firmware 23 needs `master_key_16`); a missing key fails the
+run before any output is written. `info` reads a firmware folder, `.zip`, or `.dnsp` and
+shows the version, the NCA and title counts, and whether it is decrypted; a folder must
+hold the NCAs at its top level, and a decrypted `.dnsp` needs no keys.
+
 `nx extract` reads NSP, XCI, NSZ and XCZ files and writes the ExeFS and RomFS as plain
 files. `--romfs` or `--exefs` picks one part. Neither flag, or both, writes both. Each
 title goes to `<output>/<TITLE ID>/exefs` and `<output>/<TITLE ID>/romfs`, the layout
@@ -264,7 +278,7 @@ rom-converto's compression and disc-conversion targets. Sources checked October 
 | Nintendo 3DS | Z3DS (`.zcci`) | [Azahar 2123+](https://github.com/azahar-emu/azahar/releases/tag/2123), using decrypted ROMs. Compressed CIA packages (`.zcia`) are installed instead. A `.bcci` bundle packs a game with its update and DLC for Azahar. |
 | GameCube / Wii | RVZ | [Dolphin](https://github.com/dolphin-emu/dolphin/blob/master/Readme.md). For a real Wii with [USB Loader GX](https://github.com/wiidev/usbloadergx/blob/enhanced/source/usbloader/wbfs/wbfs_fat.cpp), decompress to WBFS or ISO. |
 | Wii U | WUA | [Cemu](https://github.com/cemu-project/Cemu/blob/main/src/Cafe/TitleList/TitleList.cpp). Can bundle the base game, updates, and DLC. |
-| Switch | NSP / XCI for playback | [Eden](https://github.com/eden-emulator/mirror/blob/master/src/core/loader/loader.cpp) loads NSP/XCI. [NxEmu](https://www.nxemu.com/) loads the DNSP/DXCI that `nx decrypt` produces. [NSZ / XCZ](https://github.com/nicoboss/nsz/blob/master/docs/usage.md) are compressed storage formats; use `nx decompress` first. |
+| Switch | NSP / XCI for playback | [Eden](https://github.com/eden-emulator/mirror/blob/master/src/core/loader/loader.cpp) loads NSP/XCI. [NxEmu](https://www.nxemu.com/) loads the DNSP/DXCI that `nx decrypt` produces and installs the firmware DNSP from `nx decrypt-firmware`. [NSZ / XCZ](https://github.com/nicoboss/nsz/blob/master/docs/usage.md) are compressed storage formats; use `nx decompress` first. |
 | PlayStation | CHD | [DuckStation](https://github.com/stenzek/duckstation/blob/master/README.md). Convert from CUE/BIN and retain any required SBI file for LibCrypt games. |
 | PlayStation 2 | CHD for emulation; ZSO for hardware | [PCSX2](https://github.com/PCSX2/pcsx2/blob/master/pcsx2/VMManager.cpp) reads CHD. Use ZSO with [Open PS2 Loader](https://github.com/ps2homebrew/Open-PS2-Loader/blob/master/README.md) on a real PS2. |
 | PSP | CSO | [PPSSPP and real PSPs with custom firmware](https://www.ppsspp.org/docs/getting-started/dumping-games/). PPSSPP also reads DVD-mode CHD, but CSO works across both targets. |

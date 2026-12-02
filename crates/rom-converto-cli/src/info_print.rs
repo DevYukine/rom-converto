@@ -106,6 +106,7 @@ pub fn print(result: &InfoResult, json: bool) -> Result<()> {
         InfoResult::Rvl(info) => render_rvl(info),
         InfoResult::Wup(info) => render_wup(info),
         InfoResult::Nx(info) => render_nx(info),
+        InfoResult::NxFirmware(info) => render_nx_firmware(info),
         InfoResult::Xbox(info) => render_xbox(info),
         InfoResult::Xenon(info) => render_xenon(info),
         InfoResult::Ps3(info) => render_ps3(info),
@@ -801,6 +802,22 @@ fn render_wup(info: &rom_converto_lib::info::WupInfo) -> String {
         }
     }
 
+    out
+}
+
+fn render_nx_firmware(info: &rom_converto_lib::info::NxFirmwareInfo) -> String {
+    let mut c = KeyValueTable::new();
+    c.push("Format", "Switch firmware");
+    c.push("NCA files", format!("{}", info.nca_count));
+    c.push("Titles", format!("{}", info.title_count));
+    c.push("Decrypted", yes_no(info.decrypted));
+
+    let mut t = KeyValueTable::new();
+    t.push("Version", info.version.clone());
+
+    let mut out = String::new();
+    section(&mut out, "Container", &c);
+    section(&mut out, "ROM", &t);
     out
 }
 
@@ -3006,6 +3023,24 @@ mod tests {
         };
         let out = render_nx(&info);
         assert!(has_field(&out, "Encryption", "decrypted (plaintext NCAs)"));
+    }
+
+    #[test]
+    fn render_nx_firmware_shows_version_counts_and_decrypted() {
+        let info = rom_converto_lib::info::NxFirmwareInfo {
+            version: "23.0.1".to_string(),
+            major: 23,
+            minor: 0,
+            micro: 1,
+            nca_count: 238,
+            title_count: 121,
+            decrypted: true,
+        };
+        let out = render_nx_firmware(&info);
+        assert!(has_field(&out, "Version", "23.0.1"));
+        assert!(has_field(&out, "NCA files", "238"));
+        assert!(has_field(&out, "Titles", "121"));
+        assert!(has_field(&out, "Decrypted", "yes"));
     }
 
     #[test]

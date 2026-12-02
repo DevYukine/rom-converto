@@ -19,6 +19,7 @@ pub enum NxCommands {
     Compress(NxCompressCommand),
     Decompress(NxDecompressCommand),
     Decrypt(NxDecryptCommand),
+    DecryptFirmware(NxDecryptFirmwareCommand),
     Verify(NxVerifyCommand),
     Merge(NxMergeCommand),
     Split(NxSplitCommand),
@@ -172,6 +173,42 @@ pub struct NxDecryptCommand {
 
     #[command(flatten)]
     pub batch: BatchArgs,
+}
+
+/// Decrypt a Switch firmware dump into a firmware .dnsp for NxEmu
+#[derive(Parser, Debug, Clone, Eq, PartialEq)]
+#[command(
+    long_about = "Decrypt a Switch firmware dump into a firmware .dnsp for NxEmu\n\nINPUT is a folder or .zip holding the firmware's .nca files. Every NCA is rewritten as plaintext under its original name and packed into one .dnsp that NxEmu installs as firmware. The run prints the firmware version.",
+    after_long_help = "EXAMPLES:\n  Firmware zip:    rom-converto nx decrypt-firmware \"Firmware 23.0.1.zip\"\n  Firmware folder: rom-converto nx decrypt-firmware ./Firmware ./firmware.dnsp\n"
+)]
+pub struct NxDecryptFirmwareCommand {
+    /// Path to `prod.keys`. Defaults to `$HOME/.switch/prod.keys` on Linux/macOS or `%USERPROFILE%/.switch/prod.keys` on Windows, then the binary's own directory
+    #[arg(long = "keys", value_name = "PRODKEYS")]
+    pub keys: Option<PathBuf>,
+
+    /// Firmware folder or .zip of .nca files
+    #[arg(value_name = "INPUT")]
+    pub input: PathBuf,
+
+    /// Output path. Defaults to the input with .zip replaced by .dnsp, or the folder name plus .dnsp
+    #[arg(value_name = "OUTPUT")]
+    pub output: Option<PathBuf>,
+
+    /// Output path. Defaults to the input with .zip replaced by .dnsp, or the folder name plus .dnsp
+    #[arg(
+        short = 'o',
+        long = "output",
+        value_name = "OUTPUT",
+        conflicts_with_all = ["output", "output_dir"]
+    )]
+    pub output_flag: Option<PathBuf>,
+
+    /// Directory to write the .dnsp into. Created if missing. Defaults to next to the input
+    #[arg(long = "output-dir", value_name = "DIR", conflicts_with = "output")]
+    pub output_dir: Option<PathBuf>,
+
+    #[command(flatten)]
+    pub conflict: ConflictArgs,
 }
 
 /// Check that the header and section start of every NCA in a Switch container decrypt
@@ -450,6 +487,35 @@ pub async fn run(command: NxCommands, ctx: DispatchCtx<'_>) -> Result<()> {
                 skip_space_check,
             )
             .await?;
+        }
+        NxCommands::DecryptFirmware(cmd) => {
+            let eff = &effective.nx;
+            ensure_input_exists(&cmd.input)?;
+            let mut options = RunOptions::from(batch::Common {
+                recursive: false,
+                output_dir: cmd.output_dir.or_else(|| eff.output_dir.clone()),
+                output_template: None,
+                max_depth: None,
+                report: eff.report.clone(),
+                policy: resolve_policy(
+                    cmd.conflict.on_conflict,
+                    cmd.conflict.force,
+                    config::policy_fallback(&eff.on_conflict)?,
+                ),
+                skip_space_check,
+            });
+            options.keys = cmd.keys;
+            let response = batch::run(
+                &run,
+                "nx.decrypt_firmware",
+                cmd.input,
+                cmd.output_flag.or(cmd.output),
+                options,
+            )
+            .await?;
+            if response.records.iter().any(|r| r.status == FileStatus::Ok) {
+                log::info!("{}", response.message);
+            }
         }
         NxCommands::Verify(cmd) => {
             let keys = load_keyset(cmd.keys.as_deref())?;
@@ -749,6 +815,16 @@ mod tests {
             "game.nsp",
         ]);
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn decrypt_firmware_output_dir_conflicts_with_any_output() {
+        for output in [&["fw.dnsp"][..], &["-o", "fw.dnsp"]] {
+            let mut args = vec!["bin", "decrypt-firmware", "fw"];
+            args.extend_from_slice(output);
+            args.extend_from_slice(&["--output-dir", "out"]);
+            assert!(Harness::try_parse_from(args).is_err());
+        }
     }
 
     #[test]

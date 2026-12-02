@@ -39,6 +39,7 @@ const iconUrl = computed(() => {
 
 const iconCaption = computed(() => {
 	if (props.info.kind === "nx" && !props.info.full) return "Load prod.keys";
+	if (props.info.kind === "nx_firmware") return "Firmware";
 	// Vita pkg artwork sits behind PFS; it only decrypts with a license
 	// (work.bin / .rif) next to the package.
 	if (props.info.kind === "pkg" && props.info.platform === "vita") return "Add work.bin";
@@ -57,7 +58,8 @@ const mediaBadge = computed(() => mod.value.media?.(props.info) ?? null);
 const metaLine = computed(() => (mod.value.meta?.(props.info) ?? []).filter(Boolean).join(" · "));
 
 const statRow = computed<Stat[]>(() => [
-	{ label: "Size", value: formatBytes(mod.value.size(props.info)) },
+	// Firmware info carries no byte count.
+	...(props.info.kind === "nx_firmware" ? [] : [{ label: "Size", value: formatBytes(mod.value.size(props.info)) }]),
 	...(mod.value.stats?.(props.info) ?? []),
 ]);
 

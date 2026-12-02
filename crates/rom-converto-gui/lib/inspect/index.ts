@@ -5,6 +5,7 @@ import { dol } from "./dol";
 import { laserDisc } from "./laser-disc";
 import { ntr } from "./ntr";
 import { nx } from "./nx";
+import { nxFirmware } from "./nx-firmware";
 import { pbp } from "./pbp";
 import { pkg } from "./pkg";
 import { ps3 } from "./ps3";
@@ -30,6 +31,7 @@ export const kindModules: { [K in InfoKind]: KindModule<K> } = {
 	rvl,
 	wup,
 	nx,
+	nx_firmware: nxFirmware,
 	xbox,
 	xenon,
 	ps3,

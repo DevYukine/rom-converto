@@ -588,6 +588,10 @@ const PATH_FLAGS: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "nx decrypt-firmware",
+        &["keys", "on_conflict", "output_dir"],
+    ),
+    (
         "nx extract",
         &["exefs", "keys", "on_conflict", "output_dir", "romfs"],
     ),

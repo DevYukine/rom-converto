@@ -165,6 +165,24 @@ describe("nx decrypt page args", () => {
 	});
 });
 
+describe("nx firmware decrypt page args", () => {
+	beforeEach(() => setActivePinia(createPinia()));
+
+	it("lets the runner name the output and carries keys, directory and conflict", () => {
+		const def = defs.find((def) => def.storeId === "nx-firmware-decrypt")!;
+		const store = def.useStore();
+		store.keys = "/k/prod.keys";
+		store.outputDir = "/out";
+		store.onConflict = "overwrite";
+		const request = def.buildArgs(store, { ...ITEM, path: "/fw/Firmware 23.0.1" }, "task-1").request;
+		expect(request.operation).toBe("nx.decrypt_firmware");
+		expect(request.output).toBeNull();
+		expect(request.options.keys).toBe("/k/prod.keys");
+		expect(request.options.output_dir).toBe("/out");
+		expect(request.options.on_conflict).toBe("overwrite");
+	});
+});
+
 describe("archive outputs on runner-derived pages", () => {
 	// Each case mutates the shared op store, so every case starts fresh.
 	const cases: Array<[string, string, string]> = [

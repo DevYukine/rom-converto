@@ -351,7 +351,7 @@ export type Image = { png_bytes: Array<number>, width: number, height: number, }
  * Per-console metadata read by [`read_info`], tagged with a `kind`
  * field on the wire.
  */
-export type InfoResult = { "kind": "chd" } & ChdInfo | { "kind": "cso" } & CsoInfo | { "kind": "ctr" } & CtrInfo | { "kind": "dol" } & DolInfo | { "kind": "rvl" } & RvlInfo | { "kind": "wup" } & WupInfo | { "kind": "nx" } & NxInfo | { "kind": "xbox" } & XisoInfo | { "kind": "xenon" } & ZarInfo | { "kind": "ps3" } & Ps3Info | { "kind": "psx" } & PsxInfo | { "kind": "psp" } & PspInfo | { "kind": "laser_disc" } & LdAviInfo | { "kind": "ntr" } & NtrInfo | { "kind": "retro" } & RetroInfo | { "kind": "pbp" } & PbpInfo | { "kind": "vpk" } & VpkInfo | { "kind": "pkg" } & PkgInfo | { "kind": "ps4_pkg" } & Ps4PkgInfo | { "kind": "ps5_pkg" } & Ps5PkgInfo;
+export type InfoResult = { "kind": "chd" } & ChdInfo | { "kind": "cso" } & CsoInfo | { "kind": "ctr" } & CtrInfo | { "kind": "dol" } & DolInfo | { "kind": "rvl" } & RvlInfo | { "kind": "wup" } & WupInfo | { "kind": "nx" } & NxInfo | { "kind": "nx_firmware" } & NxFirmwareInfo | { "kind": "xbox" } & XisoInfo | { "kind": "xenon" } & ZarInfo | { "kind": "ps3" } & Ps3Info | { "kind": "psx" } & PsxInfo | { "kind": "psp" } & PspInfo | { "kind": "laser_disc" } & LdAviInfo | { "kind": "ntr" } & NtrInfo | { "kind": "retro" } & RetroInfo | { "kind": "pbp" } & PbpInfo | { "kind": "vpk" } & VpkInfo | { "kind": "pkg" } & PkgInfo | { "kind": "ps4_pkg" } & Ps4PkgInfo | { "kind": "ps5_pkg" } & Ps5PkgInfo;
 
 /**
  * Fields of the Dreamcast IP header, with the area and peripheral fields
@@ -470,6 +470,23 @@ export type NxControl = { titles: Array<NxNacpTitle>, display_version: string, s
  * NSP/NSZ are digital packages.
  */
 export type NxDistribution = "digital" | "cartridge";
+
+/**
+ * Version and content counts of a Switch firmware dump.
+ */
+export type NxFirmwareInfo = { 
+/**
+ * Display version from the SystemVersion title, such as `23.0.1`.
+ */
+version: string, major: number, minor: number, micro: number, nca_count: number, 
+/**
+ * Meta NCAs, one per title.
+ */
+title_count: number, 
+/**
+ * True when every NCA carries the `DNCA` magic NxEmu installs from.
+ */
+decrypted: boolean, };
 
 /**
  * CNMT / NACP / icon fields populated when `prod.keys` is available.

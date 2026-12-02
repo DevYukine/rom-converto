@@ -178,6 +178,11 @@ pub enum NxError {
     UnsafeEntryName(String),
 
     #[error(
+        "firmware NCA {0:?} is not named like a dump NCA: expected 32 hex digits followed by .nca or .cnmt.nca"
+    )]
+    InvalidFirmwareNcaName(String),
+
+    #[error(
         "{} appears twice in the extracted filesystem (names may differ only in case)",
         .0.display()
     )]
@@ -185,6 +190,12 @@ pub enum NxError {
 
     #[error("the inputs hold no RomFS or ExeFS to extract")]
     NothingToExtract,
+
+    #[error(
+        "{} is not a Switch firmware dump: it lacks the SystemUpdate meta 0100000000000816 or the version title 0100000000000809",
+        .0.display()
+    )]
+    NotFirmware(PathBuf),
 
     #[error(
         "NCZ {nca} was read out of order so often that it would decode its payload over and over; decompress it first with `rom-converto nx decompress` to avoid that"

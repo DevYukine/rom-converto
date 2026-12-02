@@ -10,7 +10,7 @@ use super::models::{
 };
 use super::ops_misc::{
     ctr_bundle, ctr_unbundle, cue_to_cso, cue_to_iso, game_scan, ntr_decrypt, ntr_encrypt,
-    nx_extract, nx_merge, nx_split, patch_apply,
+    nx_decrypt_firmware, nx_extract, nx_merge, nx_split, patch_apply,
 };
 use super::ops_ms::{
     xbox_convert, xbox_extract, xenon_compress, xenon_convert, xenon_extract, xenon_verify,
@@ -559,6 +559,21 @@ pub(crate) static OPS: &[OpSpec] = &[
         required_bytes: None,
         derive_output: Some(|_, p| crate::nintendo::nx::derive_decrypted_path(p)),
         run: |req, progress, cancel| Box::pin(nx_decrypt(req, progress, cancel)),
+    },
+    OpSpec {
+        name: "nx.decrypt_firmware",
+        aliases: &[],
+        batch_exts: None,
+        input_exts: None,
+        batch_output_dir: None,
+        writes_output: true,
+        required_bytes: Some(|_, source| {
+            crate::nintendo::nx::firmware::list_firmware(source, &CancelToken::new())
+                .map(|listing| listing.nca_bytes())
+                .unwrap_or_else(|_| file_len(source))
+        }),
+        derive_output: None,
+        run: |req, progress, cancel| Box::pin(nx_decrypt_firmware(req, progress, cancel)),
     },
     OpSpec {
         name: "nx.verify",
@@ -3154,20 +3169,13 @@ pub(crate) async fn info(req: RunRequest, cancel: CancelToken) -> Result<RunResp
     let input = required_input(&req)?;
     let keys_path = req.options.keys.clone();
     let info = tokio::task::spawn_blocking(move || {
-        // `resolved` owns the staging directory: it must outlive the read.
-        let resolved =
-            crate::util::resolve_input(&input, crate::info::SUPPORTED_INFO_EXTENSIONS, &cancel)?;
-        // Extracting an archive member can take long; do not read what the
-        // caller already cancelled.
-        if cancel.is_cancelled() {
-            return Err(Cancelled.into());
-        }
-        crate::info::read_info(
-            resolved.path(),
+        crate::info::read_input_info(
+            &input,
             &crate::info::InfoOptions {
                 keys_path,
                 parent_path: None,
             },
+            &cancel,
         )
     })
     .await??;

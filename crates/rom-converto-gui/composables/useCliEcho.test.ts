@@ -45,6 +45,20 @@ describe("buildCliCommand", () => {
     expect(buildCliCommand(payload)).toBe("rom-converto nx split merged.nsp --output-dir out");
   });
 
+  it("echoes nx decrypt-firmware with the output left to the runner", () => {
+    const payload = runArgs(
+      "nx.decrypt_firmware",
+      "Firmware 23.0.1",
+      null,
+      { keys: "/k/prod.keys", output_dir: "/out", on_conflict: "overwrite" },
+      false,
+      "t3fw",
+    );
+    expect(buildCliCommand(payload)).toBe(
+      "rom-converto nx decrypt-firmware 'Firmware 23.0.1' --keys /k/prod.keys --on-conflict overwrite --output-dir /out",
+    );
+  });
+
   it("routes an output_flag-kind op's output through --output", () => {
     const payload = runArgs("wup.compress", null, "out.wua", { level: 6, inputs: ["a.wud"] }, false, "t3c");
     expect(buildCliCommand(payload)).toBe("rom-converto wup compress a.wud --output out.wua --level 6");

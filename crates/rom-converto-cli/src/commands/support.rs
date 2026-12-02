@@ -324,12 +324,7 @@ pub(crate) fn info_for_batch_entry(
     save_icon: Option<&Path>,
     cancel: &CancelToken,
 ) -> Result<rom_converto_lib::info::InfoResult> {
-    let resolved = rom_converto_lib::util::resolve_input(
-        path,
-        rom_converto_lib::info::SUPPORTED_INFO_EXTENSIONS,
-        cancel,
-    )?;
-    let info = rom_converto_lib::info::read_info(resolved.path(), opts)?;
+    let info = rom_converto_lib::info::read_input_info(path, opts, cancel)?;
     if let Some(dir) = save_icon {
         save_info_icon(&info, dir)?;
     }
@@ -447,6 +442,7 @@ pub(crate) fn save_info_icon(info: &rom_converto_lib::info::InfoResult, dir: &Pa
         InfoResult::Ps5Pkg(i) => save_ps5_pkg_icon(i, dir),
         InfoResult::Chd(_)
         | InfoResult::Cso(_)
+        | InfoResult::NxFirmware(_)
         | InfoResult::Psx(_)
         | InfoResult::Retro(_)
         | InfoResult::LaserDisc(_) => {

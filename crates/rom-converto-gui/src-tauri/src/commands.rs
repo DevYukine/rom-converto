@@ -1,6 +1,6 @@
 use crate::info_cache::InfoCache;
 use crate::progress::TauriProgress;
-use rom_converto_lib::info::{DiscContent, InfoOptions, InfoResult, read_info};
+use rom_converto_lib::info::{DiscContent, InfoOptions, InfoResult, read_input_info};
 use rom_converto_lib::nintendo::nx::find_keys_file;
 use rom_converto_lib::runner::models::{ComparisonData, RunData, RunRequest, RunStatus};
 use rom_converto_lib::runner::{is_cancelled_error, run_request};
@@ -332,16 +332,11 @@ pub async fn cmd_read_info(
         {
             return Ok(hit);
         }
-        let resolved = rom_converto_lib::util::resolve_input(
-            &input,
-            rom_converto_lib::info::SUPPORTED_INFO_EXTENSIONS,
-            &CancelToken::new(),
-        )?;
         let opts = InfoOptions {
             keys_path: keys.clone(),
             parent_path: None,
         };
-        let info = read_info(resolved.path(), &opts)?;
+        let info = read_input_info(&input, &opts, &CancelToken::new())?;
         let arc = Arc::new(info);
         if let Some(key) = InfoCache::key_for(&input, keys.as_deref()) {
             cache_inner.insert(key, arc.clone());
@@ -432,6 +427,7 @@ fn extract_icon_png(info: &InfoResult) -> Option<Vec<u8>> {
             .and_then(|f| f.control.as_ref())
             .and_then(|c| c.icon.as_ref())
             .map(|i| i.png_bytes.clone()),
+        InfoResult::NxFirmware(_) => None,
         InfoResult::Chd(c) => c.content.as_ref().and_then(disc_content_icon_png),
         InfoResult::Cso(c) => c.content.as_ref().and_then(disc_content_icon_png),
         InfoResult::Xbox(x) => x

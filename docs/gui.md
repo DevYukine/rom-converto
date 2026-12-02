@@ -170,6 +170,12 @@ that [NxEmu](https://www.nxemu.com/) loads. The page takes `prod.keys` and accep
 NSP/XCI files or archives holding one; decompress NSZ/XCZ first. The output is
 `<name>.dnsp` or `<name>.dxci` and loads only in NxEmu.
 
+Under Decrypt, **Switch firmware** converts a firmware dump into the firmware DNSP that
+NxEmu installs. Pick or drop the dump's folder or its `.zip`; either one is a single job,
+never one job per NCA. The page takes `prod.keys`, an output directory, and a conflict
+policy. The output is `<name>.dnsp` beside the input, or in the output directory. Inspect
+shows a firmware folder, `.zip`, or `.dnsp` as its version and NCA and title counts.
+
 ### Bundle and unbundle 3DS ROMs
 
 **Bundle 3DS ROM (Azahar)** stages every selected file into one job and packs them

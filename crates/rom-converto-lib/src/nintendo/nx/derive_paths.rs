@@ -35,6 +35,30 @@ pub fn derive_decrypted_path(input: &Path) -> PathBuf {
     input.with_extension(new_ext)
 }
 
+/// Derives the NxEmu firmware output path for the dump folder or zip at
+/// `input`: a `.zip` extension (case-insensitive) becomes `.dnsp`, and a
+/// folder name gets `.dnsp` appended, so `Firmware 23.0.1` keeps its
+/// dots.
+pub fn derive_firmware_path(input: &Path) -> PathBuf {
+    // `.` and `..` name no folder; `absolute` resolves a trailing `.`
+    // but keeps a trailing `..`, which only canonicalizing names.
+    let input = if input.file_name().is_some() {
+        input.to_path_buf()
+    } else {
+        std::path::absolute(input)
+            .ok()
+            .filter(|path| path.file_name().is_some())
+            .or_else(|| input.canonicalize().ok())
+            .unwrap_or_else(|| input.to_path_buf())
+    };
+    if crate::util::fs::has_ext(&input, "zip") {
+        return input.with_extension("dnsp");
+    }
+    let mut name = input.file_name().unwrap_or_default().to_os_string();
+    name.push(".dnsp");
+    input.with_file_name(name)
+}
+
 /// Derives the default merge output for `first_input`: its stem plus
 /// ` (Merged)` and the requested container extension, beside the input.
 pub fn derive_merged_path(first_input: &Path, ext: &str) -> PathBuf {

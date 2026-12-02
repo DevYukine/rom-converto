@@ -93,7 +93,7 @@ set through the C ABI.
 ### Operations
 
 Operations added since the first ABI v1 release: `cue.to_iso`, `cue.to_cso`, `ntr.encrypt`, `ntr.decrypt` (the original `nds.encrypt` and `nds.decrypt` ids still resolve as aliases),
-`dol.convert`, `rvl.convert`, `nx.decrypt`, `nx.merge`, `nx.split`, `nx.extract`, `ctr.bundle`, `ctr.unbundle`, `patch.apply`, `ps3.decrypt`, `psp.to_iso`,
+`dol.convert`, `rvl.convert`, `nx.decrypt`, `nx.decrypt_firmware`, `nx.merge`, `nx.split`, `nx.extract`, `ctr.bundle`, `ctr.unbundle`, `patch.apply`, `ps3.decrypt`, `psp.to_iso`,
 `psp.extract`, `psx.to_pbp`, `vita.extract`, `xbox.convert`, `xbox.extract`, `wup.to_wux`, `wup.to_wud`,
 `xenon.compress`, `xenon.convert`, `xenon.extract`, and `xenon.verify`.
 
@@ -126,6 +126,10 @@ list with one line per target directory and writes nothing.
 `nx.decrypt` writes a single output file, `<name>.dnsp` or `<name>.dxci`, and
 takes the same options as `nx.decompress`. It needs `prod.keys`, and the
 output loads only in NxEmu.
+`nx.decrypt_firmware` takes a firmware dump folder or `.zip` as `input` and
+writes one `<name>.dnsp` for NxEmu's firmware install. It takes `options.keys`,
+`output_dir`, `on_conflict`, and `skip_space_check`, and its `message` names the
+firmware version and NCA count.
 `nx.split` writes into `output` or `options.output_dir`, defaulting to a
 `<name>_split` directory next to the input. A plain single-title NSP is a
 `skipped` record: the request returns `ok` with no output, and the plan's

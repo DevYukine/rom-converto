@@ -189,6 +189,10 @@
       "nx",
       "decrypt"
     ],
+    "nx.decrypt_firmware": [
+      "nx",
+      "decrypt-firmware"
+    ],
     "nx.extract": [
       "nx",
       "extract"
@@ -1290,6 +1294,11 @@
       "recursive",
       "report"
     ],
+    "nx.decrypt_firmware": [
+      "keys",
+      "on_conflict",
+      "output_dir"
+    ],
     "nx.extract": [
       "exefs",
       "keys",
@@ -1638,6 +1647,7 @@
     "nx.compress": "positional",
     "nx.decompress": "positional",
     "nx.decrypt": "positional",
+    "nx.decrypt_firmware": "positional",
     "nx.extract": "output_dir",
     "nx.merge": "output_flag",
     "nx.split": "output_dir",

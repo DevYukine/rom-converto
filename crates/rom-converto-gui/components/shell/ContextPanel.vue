@@ -78,6 +78,7 @@ const CONSOLES: Record<string, ConsoleRow[]> = {
 		{ id: "ps3", name: "PlayStation 3", hint: "built-in keys" },
 		{ id: "ntr", name: "Nintendo DS", hint: "KEY1 secure area" },
 		{ id: "nx", name: "Switch", hint: "needs prod.keys" },
+		{ id: "nx-firmware", name: "Switch firmware", hint: "needs prod.keys" },
 	],
 	encrypt: [
 		{ id: "ctr", name: "3DS", hint: ".3ds .cci .cia" },

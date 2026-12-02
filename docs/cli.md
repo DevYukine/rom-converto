@@ -15,7 +15,7 @@ Use `rom-converto --help`, `rom-converto <command> --help`, or
 | `dol` | Convert, compress, decompress, migrate, and verify GameCube disc images (ISO/GCZ/RVZ) |
 | `rvl` | Convert, compress, decompress, migrate, and verify Wii disc images (ISO/WBFS/GCZ/WIA/RVZ) |
 | `wup` | Bundle and decrypt Wii U titles (WUA); convert WUD and WUX disc images |
-| `nx` | Compress, decompress, verify, and inspect Switch containers; merge or split uncompressed NSP/XCI; decrypt NSP/XCI to NxEmu DNSP/DXCI |
+| `nx` | Compress, decompress, verify, and inspect Switch containers; merge or split uncompressed NSP/XCI; decrypt NSP/XCI to NxEmu DNSP/DXCI and firmware dumps to an NxEmu firmware DNSP |
 | `chd` | Compress, extract, and verify CD/DVD/LaserDisc images (CHD) |
 | `cso` | Compress and verify PSP/PS2 ISOs (CSO/ZSO) |
 | `cue` | Merge a multi-bin `.cue` into one `.bin`/`.cue` pair |
@@ -641,6 +641,7 @@ rom-converto nx <SUBCOMMAND> <INPUT>
 | `compress <INPUT> [-o OUTPUT]` | Compress NSP to NSZ or XCI to XCZ |
 | `decompress <INPUT> [-o OUTPUT]` | Restore NSZ/XCZ to NSP/XCI |
 | `decrypt <INPUT> [-o OUTPUT]` | Convert an encrypted NSP/XCI to an NxEmu DNSP/DXCI |
+| `decrypt-firmware <INPUT> [-o OUTPUT]` | Convert a firmware dump folder or `.zip` to the firmware DNSP NxEmu installs |
 | `merge <INPUT>... [-o OUTPUT] [-R] [--output-dir DIR]` | Combine base, update, or DLC containers into one NSP or XCI. A game folder is one game; with `-R` each subfolder of a base folder is one game |
 | `split <INPUT> [--output-dir DIR] [-R]` | Write one NSP per title from an NSP or XCI, or from every one under a directory |
 | `extract <INPUT>... [--output-dir DIR] [--romfs] [--exefs]` | Write the RomFS and ExeFS of base games, updates, and DLC from NSP, XCI, NSZ, or XCZ inputs |
@@ -653,10 +654,10 @@ rom-converto nx <SUBCOMMAND> <INPUT>
 | `-l, --level <LEVEL>` | `compress` | Zstd level 1..=22; default 18 |
 | `--mode <MODE>` | `compress` | `solid` (one zstd frame per NCA, default for NSP) or `block` (default for XCI) |
 | `--block-size-exp <EXP>` | `compress` | Block size is `1 << exp` bytes; range 14..=32, default 20 (1 MiB) |
-| `--output-dir <DIR>` | `compress`, `decompress`, `decrypt`, `merge`, `split`, `extract` | Choose the output directory. On `merge` it conflicts with `-o` |
+| `--output-dir <DIR>` | `compress`, `decompress`, `decrypt`, `decrypt-firmware`, `merge`, `split`, `extract` | Choose the output directory. On `merge` it conflicts with `-o`, on `decrypt-firmware` with any output path |
 | `--romfs`, `--exefs` | `extract` | Extract only the RomFS or only the ExeFS. With neither flag, or both, extract both |
 | `--format <nsp\|xci>` | `merge` | Default NSP. XCI output accepts NSP and XCI inputs. See [Merge and split](#merge-and-split) |
-| `--on-conflict <POLICY>`, `-f, --force` | `compress`, `decompress`, `decrypt`, `merge`, `split`, `extract` | Default `error` (`compress`, `decompress`, and `decrypt` take the config's `on_conflict` first); `-f` means overwrite. The flags conflict |
+| `--on-conflict <POLICY>`, `-f, --force` | `compress`, `decompress`, `decrypt`, `decrypt-firmware`, `merge`, `split`, `extract` | Default `error` (`compress`, `decompress`, `decrypt`, and `decrypt-firmware` take the config's `on_conflict` first); `-f` means overwrite. The flags conflict |
 | `-R, --recursive` | `compress`, `decompress`, `decrypt`, `verify`, `merge`, `split` | Process every container found in `INPUT` and its subdirectories. On `merge`, each subfolder of `INPUT` is one game |
 | `--max-depth <N>` | `compress`, `decompress`, `decrypt`, `verify`, `merge`, `split` | Maximum directory depth under `--recursive`. 1 = top level only. On `merge`, depth counts from each game folder |
 | `--report <FILE>` | `compress`, `decompress`, `decrypt`, `merge`, `split` | Write a run report. See [Run reports](#run-reports) |
@@ -685,6 +686,23 @@ DNSP by rewriting only the headers. Compressing, merging, or splitting a decrypt
 container keeps its NCAs decrypted, but that output is not a DNSP/DXCI (the names and
 the gamecard magic stay as they are), so run `nx decrypt` on the encrypted original
 instead.
+
+`nx decrypt-firmware` converts a system firmware dump into the firmware package NxEmu
+installs. `INPUT` is a folder or a `.zip` of the dump's `<id>.nca` and `<id>.cnmt.nca`
+files, the layout firmware dump tools write. Subfolders are read, and OS junk such as
+`._*` files and `__MACOSX` is skipped. The output is one `<name>.dnsp` beside the input:
+`Firmware 23.0.1.zip` and the folder `Firmware 23.0.1` both give `Firmware 23.0.1.dnsp`.
+It holds every NCA under its original name, rewritten as plaintext with the `DNCA` magic.
+The input must hold the SystemUpdate meta (`0100000000000816`) and the version title
+(`0100000000000809`), which NxEmu checks before it installs, and the run prints the
+version it wrote. Each firmware release encrypts its NCAs with its own master key, so
+`prod.keys` must come from that release or a newer one (firmware 23 needs
+`master_key_16`). NCA names must be 32 hex digits followed by `.nca` or `.cnmt.nca`. A
+missing key, a duplicate NCA name, or any other name fails the run before anything is
+written. Members of a compressed `.zip` are unpacked to the temp folder first, which needs
+about the firmware's size in free space, and the output volume is checked again after
+that; `--skip-space-check` skips both checks. Dumps are usually stored uncompressed and
+are read in place.
 
 ### Merge and split
 
@@ -765,6 +783,7 @@ rom-converto nx merge -R ./games --format xci --output-dir ./merged --report mer
 rom-converto nx split merged.nsp --output-dir ./titles
 rom-converto nx split ./merged -R --output-dir ./titles
 rom-converto nx decrypt game.nsp --keys prod.keys
+rom-converto nx decrypt-firmware "Firmware 23.0.1.zip" --keys prod.keys
 rom-converto nx extract base.nsp update.nsp dlc.nsp --romfs --output-dir ./out
 ```
 
@@ -1710,6 +1729,10 @@ common cartridge ROMs: NES, SNES, Nintendo 64, Game Boy, Game Boy Color, Game Bo
 Mega Drive, Master System, Game Gear, Virtual Boy, WonderSwan, Neo Geo Pocket, Atari Lynx,
 and Atari 7800. It also reads PS1, PS2, and PSP discs; PSP, PS3, Vita, PS4, and PS5 PKG files;
 `.3dsx` and `.z3dsx`; and LaserDisc AVI files. NFS and TGC are unsupported.
+
+A Switch firmware folder, firmware `.zip`, or firmware `.dnsp` shows its version, its NCA
+and title counts, and whether it is decrypted. A folder must hold the NCAs at its top
+level. An encrypted dump needs `prod.keys`; a decrypted `.dnsp` does not.
 
 `chd info` and `cso info` probe an inner PS1, PS2, PSP, or PS3 disc when possible. A failed
 probe does not hide the outer container details. `--save-icon` is unavailable for CHD,

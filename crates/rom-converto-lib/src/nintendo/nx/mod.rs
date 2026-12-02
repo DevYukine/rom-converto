@@ -19,6 +19,7 @@ pub mod derive_paths;
 /// Error type shared by every NX (Switch) operation.
 pub mod error;
 pub mod extract;
+pub mod firmware;
 pub mod info;
 pub mod keys;
 pub mod merge;
@@ -42,12 +43,15 @@ pub use decompress::decompress_container_async;
 pub use decrypt::{decrypt_container, decrypt_container_async};
 pub use derive_paths::{
     derive_compressed_path, derive_decompressed_path, derive_decrypted_path, derive_extract_dir,
-    derive_merged_path, derive_split_dir,
+    derive_firmware_path, derive_merged_path, derive_split_dir,
 };
 pub use error::{NxError, NxResult};
 pub use extract::{
     NxExtractPart, NxExtractParts, NxExtractPlan, NxExtractTarget, extract_planned_async,
     plan_extract,
+};
+pub use firmware::{
+    NxFirmwareInfo, decrypt_firmware_async, is_firmware_dir, is_firmware_zip, read_firmware_info,
 };
 pub use keys::{KeyAreaKind, KeySet, find_keys_file, load_keyset};
 pub use merge::{NxMergeFormat, merge_containers, merge_containers_async};

@@ -19,6 +19,7 @@ use crate::util::{
 };
 use anyhow::{Context, Result};
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 /// Containers a merge reads, plain or as an archive member.
@@ -591,6 +592,76 @@ fn extract_response(
     response
 }
 
+/// Decrypts a Switch firmware folder or `.zip` into one `.dnsp`. The
+/// structural checks run before planning so a dry run fails like a real one.
+pub(crate) async fn nx_decrypt_firmware(
+    req: RunRequest,
+    progress: &dyn ProgressReporter,
+    cancel: CancelToken,
+) -> Result<RunResponse> {
+    let input = required_input(&req)?;
+    if !input.is_dir() && !crate::util::fs::has_ext(&input, "zip") {
+        return Err(invalid_arg(format!(
+            "{} is neither a firmware folder nor a .zip",
+            input.display()
+        )));
+    }
+    tokio::task::spawn_blocking({
+        let input = input.clone();
+        let cancel = cancel.clone();
+        move || crate::nintendo::nx::firmware::list_firmware(&input, &cancel)
+    })
+    .await??;
+    let (keys, missing_keys) = nx_keys_for_run(&req)?;
+    let check_space = !req.options.skip_space_check.unwrap_or(false);
+    let info = Arc::new(Mutex::new(None));
+    let mut response = convert_op(
+        progress,
+        &req,
+        ConvertTarget {
+            skip_if_already: None,
+            input: &input,
+            derive: &|basis, _| crate::nintendo::nx::derive_firmware_path(basis),
+            operation: "nx.decrypt_firmware",
+            verify: OutputVerify::None,
+        },
+        cancel,
+        |input, output, cancel| {
+            let info = Arc::clone(&info);
+            async move {
+                let decrypted = crate::nintendo::nx::decrypt_firmware_async(
+                    input,
+                    output,
+                    keys,
+                    check_space,
+                    progress,
+                    cancel,
+                )
+                .await?;
+                *info
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(decrypted);
+                Ok(())
+            }
+        },
+    )
+    .await?;
+    if let Some(RunData::Plan(line)) = &mut response.data {
+        line.missing_keys = missing_keys;
+    }
+    if let Some(info) = info
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take()
+    {
+        response.message = format!(
+            "Decrypted firmware {} ({} NCAs)",
+            info.version, info.nca_count
+        );
+    }
+    Ok(response)
+}
+
 pub(crate) async fn nx_split(
     req: RunRequest,
     progress: &dyn ProgressReporter,
@@ -766,6 +837,95 @@ mod tests {
         )
         .unwrap();
         path
+    }
+
+    /// Four encrypted NCAs: the SystemUpdate meta, the version data title
+    /// with its metadata, and one program.
+    fn firmware_files() -> Vec<(String, Vec<u8>)> {
+        use crate::nintendo::nx::models::nca::{CONTENT_TYPE_DATA, CONTENT_TYPE_PROGRAM};
+        use crate::nintendo::nx::test_fixtures::{
+            build_meta_nca, build_nca, noise, pfs0_section, romfs_image, romfs_section,
+        };
+
+        let name = |byte: u8, suffix: &str| format!("{}{suffix}", hex::encode([byte; 16]));
+        let mut sysver = vec![0u8; 0x100];
+        sysver[..3].copy_from_slice(&[23, 0, 1]);
+        sysver[0x68..0x6E].copy_from_slice(b"23.0.1");
+        let update_meta = build_meta_nca(0x0100_0000_0000_0816, 0x1700_0100, 0x03, &[[0x44; 16]]);
+        let data_meta = build_meta_nca(0x0100_0000_0000_0809, 0x1700_0100, 0x02, &[[0x99; 16]]);
+        let data = build_nca(
+            CONTENT_TYPE_DATA,
+            0x0100_0000_0000_0809,
+            [0; 16],
+            &[romfs_section(&romfs_image(&[("file", sysver)]).0)],
+        );
+        let program = build_nca(
+            CONTENT_TYPE_PROGRAM,
+            0x0100_0000_0000_0801,
+            [0; 16],
+            &[pfs0_section(&[("main".into(), noise(0x3000, 7))])],
+        );
+        vec![
+            (name(0xee, ".nca"), program),
+            (name(0x22, ".cnmt.nca"), update_meta),
+            (name(0x99, ".nca"), data),
+            (name(0x44, ".cnmt.nca"), data_meta),
+        ]
+    }
+
+    #[tokio::test]
+    async fn nx_decrypt_firmware_writes_a_dnsp_for_a_folder_and_a_zip() {
+        use std::io::Write;
+
+        let dir = tempfile::tempdir().unwrap();
+        let keys = write_keys_file(dir.path());
+        let files = firmware_files();
+        let folder_root = dir.path().join("folder");
+        let zip_root = dir.path().join("zip");
+        let folder = folder_root.join("Firmware 23.0.1");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::create_dir_all(&zip_root).unwrap();
+        for (name, data) in &files {
+            std::fs::write(folder.join(name), data).unwrap();
+        }
+        let zip_path = zip_root.join("Firmware 23.0.1.zip");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&zip_path).unwrap());
+        for (name, data) in &files {
+            zip.start_file(name.as_str(), zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(data).unwrap();
+        }
+        zip.finish().unwrap();
+
+        for (input, dnsp) in [
+            (&folder, folder_root.join("Firmware 23.0.1.dnsp")),
+            (&zip_path, zip_root.join("Firmware 23.0.1.dnsp")),
+        ] {
+            let req = json!({
+                "operation": "nx.decrypt_firmware",
+                "input": input,
+                "options": { "keys": keys }
+            });
+            let res = run_json(&req.to_string(), CancelToken::new()).await;
+            assert!(res.ok, "{input:?}: {res:?}");
+            assert!(dnsp.is_file(), "{dnsp:?}");
+            assert!(res.message.contains("23.0.1"), "{}", res.message);
+            assert!(res.message.contains("4 NCAs"), "{}", res.message);
+        }
+    }
+
+    #[tokio::test]
+    async fn nx_decrypt_firmware_rejects_a_plain_file_without_writing() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("Firmware.nca");
+        std::fs::write(&input, b"x").unwrap();
+
+        let req = json!({ "operation": "nx.decrypt_firmware", "input": input });
+        let res = run_json(&req.to_string(), CancelToken::new()).await;
+
+        assert!(!res.ok, "{res:?}");
+        assert_eq!(res.code, "invalid_argument", "{res:?}");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[tokio::test]
@@ -1769,6 +1929,18 @@ mod tests {
             std::fs::write(path, b"x").unwrap();
         }
         let missing_keys = dir.path().join("missing.keys");
+        let fw_dir = dir.path().join("Firmware 23.0.1");
+        std::fs::create_dir(&fw_dir).unwrap();
+        std::fs::write(fw_dir.join(format!("{}.nca", "ab".repeat(16))), b"x").unwrap();
+        let fw_zip = dir.path().join("Firmware 23.0.1.zip");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&fw_zip).unwrap());
+        zip.start_file(
+            format!("{}.nca", "ab".repeat(16)),
+            zip::write::SimpleFileOptions::default(),
+        )
+        .unwrap();
+        std::io::Write::write_all(&mut zip, b"x").unwrap();
+        zip.finish().unwrap();
         let (rom, ips) = write_patch_fixture(dir.path());
         let cases = [
             ("cue.to_iso", &cue, json!({}), dir.path().join("game.iso")),
@@ -1813,6 +1985,18 @@ mod tests {
                 &nsp,
                 json!({ "keys": missing_keys }),
                 dir.path().join("game.dnsp"),
+            ),
+            (
+                "nx.decrypt_firmware",
+                &fw_dir,
+                json!({ "keys": missing_keys }),
+                dir.path().join("Firmware 23.0.1.dnsp"),
+            ),
+            (
+                "nx.decrypt_firmware",
+                &fw_zip,
+                json!({ "keys": missing_keys }),
+                dir.path().join("Firmware 23.0.1.dnsp"),
             ),
             (
                 "ctr.bundle",

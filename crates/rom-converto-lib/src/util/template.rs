@@ -171,6 +171,9 @@ impl TemplateTokens {
                     .map(|f| format!("{:016X}", f.application_title_id));
                 tokens.console = console_label(DetectedConsole::Nx).map(str::to_string);
             }
+            InfoResult::NxFirmware(_) => {
+                tokens.console = console_label(DetectedConsole::Nx).map(str::to_string);
+            }
             InfoResult::Chd(_) => {
                 tokens.console = console_label(DetectedConsole::Chd).map(str::to_string);
             }
