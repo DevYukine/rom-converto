@@ -2,11 +2,12 @@
 //!
 //! Reads only what console routing and the `info` readers need: the
 //! primary volume descriptor at sector 16, the root directory extent, a
-//! few root-level names (`SYSTEM.CNF`, `PSP_GAME`, `UMD_DATA.BIN`), and
-//! named files up to one subdirectory deep. `SYSTEM.CNF` distinguishes
-//! PS2 (`BOOT2`) from PS1 (`BOOT`); the sector count splits CD-media from
-//! DVD-media PS2 discs. Everything is positional reads of a handful of
-//! sectors, so probing a 4 GB image costs the same as a 4 MB one.
+//! few root-level names (`SYSTEM.CNF`, `PSP_GAME`, `UMD_DATA.BIN`,
+//! `PS3_DISC.SFB`), and named files up to one subdirectory deep.
+//! `SYSTEM.CNF` distinguishes PS2 (`BOOT2`) from PS1 (`BOOT`); the sector
+//! count splits CD-media from DVD-media PS2 discs. Everything is positional
+//! reads of a handful of sectors, so probing a 4 GB image costs the same as
+//! a 4 MB one.
 //!
 //! Reads go through [`SectorSource`], so the same probe runs over a plain
 //! ISO file, a CUE/BIN data track, or a CSO/CHD container that decodes
@@ -63,6 +64,7 @@ pub enum DiscKind {
     Ps2Cd,
     Psp,
     Ps1,
+    Ps3,
     UnknownIso,
 }
 
@@ -74,26 +76,31 @@ impl DiscKind {
             DiscKind::Ps2Cd => "PS2 (CD)",
             DiscKind::Psp => "PSP",
             DiscKind::Ps1 => "PS1",
+            DiscKind::Ps3 => "PS3",
             DiscKind::UnknownIso => "unknown",
         }
     }
 
-    /// Console family alone, without the medium: `"PS1"`, `"PS2"`, `"PSP"`.
+    /// Console family alone, without the medium: `"PS1"`, `"PS2"`, `"PSP"`,
+    /// `"PS3"`.
     pub fn console_label(self) -> &'static str {
         match self {
             DiscKind::Ps2Dvd | DiscKind::Ps2Cd => "PS2",
             DiscKind::Psp => "PSP",
             DiscKind::Ps1 => "PS1",
+            DiscKind::Ps3 => "PS3",
             DiscKind::UnknownIso => "unknown",
         }
     }
 
-    /// Physical medium the disc shipped on: `"CD"`, `"DVD"`, or `"UMD"`.
+    /// Physical medium the disc shipped on: `"CD"`, `"DVD"`, `"UMD"`, or
+    /// `"BD"`.
     pub fn media_label(self) -> &'static str {
         match self {
             DiscKind::Ps2Dvd => "DVD",
             DiscKind::Ps2Cd | DiscKind::Ps1 => "CD",
             DiscKind::Psp => "UMD",
+            DiscKind::Ps3 => "BD",
             DiscKind::UnknownIso => "unknown",
         }
     }
@@ -211,6 +218,10 @@ fn classify<S: SectorSource>(
         return Ok(DiscKind::Psp);
     }
 
+    if matches!(find_in_dir(&root, "PS3_DISC.SFB"), Some(entry) if !entry.is_dir) {
+        return Ok(DiscKind::Ps3);
+    }
+
     if let Some(entry) = find_in_dir(&root, "SYSTEM.CNF") {
         let cnf = read_extent(
             src,
@@ -240,7 +251,13 @@ struct DirEntry {
     is_dir: bool,
 }
 
-fn read_extent<S: SectorSource>(src: &mut S, lba: u32, size: u32, cap: u32) -> io::Result<Vec<u8>> {
+/// Reads `size` bytes (at most `cap`) of the extent starting at `lba`.
+pub(crate) fn read_extent<S: SectorSource>(
+    src: &mut S,
+    lba: u32,
+    size: u32,
+    cap: u32,
+) -> io::Result<Vec<u8>> {
     let size = size.min(cap) as usize;
     let mut out = Vec::with_capacity(size.next_multiple_of(SECTOR));
     let mut sector = [0u8; SECTOR];
@@ -561,6 +578,25 @@ mod tests {
             file_content: &[],
         });
         assert_eq!(detect_bytes(&by_dir), DiscKind::Psp);
+    }
+
+    #[test]
+    fn detects_ps3_by_root_disc_sfb_file() {
+        let iso = make_iso(&IsoSpec {
+            system_id: b"",
+            volume_sectors: 20,
+            root_entries: &[(b"PS3_DISC.SFB;1", false)],
+            file_content: b".SFB",
+        });
+        assert_eq!(detect_bytes(&iso), DiscKind::Ps3);
+
+        let dir_named_sfb = make_iso(&IsoSpec {
+            system_id: b"",
+            volume_sectors: 20,
+            root_entries: &[(b"PS3_DISC.SFB", true)],
+            file_content: &[],
+        });
+        assert_eq!(detect_bytes(&dir_named_sfb), DiscKind::UnknownIso);
     }
 
     #[test]

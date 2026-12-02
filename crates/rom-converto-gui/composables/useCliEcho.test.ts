@@ -62,6 +62,13 @@ describe("buildCliCommand", () => {
     expect(buildCliCommand(payload)).toBe("rom-converto chd compress a.iso --output-template '{title}.chd'");
   });
 
+  it("echoes the PS3 decrypt toggle of chd compress", () => {
+    const on = runArgs("chd.compress", "a.iso", "a.chd", { decrypt: true }, false, "t7d");
+    const off = runArgs("chd.compress", "a.iso", "a.chd", { decrypt: false }, false, "t7e");
+    expect(buildCliCommand(on)).toBe("rom-converto chd compress a.iso a.chd --decrypt");
+    expect(buildCliCommand(off)).toBe("rom-converto chd compress a.iso a.chd");
+  });
+
   it("emits a bool-kind flag only when true", () => {
     const payload = runArgs("dol.verify", "a.dol", null, { full: false }, false, "t7");
     expect(buildCliCommand(payload)).toBe("rom-converto dol verify a.dol");

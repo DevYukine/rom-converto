@@ -317,6 +317,7 @@ fn disc_rom_table(content: Option<&DiscContent>) -> KeyValueTable {
     match content {
         Some(DiscContent::Psx(psx)) => psx_rom_table(psx),
         Some(DiscContent::Psp(psp)) => psp_rom_table(psp),
+        Some(DiscContent::Ps3(ps3)) => ps3_rom_table(ps3, None),
         None => KeyValueTable::new(),
     }
 }
@@ -1117,9 +1118,11 @@ fn render_xbox(info: &rom_converto_lib::info::XisoInfo) -> String {
     out
 }
 
-fn render_ps3(info: &rom_converto_lib::info::Ps3Info) -> String {
+fn ps3_rom_table(info: &rom_converto_lib::info::Ps3Info, format: Option<&str>) -> KeyValueTable {
     let mut t = KeyValueTable::new();
-    t.push("Format", "PS3 ISO");
+    if let Some(format) = format {
+        t.push("Format", format);
+    }
     t.push(
         "Content type",
         match (info.content_kind, &info.category) {
@@ -1177,6 +1180,11 @@ fn render_ps3(info: &rom_converto_lib::info::Ps3Info) -> String {
         );
     }
     order_rom(&mut t);
+    t
+}
+
+fn render_ps3(info: &rom_converto_lib::info::Ps3Info) -> String {
+    let t = ps3_rom_table(info, Some("PS3 ISO"));
 
     let mut out = String::new();
     section(&mut out, "ROM", &t);
@@ -2938,6 +2946,19 @@ mod tests {
         assert!(has_field(&out, "Icon", "128x128 PNG (10 bytes)"));
         assert!(has_field(&out, "Encryption", "decrypted"));
         assert!(out.contains("PS3_GAME/"));
+    }
+
+    #[test]
+    fn disc_rom_table_shows_ps3_content() {
+        let ps3 = rom_converto_lib::info::Ps3Info {
+            title: Some("Test Game".to_string()),
+            title_id: Some("BLUS30001".to_string()),
+            ..Default::default()
+        };
+        let out = disc_rom_table(Some(&DiscContent::Ps3(ps3))).render();
+        assert!(has_field(&out, "Title", "Test Game"));
+        assert!(has_field(&out, "Title ID", "BLUS30001"));
+        assert!(!out.contains("Format"));
     }
 
     #[test]

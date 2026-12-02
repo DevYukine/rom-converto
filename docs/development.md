@@ -78,7 +78,7 @@ so a Wii U `--key` alone is not enough.
 | DS | Secure-area encrypt and decrypt fail |
 | Xbox 360 | `info` and GoD conversion leave out the title and icon of a retail-encrypted XEX. Unencrypted and devkit XEX keep them as in the default build |
 | PSP, Vita, PSN | `psp to-iso` and `vita extract` fail. `info` leaves out PKG items and Vita artwork |
-| PS3 | Decrypt needs a `.dkey` or `--key`, since the built-in database is empty. Without one, `info` cannot tell whether the disc is encrypted |
+| PS3 | Decrypt needs a `.dkey` or `--key`, since the built-in database is empty. Without one, `info` cannot tell whether the disc is encrypted. `chd compress --decrypt` fails even with a `.dkey`, so run `ps3 decrypt` first |
 | PS1 | A multi-disc set becomes one EBOOT per disc, sharing one memory card, without **Switch Discs** |
 | DAT, hash, organize | Hashing NKit Wii images fails. `organize` loses the naming tokens `info` cannot read, and its conversions that need a key fail |
 

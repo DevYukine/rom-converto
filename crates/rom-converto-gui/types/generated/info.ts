@@ -267,7 +267,7 @@ export type CtrSmdhTitle = { language: string, short_description: string, long_d
 /**
  * A PlayStation-family disc found inside a container image.
  */
-export type DiscContent = { "kind": "psx" } & PsxInfo | { "kind": "psp" } & PspInfo;
+export type DiscContent = { "kind": "psx" } & PsxInfo | { "kind": "psp" } & PspInfo | { "kind": "ps3" } & Ps3Info;
 
 /**
  * Fields of the Game Boy cartridge header, with both checksums the format

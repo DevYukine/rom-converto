@@ -26,6 +26,15 @@ pub enum ChdError {
     #[error(transparent)]
     CueError(#[from] CueError),
 
+    /// Wraps a PS3 ISO failure: still encrypted, no usable disc key, or a
+    /// bad region table.
+    #[error(transparent)]
+    Ps3(#[from] crate::sony::ps3::Ps3Error),
+
+    /// CD mode was forced for a PS3 ISO, which only compresses to DVD mode.
+    #[error("PS3 ISOs compress to DVD-mode CHD only; drop --cd")]
+    Ps3NeedsDvdMode,
+
     /// The output CHD file already exists and no overwrite was requested.
     #[error("output already exists; pass --on-conflict overwrite to replace it")]
     ChdFileAlreadyExists,

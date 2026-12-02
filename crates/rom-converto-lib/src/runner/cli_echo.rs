@@ -228,6 +228,7 @@ const PATH_FLAGS: &[(&str, &[&str])] = &[
         "chd compress",
         &[
             "codecs",
+            "decrypt",
             "delete_source",
             "hunk_size",
             "level",

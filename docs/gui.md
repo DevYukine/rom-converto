@@ -97,6 +97,15 @@ stem.
 The page supports On conflict and Dry run. It never writes over the ROM or the patch.
 The CLI equivalent is `rom-converto patch apply`.
 
+### PS3 to CHD
+
+Compress to CHD takes a decrypted PS3 `.iso` and writes a DVD-mode CHD. RPCS3 opens it
+only in builds with CHD support (RPCS3 PR 19459, not in a release yet). The page refuses an
+encrypted PS3 ISO unless **Decrypt PS3** is on. That toggle decrypts while compressing and
+needs the disc key from the built-in database or a `.dkey` next to the ISO. It does nothing
+for other consoles. A 50 GB disc needs about 400 MB of memory for the CHD map while
+compressing. Inspect shows the PS3 title, title ID, region, version and icon of a PS3 CHD.
+
 ### CHD migration
 
 Choose **CHD (old)** in Convert to migrate a v1 to v4 file to v5. The default output

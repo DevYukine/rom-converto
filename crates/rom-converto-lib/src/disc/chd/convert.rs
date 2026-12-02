@@ -70,6 +70,18 @@ pub(crate) async fn convert_iso_to_chd_with_kind(
         _ => DVD_HUNK_BYTES_DEFAULT,
     });
 
+    let ps3 = if kind == DiscKind::Ps3 {
+        let plan_path = iso_path.clone();
+        let key_basis = opts.decrypt.clone();
+        tokio::task::spawn_blocking(move || {
+            crate::sony::ps3::plan_chd_source(&plan_path, key_basis.as_deref())
+        })
+        .await??
+    } else {
+        None
+    };
+    let iso_size = ps3.as_ref().map_or(iso_size, |reader| reader.size());
+
     let total_mb = iso_size as f64 / BYTES_PER_MB;
     progress.start(
         iso_size,
@@ -85,11 +97,18 @@ pub(crate) async fn convert_iso_to_chd_with_kind(
         progress,
         &cancel,
         move |file, bytes_done, cancel| -> ChdResult<()> {
-            let iso_file = std::fs::File::open(&iso_owned)?;
-            let mut iso_reader = std::io::BufReader::with_capacity(IO_BUFFER_SIZE, iso_file);
-
             let mut writer = ChdWriter::create_dvd(file, iso_size, hunk_size, codecs, level)?;
-            writer.compress_all_hunks_dvd(&mut iso_reader, &bytes_done, &cancel)?;
+            match ps3 {
+                Some(mut reader) => {
+                    writer.compress_all_hunks_dvd(&mut reader, &bytes_done, &cancel)?
+                }
+                None => {
+                    let iso_file = std::fs::File::open(&iso_owned)?;
+                    let mut iso_reader =
+                        std::io::BufReader::with_capacity(IO_BUFFER_SIZE, iso_file);
+                    writer.compress_all_hunks_dvd(&mut iso_reader, &bytes_done, &cancel)?
+                }
+            }
             writer.finalize()?;
             Ok(())
         },
@@ -565,6 +584,7 @@ mod tests {
                 codecs: allow_zstd.then(|| vec![ChdCodec::Zstd]),
                 level: None,
                 force: false,
+                decrypt: None,
             },
             CancelToken::new(),
         )

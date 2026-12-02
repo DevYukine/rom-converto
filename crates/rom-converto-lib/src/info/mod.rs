@@ -474,14 +474,10 @@ fn sniff_disc_magic(path: &Path) -> Result<DetectedConsole> {
         return Ok(console);
     }
 
-    // PS3 discs are ISO9660; the reliable marker is /PS3_DISC.SFB in root.
-    if let Ok(true) = crate::sony::ps3::fs::is_ps3_disc(&mut f) {
-        return Ok(DetectedConsole::Ps3);
-    }
-
     match crate::util::iso9660::detect_disc_kind_file(&f)? {
         DiscKind::Ps1 | DiscKind::Ps2Cd | DiscKind::Ps2Dvd => return Ok(DetectedConsole::Psx),
         DiscKind::Psp => return Ok(DetectedConsole::Psp),
+        DiscKind::Ps3 => return Ok(DetectedConsole::Ps3),
         DiscKind::UnknownIso => {}
     }
 

@@ -462,6 +462,7 @@ fn extract_icon_png(info: &InfoResult) -> Option<Vec<u8>> {
 fn disc_content_icon_png(content: &DiscContent) -> Option<Vec<u8>> {
     match content {
         DiscContent::Psp(p) => p.icon.as_ref().map(|i| i.png_bytes.clone()),
+        DiscContent::Ps3(p) => p.icon.as_ref().map(|i| i.png_bytes.clone()),
         DiscContent::Psx(_) => None,
     }
 }

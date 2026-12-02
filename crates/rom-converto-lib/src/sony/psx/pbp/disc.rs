@@ -286,7 +286,7 @@ fn disc_id_of<S: SectorSource>(src: &mut S, source: &Path) -> PsxPbpResult<Optio
     };
     match volume.kind {
         DiscKind::Ps1 | DiscKind::UnknownIso => {}
-        DiscKind::Ps2Cd | DiscKind::Ps2Dvd | DiscKind::Psp => {
+        DiscKind::Ps2Cd | DiscKind::Ps2Dvd | DiscKind::Psp | DiscKind::Ps3 => {
             return Err(PsxPbpError::NotPs1Disc {
                 path: source.to_path_buf(),
                 kind: volume.kind.label(),

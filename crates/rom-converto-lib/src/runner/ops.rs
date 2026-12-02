@@ -15,7 +15,9 @@ use super::ops_misc::{
 use super::ops_ms::{
     xbox_convert, xbox_extract, xenon_compress, xenon_convert, xenon_extract, xenon_verify,
 };
-use super::ops_sony::{ps3_decrypt, psp_extract, psp_to_iso, psx_to_pbp, vita_extract};
+use super::ops_sony::{
+    ps3_decrypt, ps3_key_basis, psp_extract, psp_to_iso, psx_to_pbp, vita_extract,
+};
 use super::organize::{FileIdentity, location_under_root, organize};
 use super::release::ReleaseScope;
 use super::{RUN_SCHEMA, invalid_arg, is_cancelled_error, planned_verb, record_verb};
@@ -1743,6 +1745,7 @@ pub(crate) async fn chd_compress(
 ) -> Result<RunResponse> {
     let req = &req;
     let input = required_input(req)?;
+    let staged = input.clone();
     convert_op(
         progress,
         req,
@@ -1754,10 +1757,13 @@ pub(crate) async fn chd_compress(
             verify: OutputVerify::Chd,
         },
         cancel,
-        |input, output, cancel| async move {
-            let opts = chd_options(req)?;
+        |source, output, cancel| async move {
+            let mut opts = chd_options(req)?;
+            if req.options.decrypt.unwrap_or(false) {
+                opts.decrypt = Some(ps3_key_basis(&staged, &source));
+            }
             let mode = disc_mode(req.options.mode.as_deref())?;
-            crate::disc::chd::convert_disc_to_chd(progress, input, output, mode, opts, cancel)
+            crate::disc::chd::convert_disc_to_chd(progress, source, output, mode, opts, cancel)
                 .await
                 .map_err(anyhow::Error::from)
         },
@@ -3620,6 +3626,7 @@ pub(crate) fn chd_options(req: &RunRequest) -> Result<ChdOptions> {
         codecs: opt_chd_codecs(req)?,
         level: req.options.level,
         force: true,
+        decrypt: None,
     })
 }
 
@@ -4619,6 +4626,7 @@ mod tests {
                 codecs: None,
                 level: None,
                 force: false,
+                decrypt: None,
             },
             CancelToken::new(),
         )

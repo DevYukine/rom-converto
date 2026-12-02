@@ -40,9 +40,25 @@ pub enum Ps3Error {
     AlreadyDecrypted,
 
     /// The disc key did not turn any sampled encrypted sector into
-    /// plausible plaintext.
+    /// plausible plaintext, or left a file without its clear magic.
     #[error("PS3 disc key does not match this ISO")]
     KeyMismatch,
+
+    /// Some encrypted regions are already decrypted and others are not, so
+    /// neither compressing as is nor decrypting yields the disc.
+    #[error("PS3 ISO is partly decrypted; start again from the original dump")]
+    PartlyDecrypted,
+
+    /// The ISO still holds encrypted content or carries the 3k3y
+    /// encryption marker, and decryption was not requested.
+    #[error(
+        "PS3 ISO is still encrypted; pass --decrypt to decrypt it while compressing, or run ps3 decrypt first"
+    )]
+    StillEncrypted,
+
+    /// Decryption needs a disc key and this build has no embedded keys.
+    #[error(transparent)]
+    NoEmbeddedKeys(#[from] crate::util::embedded_keys::NoEmbeddedKeys),
 
     /// The worker pool's channel closed before the task could be submitted.
     #[error(transparent)]

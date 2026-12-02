@@ -840,8 +840,9 @@ rom-converto chd <SUBCOMMAND> <INPUT> [OUTPUT]
 
 | Flag | Applies to | Description |
 |---|---|---|
-| `--dvd` / `--cd` / `--ld` | `compress` | Override the auto-detected mode (CD mode needs a `.cue` or `.gdi` sheet, LD mode needs a `.avi`) |
+| `--dvd` / `--cd` / `--ld` | `compress` | Override the auto-detected mode (CD mode needs a `.cue` or `.gdi` sheet, LD mode needs a `.avi`). `--cd` on a PS3 ISO is refused |
 | `--hunk-size <BYTES>` | `compress`, `migrate` | DVD compression uses a multiple of 2048, defaulting to 4096 (2048 for detected PSP images). CD and GD-ROM compression always use the CD hunk size and ignore this flag. Migration inherits the source size; overrides must be a nonzero multiple of its unit size |
+| `--decrypt` | `compress` | Decrypt an encrypted PS3 ISO while compressing. Needs embedded keys and a disc key from the database or a `.dkey` beside the ISO. Ignored for other consoles |
 | `-c, --codecs <LIST>` | `compress`, `migrate` | Up to four comma-separated codecs: `zlib`, `zstd`, `lzma`, `huff`, `flac`, `cdzl`, `cdzs`, `cdlz`, `cdfl` |
 | `-l, --level <LEVEL>` | `compress`, `migrate` | Compression level 1..=22. Zlib and LZMA cap at 9 |
 | `--in-place` | `migrate` | Replace the source with its v5 conversion. Conflicts with explicit output paths, `--output-dir`, and `--output-template` |
@@ -854,7 +855,7 @@ rom-converto chd <SUBCOMMAND> <INPUT> [OUTPUT]
 | `--fix` | `verify` | Correct SHA-1 values in the CHD header if mismatches are found. Needs a plain `.chd`: an archive input is rejected, and `-R --fix` walks plain files only |
 
 `compress` probes the media type from the image: a `.cue` is CD mode, an `.iso` is CD or DVD
-mode depending on the detected console, and an `.avi` is LD mode, the `createld` equivalent.
+mode depending on the detected console (a decrypted PS3 ISO is DVD mode, and RPCS3 needs a build with CHD support, PR 19459), and an `.avi` is LD mode, the `createld` equivalent.
 A `.gdi` set becomes a GD-ROM CHD: each track file is read up to its last whole sector and
 the gaps between tracks, including the jump to the high-density area at LBA 45000, are stored
 as zero padding, so the output matches chdman createcd 0.289 on the same `.gdi`. Other
@@ -1710,7 +1711,7 @@ Mega Drive, Master System, Game Gear, Virtual Boy, WonderSwan, Neo Geo Pocket, A
 and Atari 7800. It also reads PS1, PS2, and PSP discs; PSP, PS3, Vita, PS4, and PS5 PKG files;
 `.3dsx` and `.z3dsx`; and LaserDisc AVI files. NFS and TGC are unsupported.
 
-`chd info` and `cso info` probe an inner PS1, PS2, or PSP disc when possible. A failed
+`chd info` and `cso info` probe an inner PS1, PS2, PSP, or PS3 disc when possible. A failed
 probe does not hide the outer container details. `--save-icon` is unavailable for CHD,
 CSO, PS1, PS2, retro cartridge, and LaserDisc inputs.
 

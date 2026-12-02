@@ -1,10 +1,10 @@
-//! Sony disc and container formats: PS1/PS2 and PSP disc metadata, PSP
+//! Sony disc and container formats: PS1/PS2, PSP and PS3 disc metadata, PSP
 //! PBP/EBOOT containers, PS3 disc decryption, PS Vita VPK/PKG packages,
 //! and PS4/PS5 PKG inspection.
 //!
-//! One ISO9660 probe covers PS1, PS2, and PSP disc metadata: PS1 and PS2
-//! identify themselves through `SYSTEM.CNF`, PSP through
-//! `PSP_GAME/PARAM.SFO`. The probe runs over
+//! One ISO9660 probe covers PS1, PS2, PSP, and PS3 disc metadata: PS1 and
+//! PS2 identify themselves through `SYSTEM.CNF`, PSP through
+//! `PSP_GAME/PARAM.SFO`, PS3 through `PS3_DISC.SFB`. The probe runs over
 //! [`crate::util::iso9660::SectorSource`], so the same reader serves a
 //! plain `.iso`, a `.cue`/`.bin` pair, and the discs carried inside CSO
 //! and CHD containers. Missing or malformed metadata leaves fields `None`
@@ -26,6 +26,7 @@ pub mod psp;
 pub mod psx;
 pub mod vita;
 
+pub use ps3::info::Ps3Info;
 pub use psp::disc::PspInfo;
 pub use psx::PsxInfo;
 
@@ -37,9 +38,10 @@ pub use psx::PsxInfo;
 pub enum DiscContent {
     Psx(PsxInfo),
     Psp(PspInfo),
+    Ps3(Ps3Info),
 }
 
-/// Reads PS1/PS2/PSP metadata from a logical-sector source. `Ok(None)`
+/// Reads PS1/PS2/PSP/PS3 metadata from a logical-sector source. `Ok(None)`
 /// when the image holds no PlayStation-family disc.
 pub fn read_disc_content<S: SectorSource>(src: &mut S) -> io::Result<Option<DiscContent>> {
     let Some(volume) = read_volume(src)? else {
@@ -47,6 +49,11 @@ pub fn read_disc_content<S: SectorSource>(src: &mut S) -> io::Result<Option<Disc
     };
     Ok(match volume.kind {
         DiscKind::Psp => Some(DiscContent::Psp(psp::disc::read(src, &volume)?)),
+        DiscKind::Ps3 => Some(DiscContent::Ps3(
+            ps3::info::read_ps3_info_from(src, volume.size_bytes())
+                .map_err(io::Error::other)?
+                .0,
+        )),
         DiscKind::UnknownIso => None,
         _ => Some(DiscContent::Psx(psx::read(src, &volume)?)),
     })
@@ -347,6 +354,50 @@ mod tests {
                 DiscContent::Psx(psx) => assert_eq!(psx.title_id.as_deref(), Some(want)),
                 other => panic!("expected PSX content, got {other:?}"),
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn reads_ps3_disc_inside_a_chd() {
+        use crate::disc::chd::{ChdOptions, convert_disc_to_chd};
+        use crate::sony::ps3::fs::tests::{TINY_PNG, build_ps3_iso_with_icon};
+        use crate::sony::ps3::region::SECTOR_SIZE;
+        use crate::util::NoProgress;
+        use crate::util::sfo::test_fixtures::{Val, build_sfo};
+
+        let sfo = build_sfo(&[
+            ("TITLE", Val::Str("Test Game")),
+            ("TITLE_ID", Val::Str("BLUS30001")),
+            ("VERSION", Val::Str("01.00")),
+        ]);
+        let mut iso = build_ps3_iso_with_icon(b"sfb-bytes", &sfo, TINY_PNG);
+        let last = (iso.len() / SECTOR_SIZE) as u32 - 1;
+        iso[0..4].copy_from_slice(&1u32.to_be_bytes());
+        iso[0x0C..0x10].copy_from_slice(&last.to_be_bytes());
+
+        let dir = tempfile::tempdir().expect("temp dir");
+        let iso_path = write(dir.path(), "game.iso", &iso);
+        let chd = dir.path().join("game.chd");
+        convert_disc_to_chd(
+            &NoProgress,
+            iso_path,
+            chd.clone(),
+            None,
+            ChdOptions::default(),
+            CancelToken::new(),
+        )
+        .await
+        .expect("convert to chd");
+
+        match chd_disc_content(&chd).expect("chd content") {
+            DiscContent::Ps3(ps3) => {
+                assert_eq!(ps3.title.as_deref(), Some("Test Game"));
+                assert_eq!(ps3.title_id.as_deref(), Some("BLUS30001"));
+                assert_eq!(ps3.region.as_deref(), Some("USA"));
+                assert_eq!(ps3.version.as_deref(), Some("01.00"));
+                assert!(ps3.icon.is_some());
+            }
+            other => panic!("expected PS3 content, got {other:?}"),
         }
     }
 }

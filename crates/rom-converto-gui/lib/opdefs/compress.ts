@@ -410,7 +410,7 @@ export const compressOps: OpDef[] = [
 				],
 				hint: "Auto picks CD for .cue and .gdi, probes CD vs DVD from an .iso, or LD for .avi input. Override only when detection is wrong.",
 				tooltip:
-					"CD mode writes CD-style CHDs: every track of a .cue, a GD-ROM layout from a .gdi, or a single MODE1/2048 track from a CD-media .iso (PS1, PS2 CD). DVD mode writes DVD-style CHDs (PS2 DVD, PSP). LD mode writes a LaserDisc CHD from an .avi rip.",
+					"CD mode writes CD-style CHDs: every track of a .cue, a GD-ROM layout from a .gdi, or a single MODE1/2048 track from a CD-media .iso (PS1, PS2 CD). DVD mode writes DVD-style CHDs (PS2 DVD, PSP, PS3). LD mode writes a LaserDisc CHD from an .avi rip.",
 			},
 			{
 				kind: "number",
@@ -454,6 +454,13 @@ export const compressOps: OpDef[] = [
 				tooltip:
 					"How hard each selected codec works to compress. Higher is smaller but slower, and only applies to the codecs chosen above. Not used in LD mode.",
 			},
+			{
+				kind: "toggle",
+				key: "decrypt",
+				label: "Decrypt PS3",
+				tooltip:
+					"Decrypts an encrypted PS3 ISO while compressing it. Needs the disc key from the built-in database or a .dkey file next to the ISO. Does nothing for other consoles.",
+			},
 			...recursiveFields(),
 			deleteSourceField(),
 		],
@@ -473,6 +480,7 @@ export const compressOps: OpDef[] = [
 					level: store.level,
 					mode: store.mode === "auto" ? null : store.mode,
 					hunk_size: store.hunkSize || null,
+					decrypt: store.decrypt,
 					...commonOptions(store),
 				},
 				false,
@@ -480,7 +488,7 @@ export const compressOps: OpDef[] = [
 				store.reportFile || null,
 			),
 		chips: (s) =>
-			`${s.mode}${s.codecs.length ? ` · ${s.codecs.join(", ")}` : ""}${s.level ? ` · level ${s.level}` : ""}${s.hunkSize ? ` · hunk ${s.hunkSize}` : ""}`,
+			`${s.mode}${s.codecs.length ? ` · ${s.codecs.join(", ")}` : ""}${s.level ? ` · level ${s.level}` : ""}${s.hunkSize ? ` · hunk ${s.hunkSize}` : ""}${s.decrypt ? " · decrypt" : ""}`,
 	},
 
 	{

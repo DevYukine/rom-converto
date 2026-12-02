@@ -6,14 +6,20 @@
 //! copied byte-for-byte; encrypted regions are AES-128-CBC decrypted a
 //! sector at a time. The output covers the sector span the region table
 //! describes; trailing padding past it is not copied.
+//!
+//! CHD compression reads a PS3 ISO through [`plan_chd_source`], which
+//! refuses an image that is still encrypted and can decrypt it on the fly.
 
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::fs::File;
+use std::io::{self, BufReader, Read, Seek, Write};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
 use log::info;
 
 use crate::disc::cd::IO_BUFFER_SIZE;
+use crate::util::iso9660::SectorSource;
 use crate::util::{BYTES_PER_MB, CancelToken, Cancelled, ProgressReporter, run_scratch_write};
 
 pub mod error;
@@ -44,6 +50,20 @@ const CHUNK_SECTORS: u32 = 512;
 /// probability; filesystem plaintext stays far below.
 const CIPHERTEXT_DISTINCT_BYTES: usize = 250;
 
+/// Files whose first sector starts with a fixed magic on a decrypted disc.
+const MAGIC_FILES: [(&str, &[u8]); 2] = [
+    ("PS3_GAME/LICDIR/LIC.DAT", b"PS3LICDA"),
+    ("PS3_GAME/USRDIR/EBOOT.BIN", b"SCE"),
+];
+
+/// Marker a 3k3y dump of an encrypted disc carries at byte [`MARKER_AT`].
+const MARKER_3K3Y: &[u8; 16] = b"Encrypted 3K BLD";
+const MARKER_AT: usize = 0xF70;
+
+/// Bytes of a 3k3y image that hold its watermark; they read as zero on the
+/// disc itself.
+const WATERMARK: Range<u64> = MARKER_AT as u64..0x1070;
+
 /// Default output path for a PS3 decrypt. Input and output are both
 /// `.iso`, so the default can't reuse the input's name.
 pub fn derive_decrypted_path(input: &Path) -> PathBuf {
@@ -57,6 +77,14 @@ fn looks_like_ciphertext(sector: &[u8; SECTOR_SIZE]) -> bool {
         seen[b as usize] = true;
     }
     seen.iter().filter(|s| **s).count() >= CIPHERTEXT_DISTINCT_BYTES
+}
+
+/// Whether `sector` reads as AES-CBC ciphertext: high byte diversity and
+/// no repeated 16-byte block. Ciphertext repeats a block with negligible
+/// odds, while zero padding and other plaintext runs always do.
+fn reads_as_ciphertext(sector: &[u8; SECTOR_SIZE]) -> bool {
+    let mut seen = std::collections::HashSet::with_capacity(SECTOR_SIZE / 16);
+    looks_like_ciphertext(sector) && sector.as_chunks::<16>().0.iter().all(|b| seen.insert(*b))
 }
 
 /// Sectors the pre-flight probe inspects.
@@ -108,34 +136,292 @@ fn probe_sample_lbas(regions: &[Region]) -> Vec<u32> {
 /// disc already decrypted keeps a single anomalous sector from flipping
 /// the whole verdict.
 fn probe_key_against_samples(input: &Path, regions: &[Region], key: &Ps3Key) -> Ps3Result<()> {
-    let lbas = probe_sample_lbas(regions);
-    if lbas.is_empty() {
-        return Err(Ps3Error::AlreadyDecrypted);
-    }
-    let mut file = std::fs::File::open(input)?;
-    let mut samples = Vec::with_capacity(lbas.len());
-    let mut low_diversity_raw = 0;
-    for lba in lbas {
-        file.seek(SeekFrom::Start(lba as u64 * SECTOR_SIZE as u64))?;
-        let mut sector = [0u8; SECTOR_SIZE];
-        file.read_exact(&mut sector)?;
-        if !looks_like_ciphertext(&sector) {
-            low_diversity_raw += 1;
-        }
-        samples.push((lba, sector));
-    }
+    let samples = encrypted_samples(&File::open(input)?, regions)?;
+    key_decrypts_a_sample(samples, key)
+}
+
+/// The raw sectors at `lbas`.
+fn read_samples(
+    file: &File,
+    lbas: impl IntoIterator<Item = u32>,
+) -> Ps3Result<Vec<(u32, [u8; SECTOR_SIZE])>> {
+    let mut src = file;
+    lbas.into_iter()
+        .map(|lba| {
+            let mut sector = [0u8; SECTOR_SIZE];
+            src.read_sector(lba, &mut sector)?;
+            Ok((lba, sector))
+        })
+        .collect()
+}
+
+/// The raw probe samples of `regions`' encrypted sectors, or
+/// [`Ps3Error::AlreadyDecrypted`] when they read as plaintext.
+fn encrypted_samples(file: &File, regions: &[Region]) -> Ps3Result<Vec<(u32, [u8; SECTOR_SIZE])>> {
+    let samples = read_samples(file, probe_sample_lbas(regions))?;
+    let low_diversity_raw = samples
+        .iter()
+        .filter(|(_, sector)| !looks_like_ciphertext(sector))
+        .count();
     // A single anomalous raw sector isn't enough to call the whole disc
     // decrypted, unless it's the only sample taken.
-    if low_diversity_raw >= 2 || (samples.len() == 1 && low_diversity_raw == 1) {
+    if samples.is_empty()
+        || low_diversity_raw >= 2
+        || (samples.len() == 1 && low_diversity_raw == 1)
+    {
         return Err(Ps3Error::AlreadyDecrypted);
     }
+    Ok(samples)
+}
+
+/// Accepts `key` once it turns one of `samples` into plaintext. Only
+/// samples that read as ciphertext count: CBC-decrypting repeated
+/// plaintext blocks, such as zero padding, also yields repeated blocks.
+fn key_decrypts_a_sample(samples: Vec<(u32, [u8; SECTOR_SIZE])>, key: &Ps3Key) -> Ps3Result<()> {
     for (lba, mut sector) in samples {
+        if !reads_as_ciphertext(&sector) {
+            continue;
+        }
         decrypt_sector(&key.0, lba, &mut sector);
-        if !looks_like_ciphertext(&sector) {
+        if !reads_as_ciphertext(&sector) {
             return Ok(());
         }
     }
     Err(Ps3Error::KeyMismatch)
+}
+
+/// Reads and parses the sector 0 region table of `file`.
+fn read_region_table(file: &File) -> Ps3Result<(Vec<Region>, u32)> {
+    let mut src = file;
+    let mut sector0 = [0u8; SECTOR_SIZE];
+    src.read_sector(0, &mut sector0)?;
+    parse_region_table(&sector0)
+}
+
+/// Checks that `file` covers the `total_sectors` span of its region table.
+/// Trailing padding past that span is allowed and ignored.
+fn check_table_span(file: &File, total_sectors: u32) -> Ps3Result<()> {
+    let input_size = file.metadata()?.len();
+    let expected_size = total_sectors as u64 * SECTOR_SIZE as u64;
+    if input_size < expected_size {
+        return Err(Ps3Error::InvalidRegionTable(format!(
+            "input size {input_size} is smaller than the region table total {expected_size} (total_sectors={total_sectors})"
+        )));
+    }
+    Ok(())
+}
+
+/// The region holding `lba`, or `None` past the region table span.
+fn region_of(regions: &[Region], lba: u32) -> Option<&Region> {
+    regions.get(regions.partition_point(|r| r.last < lba))
+}
+
+/// Plans a CHD compress of the PS3 ISO at `path`. `Ok(None)` means the
+/// image is clear and unmarked and compresses as is; otherwise the reader
+/// yields the decrypted disc. `key_basis` is the naming basis for a sibling
+/// `.dkey` and requests decryption; without it an image that needs
+/// decrypting is refused.
+///
+/// An unmarked image without a valid region table has nothing to decrypt
+/// and compresses as is. A file in [`MAGIC_FILES`] whose first sector lies
+/// in an encrypted region is clear when it carries its magic and encrypted
+/// when it lacks it. Without any such file, the byte-diversity probe of the
+/// encrypted regions decides. The 3k3y marker is a separate signal that
+/// needs no key, only the watermark zeroed. When an image reads as clear
+/// and a key resolves anyway, no first or last sector of an encrypted
+/// region may decrypt into plaintext.
+///
+/// # Errors
+/// Returns [`Ps3Error::StillEncrypted`] for an encrypted or marked image
+/// without `key_basis`, [`Ps3Error::PartlyDecrypted`] when the magic files
+/// disagree or a clear image still holds ciphertext,
+/// [`Ps3Error::InvalidRegionTable`] when a marked image has no valid
+/// table, [`Ps3Error::NoEmbeddedKeys`] when a key is needed in a build
+/// without embedded keys, [`Ps3Error::KeyMismatch`] when the resolved key
+/// leaves a magic file without its magic or no probe sample turns into
+/// plaintext, and key resolution or I/O errors.
+pub(crate) fn plan_chd_source(
+    path: &Path,
+    key_basis: Option<&Path>,
+) -> Ps3Result<Option<Ps3DiscReader>> {
+    let mut file = File::open(path)?;
+    let mut src = &file;
+
+    let mut sector = [0u8; SECTOR_SIZE];
+    let marker_at = MARKER_AT % SECTOR_SIZE;
+    let marked = src
+        .read_sector((MARKER_AT / SECTOR_SIZE) as u32, &mut sector)
+        .is_ok()
+        && sector[marker_at..marker_at + MARKER_3K3Y.len()] == *MARKER_3K3Y;
+
+    let (regions, total_sectors) = match read_region_table(&file) {
+        Ok(table) => table,
+        Err(Ps3Error::InvalidRegionTable(_)) if !marked => return Ok(None),
+        Err(Ps3Error::InvalidRegionTable(_)) if key_basis.is_none() => {
+            return Err(Ps3Error::StillEncrypted);
+        }
+        Err(e) => return Err(e),
+    };
+
+    let mut clear = false;
+    let mut encrypted = Vec::new();
+    for (file_path, magic) in MAGIC_FILES {
+        let Some(lba) = fs::file_start_lba(&mut src, file_path).ok().flatten() else {
+            continue;
+        };
+        if region_of(&regions, lba).is_some_and(|r| !r.plain)
+            && src.read_sector(lba, &mut sector).is_ok()
+        {
+            if sector.starts_with(magic) {
+                clear = true;
+            } else {
+                encrypted.push((lba, sector, magic));
+            }
+        }
+    }
+    // Decrypting every encrypted region would garble the clear file.
+    if clear && !encrypted.is_empty() {
+        return Err(Ps3Error::PartlyDecrypted);
+    }
+    let samples = if clear || !encrypted.is_empty() {
+        None
+    } else {
+        match encrypted_samples(&file, &regions) {
+            Ok(samples) => Some(samples),
+            Err(Ps3Error::AlreadyDecrypted) => None,
+            Err(e) => return Err(e),
+        }
+    };
+    let needs_key = !encrypted.is_empty() || samples.is_some();
+
+    let Some(key_basis) = key_basis else {
+        return if marked || needs_key {
+            Err(Ps3Error::StillEncrypted)
+        } else {
+            Ok(None)
+        };
+    };
+    let key = if !needs_key {
+        // A disc decrypted only part of the way would otherwise lose the
+        // rest, and with a marker its watermark, to a clear verdict. Where
+        // a sequential decrypt stopped, a region's last sector is still
+        // encrypted.
+        let key = match resolve_ps3_key(path, key_basis, None) {
+            Ok(key) => Some(key),
+            Err(Ps3Error::KeyMissing(_)) => None,
+            Err(e) => return Err(e),
+        };
+        let ends = regions
+            .iter()
+            .filter(|r| !r.plain)
+            .flat_map(|r| [r.start, r.last]);
+        if let Some(key) = key
+            && let Ok(samples) = read_samples(&file, ends)
+            && key_decrypts_a_sample(samples, &key).is_ok()
+        {
+            return Err(Ps3Error::PartlyDecrypted);
+        }
+        if !marked {
+            return Ok(None);
+        }
+        None
+    } else {
+        if !crate::util::embedded_keys::ENABLED {
+            return Err(crate::util::embedded_keys::NoEmbeddedKeys.into());
+        }
+        let key = resolve_ps3_key(path, key_basis, None)?;
+        if let Some(samples) = samples {
+            key_decrypts_a_sample(samples, &key)?;
+        }
+        for (lba, mut sector, magic) in encrypted {
+            decrypt_sector(&key.0, lba, &mut sector);
+            if !sector.starts_with(magic) {
+                return Err(Ps3Error::KeyMismatch);
+            }
+        }
+        Some(key)
+    };
+
+    check_table_span(&file, total_sectors)?;
+    file.rewind()?;
+    Ok(Some(Ps3DiscReader {
+        inner: BufReader::with_capacity(IO_BUFFER_SIZE, file),
+        regions,
+        key,
+        marked,
+        size: total_sectors as u64 * SECTOR_SIZE as u64,
+        pos: 0,
+        sector: [0; SECTOR_SIZE],
+    }))
+}
+
+/// Sequential reader over a PS3 ISO that yields the disc as a decrypted
+/// image: encrypted regions decrypted when a key is in play, the 3k3y
+/// watermark zeroed, and the stream cut at the region table span.
+pub(crate) struct Ps3DiscReader {
+    inner: BufReader<File>,
+    regions: Vec<Region>,
+    key: Option<Ps3Key>,
+    marked: bool,
+    size: u64,
+    pos: u64,
+    /// The sector under `pos` when a read stopped inside it.
+    sector: [u8; SECTOR_SIZE],
+}
+
+impl Ps3DiscReader {
+    /// Bytes the reader yields in total: the region table's sector span.
+    pub(crate) fn size(&self) -> u64 {
+        self.size
+    }
+
+    fn fix_sector(&self, lba: u32, sector: &mut [u8; SECTOR_SIZE]) {
+        if let Some(key) = &self.key
+            && region_of(&self.regions, lba).is_some_and(|r| !r.plain)
+        {
+            decrypt_sector(&key.0, lba, sector);
+        }
+        if self.marked {
+            let start = lba as u64 * SECTOR_SIZE as u64;
+            let lo = WATERMARK.start.max(start);
+            let hi = WATERMARK.end.min(start + SECTOR_SIZE as u64);
+            if lo < hi {
+                sector[(lo - start) as usize..(hi - start) as usize].fill(0);
+            }
+        }
+    }
+}
+
+impl Read for Ps3DiscReader {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        if self.pos >= self.size || out.is_empty() {
+            return Ok(0);
+        }
+        let lba = (self.pos / SECTOR_SIZE as u64) as u32;
+        let at = (self.pos % SECTOR_SIZE as u64) as usize;
+        let n = if at == 0 && out.len() >= SECTOR_SIZE {
+            let left = ((self.size - self.pos) / SECTOR_SIZE as u64) as usize;
+            let n = (out.len() / SECTOR_SIZE).min(left) * SECTOR_SIZE;
+            self.inner.read_exact(&mut out[..n])?;
+            let (sectors, _) = out[..n].as_chunks_mut::<SECTOR_SIZE>();
+            for (i, sector) in sectors.iter_mut().enumerate() {
+                self.fix_sector(lba + i as u32, sector);
+            }
+            n
+        } else {
+            if at == 0 {
+                let mut sector = [0u8; SECTOR_SIZE];
+                self.inner.read_exact(&mut sector)?;
+                self.fix_sector(lba, &mut sector);
+                self.sector = sector;
+            }
+            let n = (SECTOR_SIZE - at).min(out.len());
+            out[..n].copy_from_slice(&self.sector[at..at + n]);
+            n
+        };
+        self.pos += n as u64;
+        Ok(n)
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -188,25 +474,15 @@ pub async fn decrypt_ps3_iso(
         return Err(Ps3Error::OutputAlreadyExists);
     }
 
-    let input_size = tokio::fs::metadata(&input_path).await?.len();
-
     let peek_path = input_path.clone();
-    let (regions, total_sectors) =
-        tokio::task::spawn_blocking(move || -> Ps3Result<(Vec<Region>, u32)> {
-            let mut file = std::fs::File::open(&peek_path)?;
-            let mut sector0 = [0u8; SECTOR_SIZE];
-            file.read_exact(&mut sector0)?;
-            parse_region_table(&sector0)
-        })
-        .await??;
-
-    // Trailing padding past the last table-covered sector is ignored.
+    let (regions, total_sectors) = tokio::task::spawn_blocking(move || {
+        let file = File::open(&peek_path)?;
+        let table = read_region_table(&file)?;
+        check_table_span(&file, table.1)?;
+        Ps3Result::Ok(table)
+    })
+    .await??;
     let expected_size = total_sectors as u64 * SECTOR_SIZE as u64;
-    if input_size < expected_size {
-        return Err(Ps3Error::InvalidRegionTable(format!(
-            "input size {input_size} is smaller than the region table total {expected_size} (total_sectors={total_sectors})"
-        )));
-    }
 
     if !skip_probe {
         let probe_path = input_path.clone();
@@ -287,6 +563,7 @@ mod tests {
     use super::*;
     use crate::util::NoProgress;
     use crypto::{decrypt_sector, encrypt_sector};
+    use fs::tests::{LIC_LBA, build_ps3_game_iso};
 
     #[test]
     fn region_table_parses_plain_enc_plain() {
@@ -724,6 +1001,215 @@ mod tests {
         .await
         .unwrap_err();
         assert!(matches!(err, Ps3Error::AlreadyDecrypted));
+    }
+
+    const KEY: [u8; 16] = [0x24; 16];
+
+    fn write_iso(dir: &Path, image: &[u8]) -> PathBuf {
+        let path = dir.join("game.iso");
+        std::fs::write(&path, image).unwrap();
+        path
+    }
+
+    fn write_dkey(iso: &Path, key: &[u8; 16]) {
+        std::fs::write(iso.with_extension("dkey"), hex::encode(key)).unwrap();
+    }
+
+    fn mark_3k3y(image: &mut [u8]) {
+        image[MARKER_AT..MARKER_AT + MARKER_3K3Y.len()].copy_from_slice(MARKER_3K3Y);
+        image[MARKER_AT + MARKER_3K3Y.len()..WATERMARK.end as usize].fill(0xA5);
+    }
+
+    fn plan(path: &Path, decrypt: bool) -> Ps3Result<Option<Ps3DiscReader>> {
+        plan_chd_source(path, decrypt.then_some(path))
+    }
+
+    fn read_in_chunks(mut reader: Ps3DiscReader, chunk: usize) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut buf = vec![0u8; chunk];
+        loop {
+            match reader.read(&mut buf).unwrap() {
+                0 => return out,
+                n => out.extend_from_slice(&buf[..n]),
+            }
+        }
+    }
+
+    #[test]
+    fn clear_image_compresses_as_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write_iso(dir.path(), &build_ps3_game_iso(None));
+
+        assert!(plan(&path, false).unwrap().is_none());
+        assert!(plan(&path, true).unwrap().is_none());
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[test]
+    fn encrypted_image_needs_decrypt_and_reads_back_clear_up_to_the_table_span() {
+        let plain = build_ps3_game_iso(None);
+        let mut image = build_ps3_game_iso(Some(&KEY));
+        image.extend(std::iter::repeat_n(0xAAu8, 2 * SECTOR_SIZE));
+        let dir = tempfile::tempdir().unwrap();
+        let path = write_iso(dir.path(), &image);
+
+        assert!(matches!(plan(&path, false), Err(Ps3Error::StillEncrypted)));
+
+        write_dkey(&path, &KEY);
+        let reader = plan(&path, true).unwrap().expect("decrypting reader");
+        assert_eq!(reader.size(), plain.len() as u64);
+        assert_eq!(read_in_chunks(reader, 4096), plain);
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[test]
+    fn marked_encrypted_image_zeroes_the_watermark_at_any_read_size() {
+        let plain = build_ps3_game_iso(None);
+        let mut image = build_ps3_game_iso(Some(&KEY));
+        mark_3k3y(&mut image);
+        let dir = tempfile::tempdir().unwrap();
+        let path = write_iso(dir.path(), &image);
+        write_dkey(&path, &KEY);
+
+        for chunk in [1, 1000, SECTOR_SIZE, 3001, 4096, 7 * SECTOR_SIZE + 5] {
+            let reader = plan(&path, true).unwrap().expect("decrypting reader");
+            assert!(read_in_chunks(reader, chunk) == plain, "chunk {chunk}");
+        }
+    }
+
+    #[test]
+    fn marked_clear_image_needs_no_key() {
+        let plain = build_ps3_game_iso(None);
+        let mut image = plain.clone();
+        mark_3k3y(&mut image);
+        let dir = tempfile::tempdir().unwrap();
+        let path = write_iso(dir.path(), &image);
+
+        assert!(matches!(plan(&path, false), Err(Ps3Error::StillEncrypted)));
+        let reader = plan(&path, true)
+            .unwrap()
+            .expect("watermark-zeroing reader");
+        assert!(read_in_chunks(reader, 3001) == plain);
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[test]
+    fn wrong_key_fails_the_magic_check() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write_iso(dir.path(), &build_ps3_game_iso(Some(&KEY)));
+        write_dkey(&path, &[0x99; 16]);
+
+        assert!(matches!(plan(&path, true), Err(Ps3Error::KeyMismatch)));
+    }
+
+    #[test]
+    fn clear_image_without_a_table_or_with_a_trimmed_tail_compresses_as_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut image = build_ps3_game_iso(None);
+        image.truncate(image.len() - SECTOR_SIZE);
+        let path = write_iso(dir.path(), &image);
+        assert!(plan(&path, false).unwrap().is_none());
+
+        image[..SECTOR_SIZE].fill(0);
+        let path = write_iso(dir.path(), &image);
+        assert!(plan(&path, true).unwrap().is_none());
+
+        mark_3k3y(&mut image);
+        let path = write_iso(dir.path(), &image);
+        assert!(matches!(plan(&path, false), Err(Ps3Error::StillEncrypted)));
+        assert!(matches!(
+            plan(&path, true),
+            Err(Ps3Error::InvalidRegionTable(_))
+        ));
+    }
+
+    #[test]
+    fn partly_decrypted_image_is_refused() {
+        let plain = build_ps3_game_iso(None);
+        let mut image = build_ps3_game_iso(Some(&KEY));
+        let lic = LIC_LBA as usize * SECTOR_SIZE..(LIC_LBA as usize + 1) * SECTOR_SIZE;
+        image[lic.clone()].copy_from_slice(&plain[lic]);
+        let dir = tempfile::tempdir().unwrap();
+        let path = write_iso(dir.path(), &image);
+        write_dkey(&path, &KEY);
+
+        assert!(matches!(plan(&path, true), Err(Ps3Error::PartlyDecrypted)));
+    }
+
+    #[test]
+    fn clear_magic_files_with_a_still_encrypted_region_are_refused() {
+        // Plain 0..=23, clear 24..=25 (the magic files), plain 26, a zero
+        // sector 27 and a tail of packed data and zero padding at 28, plain
+        // 29. Neither the zero sector nor the high-diversity tail may vote.
+        let mut image = build_ps3_game_iso(None);
+        image.resize(30 * SECTOR_SIZE, 0);
+        image[..SECTOR_SIZE].copy_from_slice(&region_table_sector(3, &[23, 26, 26, 29, 29]));
+        let at = 28 * SECTOR_SIZE;
+        // 840 bytes of this seed read as 251 distinct raw but 246 after a
+        // CBC decrypt, which byte diversity alone took for plaintext.
+        image[at..at + 840].copy_from_slice(&noisy_sector(1)[..840]);
+        let dir = tempfile::tempdir().unwrap();
+        let path = write_iso(dir.path(), &image);
+        write_dkey(&path, &KEY);
+        assert!(plan(&path, true).unwrap().is_none());
+
+        // Decrypted up to sector 27; the region's last sector is not.
+        encrypt_sector(&KEY, 28, &mut image[at..at + SECTOR_SIZE]);
+        mark_3k3y(&mut image);
+        let path = write_iso(dir.path(), &image);
+        assert!(matches!(plan(&path, true), Err(Ps3Error::PartlyDecrypted)));
+
+        std::fs::remove_file(path.with_extension("dkey")).unwrap();
+        assert!(plan(&path, true).unwrap().is_some());
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[test]
+    fn without_magic_files_the_probe_checks_the_key() {
+        let (mut image, plain2, plain3) = synthetic_image(&Ps3Key(KEY));
+        let dir = tempfile::tempdir().unwrap();
+        let path = write_iso(dir.path(), &image);
+        write_dkey(&path, &[0x99; 16]);
+        assert!(matches!(plan(&path, true), Err(Ps3Error::KeyMismatch)));
+
+        write_dkey(&path, &KEY);
+        let reader = plan(&path, true).unwrap().expect("decrypting reader");
+        image[2 * SECTOR_SIZE..3 * SECTOR_SIZE].copy_from_slice(&plain2);
+        image[3 * SECTOR_SIZE..4 * SECTOR_SIZE].copy_from_slice(&plain3);
+        assert!(read_in_chunks(reader, 4096) == image);
+
+        // A zero sample decrypts to repeated blocks under any key.
+        let mut image = spread_image(Some(&Ps3Key(KEY)), |_| {
+            (0..SECTOR_SIZE).map(|i| (i % 16) as u8).collect()
+        });
+        image[SECTOR_SIZE..2 * SECTOR_SIZE].fill(0);
+        let path = write_iso(dir.path(), &image);
+        write_dkey(&path, &[0x99; 16]);
+        assert!(matches!(plan(&path, true), Err(Ps3Error::KeyMismatch)));
+    }
+
+    #[test]
+    fn without_magic_files_the_probe_decides() {
+        let mut image = build_ps3_game_iso(Some(&KEY));
+        let tree = &mut image[..LIC_LBA as usize * SECTOR_SIZE];
+        for (from, to) in [
+            (&b"LIC.DAT;1"[..], &b"LIC.BAK;1"[..]),
+            (b"EBOOT.BIN", b"EBOOT.BAK"),
+        ] {
+            let at = tree.windows(from.len()).position(|w| w == from).unwrap();
+            tree[at..at + to.len()].copy_from_slice(to);
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = write_iso(dir.path(), &image);
+        assert!(matches!(plan(&path, false), Err(Ps3Error::StillEncrypted)));
+
+        let (no_filesystem, _, _) = synthetic_image(&Ps3Key(KEY));
+        let path = write_iso(dir.path(), &no_filesystem);
+        assert!(matches!(plan(&path, false), Err(Ps3Error::StillEncrypted)));
+
+        let clear = spread_image(None, |_| (0..SECTOR_SIZE).map(|i| (i % 16) as u8).collect());
+        let path = write_iso(dir.path(), &clear);
+        assert!(plan(&path, false).unwrap().is_none());
     }
 
     #[test]

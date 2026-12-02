@@ -62,6 +62,9 @@ pub struct ChdOptions {
     /// default level.
     pub level: Option<i32>,
     pub force: bool,
+    /// Naming basis for the sibling `.dkey` of a PS3 ISO to decrypt while
+    /// compressing. `None` refuses a PS3 ISO that is still encrypted.
+    pub decrypt: Option<PathBuf>,
 }
 
 /// Validate the codec list and compression level in `opts` against
@@ -128,6 +131,12 @@ pub async fn convert_disc_to_chd(
         }
         (Some(DiscMode::Dvd), true) => Err(ChdError::DvdModeNeedsIso),
         (Some(DiscMode::Cd), false) => {
+            let detect_path = input_path.clone();
+            let kind =
+                tokio::task::spawn_blocking(move || detect_disc_kind(&detect_path)).await??;
+            if kind == DiscKind::Ps3 {
+                return Err(ChdError::Ps3NeedsDvdMode);
+            }
             convert_iso_to_cd_chd(progress, input_path, output_path, opts, cancel).await
         }
         (Some(DiscMode::Dvd), false) => {
@@ -150,7 +159,7 @@ pub async fn convert_disc_to_chd(
                     }
                     convert_iso_to_cd_chd(progress, input_path, output_path, opts, cancel).await
                 }
-                DiscKind::Ps2Dvd | DiscKind::Psp | DiscKind::UnknownIso => {
+                DiscKind::Ps2Dvd | DiscKind::Psp | DiscKind::Ps3 | DiscKind::UnknownIso => {
                     info!("{} detected, writing DVD-mode CHD", kind.label());
                     convert_iso_to_chd_with_kind(
                         progress,

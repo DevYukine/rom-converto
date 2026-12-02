@@ -12,6 +12,7 @@ export const useChdCompressStore = makeOpStore("chd-compress", () => ({
   level: null as number | null,
   mode: "auto" as "auto" | "cd" | "dvd" | "ld",
   hunkSize: null as number | null,
+  decrypt: false,
   verifyAfter: false,
   deleteSource: false,
   recursive: true,

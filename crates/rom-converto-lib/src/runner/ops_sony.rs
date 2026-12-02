@@ -15,6 +15,12 @@ use crate::util::fs::{file_len, has_ext};
 use crate::util::{CancelToken, OutputVerify, ProgressReporter, spawn_blocking_with_progress};
 use anyhow::Result;
 
+/// Naming basis for the sibling `.dkey` of `source`: next to the staged
+/// input, named after the member when that input is an archive.
+pub(crate) fn ps3_key_basis(staged: &Path, source: &Path) -> PathBuf {
+    staged.with_file_name(source.file_name().unwrap_or_default())
+}
+
 pub(crate) async fn ps3_decrypt(
     req: RunRequest,
     progress: &dyn ProgressReporter,
@@ -35,9 +41,7 @@ pub(crate) async fn ps3_decrypt(
         },
         cancel,
         |source, output, cancel| async move {
-            // The sibling .dkey lives next to the staged input, named after
-            // the member when that input is an archive.
-            let basis = staged.with_file_name(source.file_name().unwrap_or_default());
+            let basis = ps3_key_basis(&staged, &source);
             let key =
                 crate::sony::ps3::resolve_ps3_key(&source, &basis, req.options.key.as_deref())?;
             crate::sony::ps3::decrypt_ps3_iso(

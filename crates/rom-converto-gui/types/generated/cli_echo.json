@@ -912,6 +912,7 @@
   "op_flags": {
     "chd.compress": [
       "codecs",
+      "decrypt",
       "delete_source",
       "hunk_size",
       "level",

@@ -13,12 +13,12 @@ and `info` extensions in the installed build.
 | Wii (`rvl`) | `.iso`, `.wbfs`, `.rvz`, `.gcz`, `.wia`, `.nkit.iso`, `.nkit.gcz` | `.iso`, `.wbfs`, `.gcz`, `.wia`, `.rvz` | convert, compress, migrate, decompress |
 | Wii U (`wup`) | NUS or loadiine title directory, `.wud`, `.wux` | `.wua`; `.wux` or `.wud` | compress, to-wux, to-wud, decrypt NUS to loadiine |
 | Switch (`nx`) | `.nsp`, `.xci` | `.nsz`, `.xcz`, merged NSP/XCI, per-title NSPs, `.dnsp`/`.dxci` | compress, decompress, decrypt, merge, split |
-| CHD (`chd`) | `.cue` with tracks, Dreamcast `.gdi` sets, suitable `.iso`, LaserDisc `.avi`, or legacy CHD v1 to v4 | CHD v5 | compress, migrate, extract, convert DVD CHD to CSO/ZSO |
+| CHD (`chd`) | `.cue` with tracks, Dreamcast `.gdi` sets, suitable `.iso` (including decrypted PS3), LaserDisc `.avi`, or legacy CHD v1 to v4 | CHD v5 | compress, migrate, extract, convert DVD CHD to CSO/ZSO |
 | CSO (`cso`) | `.iso` | `.cso` or `.zso` | compress, decompress, convert to CHD |
 | CUE (`cue`) | Multi-file `.cue`/`.bin` | single `.cue`/`.bin`, `.iso`, CSO/ZSO | merge, to-iso, to-cso |
 | Original Xbox (`xbox`) | Full XDVDFS `.iso` or extracted game directory | `.xiso` | convert, extract |
 | Xbox 360 (`xenon`) | XDVDFS `.iso`; extracted game directories for ZAR only | `.zar` or GoD install tree | compress, extract, convert |
-| PlayStation 3 (`ps3`) | Encrypted disc `.iso` | Plain `.iso` | decrypt |
+| PlayStation 3 (`ps3`) | Encrypted disc `.iso`; decrypted disc `.iso` for CHD | Plain `.iso`; DVD-mode `.chd` | decrypt; `chd compress` |
 | Nintendo DS (`ntr`) | `.nds`, `.dsi` | Same extension | encrypt or decrypt the secure area |
 | PSP (`psp`) | `EBOOT.PBP` or PSN `.pkg` | extracted files or `.iso` | extract, to-iso |
 | PS1 to PSP (`psx`) | `.cue` with raw 2352-byte sectors, CD-mode `.chd`, or an `.m3u` of either | `EBOOT.PBP` game folders, or one `.pbp` | to-pbp |
@@ -210,7 +210,12 @@ fail with an error. XCI update partitions (system firmware) are ignored.
 CHD mode is chosen from the input: CUE input makes a CD CHD, suitable ISO input is
 probed as CD or DVD, and `.avi` selects LaserDisc. A `.gdi` set is written as a GD-ROM
 CHD (CHGD track metadata) and reads back in Flycast and other Dreamcast emulators that
-load CHD. `--cd`, `--dvd`, and `--ld` override
+load CHD. A decrypted PS3 `.iso` (`PS3_DISC.SFB` in the root) is written as a DVD-mode CHD
+with 2048-byte units and, by default, a 4096-byte hunk and the lzma, zlib, huff, flac codecs. RPCS3 opens it
+only in builds with CHD support (RPCS3 PR 19459, not in a release yet). An encrypted PS3 ISO is
+refused unless `--decrypt` is given, which needs a build with embedded keys and a disc key from
+the database or a `.dkey` beside the ISO. With `--decrypt` and a disc key, an ISO found to be partly decrypted is refused. The CHD map for a 50 GB disc takes about 400 MB of
+memory while compressing (twice that at `--hunk-size 2048`). `--cd`, `--dvd`, and `--ld` override
 the automatic choice where the command permits it. LaserDisc input must use uncompressed
 YUY2, UYVY, or VYUY video and 8- or 16-bit PCM audio. LaserDisc CHDs can be written but
 are not extracted by this tool.
@@ -269,7 +274,7 @@ rom-converto's compression and disc-conversion targets. Sources checked October 
 | Xbox 360 | ZAR | Loads directly in [Xenia Canary](https://github.com/xenia-canary/xenia-canary/blob/canary_experimental/src/xenia/emulator.cc). Upstream Xenia does not support ZAR. |
 | LaserDisc | CHD | [MAME](https://docs.mamedev.org/tools/chdman.html), using LaserDisc mode with AVHUFF and a supported AVI input. |
 
-DS, PS3, and Vita operations do not produce compressed formats.
+PS3 ISOs compress to CHD, but DS and Vita operations do not produce compressed formats. `organize` and the GUI best-format conversion still leave PS3 ISOs as decrypted ISOs.
 
 ## Organize targets
 

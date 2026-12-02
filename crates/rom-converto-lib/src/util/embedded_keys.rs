@@ -69,6 +69,22 @@ mod tests {
     }
 
     #[test]
+    fn ps3_chd_decrypt_needs_embedded_keys() {
+        use crate::sony::ps3::Ps3Error;
+        use crate::sony::ps3::fs::tests::build_ps3_game_iso;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("game.iso");
+        std::fs::write(&path, build_ps3_game_iso(Some(&[0x24; 16]))).unwrap();
+        std::fs::write(dir.path().join("game.dkey"), "24".repeat(16)).unwrap();
+
+        assert!(matches!(
+            crate::sony::ps3::plan_chd_source(&path, Some(&path)),
+            Err(Ps3Error::NoEmbeddedKeys(_))
+        ));
+    }
+
+    #[test]
     fn disc_key_databases_are_empty() {
         assert!(crate::nintendo::wup::disc::embedded_keys::embedded_keys().is_empty());
         assert_eq!(

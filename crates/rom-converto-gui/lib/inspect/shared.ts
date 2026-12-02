@@ -1,5 +1,5 @@
 import { contentTypeDisplayName } from "../display";
-import type { DiscContent, LdClvTime } from "~/types";
+import type { DiscContent, LdClvTime, Ps3Info } from "~/types";
 import type { InspectField } from "./types";
 
 export function add(list: InspectField[], label: string, value: string | number | null | undefined) {
@@ -69,7 +69,28 @@ export function ldDiscTypeLabel(discType: "cav" | "clv" | "unknown"): string {
 	return discType === "unknown" ? "unknown" : discType.toUpperCase();
 }
 
+export function ps3Rom(info: Ps3Info): InspectField[] {
+	const rom: InspectField[] = [];
+	add(rom, "Title", info.title);
+	add(rom, "Title ID", info.title_id);
+	add(rom, "Content type", info.content_kind ? contentTypeDisplayName(info.content_kind) : "Game");
+	add(rom, "Version", info.version);
+	add(rom, "Region", info.region);
+	add(rom, "Size", formatBytes(info.size_bytes));
+	add(rom, "App version", info.app_ver);
+	add(rom, "Resolution", info.resolution);
+	add(rom, "Sound format", info.sound_format);
+	add(rom, "Firmware", info.firmware);
+	add(rom, "Parental level", info.parental_level);
+	add(rom, "Regions", info.region_count);
+	add(rom, "Total sectors", info.total_sectors);
+	if (info.encrypted !== null) add(rom, "Encryption", info.encrypted ? "encrypted" : "decrypted");
+	add(rom, "Encrypted sectors", info.encrypted_sectors);
+	return rom;
+}
+
 export function discContentRom(content: DiscContent): InspectField[] {
+	if (content.kind === "ps3") return ps3Rom(content);
 	const rom: InspectField[] = [];
 	if (content.kind === "psx") {
 		add(rom, "Title", content.volume_id);

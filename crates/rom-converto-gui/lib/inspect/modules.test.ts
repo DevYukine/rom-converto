@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { kindModules } from "./index";
-import { formatBytes } from "./shared";
+import { discContentRom, formatBytes } from "./shared";
 import type { InfoKind, InfoOf } from "./types";
+import type { DiscContent } from "~/types";
 
 function fixture<K extends InfoKind>(info: Partial<InfoOf<K>> & { kind: K }): InfoOf<K> {
 	return info as InfoOf<K>;
@@ -148,4 +149,26 @@ describe("kindModules", () => {
 			}
 		});
 	}
+});
+
+describe("discContentRom", () => {
+	it("lists the PS3 disc details of a CHD", () => {
+		const content = {
+			kind: "ps3",
+			title: "TEST GAME",
+			title_id: "BLES00000",
+			version: "01.00",
+			region: "Europe",
+			size_bytes: 1024,
+			encrypted: null,
+		} as unknown as DiscContent;
+		expect(discContentRom(content)).toEqual(
+			expect.arrayContaining([
+				{ label: "Title", value: "TEST GAME" },
+				{ label: "Title ID", value: "BLES00000" },
+				{ label: "Version", value: "01.00" },
+				{ label: "Region", value: "Europe" },
+			]),
+		);
+	});
 });

@@ -26,7 +26,7 @@ Convert, compress, decrypt, and verify ROMs and disc images. Available as a comm
 | PS Vita | Extract PKG files |
 | Xbox | Convert a disc image or game folder to XISO; extract disc files |
 | Xbox 360 | Pack a disc image or game folder into ZAR; convert a disc ISO to GoD; extract ZAR files |
-| PlayStation 3 | Decrypt disc ISOs |
+| PlayStation 3 | Decrypt disc ISOs; compress decrypted ISOs to CHD |
 
 `info` also inspects PSP, PS Vita, PS3, PS4, and PS5 packages, and classic cartridge ROMs. Inspection support does not imply conversion support. See [formats and compatibility](docs/formats.md) for extensions, limits, and emulator guidance.
 

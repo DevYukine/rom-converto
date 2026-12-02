@@ -49,11 +49,11 @@ pub enum ChdCommands {
 /// Compress a disc image to a CHD (Compressed Hunks of Data) file
 #[derive(Parser, Debug, Clone, Eq, PartialEq)]
 #[command(
-    long_about = "Compress a disc image to a CHD (Compressed Hunks of Data) file\n\nA .cue input (with its .bin) becomes a CD-mode CHD, and a Dreamcast .gdi set becomes a GD-ROM CHD with its track files and the gaps between them laid out as chdman createcd does. An .iso is probed for its console family: CD-media images (PS1, PS2-CD) become CD-mode CHDs with a single MODE1/2048 track (the chdman createcd equivalent), DVD-media images (PS2-DVD, PSP) become DVD-mode CHDs (the createdvd equivalent). An .avi input auto-detects LaserDisc mode (the chdman createld equivalent): avhuff-compressed audio/video with VBI metadata. The mode is picked automatically so the createcd/createdvd mixup cannot happen. Default codecs match chdman (CD: cdlz,cdzl,cdfl; DVD: lzma,zlib,huff,flac) and every emulator reads them, including AetherSX2/NetherSX2; pick your own with --codecs. LaserDisc CHDs always use avhuff and ignore --codecs, --level, and --hunk-size.",
+    long_about = "Compress a disc image to a CHD (Compressed Hunks of Data) file\n\nA .cue input (with its .bin) becomes a CD-mode CHD, and a Dreamcast .gdi set becomes a GD-ROM CHD with its track files and the gaps between them laid out as chdman createcd does. An .iso is probed for its console family: CD-media images (PS1, PS2-CD) become CD-mode CHDs with a single MODE1/2048 track (the chdman createcd equivalent), DVD-media images (PS2-DVD, PSP) and decrypted PS3 images become DVD-mode CHDs (the createdvd equivalent). An encrypted PS3 image is refused unless --decrypt is given. An .avi input auto-detects LaserDisc mode (the chdman createld equivalent): avhuff-compressed audio/video with VBI metadata. The mode is picked automatically so the createcd/createdvd mixup cannot happen. Default codecs match chdman (CD: cdlz,cdzl,cdfl; DVD: lzma,zlib,huff,flac) and every emulator reads them, including AetherSX2/NetherSX2; pick your own with --codecs. LaserDisc CHDs always use avhuff and ignore --codecs, --level, and --hunk-size.",
     after_long_help = "EXAMPLES:\n  Single file:     rom-converto chd compress game.cue\n  Explicit output: rom-converto chd compress game.iso out.chd\n  Whole folder:    rom-converto chd compress -R ./roms --output-dir ./chd\n"
 )]
 pub struct CompressCommand {
-    /// Input image (.cue or .gdi with its tracks, .iso with CD/DVD media auto-detected, or .avi for LaserDisc), or a directory with --recursive
+    /// Input image (.cue or .gdi with its tracks, .iso with CD/DVD media auto-detected including decrypted PS3 discs, or .avi for LaserDisc), or a directory with --recursive
     #[arg(value_name = "INPUT")]
     pub input: PathBuf,
 
@@ -77,7 +77,7 @@ pub struct CompressCommand {
     #[arg(long, conflicts_with_all = ["cd", "ld"])]
     pub dvd: bool,
 
-    /// Force CD mode (a .cue or .gdi sheet, or a CD-media .iso)
+    /// Force CD mode (a .cue or .gdi sheet, or a CD-media .iso; not for PS3 images)
     #[arg(long, conflicts_with_all = ["dvd", "ld"])]
     pub cd: bool,
 
@@ -101,6 +101,10 @@ pub struct CompressCommand {
         value_parser = clap::value_parser!(i32).range(1..=22)
     )]
     pub level: Option<i32>,
+
+    /// Decrypt an encrypted PS3 ISO while compressing. Needs a build with embedded keys; the disc key comes from the embedded database or a .dkey file next to the ISO.
+    #[arg(long)]
+    pub decrypt: bool,
 
     #[command(flatten)]
     pub conflict: ConflictArgs,
@@ -357,6 +361,7 @@ pub async fn run(command: ChdCommands, ctx: DispatchCtx<'_>) -> Result<()> {
             options.codecs = codecs.map(|c| c.iter().map(ToString::to_string).collect());
             options.level = cmd.level.or(eff.level);
             options.mode = mode.map(|m| disc_mode_name(m).to_string());
+            options.decrypt = Some(cmd.decrypt);
             cmd.source.apply(&mut options);
             batch::run(
                 &run,
@@ -374,6 +379,7 @@ pub async fn run(command: ChdCommands, ctx: DispatchCtx<'_>) -> Result<()> {
                 codecs: resolve_chd_codecs(cmd.codecs.clone(), &eff.codecs)?,
                 level: cmd.level.or(eff.level),
                 force: cmd.conflict.force || cmd.in_place,
+                decrypt: None,
             };
             // --in-place names the destination itself, so a configured
             // output directory must not pull the write elsewhere.
