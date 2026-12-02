@@ -27,13 +27,26 @@ pub enum Ps3Error {
     #[error("invalid PS3 PS3_DISC.SFB: {0}")]
     InvalidSfb(String),
 
-    /// The supplied `.dkey` is not 32 hex characters.
-    #[error("malformed PS3 disc key: {0}")]
-    KeyMalformed(String),
+    /// A disc key file could not be read.
+    #[error(transparent)]
+    Keys(#[from] crate::keys::KeysError),
 
-    /// No `.dkey` could be resolved for the input ISO.
-    #[error("no PS3 disc key (.dkey) found for {0}")]
+    /// No disc key file or embedded entry exists for the input ISO.
+    #[error(
+        "no PS3 disc key found for {}; add a .dkey or .key beside it, list it in ps3_disc.keys or pass --key",
+        .0.display()
+    )]
     KeyMissing(PathBuf),
+
+    /// No key in the file passed with `--key` matches the disc.
+    #[error("no disc key in {} matches this PS3 disc", .0.display())]
+    KeyNotInFile(PathBuf),
+
+    /// Without the probe, disc key lists name the disc with different keys.
+    #[error(
+        "several different PS3 disc keys are listed for this disc; run without --skip-probe so each is checked"
+    )]
+    AmbiguousKey,
 
     /// The input holds no encrypted sectors, so there is nothing to do.
     #[error("PS3 ISO is already decrypted")]
@@ -55,10 +68,6 @@ pub enum Ps3Error {
         "PS3 ISO is still encrypted; pass --decrypt to decrypt it while compressing, or run ps3 decrypt first"
     )]
     StillEncrypted,
-
-    /// Decryption needs a disc key and this build has no embedded keys.
-    #[error(transparent)]
-    NoEmbeddedKeys(#[from] crate::util::embedded_keys::NoEmbeddedKeys),
 
     /// The worker pool's channel closed before the task could be submitted.
     #[error(transparent)]

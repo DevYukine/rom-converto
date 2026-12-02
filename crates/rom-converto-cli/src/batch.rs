@@ -10,6 +10,7 @@ use crate::util::{
 };
 use anyhow::Result;
 use log::{info, warn};
+use rom_converto_lib::keys::console::{Console, prepare};
 use rom_converto_lib::runner::models::{
     OrganizeRow, PlaylistsData, RunData, RunOptions, RunRequest, RunResponse, RunRow,
 };
@@ -488,6 +489,7 @@ pub async fn dol_verify(
     progress: &dyn ProgressReporter,
     total_progress: &crate::util::TotalProgress,
     input_dir: &Path,
+    keys: Option<&Path>,
     full: bool,
     max_depth: Option<usize>,
     cancel: &CancelToken,
@@ -515,6 +517,7 @@ pub async fn dol_verify(
             total_progress.advance(bytes);
             continue;
         }
+        prepare(keys, Some(&path), None)?;
         let Some(resolved) = stage_or_fail(&path, EXTS, &mut failed, cancel).await? else {
             total_progress.advance(bytes);
             continue;
@@ -549,6 +552,7 @@ pub async fn rvl_verify(
     progress: &dyn ProgressReporter,
     total_progress: &crate::util::TotalProgress,
     input_dir: &Path,
+    keys: Option<&Path>,
     full: bool,
     max_depth: Option<usize>,
     cancel: &CancelToken,
@@ -576,6 +580,7 @@ pub async fn rvl_verify(
             total_progress.advance(bytes);
             continue;
         }
+        prepare(keys, Some(&path), Some(Console::Wii))?;
         let Some(resolved) = stage_or_fail(&path, EXTS, &mut failed, cancel).await? else {
             total_progress.advance(bytes);
             continue;
@@ -696,9 +701,12 @@ pub async fn wup_verify(
     progress: &dyn ProgressReporter,
     total_progress: &crate::util::TotalProgress,
     input_dir: &Path,
+    key: Option<PathBuf>,
+    keys: Option<&Path>,
     max_depth: Option<usize>,
     cancel: &CancelToken,
 ) -> Result<()> {
+    use rom_converto_lib::nintendo::wup::disc::DiscKeySource;
     use rom_converto_lib::nintendo::wup::verify_wup_async;
 
     const FILE_EXTS: &[&str] = &["wud", "wux"];
@@ -760,6 +768,7 @@ pub async fn wup_verify(
             total_progress.advance(bytes);
             continue;
         }
+        prepare(keys, Some(&path), Some(Console::WiiU))?;
         // A NUS title directory is verified in place; disc files resolve
         // through an archive when one holds the .wud/.wux member. The
         // staging stays alive until the verify below has finished.
@@ -777,7 +786,8 @@ pub async fn wup_verify(
         let target = staging
             .as_ref()
             .map_or_else(|| path.clone(), |r| r.path().to_path_buf());
-        match verify_wup_async(target, None, progress, cancel.clone()).await {
+        let disc_key = DiscKeySource::new(&path, &target, key.clone());
+        match verify_wup_async(target, disc_key, progress, cancel.clone()).await {
             Ok(result) if result.ok => {
                 ok += 1;
                 info!("[OK] {}", path.display());
@@ -856,6 +866,7 @@ pub async fn hash_batch(
     total_progress: &crate::util::TotalProgress,
     input_dir: &Path,
     algos: &[HashAlgo],
+    keys: Option<&Path>,
     max_depth: Option<usize>,
     report_path: Option<&Path>,
     cache: &HashCache,
@@ -876,6 +887,8 @@ pub async fn hash_batch(
         }
         let bytes = file_len(&path);
         let started = Instant::now();
+        // NKit Wii images decode with the Wii common key.
+        prepare(keys, Some(&path), Some(Console::Wii))?;
         // A staged member lives in a temp dir and its digests are the
         // member's, so it hashes without the cache; `None` hashed the raw
         // bytes at the walked path, which the cache may serve.

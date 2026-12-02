@@ -79,6 +79,21 @@ The `chd`, `cso`, `ctr`, `dol`, `rvl`, `nx`, and `wup` verify commands also acce
 to check supported files under the input directory.
 An unreadable archive counts as a failed file.
 
+### Key files
+
+Commands that use a key, a disc key, or a 3DS seed take a flag that names the file. The file
+replaces the search. Without the flag, rom-converto searches the input's folder, the
+executable's folder, the current directory, and the config folder. Names, formats, and the
+full rules are in [Key files](keys.md).
+
+| Flag | Takes | Commands |
+|---|---|---|
+| `--keys <FILE>` | `prod.keys` for `nx` and Switch inputs, a console key file for the rest | All `nx` commands; `ctr` `cdn-to-cia`, `generate-cdn-ticket`, `decrypt`, `encrypt`, `verify`, `convert`; `ntr encrypt`, `ntr decrypt`; `dol` and `rvl` `compress`, `convert`, `migrate`, `decompress`, `verify`; `wup compress`, `decrypt`, `verify`; `psp to-iso`; `psx to-pbp`; `vita extract`; `xenon convert`; every `dat` command; `hash`; `organize`; every `info` |
+| `--key <FILE>` | A disc key or a disc key list | `ps3 decrypt`, `chd compress` (PS3 `--decrypt`), `wup compress`, `wup verify`, `organize`, every `info` |
+| `--seeddb <FILE>` | A 3DS `seeddb.bin` | `ctr cdn-to-cia`, `ctr decrypt`, `ctr encrypt`, `organize`, every `info` |
+
+`--help` on a command shows which of the three it accepts. Other commands take none, for example `ctr compress`, `wup to-wux`, `chd extract`, `xbox extract`, and `xenon extract`. `organize` passes `--keys` to a conversion only when the file holds keys for that console, and passes `--key` and `--seeddb` to every conversion it runs.
+
 ### Conflict policy
 
 Most commands that write files take `--on-conflict <POLICY>`:
@@ -154,8 +169,8 @@ What counts as the source:
 | `.cue` or `.gdi` | Every track it lists. A track another sheet still uses stays until the last of those sheets is converted. The whole set stays when it lists a file that is not read as whole tracks |
 | Split `game_partN.wud` set | All parts, or none |
 | `.wbfs` | The `.wbf1` to `.wbf9` parts beside it |
-| `ps3 decrypt` `.iso` | The `.iso` and its `<name>.dkey`, unless you passed `--key` |
-| `wup compress` | Every input of the bundle and the key file a disc was read with: its `<name>.key`, or `game.key` beside `game.wud` or `game_part1.wud` once no other disc in that folder uses it. With `--key`, every key file stays |
+| `ps3 decrypt` `.iso` | The `.iso` and the `<name>.dkey` or `<name>.key` beside it when it holds one key, unless you passed `--key`. A list file such as `ps3_disc.keys` stays, and so does an archive member's key when another file in the folder has the member's name |
+| `wup compress` | Every input of the bundle and the key file a disc was read with when it holds one key: its `<name>.key`, or `game.key` beside `game.wud` or `game_part1.wud` once no other disc in that folder uses it. With `--key`, every key file stays |
 | `wup to-wux`, `wup to-wud` | The image only. Key files stay, because the output is still encrypted |
 | Folder (Wii U title folder, extracted Xbox or Xbox 360 tree) | The whole folder, unless the output was written inside it |
 | Archive | The archive, when the conversion used every entry in it (a zip with a cue and its bins). OS junk entries do not count. Otherwise it stays. A split `name.part1.rar` goes with all its volumes. A set using the old `.rNN` volume names stays |
@@ -423,13 +438,15 @@ in [Shared behaviors](#shared-behaviors)):
 | `--delete-source` | `compress`, `decompress` | Delete the input after its output was written. See [Delete sources after conversion](#delete-sources-after-conversion) |
 | `--verify-after` | `compress`, `decompress` | Delete a source only after its output passed its check. Needs `--delete-source`. See [Delete sources after conversion](#delete-sources-after-conversion) |
 | `--full` | `verify` | Also verify content hashes against the TMD (CIA only, slower). `--verify-content` is an alias |
+| `--keys <FILE>` | `cdn-to-cia`, `generate-cdn-ticket`, `decrypt`, `encrypt`, `verify`, `convert`, `info` | `aes_keys.txt` or another console key file. See [Key files](keys.md) |
+| `--seeddb <FILE>` | `cdn-to-cia`, `decrypt`, `encrypt`, `info` | Use only this `seeddb.bin` for seeds, with no CDN fetch. See [Key files](keys.md#3ds-seeds) |
 
 Generated tickets from `generate-cdn-ticket` use placeholder values and only work on modded
 consoles and emulators. `cdn-to-cia` checks a generated ticket's key against the content and
 fails with a clear error when it cannot decrypt, so supply the real ticket (cetk) for titles
 whose key is not derivable. `decrypt` and `encrypt` support `.cia`, `.3ds`, `.cci`, and `.cxi`,
-with the format detected automatically; a `seeddb.bin` in the current working directory
-resolves seeds locally, otherwise the seed is fetched from Nintendo's API. `encrypt` is the
+with the format detected automatically; every `seeddb.bin` in the search folders resolves
+seeds locally, otherwise the seed is fetched from Nintendo's API. `encrypt` is the
 inverse of the tool's decrypted output and rewrites CIA TMD hashes/content flags as it wraps
 content with the ticket title key, so encrypted CIA bytes may differ from an original source
 even when decrypting back to the same plaintext. `decrypt` sets the NoCrypto flag and clears the
@@ -515,6 +532,7 @@ rom-converto dol <SUBCOMMAND> <INPUT> [OUTPUT]
 | `--delete-source` | `compress`, `decompress` | Delete the input after its output was written. See [Delete sources after conversion](#delete-sources-after-conversion) |
 | `--verify-after` | `compress`, `decompress` | Delete a source only after its output passed its check. Needs `--delete-source`. See [Delete sources after conversion](#delete-sources-after-conversion) |
 | `--full` | `verify` | Decode the whole disc and compute a whole-disc SHA-1 |
+| `--keys <FILE>` | `compress`, `convert`, `migrate`, `decompress`, `verify`, `info` | Console key file for NKit Wii images. See [Key files](keys.md) |
 
 `convert` skips a plain input already in the target format when no explicit output
 or compression settings are given. Without `--format`, an explicit output extension
@@ -573,6 +591,7 @@ Flags match the `dol` commands, with these Wii additions:
 | `--deep` | `migrate` | Decode every WIA group during verification instead of only the SHA-1 header chain |
 | `--delete-source` | `compress`, `decompress` | Delete the input after its output was written. See [Delete sources after conversion](#delete-sources-after-conversion) |
 | `--verify-after` | `compress`, `decompress` | Delete a source only after its output passed its check. Needs `--delete-source`. See [Delete sources after conversion](#delete-sources-after-conversion) |
+| `--keys <FILE>` | `compress`, `convert`, `migrate`, `decompress`, `verify`, `info` | `wii.keys`, `common-key.bin`, or another console key file for the Wii common keys. See [Key files](keys.md) |
 
 `rvl convert -R` scans `.iso`, `.wbfs`, `.rvz`, `.gcz`, and `.wia`.
 `rvl decompress -R` scans `.rvz`, `.gcz`, `.wia`, and `.wbfs`. Use `rvl convert`
@@ -607,7 +626,8 @@ rom-converto wup <SUBCOMMAND> ...
 | `-o, --output <DIR>` | `decrypt` | Output directory |
 | `-o, --output <FILE>` | `to-wux`, `to-wud` | Output path, defaults to the input name with the extension replaced |
 | `-l, --level <LEVEL>` | `compress` | Zstd compression level 0..=22 (0 = Cemu default of 6) |
-| `--key <KEYFILE>` | `compress`, `verify` | Disc master key file for `.wud`/`.wux` inputs (optional). Pass once per disc input in positional order on `compress`. See key resolution below |
+| `--key <KEYFILE>` | `compress`, `verify` | Disc key file or disc key list for `.wud`/`.wux` inputs (optional). Pass once per disc input in positional order on `compress`. See key resolution below |
+| `--keys <FILE>` | `compress`, `decrypt`, `verify`, `info` | `wiiu.keys`, `common.key`, or another console key file for the Wii U common key. See [Key files](keys.md) |
 | `--delete-source` | `compress`, `to-wux`, `to-wud` | Delete the input after its output was written. See [Delete sources after conversion](#delete-sources-after-conversion) |
 | `--verify-after` | `compress`, `to-wux`, `to-wud` | Delete a source only after its output passed its check. Needs `--delete-source`. See [Delete sources after conversion](#delete-sources-after-conversion) |
 
@@ -621,10 +641,10 @@ directory tree. `compress` and `verify` auto-detect each input as a loadiine dir
 a NUS directory, or a disc image.
 
 For disc images (`.wud`/`.wux`), the disc key is optional. It is resolved in order:
-explicit `--key`, else a sibling `<disc>.key` or `game.key` file, else the built-in disc key
-database matched by the input filename, else automatic probe of the built-in database against
-the disc, else an error if none match. `--key` cannot be combined with `--recursive`, since
-one key can't be right for every disc in a batch.
+explicit `--key` (used alone), else a sibling `<disc>.key` or `game.key`, else `wiiu_disc.keys`
+or Cemu's `keys.txt` in the search folders, else the built-in disc key database matched by the
+input filename, else automatic probe of the built-in database against the disc, else an error
+if none match. See [Wii U disc keys](keys.md#wii-u-disc-keys). On `compress`, pass `--key` once per disc input, in order.
 
 `decrypt` handles both the canonical Nintendo layout (`title.tmd` + `title.tik` + `{id}.app`)
 and the community layout variant (`tmd.<N>` + optional `cetk.<N>` + extensionless content files);
@@ -650,7 +670,7 @@ rom-converto nx <SUBCOMMAND> <INPUT>
 
 | Flag | Applies to | Description |
 |---|---|---|
-| `--keys <PRODKEYS>` | all | Use this key file. Otherwise search the user's `.switch/prod.keys`, then beside the executable. See [key files](configuration.md#key-files) |
+| `--keys <PRODKEYS>` | all | Use this `prod.keys` alone. Otherwise search the input's folder, the executable's folder, the current directory, the config folder, then `~/.switch/prod.keys`. See [Key files](keys.md) |
 | `-l, --level <LEVEL>` | `compress` | Zstd level 1..=22; default 18 |
 | `--mode <MODE>` | `compress` | `solid` (one zstd frame per NCA, default for NSP) or `block` (default for XCI) |
 | `--block-size-exp <EXP>` | `compress` | Block size is `1 << exp` bytes; range 14..=32, default 20 (1 MiB) |
@@ -836,6 +856,9 @@ rom-converto ntr <SUBCOMMAND> <INPUT> [OUTPUT]
 | `--max-depth <N>` | `encrypt`, `decrypt` | Maximum directory depth under `--recursive`. 1 = top level only |
 | `--report <FILE>` | `encrypt`, `decrypt` | Write a run report. See [Run reports](#run-reports) |
 
+Both commands take `--keys <FILE>`: `bios7.bin`, `biosnds7.rom`, or another console key file
+that holds the Blowfish table. See [Key files](keys.md).
+
 Both commands auto-detect whether the ROM's secure area is already in the requested state
 and rewrite only the first 0x800 bytes of the KEY1 secure area at offset 0x4000. A homebrew
 ROM with no secure area, and a ROM already in the requested state, are skipped rather than
@@ -861,7 +884,8 @@ rom-converto chd <SUBCOMMAND> <INPUT> [OUTPUT]
 |---|---|---|
 | `--dvd` / `--cd` / `--ld` | `compress` | Override the auto-detected mode (CD mode needs a `.cue` or `.gdi` sheet, LD mode needs a `.avi`). `--cd` on a PS3 ISO is refused |
 | `--hunk-size <BYTES>` | `compress`, `migrate` | DVD compression uses a multiple of 2048, defaulting to 4096 (2048 for detected PSP images). CD and GD-ROM compression always use the CD hunk size and ignore this flag. Migration inherits the source size; overrides must be a nonzero multiple of its unit size |
-| `--decrypt` | `compress` | Decrypt an encrypted PS3 ISO while compressing. Needs embedded keys and a disc key from the database or a `.dkey` beside the ISO. Ignored for other consoles |
+| `--decrypt` | `compress` | Decrypt an encrypted PS3 ISO while compressing. Needs a disc key, resolved as in [ps3](#ps3-playstation-3). Ignored for other consoles |
+| `--key <FILE>` | `compress` | Disc key file or disc key list for `--decrypt`. See [Key files](keys.md) |
 | `-c, --codecs <LIST>` | `compress`, `migrate` | Up to four comma-separated codecs: `zlib`, `zstd`, `lzma`, `huff`, `flac`, `cdzl`, `cdzs`, `cdlz`, `cdfl` |
 | `-l, --level <LEVEL>` | `compress`, `migrate` | Compression level 1..=22. Zlib and LZMA cap at 9 |
 | `--in-place` | `migrate` | Replace the source with its v5 conversion. Conflicts with explicit output paths, `--output-dir`, and `--output-template` |
@@ -1028,7 +1052,7 @@ rom-converto ps3 <SUBCOMMAND> <INPUT> [OUTPUT]
 
 | Flag | Applies to | Description |
 |---|---|---|
-| `--key <FILE>` | `decrypt` | Disc data key file (`.dkey`). Optional, see key resolution below. Can't be combined with `--recursive` |
+| `--key <FILE>` | `decrypt` | Disc key file (`.dkey`, `.key`) or disc key list. Optional, see key resolution below. Works with `--recursive` |
 | `--skip-probe` | `decrypt` | Skip the encryption and key verification probe (use if a correct key is rejected) |
 | `--output-dir <DIR>` | `decrypt` | Write outputs under this directory instead of beside each input |
 | `--output-template <TEMPLATE>` | `decrypt` | Output path template for single-file runs. See [Output-path templates](#output-path-templates) |
@@ -1042,9 +1066,10 @@ The disc alternates plain and encrypted sector regions; encrypted regions are AE
 decrypted with the per-disc data key. Output covers the region table's sector span, so
 trailing padding past it is not copied.
 
-The data key is resolved in order: explicit `--key`, else the built-in disc key database
-looked up by the disc's title ID, else a sibling `<input>.dkey`. `--key` cannot be combined
-with `--recursive`, since one key can't be right for every disc in a batch.
+The data key is resolved in order: explicit `--key` (used alone), else a sibling `<input>.dkey`
+or `<input>.key`, else `ps3_disc.keys` in the search folders, else the built-in disc key
+database looked up by the disc's title ID. A list file is matched by label first, and the
+sector probe picks the key. See [PS3 disc keys](keys.md#ps3-disc-keys).
 
 `info --save-icon <DIR>` writes the `ICON0.PNG` icon as `<title_id>.png`; no key is needed
 to read it.
@@ -1092,6 +1117,8 @@ rom-converto xenon <SUBCOMMAND> <INPUT>
 | `extract <INPUT> <OUTPUT_DIR>` | Extract ZAR files |
 | `verify <INPUT>` | Verify a ZAR archive |
 | `info <INPUT>` | Inspect Xbox 360 disc or archive metadata. See [info](#info) |
+
+`convert` takes `--keys <FILE>` (`xbox360.keys` or another console key file). See [Key files](keys.md).
 
 `compress` writes ZAR directly from the disc without extracting it first, using zstd
 across CPU cores. The archive puts `default.xex` at its root for Xenia Canary.
@@ -1145,6 +1172,9 @@ rom-converto psp extract <INPUT> <OUTPUT_DIR>
 rom-converto psp to-iso <INPUT> [OUTPUT] [--output-template TEMPLATE]
 ```
 
+`psp to-iso` takes `--keys <FILE>` (`psp.keys` or another console key file). See
+[Key files](keys.md).
+
 `info` on an `EBOOT.PBP` reports the `PARAM.SFO` fields, the embedded icon, the segment
 layout, and what `DATA.PSAR` holds (`NPUMDIMG` is an encrypted PSN image). `extract` writes
 each present segment (`PARAM.SFO`, `ICON0.PNG`, ..., `DATA.PSAR`) into `OUTPUT_DIR` under
@@ -1159,6 +1189,8 @@ a PSN `.pkg` directly, reading the EBOOT out of the decrypted package. `OUTPUT` 
 rom-converto psx to-pbp <INPUT> [OUTPUT] [--compression deflate|stored] [--title TITLE]
                         [--disc-id ID] [--splash IMAGE] [--icon0 IMAGE] [--pic1 IMAGE]
 ```
+
+`to-pbp` takes `--keys <FILE>` (`psp.keys` or another console key file). See [Key files](keys.md).
 
 `to-pbp` builds the `EBOOT.PBP` that the PSP's built-in PS1 emulator runs on custom
 firmware. `INPUT` is a `.cue` with raw 2352-byte sectors, a CD-mode `.chd`, or an `.m3u`
@@ -1217,6 +1249,9 @@ rom-converto vita info <INPUT> [--json] [--save-icon DIR]
 rom-converto vita extract <INPUT> <OUTPUT_DIR>
 ```
 
+`extract` takes `--keys <FILE>` (`vita.keys` or another console key file). See
+[Key files](keys.md).
+
 `info` reads a `.vpk` (title, title ID, content ID, category, item counts, bubble icon) or
 a PSN `.pkg`; `.pkg` coverage including the PSP and PS3 variants is described under
 [info](#info). `extract` decrypts a PKG with its embedded key index and writes every file
@@ -1251,6 +1286,7 @@ Format-specific flags (shared conflict and report flags are covered in
 | `--report <FILE>` | `verify`, `scan`, `rename` | Write a run report. See [Run reports](#run-reports) |
 | `--quick` | `verify`, `scan` | Trust a zip's own CRC32 for an eligible cartridge image instead of extracting and hashing it. Falls back automatically when the archive checksum alone does not verify |
 | `--api-base <URL>` | all | Playmatch API base URL for this run. Defaults to the public instance |
+| `--keys <FILE>` | `verify`, `scan`, `rename`, `identify`, `fixdat` | Console key file for images that need one, such as NKit Wii images. See [Key files](keys.md) |
 | `-o, --output <FILE>` | `fixdat` | Path for the generated Logiqx fixdat. Required |
 | `--platform <NAME>` | `fixdat` | Select the source DAT by platform name. Required unless `--dat-id` is given |
 | `--dat-id <UUID>` | `fixdat` | Select the source DAT by exact id, skipping the platform lookup |
@@ -1348,7 +1384,7 @@ rom-converto patch apply game.sfc hack.bps patched.sfc
 rom-converto organize <INPUT> --output-dir <DIR> [--output-template <TEMPLATE>] [--dat]
 rom-converto organize <INPUT> --output-dir <DIR> [--move] [--playlists] [--multi-disc-dirs] [--max-depth N]
 rom-converto organize <INPUT> --output-dir <DIR> [--on-conflict POLICY | -f] [--report FILE]
-rom-converto organize <INPUT> --output-dir <DIR> [--keys PRODKEYS] [--allow-encrypted] [--api-base URL]
+rom-converto organize <INPUT> --output-dir <DIR> [--keys FILE] [--key FILE] [--seeddb FILE] [--allow-encrypted] [--api-base URL]
 rom-converto organize <INPUT> --output-dir <DIR> [--dat] [--single] [--prefer-region USA,EUR,JPN] [--dir-letter] [--clean]
 ```
 
@@ -1387,7 +1423,9 @@ also one of its outputs.
 | `--max-depth <N>` | Limit the library scan depth. `1` = top level only. Omit for unlimited |
 | `--on-conflict <POLICY>`, `-f` | What to do when an output already exists. See [Conflict policy](#conflict-policy) |
 | `--report <FILE>` | Write a run report. See [Run reports](#run-reports) |
-| `--keys <PRODKEYS>` | Path to `prod.keys`, needed to compress Switch NSP/XCI to NSZ/XCZ. Same lookup order as `nx compress` |
+| `--keys <FILE>` | `prod.keys` or any console key file. Used as `prod.keys` when it holds a Switch key, else `prod.keys` is searched. A conversion of another console gets the file only when it holds keys for that console. See [Key files](keys.md) |
+| `--key <FILE>` | Disc key file or disc key list for every PS3 and Wii U disc in the run. Each disc takes the key from it that decrypts it. See [Key files](keys.md) |
+| `--seeddb <FILE>` | Use only this `seeddb.bin` for 3DS seeds, with no CDN fetch. See [Key files](keys.md#3ds-seeds) |
 | `--allow-encrypted` | Compress an encrypted ROM anyway, even though it barely compresses. Applies to the 3DS targets |
 | `--api-base <URL>` | Playmatch API base URL for this run. Defaults to the public instance |
 | `--verify-after` | Verify each written archive, copy, or converted output right after writing it: size and CRC32 for archives (zip, 7z, tar, tar.gz) and copies, plus TorrentZip/RVZSTD structure for zips; conversions run the format's own verify. An archive, copy, or conversion whose post-write verification fails fails its row. Conversions whose format has no output check (3DS, Wii U, Xbox, Xbox 360, and PS3) fail as unverified and keep their source. A failed check also drops the output's `--clean` protection (the invalid output is swept as stale by the same or a later `--clean` run), while an output whose check could not run is kept |
@@ -1404,7 +1442,7 @@ Per-console targets:
 | PSP | CSO |
 | Xbox (full disc image) | XISO (the game partition) |
 | Xbox 360 disc | ZAR |
-| PS3 (encrypted ISO) | decrypted ISO; the disc key comes from the embedded key database or a sibling `.dkey` of the source |
+| PS3 (encrypted ISO) | decrypted ISO; the disc key comes from `--key`, a sibling `.dkey` or `.key`, `ps3_disc.keys`, or the embedded key database |
 | CHD v1-v4 | CHD v5 |
 | Cartridge ROMs, Nintendo DS | ZIP (TorrentZip; RVZSTD with `--zip-format rvzstd`), or 7z, tar, tar.gz with `--archive-format` |
 | already in its target format | copied unchanged, or hardlinked, symlinked, or reflinked with `--link-mode` |
@@ -1652,7 +1690,7 @@ rom-converto organize ./library --output-dir ./sorted --dry-run
 ## hash
 
 ```
-rom-converto hash <INPUT> [--algo crc32,sha1,md5,sha256] [-R] [--max-depth N] [--report FILE]
+rom-converto hash <INPUT> [--algo crc32,sha1,md5,sha256] [-R] [--max-depth N] [--report FILE] [--keys FILE]
 ```
 
 Compute plain checksums for a file, or for every file in a directory with `-R`. This is a
@@ -1667,6 +1705,7 @@ An archive that holds a known image is hashed by that member (see
 | `-R`, `--recursive` | Hash every file under INPUT, descending into subdirectories. Archives holding a known image are opened |
 | `--max-depth <N>` | Limit recursion depth when `-R` is set. `1` = top level only. Requires `-R` |
 | `--report <FILE>` | Write a run report. See [Run reports](#run-reports) |
+| `--keys <FILE>` | `wii.keys`, `common-key.bin`, or another console key file for NKit Wii images. See [Key files](keys.md) |
 
 All digests are computed in a single streaming pass per file, so memory stays constant no
 matter how large the input is. Hashes print as lowercase hex. Unreadable files are reported
@@ -1705,8 +1744,8 @@ to use the same format.
 ## info
 
 ```
-rom-converto <console> info <INPUT> [--json] [--save-icon DIR] [--keys FILE]
-rom-converto info <INPUT> [--json] [--save-icon DIR] [--keys FILE]
+rom-converto <console> info <INPUT> [--json] [--save-icon DIR] [--keys FILE] [--key FILE] [--seeddb FILE]
+rom-converto info <INPUT> [--json] [--save-icon DIR] [--keys FILE] [--key FILE] [--seeddb FILE]
 ```
 
 Inspect embedded metadata. The generic `info` command auto-detects the format from the
@@ -1722,7 +1761,9 @@ returns the same data as structured JSON. Encrypted 3DS CIA headers are read in 
 | `--batch` | Generic `info` only. Recursively inspect every supported file under directory `INPUT` instead of reading it as one title. Archives holding a supported file are opened |
 | `--paths-file <FILE>` | Generic `info` only. Read one input path per line; skip blank lines and `#` comments. Conflicts with `INPUT` |
 | `--save-icon <DIR>` | Write embedded artwork to `DIR`. Supported for `ctr`, `dol`, `rvl`, `nx`, `wup`, `xbox`, `xenon`, `ps3`, PSP images, VPK, and PKG files (PSP, PS3, Vita, PS4, PS5) |
-| `--keys <FILE>` | `prod.keys` for `nx info`, a disc master key file for `wup info` on `.wud`/`.wux` (optional), or a `.dkey` file for `ps3 info`. Other consoles do not use it |
+| `--keys <FILE>` | `prod.keys` for `nx info`, or a console key file for the other consoles that need one (optional). See [Key files](keys.md) |
+| `--key <FILE>` | PS3 or Wii U disc key file or disc key list (optional) |
+| `--seeddb <FILE>` | 3DS `seeddb.bin`. `info` stays offline and never fetches a seed |
 
 Supported inputs include every console and format listed in [Formats](formats.md), plus
 common cartridge ROMs: NES, SNES, Nintendo 64, Game Boy, Game Boy Color, Game Boy Advance,

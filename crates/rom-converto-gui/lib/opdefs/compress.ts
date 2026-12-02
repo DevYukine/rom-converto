@@ -459,7 +459,7 @@ export const compressOps: OpDef[] = [
 				key: "decrypt",
 				label: "Decrypt PS3",
 				tooltip:
-					"Decrypts an encrypted PS3 ISO while compressing it. Needs the disc key from the built-in database or a .dkey file next to the ISO. Does nothing for other consoles.",
+					"Decrypts an encrypted PS3 ISO while compressing it. Needs the disc key from a .dkey or .key file next to the ISO, a ps3_disc.keys file, or the built-in database. Does nothing for other consoles.",
 			},
 			...recursiveFields(),
 			deleteSourceField(),

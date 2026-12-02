@@ -1018,7 +1018,7 @@ mod tests {
             ),
         )
         .unwrap();
-        let info = read_info(&out, Some(&keys_file)).unwrap();
+        let info = read_info(&out, Some(&keys_file), &[]).unwrap();
         assert_eq!(info.container_kind, NxContainerKind::Xci);
         assert_eq!(info.nca_names.len(), 4, "{:?}", info.nca_names);
         let full = info.full.expect("CNMTs decrypt with the header key");

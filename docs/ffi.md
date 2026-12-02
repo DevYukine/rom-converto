@@ -82,7 +82,11 @@ options: `runner_schema.operations` lists every name and alias, and
 `runner_schema.common_options` the options shared across operations. Common
 options include `on_conflict`, `recursive`, `output_dir`, `output_template`,
 `max_depth`, `report`, `skip_space_check`, `verify_after`, `quick`,
-`skip_probe`, `media_patch`, and `title`. `output` and
+`skip_probe`, `media_patch`, and `title`. The key options are `keys` (`prod.keys`
+for `nx` operations, a console key file for the rest, either one for `info`, `organize`
+and `dat`), `key` (a disc key or disc key list), and
+`seeddb` (a 3DS `seeddb.bin`). Each names one file and replaces the search; see
+[Key files](keys.md). `output` and
 `options.output_template` cannot both be set. `dry_run: true` returns the plan
 without writing files.
 

@@ -63,11 +63,17 @@ pub enum WupError {
     #[error("AES operation failed: {0}")]
     AesError(String),
 
-    #[error("disc key file missing or unreadable: {0}")]
+    #[error(transparent)]
+    Keys(#[from] crate::keys::KeysError),
+
+    #[error(
+        "no Wii U disc key that decrypts {} was found; add <name>.key or game.key beside it, list it in wiiu_disc.keys or keys.txt, or pass --key",
+        .0.display()
+    )]
     DiscKeyMissing(PathBuf),
 
-    #[error("disc key file is malformed: {0}")]
-    DiscKeyMalformed(String),
+    #[error("no disc key in {} decrypts this Wii U disc", .0.display())]
+    DiscKeyNotInFile(PathBuf),
 
     #[error("disc key did not decrypt the partition table; wrong key?")]
     DiscKeyWrong,

@@ -15,7 +15,7 @@
 use std::io::Write;
 use std::path::Path;
 
-use crate::nintendo::wup::disc::disc_key::{DiscKey, load_disc_key};
+use crate::nintendo::wup::disc::disc_key::{DiscKey, DiscKeySource, resolve_disc_key};
 use crate::nintendo::wup::disc::partition::{
     PartitionContentLocation, PartitionContentSource, compute_content_location,
     read_disc_decrypted_file_iv, read_disc_decrypted_zero_iv_range, read_partition_header,
@@ -87,10 +87,10 @@ impl DiscTitlePlan {
 
 pub(crate) fn prepare_disc_title(
     disc_path: &Path,
-    key_override: Option<&Path>,
+    key: &DiscKeySource,
 ) -> WupResult<DiscTitlePlan> {
     let mut disc = crate::nintendo::wup::disc::sector_stream::open_disc(disc_path)?;
-    let key = load_disc_key(disc_path, key_override)?;
+    let key = resolve_disc_key(&mut *disc, key)?;
     let table = parse_partition_table(&mut *disc, &key)?;
     let si = table
         .find_si()
@@ -460,7 +460,7 @@ mod tests {
         use cbc::Encryptor;
         use cbc::cipher::{BlockModeEncrypt, KeyIvInit};
 
-        let key = DiscKey::from_file_contents(&[0; 16]).unwrap();
+        let key = DiscKey([0; 16]);
         let plaintext_len = WUP_TMD_HEADER_SIZE + WUP_TMD_CONTENT_ENTRY_SIZE;
         let mut plaintext = vec![0; plaintext_len.next_multiple_of(16)];
         plaintext[0x1DE..0x1E0].copy_from_slice(&1u16.to_be_bytes());

@@ -3,12 +3,12 @@ use crate::commands::{BatchArgs, ConflictArgs, OutputArgs, SourceArgs};
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
-use crate::commands::support::{DispatchCtx, require_info_input, require_input, save_ps3_icon};
-use crate::util::{ensure_input_exists, file_len, resolve_policy};
+use crate::commands::support::{DispatchCtx, require_input, save_ps3_icon};
+use crate::util::{file_len, resolve_policy};
 use crate::{batch, info_print};
 use anyhow::Result;
 use rom_converto_lib::runner::models::RunOptions;
-use rom_converto_lib::sony::ps3::{read_ps3_info, resolve_ps3_key};
+use rom_converto_lib::sony::ps3::{Ps3KeySource, ps3_info_key, read_ps3_info};
 use rom_converto_lib::util::ConflictPolicy;
 
 /// Commands for PlayStation 3 disc images
@@ -21,8 +21,8 @@ pub enum Ps3Commands {
 /// Decrypt a PS3 ISO into a plain ISO
 #[derive(Parser, Debug, Clone, Eq, PartialEq)]
 #[command(
-    long_about = "Decrypt a PS3 ISO into a plain ISO\n\nThe disc alternates plain and encrypted sector regions; encrypted regions are AES-128-CBC decrypted with the per-disc data key. Output covers the region-table's sector span; trailing padding past it is not copied.\n\nThe data key is resolved from --key, else the built-in database keyed by the disc's title ID, else a sibling <input>.dkey.",
-    after_long_help = "EXAMPLES:\n  Single file:     rom-converto ps3 decrypt game.iso\n  Explicit key:    rom-converto ps3 decrypt --key game.dkey game.iso game.dec.iso\n  Whole folder:    rom-converto ps3 decrypt -R ./roms --output-dir ./decrypted\n"
+    long_about = "Decrypt a PS3 ISO into a plain ISO\n\nThe disc alternates plain and encrypted sector regions; encrypted regions are AES-128-CBC decrypted with the per-disc data key. Output covers the region-table's sector span; trailing padding past it is not copied.\n\nThe data key comes from --key alone when given. Otherwise rom-converto tries <input>.dkey and <input>.key, then ps3_disc.keys in the input folder, the executable folder, the current folder and the config folder, then the built-in database by the disc's title ID, and uses the first key that decrypts the disc. See docs/keys.md.",
+    after_long_help = "EXAMPLES:\n  Single file:     rom-converto ps3 decrypt game.iso\n  Explicit key:    rom-converto ps3 decrypt --key game.dkey game.iso game.dec.iso\n  Whole folder:    rom-converto ps3 decrypt -R ./roms --output-dir ./decrypted\n  Key list:        rom-converto ps3 decrypt -R ./roms --key ps3_disc.keys\n"
 )]
 pub struct DecryptPs3Command {
     /// Input encrypted PS3 ISO path, or a directory with --recursive
@@ -45,11 +45,11 @@ pub struct DecryptPs3Command {
     #[command(flatten)]
     pub out: OutputArgs,
 
-    /// Disc data key file (.dkey). Optional: when omitted the key is looked up in the
-    /// built-in database by the disc's title ID, then a sibling `<input>.dkey`. Pass this
-    /// to override that for a disc the database doesn't cover. Can't be combined with
-    /// --recursive: one key can't be right for every disc in the batch
-    #[arg(long = "key", value_name = "FILE", conflicts_with = "recursive")]
+    /// Disc key file: a .dkey, a raw 16-byte .key, or a disc key list such as ps3_disc.keys.
+    /// Only this file is used, and each disc takes the key from it that decrypts the disc, so
+    /// one list serves a whole --recursive batch. Optional: when omitted, the key is searched
+    /// beside the input, in ps3_disc.keys files and in the built-in database
+    #[arg(long = "key", value_name = "FILE")]
     pub key: Option<PathBuf>,
 
     #[command(flatten)]
@@ -62,7 +62,10 @@ pub struct DecryptPs3Command {
     #[command(flatten)]
     pub batch: BatchArgs,
 
-    /// Skip the encryption and key verification probe (use if a correct key is rejected)
+    /// Skip the encryption and key verification probe (use if a correct key is rejected). Only
+    /// keys meant for this disc are used then: a key file with one key named after the disc,
+    /// a list entry labeled with the disc's title ID or file name, or the built-in entry. Not
+    /// allowed together with --recursive and --key
     #[arg(long = "skip-probe", default_value_t = false)]
     pub skip_probe: bool,
 
@@ -94,6 +97,11 @@ pub async fn run(command: Ps3Commands, ctx: DispatchCtx<'_>) -> Result<()> {
     };
     match command {
         Ps3Commands::Decrypt(cmd) => {
+            if cmd.skip_probe && cmd.recursive && cmd.key.is_some() {
+                anyhow::bail!(
+                    "--skip-probe cannot be combined with --recursive and --key: without the probe every disc needs its own key, so put a <disc>.dkey beside each ISO or label its entry in ps3_disc.keys"
+                );
+            }
             require_input(&cmd.input, cmd.recursive)?;
             let mut options = RunOptions::from(batch::Common {
                 recursive: cmd.recursive,
@@ -121,13 +129,13 @@ pub async fn run(command: Ps3Commands, ctx: DispatchCtx<'_>) -> Result<()> {
             .await?;
         }
         Ps3Commands::Info(cmd) => {
-            let input = require_info_input(&cmd.input)?;
-            ensure_input_exists(input)?;
+            let input = cmd.prepared_input(None)?;
             let resolved = rom_converto_lib::util::resolve_input(input, &["iso"], &cancel)?;
+            let key_source = Ps3KeySource::new(input, resolved.path(), cmd.key.clone());
             let input = resolved.path();
             let size = file_len(input);
-            let key = resolve_ps3_key(input, resolved.output_basis(), cmd.keys.as_deref());
-            let info = read_ps3_info(input);
+            let info = read_ps3_info(input, &key_source);
+            let key = ps3_info_key(input, &key_source);
             if let Some(dir) = &cmd.save_icon {
                 match &info {
                     Ok(i) => save_ps3_icon(i, dir)?,
@@ -313,8 +321,43 @@ mod tests {
     }
 
     #[test]
-    fn key_conflicts_with_recursive() {
-        let result = Harness::try_parse_from(["bin", "decrypt", "roms", "-R", "--key", "k.dkey"]);
-        assert!(result.is_err());
+    fn key_works_with_recursive() {
+        let h = Harness::parse_from(["bin", "decrypt", "roms", "-R", "--key", "ps3_disc.keys"]);
+        let Ps3Commands::Decrypt(c) = h.cmd else {
+            panic!("expected Decrypt");
+        };
+        assert!(c.recursive);
+        assert_eq!(c.key, Some(PathBuf::from("ps3_disc.keys")));
+    }
+
+    #[tokio::test]
+    async fn skip_probe_with_recursive_and_key_is_refused() {
+        let h = Harness::parse_from([
+            "bin",
+            "decrypt",
+            "roms",
+            "-R",
+            "--key",
+            "one.dkey",
+            "--skip-probe",
+        ]);
+        let mp =
+            indicatif::MultiProgress::with_draw_target(indicatif::ProgressDrawTarget::hidden());
+        let effective = crate::config::Effective::default();
+        let cache = std::sync::Arc::new(rom_converto_lib::util::HashCache::load(true, false));
+        let ctx = DispatchCtx {
+            progress: crate::util::IndicatifProgress::new(mp.clone()),
+            total_progress: crate::util::TotalProgress::new(mp),
+            effective: &effective,
+            config: None,
+            preset: None,
+            dry_run: false,
+            skip_space_check: false,
+            cancel: rom_converto_lib::util::CancelToken::new(),
+            cache: &cache,
+        };
+
+        let err = run(h.cmd, ctx).await.unwrap_err();
+        assert!(err.to_string().contains("its own key"), "{err}");
     }
 }

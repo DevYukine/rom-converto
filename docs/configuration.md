@@ -117,26 +117,8 @@ on both.
 
 ## Key files
 
-Key files are supplied separately from TOML configuration.
-
-| Family | Resolution order |
-|---|---|
-| Switch `nx` | `--keys <FILE>`, then `~/.switch/prod.keys` on Linux/macOS or `%USERPROFILE%\.switch\prod.keys` on Windows, then `prod.keys` beside the executable |
-| Wii U disc input | `--key <FILE>`, then sibling `<input>.key` or `game.key`, then the built-in database by filename, then a database probe |
-| PS3 decrypt | `--key <FILE>`, then the built-in database by title ID, then sibling `<input>.dkey` |
-
-Builds made without the `embedded-keys` feature have no built-in database; see
-[Builds without embedded keys](development.md#builds-without-embedded-keys).
-
-Wii U key discovery applies to `.wud` and `.wux` inputs. `wup compress` may receive
-multiple `--key` arguments; they are paired with disc inputs in command-line order.
-A Wii U key is 16 raw bytes or 32 hexadecimal characters. A PS3 `.dkey` contains the
-final 16-byte disc key as 32 hexadecimal characters; raw 16-byte `d1 .key` and IRD
-files are not accepted.
-
-3DS seed crypto also does not use TOML. `ctr decrypt` checks `seeddb.bin` in the
-current working directory, then fetches a missing seed from Nintendo's CDN. `ctr info`
-uses the local file only and reports whether a matching seed verifies.
+Key files are not TOML settings. Name one with a flag, or put it in the config folder (the
+folder that holds `config.toml`) or beside the input. See [Key files](keys.md).
 
 The persistent hash and verify cache is separate from configuration. It is stored at
 `rom-converto/hash-cache.json.gz` under the user config directory. Use

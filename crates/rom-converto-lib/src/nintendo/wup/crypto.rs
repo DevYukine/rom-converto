@@ -13,7 +13,7 @@ use aes::{
 use block_padding::NoPadding;
 use cbc::Decryptor;
 
-use crate::nintendo::wup::common_keys::WII_U_COMMON_KEY;
+use crate::nintendo::wup::common_keys::wii_u_common_key;
 use crate::nintendo::wup::error::{WupError, WupResult};
 
 type Aes128CbcDec = Decryptor<Aes128>;
@@ -47,7 +47,7 @@ pub fn decrypt_title_key(encrypted_title_key: &[u8; 16], title_id: u64) -> WupRe
     iv[0..8].copy_from_slice(&title_id.to_be_bytes());
 
     let mut buf = *encrypted_title_key;
-    aes_cbc_decrypt_in_place(&WII_U_COMMON_KEY?, &iv, &mut buf)?;
+    aes_cbc_decrypt_in_place(&wii_u_common_key()?, &iv, &mut buf)?;
     Ok(buf)
 }
 
@@ -107,7 +107,7 @@ mod tests {
         let mut iv = [0u8; 16];
         iv[0..8].copy_from_slice(&title_id.to_be_bytes());
         let mut encrypted = plain_title_key;
-        aes_cbc_encrypt_in_place(&WII_U_COMMON_KEY.unwrap(), &iv, &mut encrypted);
+        aes_cbc_encrypt_in_place(&wii_u_common_key().unwrap(), &iv, &mut encrypted);
 
         let recovered = decrypt_title_key(&encrypted, title_id).unwrap();
         assert_eq!(recovered, plain_title_key);

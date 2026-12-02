@@ -6,7 +6,8 @@
 //! - **NUS directory**: `title.tmd` + `title.tik` + `*.app`, decrypted
 //!   on the fly via the Wii U common key
 //! - **Disc image**: `.wud` or `.wux`, decrypted via a per-disc master
-//!   key (sibling `game.key` or explicit path)
+//!   key (explicit path, or the search in
+//!   [`resolve_disc_key`](crate::nintendo::wup::disc::resolve_disc_key))
 //!
 //! Output is a single `.wua` that may bundle multiple titles
 //! (base + update + DLC each in their own subfolder).
@@ -18,6 +19,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use crate::nintendo::wup::disc::DiscKeySource;
 use crate::nintendo::wup::disc::compress::{
     DiscTitlePlan, compress_prepared_disc_title, prepare_disc_title,
 };
@@ -69,11 +71,15 @@ pub struct TitleInput {
     pub dir: PathBuf,
     /// Optional explicit format, skipping auto-detection.
     pub format: Option<TitleInputFormat>,
-    /// Optional override path for the disc master key. Ignored for
-    /// non-disc inputs. If `None` and the input is a disc image, the
-    /// loader falls back to `<input>.key` and then `game.key` in the
-    /// same directory.
+    /// Disc key file or disc key list, read instead of every other key
+    /// source. Ignored for non-disc inputs. If `None` and the input is a
+    /// disc image, the key is searched as
+    /// [`resolve_disc_key`](crate::nintendo::wup::disc::resolve_disc_key)
+    /// describes.
     pub key_path: Option<PathBuf>,
+    /// The path the user passed when `dir` is a staged copy of it, such as
+    /// an archive. Disc keys are looked up beside it.
+    pub basis: Option<PathBuf>,
 }
 
 impl TitleInput {
@@ -83,6 +89,7 @@ impl TitleInput {
             dir: dir.into(),
             format: None,
             key_path: None,
+            basis: None,
         }
     }
 
@@ -92,6 +99,7 @@ impl TitleInput {
             dir: disc.into(),
             format: Some(TitleInputFormat::Disc),
             key_path: Some(key),
+            basis: None,
         }
     }
 }
@@ -432,11 +440,11 @@ fn compress_titles_with_cancel(
     }
     // Resolve formats up front so a later title failing detection
     // doesn't waste work on earlier ones.
-    let resolved: Vec<(PathBuf, TitleInputFormat, Option<PathBuf>)> = titles
+    let resolved: Vec<(&TitleInput, TitleInputFormat)> = titles
         .iter()
         .map(|t| match t.format {
-            Some(f) => Ok((t.dir.clone(), f, t.key_path.clone())),
-            None => detect_title_format(&t.dir).map(|f| (t.dir.clone(), f, t.key_path.clone())),
+            Some(f) => Ok((t, f)),
+            None => detect_title_format(&t.dir).map(|f| (t, f)),
         })
         .collect::<WupResult<Vec<_>>>()?;
 
@@ -448,7 +456,8 @@ fn compress_titles_with_cancel(
     // through the pipeline.
     let mut read_total_bytes: u64 = 0;
     let mut prepared = Vec::with_capacity(resolved.len());
-    for (path, format, key_path) in resolved {
+    for (title, format) in resolved {
+        let path = title.dir.clone();
         let (n, plan) = match format {
             TitleInputFormat::Loadiine => (
                 estimate_loadiine_uncompressed_bytes(&path)?,
@@ -459,7 +468,9 @@ fn compress_titles_with_cancel(
                 (plan.uncompressed_bytes(), PreparedTitlePlan::Nus(plan))
             }
             TitleInputFormat::Disc => {
-                let plan = prepare_disc_title(&path, key_path.as_deref())?;
+                let basis = title.basis.as_deref().unwrap_or(&path);
+                let key = DiscKeySource::new(basis, &path, title.key_path.clone());
+                let plan = prepare_disc_title(&path, &key)?;
                 (plan.uncompressed_bytes(), PreparedTitlePlan::Disc(plan))
             }
         };

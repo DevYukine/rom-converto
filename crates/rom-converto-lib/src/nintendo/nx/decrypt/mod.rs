@@ -656,10 +656,10 @@ mod tests {
         let dxci = dir.path().join("game.dxci");
         decrypt_container(&xci, &dxci, &synthetic_keyset(), &NoProgress, None).unwrap();
 
-        assert!(!read_info(&nsp, None).unwrap().is_decrypted);
-        assert!(read_info(&dnsp, None).unwrap().is_decrypted);
-        assert!(!read_info(&xci, None).unwrap().is_decrypted);
-        assert!(read_info(&dxci, None).unwrap().is_decrypted);
+        assert!(!read_info(&nsp, None, &[]).unwrap().is_decrypted);
+        assert!(read_info(&dnsp, None, &[]).unwrap().is_decrypted);
+        assert!(!read_info(&xci, None, &[]).unwrap().is_decrypted);
+        assert!(read_info(&dxci, None, &[]).unwrap().is_decrypted);
     }
 
     /// The async wrapper must replay the update-partition warning on

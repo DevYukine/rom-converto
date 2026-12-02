@@ -1,4 +1,4 @@
-use crate::commands::ConflictPolicyArg;
+use crate::commands::{ConflictPolicyArg, KeysArgs};
 use clap::{Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
 
@@ -43,7 +43,7 @@ folder per EBOOT into the folder OUTPUT (default <INPUT>_psp next to the input);
 folders into PSP/GAME on the Memory Stick. An OUTPUT ending in .pbp that is not a folder is \
 written as that one file instead. The disc ID comes from the disc's SYSTEM.CNF.\n\n\
 A playlist of 2 to 5 discs becomes one EBOOT with disc switching in the HOME menu when the \
-build has embedded keys and the discs fit in 4 GiB. Otherwise each disc becomes its own EBOOT with \
+build has embedded keys (or a psp.keys key file supplies them) and the discs fit in 4 GiB. Otherwise each disc becomes its own EBOOT with \
 disc 1's ID, so all discs share one memory card: save before a disc change, quit, and start \
 the next disc's EBOOT. A playlist split this way needs a folder OUTPUT.",
     after_long_help = "EXAMPLES:\n  rom-converto psx to-pbp game.cue\n  \
@@ -99,6 +99,9 @@ pub struct ToPbpCommand {
     /// Write a run report to FILE. Format inferred from the extension: .csv, .json, .html or .htm. Unknown extensions default to JSON. The file is overwritten directly
     #[arg(long = "report", value_name = "FILE")]
     pub report: Option<PathBuf>,
+
+    #[command(flatten)]
+    pub keys: KeysArgs,
 }
 
 /// Runs one `psx` subcommand.
@@ -141,6 +144,7 @@ pub async fn run(command: PsxCommands, ctx: DispatchCtx<'_>) -> Result<()> {
             options.splash = cmd.splash;
             options.icon0 = cmd.icon0;
             options.pic1 = cmd.pic1;
+            options.keys = cmd.keys.keys;
             batch::run(&run, "psx.to_pbp", cmd.input, cmd.output, options).await?;
         }
     }

@@ -61,7 +61,7 @@ async function probe(part: Part) {
 	try {
 		const json = await invoke<string>("cmd_read_info", {
 			input: part.path,
-			keys: part.key || null,
+			key: part.key || null,
 		});
 		const info = JSON.parse(json) as InfoResult;
 		if (info.kind !== "wup") {

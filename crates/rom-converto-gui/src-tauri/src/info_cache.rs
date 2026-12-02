@@ -1,7 +1,8 @@
-//! In-process cache keyed on (canonical path, mtime, keys path) so the GUI
-//! can revisit a recently opened ROM without re-running the info extractor.
-//! The keys path is part of the key because it changes what the extractor
-//! can resolve (e.g. Switch CNMT/control data needs prod.keys).
+//! In-process cache keyed on (canonical path, mtime, keys path, disc key
+//! path) so the GUI can revisit a recently opened ROM without re-running the
+//! info extractor. The key paths are part of the key because they change
+//! what the extractor can resolve (e.g. Switch CNMT/control data needs
+//! prod.keys, a Wii U disc needs its disc key).
 
 use rom_converto_lib::info::InfoResult;
 use std::collections::{HashMap, VecDeque};
@@ -9,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
-type Key = (PathBuf, SystemTime, Option<PathBuf>);
+type Key = (PathBuf, SystemTime, Option<PathBuf>, Option<PathBuf>);
 
 /// Entry cap. An `InfoResult` carries decoded icon and banner PNGs, so an
 /// unbounded map would hold every ROM the user ever inspected in memory.
@@ -28,10 +29,15 @@ pub struct InfoCache {
 }
 
 impl InfoCache {
-    pub fn key_for(path: &Path, keys: Option<&Path>) -> Option<Key> {
+    pub fn key_for(path: &Path, keys: Option<&Path>, key: Option<&Path>) -> Option<Key> {
         let canonical = std::fs::canonicalize(path).ok()?;
         let mtime = std::fs::metadata(&canonical).ok()?.modified().ok()?;
-        Some((canonical, mtime, keys.map(Path::to_path_buf)))
+        Some((
+            canonical,
+            mtime,
+            keys.map(Path::to_path_buf),
+            key.map(Path::to_path_buf),
+        ))
     }
 
     pub fn get(&self, key: &Key) -> Option<Arc<InfoResult>> {

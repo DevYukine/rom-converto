@@ -6,8 +6,8 @@ use rom_converto_lib::disc::chd::ChdCodec;
 use std::path::PathBuf;
 
 use crate::commands::support::{
-    ALL_IMAGE_EXTS, DispatchCtx, disc_mode_name, maybe_log_dvd_codec_tip, require_info_input,
-    require_input, resolve_chd_codecs, resolved_dvd_mode,
+    ALL_IMAGE_EXTS, DispatchCtx, disc_mode_name, maybe_log_dvd_codec_tip, require_input,
+    resolve_chd_codecs, resolved_dvd_mode,
 };
 use crate::util::{WriteDecision, ensure_input_exists, resolve_policy};
 use crate::{batch, config, dry_run, info_print};
@@ -102,9 +102,13 @@ pub struct CompressCommand {
     )]
     pub level: Option<i32>,
 
-    /// Decrypt an encrypted PS3 ISO while compressing. Needs a build with embedded keys; the disc key comes from the embedded database or a .dkey file next to the ISO.
+    /// Decrypt an encrypted PS3 ISO while compressing. The disc key comes from --key, else a .dkey or .key next to the ISO, a ps3_disc.keys file or the built-in database
     #[arg(long)]
     pub decrypt: bool,
+
+    /// Disc key file for --decrypt: a .dkey, a raw .key or a disc key list such as ps3_disc.keys. Only this file is used, and each disc takes the key from it that decrypts the disc
+    #[arg(long, value_name = "FILE", requires = "decrypt")]
+    pub key: Option<PathBuf>,
 
     #[command(flatten)]
     pub conflict: ConflictArgs,
@@ -362,6 +366,7 @@ pub async fn run(command: ChdCommands, ctx: DispatchCtx<'_>) -> Result<()> {
             options.level = cmd.level.or(eff.level);
             options.mode = mode.map(|m| disc_mode_name(m).to_string());
             options.decrypt = Some(cmd.decrypt);
+            options.key = cmd.key;
             cmd.source.apply(&mut options);
             batch::run(
                 &run,
@@ -558,16 +563,12 @@ pub async fn run(command: ChdCommands, ctx: DispatchCtx<'_>) -> Result<()> {
             .await?;
         }
         ChdCommands::Info(cmd) => {
-            if cmd.keys.is_some() {
-                anyhow::bail!("--keys is only supported by nx, wup, and ps3 info");
-            }
             if cmd.save_icon.is_some() {
                 anyhow::bail!(
                     "--save-icon is not supported for chd: the format has no embedded artwork"
                 );
             }
-            let input = require_info_input(&cmd.input)?;
-            ensure_input_exists(input)?;
+            let input = cmd.prepared_input(None)?;
             let resolved = rom_converto_lib::util::resolve_input(input, ALL_IMAGE_EXTS, &cancel)?;
             let info = rom_converto_lib::disc::chd::info::read_info(resolved.path())?;
             info_print::print(&rom_converto_lib::info::InfoResult::Chd(info), cmd.json)?;

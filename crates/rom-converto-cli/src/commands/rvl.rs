@@ -1,15 +1,16 @@
 use crate::commands::info_command::InfoCommand;
-use crate::commands::{BatchArgs, ConflictArgs, OutputArgs, SourceArgs};
+use crate::commands::{BatchArgs, ConflictArgs, KeysArgs, OutputArgs, SourceArgs};
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
 use crate::commands::support::{
-    ALL_IMAGE_EXTS, DispatchCtx, print_rvz_structure, require_dir, require_info_input,
-    require_input, resolve_migrate_opts, save_rvl_image, verify_gate,
+    ALL_IMAGE_EXTS, DispatchCtx, print_rvz_structure, require_dir, require_input,
+    resolve_migrate_opts, save_rvl_image, verify_gate,
 };
 use crate::util::{ensure_input_exists, resolve_policy};
 use crate::{batch, config, info_print};
 use anyhow::Result;
+use rom_converto_lib::keys::console::{Console, prepare};
 use rom_converto_lib::nintendo::disc::convert::DiscFormat;
 use rom_converto_lib::nintendo::disc::legacy::ALL_MIGRATE_FORMATS;
 use rom_converto_lib::nintendo::disc::rvz::RvzCompressOptions;
@@ -83,6 +84,9 @@ pub struct MigrateDiscCommand {
     /// Migrate every WIA, GCZ and NKit image found in the INPUT directory (detected by content)
     #[arg(long, short = 'R', default_value_t = false)]
     pub recursive: bool,
+
+    #[command(flatten)]
+    pub keys: KeysArgs,
 }
 
 /// Verify a Wii disc image
@@ -110,6 +114,9 @@ pub struct VerifyDiscCommand {
     /// Maximum directory depth when --recursive is set. 1 = top level only. Omit for unlimited
     #[arg(long = "max-depth", value_name = "N", requires = "recursive")]
     pub max_depth: Option<usize>,
+
+    #[command(flatten)]
+    pub keys: KeysArgs,
 }
 
 /// Compress a Wii disc image to RVZ
@@ -160,6 +167,9 @@ pub struct CompressDiscCommand {
 
     #[command(flatten)]
     pub source: SourceArgs,
+
+    #[command(flatten)]
+    pub keys: KeysArgs,
 }
 
 /// Convert a Wii disc image to ISO, WBFS, GCZ, WIA, or RVZ
@@ -222,6 +232,9 @@ pub struct ConvertDiscCommand {
 
     #[command(flatten)]
     pub batch: BatchArgs,
+
+    #[command(flatten)]
+    pub keys: KeysArgs,
 }
 
 /// Decompress a Wii disc image to ISO or WBFS
@@ -267,6 +280,9 @@ pub struct DecompressDiscCommand {
 
     #[command(flatten)]
     pub source: SourceArgs,
+
+    #[command(flatten)]
+    pub keys: KeysArgs,
 }
 
 /// Runs one `rvl` subcommand.
@@ -335,6 +351,7 @@ pub async fn run(command: RvlCommands, ctx: DispatchCtx<'_>) -> Result<()> {
             {
                 log::warn!("{msg}");
             }
+            options.keys = cmd.keys.keys;
             batch::run(&run, "rvl.convert", cmd.input, output, options).await?;
         }
         RvlCommands::Compress(cmd) => {
@@ -367,6 +384,7 @@ pub async fn run(command: RvlCommands, ctx: DispatchCtx<'_>) -> Result<()> {
             options.level = Some(level);
             options.chunk_size = Some(chunk_size);
             cmd.source.apply(&mut options);
+            options.keys = cmd.keys.keys;
             batch::run(
                 &run,
                 "rvl.compress",
@@ -399,6 +417,7 @@ pub async fn run(command: RvlCommands, ctx: DispatchCtx<'_>) -> Result<()> {
             options.chunk_size = Some(opts.chunk_size);
             options.skip_verify = Some(cmd.skip_verify);
             options.deep = Some(cmd.deep);
+            options.keys = cmd.keys.keys;
             batch::run(
                 &run,
                 "rvl.migrate",
@@ -426,6 +445,7 @@ pub async fn run(command: RvlCommands, ctx: DispatchCtx<'_>) -> Result<()> {
             });
             options.skip_verify = Some(cmd.skip_verify);
             cmd.source.apply(&mut options);
+            options.keys = cmd.keys.keys;
             batch::run(
                 &run,
                 "rvl.decompress",
@@ -442,6 +462,7 @@ pub async fn run(command: RvlCommands, ctx: DispatchCtx<'_>) -> Result<()> {
                     &progress,
                     &total_progress,
                     &cmd.input,
+                    cmd.keys.keys.as_deref(),
                     cmd.full,
                     cmd.max_depth,
                     &cancel,
@@ -449,6 +470,11 @@ pub async fn run(command: RvlCommands, ctx: DispatchCtx<'_>) -> Result<()> {
                 .await?
             } else {
                 ensure_input_exists(&cmd.input)?;
+                prepare(
+                    cmd.keys.keys.as_deref(),
+                    Some(&cmd.input),
+                    Some(Console::Wii),
+                )?;
                 let resolved = rom_converto_lib::util::resolve_input(
                     &cmd.input,
                     &["iso", "wbfs", "gcz", "wia", "rvz"],
@@ -499,11 +525,7 @@ pub async fn run(command: RvlCommands, ctx: DispatchCtx<'_>) -> Result<()> {
             }
         }
         RvlCommands::Info(cmd) => {
-            if cmd.keys.is_some() {
-                anyhow::bail!("--keys is only supported by nx, wup, and ps3 info");
-            }
-            let input = require_info_input(&cmd.input)?;
-            ensure_input_exists(input)?;
+            let input = cmd.prepared_input(Some(Console::Wii))?;
             let resolved = rom_converto_lib::util::resolve_input(input, ALL_IMAGE_EXTS, &cancel)?;
             let info = rom_converto_lib::nintendo::rvl::info::read_info(resolved.path())?;
             if let Some(dir) = &cmd.save_icon {

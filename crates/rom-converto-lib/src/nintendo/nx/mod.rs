@@ -3,10 +3,9 @@
 //!
 //! Switch is a current-generation console, so no keys are baked into
 //! this crate. Every operation (compress, decompress, verify) requires
-//! a `prod.keys` file. Resolution order matches the reference tool: explicit
-//! `--keys` path, `$HOME/.switch/prod.keys` (Linux/macOS),
-//! `%USERPROFILE%/.switch/prod.keys` (Windows), then the binary's own
-//! directory.
+//! a `prod.keys` file: the explicit `--keys` path, else the first `prod.keys`
+//! in the [`crate::keys::search`] folders, then `$HOME/.switch/prod.keys` or
+//! `%USERPROFILE%/.switch/prod.keys` (see [`find_keys_file`]).
 
 pub mod compress;
 pub mod constants;
@@ -53,7 +52,7 @@ pub use extract::{
 pub use firmware::{
     NxFirmwareInfo, decrypt_firmware_async, is_firmware_dir, is_firmware_zip, read_firmware_info,
 };
-pub use keys::{KeyAreaKind, KeySet, find_keys_file, load_keyset};
+pub use keys::{KeyAreaKind, KeySet, find_keys_file, keys_dirs, load_keyset, switch_keys};
 pub use merge::{NxMergeFormat, merge_containers, merge_containers_async};
 pub use models::{Hfs0, NcaHeader, Pfs0};
 pub use ncz::NczMode;

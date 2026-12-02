@@ -9,7 +9,9 @@ use crate::nintendo::wup::disc::compress::{
 use crate::nintendo::wup::disc::meta_source::DiscMetaSource;
 use crate::nintendo::wup::disc::partition::PartitionContentSource;
 use crate::nintendo::wup::disc::partition_table::{PartitionEntry, PartitionKind};
-use crate::nintendo::wup::disc::{load_disc_key, open_disc, parse_partition_table};
+use crate::nintendo::wup::disc::{
+    DiscKeySource, open_disc, parse_partition_table, resolve_disc_key,
+};
 use crate::nintendo::wup::loadiine::LoadiineTitle;
 use crate::nintendo::wup::meta_image::decode_meta_tga;
 use crate::nintendo::wup::meta_source::{DirSource, MetaSource, WuaSource};
@@ -132,12 +134,13 @@ pub struct WupMetaInfo {
 }
 
 /// Reads title metadata from `path`, dispatching by extension
-/// (`.wua`, `.wud`/`.wux`) or by directory layout (loadiine vs NUS).
+/// (`.wua`, `.wud`/`.wux`) or by directory layout (loadiine vs NUS). A disc
+/// image is decrypted with the key `key` resolves.
 ///
 /// # Errors
 /// Returns an error for an unsupported file extension, or one
 /// propagated from the chosen source-specific reader.
-pub fn read_info(path: &Path, key_override: Option<&Path>) -> Result<WupInfo> {
+pub fn read_info(path: &Path, key: &DiscKeySource) -> Result<WupInfo> {
     if path.is_file() {
         let ext = path
             .extension()
@@ -146,7 +149,7 @@ pub fn read_info(path: &Path, key_override: Option<&Path>) -> Result<WupInfo> {
             .to_ascii_lowercase();
         return match ext.as_str() {
             "wua" => read_wua(path),
-            "wud" | "wux" => read_disc(path, key_override),
+            "wud" | "wux" => read_disc(path, key),
             other => Err(anyhow!(
                 "wup info: unsupported file type .{other}; expected .wua, .wud, or .wux"
             )),
@@ -161,12 +164,12 @@ pub fn read_info(path: &Path, key_override: Option<&Path>) -> Result<WupInfo> {
 }
 
 /// Read title metadata directly from a WUD/WUX disc image. Resolves the
-/// per-disc master key (explicit path, sibling `<name>.key`, or `game.key`),
-/// finds the primary game partition, and reuses the source-agnostic
-/// [`read_loadiine`] path over a [`DiscMetaSource`].
-fn read_disc(path: &Path, key_override: Option<&Path>) -> Result<WupInfo> {
+/// per-disc master key from `key`, finds the primary game partition, and
+/// reuses the source-agnostic [`read_loadiine`] path over a
+/// [`DiscMetaSource`].
+fn read_disc(path: &Path, key: &DiscKeySource) -> Result<WupInfo> {
     let mut disc = open_disc(path).map_err(|e| anyhow!("wup info: open disc: {}", e))?;
-    let key = load_disc_key(path, key_override).map_err(|e| anyhow!("wup info: {}", e))?;
+    let key = resolve_disc_key(&mut *disc, key).map_err(|e| anyhow!("wup info: {}", e))?;
     let table = parse_partition_table(&mut *disc, &key)
         .map_err(|e| anyhow!("wup info: partition table: {}", e))?;
     let si = table

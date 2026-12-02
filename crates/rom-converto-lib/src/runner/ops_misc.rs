@@ -312,11 +312,11 @@ pub(crate) async fn nx_merge(
         NxMergeFormat::Nsp => ("nsp", "NSP"),
         NxMergeFormat::Xci => ("xci", "XCI"),
     };
-    let (keys, missing_keys) = nx_keys_for_run(&req)?;
-    let skip_space_check = req.options.skip_space_check.unwrap_or(false);
     // The merge has many inputs but one record; the first one names it.
-    let mut req = req;
     let first = req.input.clone().unwrap_or_else(|| inputs[0].clone());
+    let (keys, missing_keys) = nx_keys_for_run(&req, &first)?;
+    let skip_space_check = req.options.skip_space_check.unwrap_or(false);
+    let mut req = req;
     req.input = Some(first.clone());
     // The staged total is the only honest preflight: convert_op would only
     // size the first input.
@@ -393,7 +393,7 @@ pub(crate) async fn nx_extract(
         exefs: exefs || !romfs,
     };
     let policy = conflict_policy(&req)?;
-    let (keys, missing_keys) = nx_keys_for_run(&req)?;
+    let (keys, missing_keys) = nx_keys_for_run(&req, &first)?;
     let started = Instant::now();
     // Without keys nothing can be read, so a dry run plans the output
     // directory the way nx.merge and nx.split plan theirs. The targets
@@ -612,7 +612,7 @@ pub(crate) async fn nx_decrypt_firmware(
         move || crate::nintendo::nx::firmware::list_firmware(&input, &cancel)
     })
     .await??;
-    let (keys, missing_keys) = nx_keys_for_run(&req)?;
+    let (keys, missing_keys) = nx_keys_for_run(&req, &input)?;
     let check_space = !req.options.skip_space_check.unwrap_or(false);
     let info = Arc::new(Mutex::new(None));
     let mut response = convert_op(
@@ -673,7 +673,7 @@ pub(crate) async fn nx_split(
         .clone()
         .or_else(|| req.options.output_dir.clone())
         .unwrap_or_else(|| crate::nintendo::nx::derive_split_dir(&input));
-    let (keys, missing_keys) = nx_keys_for_run(&req)?;
+    let (keys, missing_keys) = nx_keys_for_run(&req, &input)?;
     // A single-title container is a skip, not a conversion. Counting titles
     // before staging and the space preflight keeps a plain NSP from being
     // extracted, or a full disk from turning the skip into an error; the

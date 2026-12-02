@@ -3,18 +3,31 @@
 use aes::Aes128;
 use aes::cipher::{BlockCipherDecrypt, BlockCipherEncrypt, KeyInit};
 
-use crate::sony::psp::kirk::{KIRK7_KEY_0X38, KIRK7_KEY_0X39, KIRK7_KEY_0X63, kirk7_decrypt_block};
+use crate::keys::console::{ConsoleKey, key};
+use crate::sony::psp::kirk::{kirk7_decrypt_block, kirk7_key_0x38, kirk7_key_0x39, kirk7_key_0x63};
 use crate::util::embedded_keys::{EmbeddedKey, embedded_key};
 
-const AMCTL_HASHKEY_3: EmbeddedKey<[u8; 16]> = embedded_key!([
+pub(crate) const AMCTL_HASHKEY_3: EmbeddedKey<[u8; 16]> = embedded_key!([
     0xe3, 0x50, 0xed, 0x1d, 0x91, 0x0a, 0x1f, 0xd0, 0x29, 0xbb, 0x1c, 0x3e, 0xf3, 0x40, 0x77, 0xfb,
 ]);
-const AMCTL_HASHKEY_4: EmbeddedKey<[u8; 16]> = embedded_key!([
+pub(crate) const AMCTL_HASHKEY_4: EmbeddedKey<[u8; 16]> = embedded_key!([
     0x13, 0x5f, 0xa4, 0x7c, 0xab, 0x39, 0x5b, 0xa4, 0x76, 0xb8, 0xcc, 0xa9, 0x8f, 0x3a, 0x04, 0x45,
 ]);
-const AMCTL_HASHKEY_5: EmbeddedKey<[u8; 16]> = embedded_key!([
+pub(crate) const AMCTL_HASHKEY_5: EmbeddedKey<[u8; 16]> = embedded_key!([
     0x67, 0x8d, 0x7f, 0xa3, 0x2a, 0x9c, 0xa0, 0xd1, 0x50, 0x8a, 0xd8, 0x38, 0x5e, 0x4b, 0x01, 0x7e,
 ]);
+
+fn amctl_hashkey_3() -> EmbeddedKey<[u8; 16]> {
+    key(ConsoleKey::PspAmctrlHashKey3, AMCTL_HASHKEY_3)
+}
+
+fn amctl_hashkey_4() -> EmbeddedKey<[u8; 16]> {
+    key(ConsoleKey::PspAmctrlHashKey4, AMCTL_HASHKEY_4)
+}
+
+fn amctl_hashkey_5() -> EmbeddedKey<[u8; 16]> {
+    key(ConsoleKey::PspAmctrlHashKey5, AMCTL_HASHKEY_5)
+}
 
 /// Runs the BBMac over `data`: an AES-128-CMAC under KIRK key seed `0x38`.
 /// The result is key material for [`BbCipher::new`], not a checksum.
@@ -24,7 +37,7 @@ const AMCTL_HASHKEY_5: EmbeddedKey<[u8; 16]> = embedded_key!([
 /// Returns [`crate::util::embedded_keys::NoEmbeddedKeys`] in a build
 /// without the `embedded-keys` feature.
 pub fn bb_mac(data: &[u8]) -> EmbeddedKey<[u8; 16]> {
-    Ok(cmac(&KIRK7_KEY_0X38?, data))
+    Ok(cmac(&kirk7_key_0x38()?, data))
 }
 
 /// The BBCipher keystream an `NPUMDIMG` body is decrypted with.
@@ -46,22 +59,22 @@ impl BbCipher {
         version_key: &[u8; 16],
         key_modifier: &[u8; 16],
     ) -> EmbeddedKey<Self> {
-        let (hashkey_3, hashkey_5) = (AMCTL_HASHKEY_3?, AMCTL_HASHKEY_5?);
+        let (hashkey_3, hashkey_5) = (amctl_hashkey_3()?, amctl_hashkey_5()?);
         let mut tmp = *version_key;
-        kirk7_decrypt_block(&KIRK7_KEY_0X63?, &mut tmp);
-        kirk7_decrypt_block(&KIRK7_KEY_0X38?, &mut tmp);
+        kirk7_decrypt_block(&kirk7_key_0x63()?, &mut tmp);
+        kirk7_decrypt_block(&kirk7_key_0x38()?, &mut tmp);
 
         let mut iv = [0u8; 16];
         for i in 0..16 {
             iv[i] = mac[i] ^ tmp[i] ^ key_modifier[i] ^ hashkey_3[i] ^ hashkey_5[i];
         }
-        kirk7_decrypt_block(&KIRK7_KEY_0X39?, &mut iv);
-        for (b, k) in iv.iter_mut().zip(AMCTL_HASHKEY_4?) {
+        kirk7_decrypt_block(&kirk7_key_0x39()?, &mut iv);
+        for (b, k) in iv.iter_mut().zip(amctl_hashkey_4()?) {
             *b ^= k;
         }
         Ok(Self {
             iv,
-            key: KIRK7_KEY_0X63?,
+            key: kirk7_key_0x63()?,
         })
     }
 
@@ -151,7 +164,7 @@ pub(crate) mod test_fixtures {
     pub fn cipher_from_iv(iv: [u8; 16]) -> BbCipher {
         BbCipher {
             iv,
-            key: KIRK7_KEY_0X63.unwrap(),
+            key: kirk7_key_0x63().unwrap(),
         }
     }
 
@@ -159,18 +172,18 @@ pub(crate) mod test_fixtures {
     /// for `mac` and `key_modifier` to derive `iv`.
     pub fn version_key_for(iv: &[u8; 16], mac: &[u8; 16], key_modifier: &[u8; 16]) -> [u8; 16] {
         let mut tmp = *iv;
-        for (b, k) in tmp.iter_mut().zip(AMCTL_HASHKEY_4.unwrap()) {
+        for (b, k) in tmp.iter_mut().zip(amctl_hashkey_4().unwrap()) {
             *b ^= k;
         }
-        Aes128::new(&KIRK7_KEY_0X39.unwrap().into()).encrypt_block((&mut tmp).into());
+        Aes128::new(&kirk7_key_0x39().unwrap().into()).encrypt_block((&mut tmp).into());
         for i in 0..16 {
             tmp[i] ^= mac[i]
                 ^ key_modifier[i]
-                ^ AMCTL_HASHKEY_3.unwrap()[i]
-                ^ AMCTL_HASHKEY_5.unwrap()[i];
+                ^ amctl_hashkey_3().unwrap()[i]
+                ^ amctl_hashkey_5().unwrap()[i];
         }
-        Aes128::new(&KIRK7_KEY_0X38.unwrap().into()).encrypt_block((&mut tmp).into());
-        Aes128::new(&KIRK7_KEY_0X63.unwrap().into()).encrypt_block((&mut tmp).into());
+        Aes128::new(&kirk7_key_0x38().unwrap().into()).encrypt_block((&mut tmp).into());
+        Aes128::new(&kirk7_key_0x63().unwrap().into()).encrypt_block((&mut tmp).into());
         tmp
     }
 }

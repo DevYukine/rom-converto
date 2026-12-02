@@ -26,6 +26,9 @@ pub enum NxError {
     #[error("malformed line in keys file: {line:?}")]
     KeyfileParse { line: String },
 
+    #[error(transparent)]
+    Keys(#[from] crate::keys::KeysError),
+
     #[error("missing required key {name:?} in keys file")]
     MissingKey { name: String },
 

@@ -157,6 +157,7 @@ const FIELDS: &[(&str, FlagKind)] = &[
     ("keys", FlagKind::Value),
     ("block_size_exp", FlagKind::Value),
     ("key", FlagKind::Value),
+    ("seeddb", FlagKind::Value),
     ("extensions", FlagKind::Value),
     ("playlist_mode", FlagKind::Value),
     ("api_base", FlagKind::Value),
@@ -231,6 +232,7 @@ const PATH_FLAGS: &[(&str, &[&str])] = &[
             "decrypt",
             "delete_source",
             "hunk_size",
+            "key",
             "level",
             "max_depth",
             "on_conflict",
@@ -337,9 +339,11 @@ const PATH_FLAGS: &[(&str, &[&str])] = &[
             "compress",
             "decrypt",
             "ensure_ticket_exists",
+            "keys",
             "on_conflict",
             "output_dir",
             "recursive",
+            "seeddb",
         ],
     ),
     (
@@ -359,6 +363,7 @@ const PATH_FLAGS: &[(&str, &[&str])] = &[
     (
         "ctr convert",
         &[
+            "keys",
             "max_depth",
             "on_conflict",
             "output_dir",
@@ -382,28 +387,35 @@ const PATH_FLAGS: &[(&str, &[&str])] = &[
     (
         "ctr decrypt",
         &[
+            "keys",
             "max_depth",
             "on_conflict",
             "output_dir",
             "output_template",
             "recursive",
+            "seeddb",
         ],
     ),
     (
         "ctr encrypt",
         &[
+            "keys",
             "max_depth",
             "on_conflict",
             "output_dir",
             "output_template",
             "recursive",
+            "seeddb",
         ],
     ),
-    ("ctr generate-cdn-ticket", &[]),
+    ("ctr generate-cdn-ticket", &["keys"]),
     ("ctr unbundle", &["on_conflict", "output_dir"]),
     // The runner reads `content_hashes` here; `full` is the same `--full`
     // flag and would echo it twice.
-    ("ctr verify", &["content_hashes", "max_depth", "recursive"]),
+    (
+        "ctr verify",
+        &["content_hashes", "keys", "max_depth", "recursive"],
+    ),
     ("cue merge", &["on_conflict"]),
     (
         "cue to-cso",
@@ -425,6 +437,7 @@ const PATH_FLAGS: &[(&str, &[&str])] = &[
             "api_base",
             "dat_id",
             "dat_name",
+            "keys",
             "max_depth",
             "on_conflict",
             "platform",
@@ -438,12 +451,14 @@ const PATH_FLAGS: &[(&str, &[&str])] = &[
             "api_base",
             "input_checksum_max",
             "input_checksum_min",
+            "keys",
         ],
     ),
     (
         "dat rename",
         &[
             "api_base",
+            "keys",
             "max_depth",
             "on_conflict",
             "recursive",
@@ -452,7 +467,7 @@ const PATH_FLAGS: &[(&str, &[&str])] = &[
     ),
     (
         "dat scan",
-        &["algo", "api_base", "max_depth", "quick", "report"],
+        &["algo", "api_base", "keys", "max_depth", "quick", "report"],
     ),
     (
         "dat verify",
@@ -461,6 +476,7 @@ const PATH_FLAGS: &[(&str, &[&str])] = &[
             "api_base",
             "input_checksum_max",
             "input_checksum_min",
+            "keys",
             "max_depth",
             "quick",
             "recursive",
@@ -472,6 +488,7 @@ const PATH_FLAGS: &[(&str, &[&str])] = &[
         &[
             "chunk_size",
             "delete_source",
+            "keys",
             "level",
             "max_depth",
             "on_conflict",
@@ -488,6 +505,7 @@ const PATH_FLAGS: &[(&str, &[&str])] = &[
             "block_size",
             "chunk_size",
             "format",
+            "keys",
             "level",
             "max_depth",
             "on_conflict",
@@ -502,6 +520,7 @@ const PATH_FLAGS: &[(&str, &[&str])] = &[
         "dol decompress",
         &[
             "delete_source",
+            "keys",
             "max_depth",
             "on_conflict",
             "output_dir",
@@ -514,17 +533,21 @@ const PATH_FLAGS: &[(&str, &[&str])] = &[
     ),
     (
         "dol migrate",
-        &["chunk_size", "level", "recursive", "skip_verify"],
+        &["chunk_size", "keys", "level", "recursive", "skip_verify"],
     ),
     (
         "dol verify",
-        &["content_hashes", "full", "max_depth", "recursive"],
+        &["content_hashes", "full", "keys", "max_depth", "recursive"],
     ),
-    ("hash", &["algo", "max_depth", "recursive", "report"]),
-    ("info", &["keys"]),
+    (
+        "hash",
+        &["algo", "keys", "max_depth", "recursive", "report"],
+    ),
+    ("info", &["key", "keys", "seeddb"]),
     (
         "ntr decrypt",
         &[
+            "keys",
             "max_depth",
             "on_conflict",
             "output_dir",
@@ -536,6 +559,7 @@ const PATH_FLAGS: &[(&str, &[&str])] = &[
     (
         "ntr encrypt",
         &[
+            "keys",
             "max_depth",
             "on_conflict",
             "output_dir",
@@ -638,6 +662,7 @@ const PATH_FLAGS: &[(&str, &[&str])] = &[
             "filter_regex_exclude",
             "filter_region",
             "input_exclude",
+            "key",
             "keys",
             "link_mode",
             "max_depth",
@@ -664,6 +689,7 @@ const PATH_FLAGS: &[(&str, &[&str])] = &[
             "prefer_verified",
             "remove_headers",
             "report",
+            "seeddb",
             "single",
             "symlink_relative",
             "trim_add_padding",
@@ -702,13 +728,17 @@ const PATH_FLAGS: &[(&str, &[&str])] = &[
         ],
     ),
     ("psp extract", &[]),
-    ("psp to-iso", &["on_conflict", "output_template", "report"]),
+    (
+        "psp to-iso",
+        &["keys", "on_conflict", "output_template", "report"],
+    ),
     (
         "psx to-pbp",
         &[
             "compression",
             "disc_id",
             "icon0",
+            "keys",
             "on_conflict",
             "pic1",
             "report",
@@ -721,6 +751,7 @@ const PATH_FLAGS: &[(&str, &[&str])] = &[
         &[
             "chunk_size",
             "delete_source",
+            "keys",
             "level",
             "max_depth",
             "on_conflict",
@@ -738,6 +769,7 @@ const PATH_FLAGS: &[(&str, &[&str])] = &[
             "chunk_size",
             "compression",
             "format",
+            "keys",
             "level",
             "max_depth",
             "on_conflict",
@@ -752,6 +784,7 @@ const PATH_FLAGS: &[(&str, &[&str])] = &[
         "rvl decompress",
         &[
             "delete_source",
+            "keys",
             "max_depth",
             "on_conflict",
             "output_dir",
@@ -768,6 +801,7 @@ const PATH_FLAGS: &[(&str, &[&str])] = &[
             "chunk_size",
             "deep",
             "deep_verify",
+            "keys",
             "level",
             "recursive",
             "skip_verify",
@@ -775,20 +809,21 @@ const PATH_FLAGS: &[(&str, &[&str])] = &[
     ),
     (
         "rvl verify",
-        &["content_hashes", "full", "max_depth", "recursive"],
+        &["content_hashes", "full", "keys", "max_depth", "recursive"],
     ),
-    ("vita extract", &[]),
+    ("vita extract", &["keys"]),
     (
         "wup compress",
         &[
             "delete_source",
             "key",
+            "keys",
             "level",
             "on_conflict",
             "verify_after",
         ],
     ),
-    ("wup decrypt", &["on_conflict"]),
+    ("wup decrypt", &["keys", "on_conflict"]),
     (
         "wup to-wud",
         &[
@@ -815,13 +850,14 @@ const PATH_FLAGS: &[(&str, &[&str])] = &[
             "verify_after",
         ],
     ),
-    ("wup verify", &["key", "max_depth", "recursive"]),
+    ("wup verify", &["key", "keys", "max_depth", "recursive"]),
     ("xbox convert", &["delete_source", "verify_after"]),
     ("xbox extract", &[]),
     ("xenon compress", &["delete_source", "verify_after"]),
     (
         "xenon convert",
         &[
+            "keys",
             "max_depth",
             "on_conflict",
             "output_dir",

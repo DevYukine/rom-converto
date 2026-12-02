@@ -15,9 +15,7 @@ use super::ops_misc::{
 use super::ops_ms::{
     xbox_convert, xbox_extract, xenon_compress, xenon_convert, xenon_extract, xenon_verify,
 };
-use super::ops_sony::{
-    ps3_decrypt, ps3_key_basis, psp_extract, psp_to_iso, psx_to_pbp, vita_extract,
-};
+use super::ops_sony::{ps3_decrypt, psp_extract, psp_to_iso, psx_to_pbp, vita_extract};
 use super::organize::{FileIdentity, location_under_root, organize};
 use super::release::ReleaseScope;
 use super::{RUN_SCHEMA, invalid_arg, is_cancelled_error, planned_verb, record_verb};
@@ -1027,6 +1025,21 @@ pub(crate) fn operation_names() -> &'static [&'static str] {
     NAMES.as_slice()
 }
 
+/// The console whose keys `operation` (a canonical op name) uses, so a
+/// `keys` file holding only another console's keys is refused.
+pub(crate) fn console_of(operation: &str) -> Option<crate::keys::console::Console> {
+    use crate::keys::console::Console;
+    match operation.split_once('.')?.0 {
+        "ctr" => Some(Console::N3ds),
+        "ntr" => Some(Console::Nds),
+        "rvl" | "rvz" => Some(Console::Wii),
+        "wup" => Some(Console::WiiU),
+        "psp" | "psx" => Some(Console::Psp),
+        "xenon" => Some(Console::Xbox360),
+        _ => None,
+    }
+}
+
 pub(crate) async fn run_single_request(
     mut req: RunRequest,
     progress: &dyn ProgressReporter,
@@ -1036,6 +1049,33 @@ pub(crate) async fn run_single_request(
         let other = &req.operation;
         return Err(invalid_arg(format!("unknown operation {other:?}")));
     };
+    // nx operations use only the Switch keyset: their own loader finds it,
+    // and a dry run plans past a missing one.
+    if !op.name.starts_with("nx.") {
+        let keys = req.options.keys.clone();
+        let basis = req
+            .ctx
+            .key_basis
+            .clone()
+            .or_else(|| req.input.clone())
+            .or_else(|| first_wup_input(&req));
+        // These read whatever the input turns out to be, Switch titles too.
+        let takes_prod_keys = matches!(
+            op.name
+                .split_once('.')
+                .map_or(op.name, |(family, _)| family),
+            "organize" | "info" | "dat"
+        );
+        tokio::task::spawn_blocking(move || {
+            use crate::keys::console::{prepare, prepare_any};
+            if takes_prod_keys {
+                prepare_any(keys.as_deref(), basis.as_deref())
+            } else {
+                prepare(keys.as_deref(), basis.as_deref(), console_of(op.name))
+            }
+        })
+        .await??;
+    }
     if req.options.delete_source != Some(true) {
         return (op.run)(req, progress, cancel).await;
     }
@@ -1760,7 +1800,7 @@ pub(crate) async fn chd_compress(
 ) -> Result<RunResponse> {
     let req = &req;
     let input = required_input(req)?;
-    let staged = input.clone();
+    let basis = key_basis(req, &input).to_path_buf();
     convert_op(
         progress,
         req,
@@ -1775,7 +1815,11 @@ pub(crate) async fn chd_compress(
         |source, output, cancel| async move {
             let mut opts = chd_options(req)?;
             if req.options.decrypt.unwrap_or(false) {
-                opts.decrypt = Some(ps3_key_basis(&staged, &source));
+                opts.decrypt = Some(crate::sony::ps3::Ps3KeySource::new(
+                    &basis,
+                    &source,
+                    req.options.key.clone(),
+                ));
             }
             let mode = disc_mode(req.options.mode.as_deref())?;
             crate::disc::chd::convert_disc_to_chd(progress, source, output, mode, opts, cancel)
@@ -2408,6 +2452,10 @@ pub(crate) async fn ctr_decrypt(
     cancel: CancelToken,
 ) -> Result<RunResponse> {
     let input = required_input(&req)?;
+    let seeds = &crate::nintendo::ctr::seed::SeedSource::new(
+        key_basis(&req, &input),
+        req.options.seeddb.clone(),
+    )?;
     convert_op(
         progress,
         &req,
@@ -2420,7 +2468,7 @@ pub(crate) async fn ctr_decrypt(
         },
         cancel,
         |input, output, cancel| async move {
-            crate::nintendo::ctr::decrypt_rom(&input, &output, progress, cancel).await
+            crate::nintendo::ctr::decrypt_rom(&input, &output, seeds, progress, cancel).await
         },
     )
     .await
@@ -2432,6 +2480,10 @@ pub(crate) async fn ctr_encrypt(
     cancel: CancelToken,
 ) -> Result<RunResponse> {
     let input = required_input(&req)?;
+    let seeds = &crate::nintendo::ctr::seed::SeedSource::new(
+        key_basis(&req, &input),
+        req.options.seeddb.clone(),
+    )?;
     convert_op(
         progress,
         &req,
@@ -2444,7 +2496,7 @@ pub(crate) async fn ctr_encrypt(
         },
         cancel,
         |input, output, cancel| async move {
-            crate::nintendo::ctr::encrypt_rom(&input, &output, progress, cancel).await
+            crate::nintendo::ctr::encrypt_rom(&input, &output, seeds, progress, cancel).await
         },
     )
     .await
@@ -2586,6 +2638,11 @@ pub(crate) async fn ctr_cdn_to_cia(
         cia_output.clone()
     };
     let operation = "ctr.cdn_to_cia";
+    // Built before the dry-run return, so a bad `seeddb` fails the plan too.
+    let seeds = crate::nintendo::ctr::seed::SeedSource::new(
+        key_basis(&req, &input),
+        req.options.seeddb.clone(),
+    )?;
     let plan = prepare_output(
         progress,
         &req,
@@ -2612,6 +2669,7 @@ pub(crate) async fn ctr_cdn_to_cia(
         decrypt: req.options.decrypt.unwrap_or(false),
         compress,
         output_dir: req.options.output_dir.clone(),
+        seeds,
         // The runner settled the conflict already; `overwrite-invalid` would
         // make the conversion skip the rewrite the plan just approved.
         on_conflict: match policy {
@@ -2723,7 +2781,7 @@ pub(crate) async fn nx_compress(
 ) -> Result<RunResponse> {
     let req = &req;
     let input = required_input(req)?;
-    let (keys, missing_keys) = nx_keys_for_run(req)?;
+    let (keys, missing_keys) = nx_keys_for_run(req, &input)?;
     let mut response = convert_op(
         progress,
         req,
@@ -2766,7 +2824,10 @@ pub(crate) async fn nx_decompress(
     let input = required_input(&req)?;
     // Decompression never consumes the keys, but the documented contract is
     // that a prod.keys must be present, so keep validating it.
-    crate::nintendo::nx::load_keyset(req.options.keys.as_deref())?;
+    crate::nintendo::nx::load_keyset(
+        req.options.keys.as_deref(),
+        &crate::nintendo::nx::keys_dirs(Some(key_basis(&req, &input))),
+    )?;
     convert_op(
         progress,
         &req,
@@ -2793,7 +2854,7 @@ pub(crate) async fn nx_decrypt(
     cancel: CancelToken,
 ) -> Result<RunResponse> {
     let input = required_input(&req)?;
-    let (keys, missing_keys) = nx_keys_for_run(&req)?;
+    let (keys, missing_keys) = nx_keys_for_run(&req, &input)?;
     let mut response = convert_op(
         progress,
         &req,
@@ -2824,7 +2885,10 @@ pub(crate) async fn nx_verify(
     cancel: CancelToken,
 ) -> Result<RunResponse> {
     let input = required_input(&req)?;
-    let keys = crate::nintendo::nx::load_keyset(req.options.keys.as_deref())?;
+    let keys = crate::nintendo::nx::load_keyset(
+        req.options.keys.as_deref(),
+        &crate::nintendo::nx::keys_dirs(Some(key_basis(&req, &input))),
+    )?;
     let resolved = stage_input(&input, "nx.verify", &cancel).await?;
     let source = staged_path(&resolved, &input).to_path_buf();
     let result =
@@ -2846,6 +2910,7 @@ pub(crate) async fn wup_compress(
         .clone()
         .or_else(|| first_wup_input(req))
         .ok_or_else(|| invalid_arg("input path is required"))?;
+    let basis = key_basis(req, &input).to_path_buf();
     convert_op(
         progress,
         req,
@@ -2862,7 +2927,7 @@ pub(crate) async fn wup_compress(
             if let Some(level) = req.options.level {
                 opts.zstd_level = level;
             }
-            let titles = wup_titles(req, &input)?;
+            let titles = wup_titles(req, &input, &basis)?;
             crate::nintendo::wup::compress_titles_async(titles, output, opts, progress, cancel)
                 .await
                 .map_err(anyhow::Error::from)
@@ -2910,9 +2975,12 @@ pub(crate) async fn wup_verify(
     let input = required_input(&req)?;
     let resolved = stage_input(&input, "wup.verify", &cancel).await?;
     let source = staged_path(&resolved, &input).to_path_buf();
-    let result =
-        crate::nintendo::wup::verify_wup_async(source, req.options.key.clone(), progress, cancel)
-            .await?;
+    let key = crate::nintendo::wup::disc::DiscKeySource::new(
+        key_basis(&req, &input),
+        &source,
+        req.options.key.clone(),
+    );
+    let result = crate::nintendo::wup::verify_wup_async(source, key, progress, cancel).await?;
     Ok(RunResponse::ok(
         "WUP verification complete.",
         Some(RunData::WupVerify(result)),
@@ -3168,12 +3236,16 @@ pub(crate) async fn playlist_write(
 pub(crate) async fn info(req: RunRequest, cancel: CancelToken) -> Result<RunResponse> {
     let input = required_input(&req)?;
     let keys_path = req.options.keys.clone();
+    let key = req.options.key.clone();
+    let seeddb = req.options.seeddb.clone();
     let info = tokio::task::spawn_blocking(move || {
         crate::info::read_input_info(
             &input,
             &crate::info::InfoOptions {
                 keys_path,
-                parent_path: None,
+                key,
+                seeddb,
+                ..Default::default()
             },
             &cancel,
         )
@@ -4143,13 +4215,18 @@ pub(crate) fn skipped_already_done(
     )
 }
 
-/// Loads the NX keyset. A dry run falls back to an empty keyset and reports
-/// why the real one is missing, so the plan line can flag it; a real run
-/// refuses.
+/// Loads the NX keyset, searching for `prod.keys` around `basis`, the
+/// input the user passed. A dry run falls back to an empty keyset and
+/// reports why the real one is missing, so the plan line can flag it; a
+/// real run refuses.
 pub(crate) fn nx_keys_for_run(
     req: &RunRequest,
+    basis: &Path,
 ) -> Result<(crate::nintendo::nx::KeySet, Option<String>)> {
-    match crate::nintendo::nx::load_keyset(req.options.keys.as_deref()) {
+    match crate::nintendo::nx::load_keyset(
+        req.options.keys.as_deref(),
+        &crate::nintendo::nx::keys_dirs(Some(key_basis(req, basis))),
+    ) {
         Ok(keys) => Ok((keys, None)),
         Err(err) if req.dry_run => Ok((
             crate::nintendo::nx::KeySet::default(),
@@ -4259,14 +4336,19 @@ pub(crate) fn batch_exts(operation: &str) -> Result<&'static [&'static str]> {
         })
 }
 
+/// The titles of a `wup.compress` run: `options.inputs`, else `fallback`,
+/// the staged copy of `basis`.
 pub(crate) fn wup_titles(
     req: &RunRequest,
     fallback: &Path,
+    basis: &Path,
 ) -> Result<Vec<crate::nintendo::wup::TitleInput>> {
     let Some(inputs) = req.options.inputs.as_ref() else {
-        return Ok(vec![crate::nintendo::wup::TitleInput::auto(
-            fallback.to_path_buf(),
-        )]);
+        return Ok(vec![crate::nintendo::wup::TitleInput {
+            key_path: req.options.key.clone(),
+            basis: Some(basis.to_path_buf()),
+            ..crate::nintendo::wup::TitleInput::auto(fallback)
+        }]);
     };
     let mut titles = Vec::with_capacity(inputs.len());
     for input in inputs {
@@ -4285,6 +4367,7 @@ pub(crate) fn wup_titles(
                     dir: path.clone(),
                     format,
                     key_path: key.clone().or_else(|| key_path.clone()),
+                    basis: None,
                 });
             }
         }
@@ -4310,6 +4393,12 @@ pub(crate) fn wup_format(value: &str) -> Result<crate::nintendo::wup::TitleInput
         "disc" => Ok(crate::nintendo::wup::TitleInputFormat::Disc),
         other => Err(invalid_arg(format!("invalid WUP input format {other:?}"))),
     }
+}
+
+/// The path keys and seeds for `input` are looked up beside: the organize
+/// unit `input` was staged or patched from, else `input` itself.
+pub(crate) fn key_basis<'a>(req: &'a RunRequest, input: &'a Path) -> &'a Path {
+    req.ctx.key_basis.as_deref().unwrap_or(input)
 }
 
 pub(crate) fn required_input(req: &RunRequest) -> Result<PathBuf> {
@@ -4345,6 +4434,9 @@ pub(crate) fn output_or(
             &crate::info::InfoOptions {
                 keys_path,
                 parent_path: None,
+                key: req.options.key.clone(),
+                basis: Some(key_basis(req, input).to_path_buf()),
+                seeddb: req.options.seeddb.clone(),
             },
         )
         .ok();
@@ -4516,6 +4608,38 @@ mod tests {
             zip.write_all(data).unwrap();
         }
         zip.finish().unwrap();
+    }
+
+    #[tokio::test]
+    async fn wup_compress_of_an_archive_finds_the_disc_key_beside_the_archive() {
+        use crate::nintendo::wup::disc::SECTOR_SIZE;
+        use crate::nintendo::wup::disc::partition_table::{
+            DECRYPTED_AREA_SIGNATURE, PARTITION_TOC_OFFSET,
+        };
+        const KEY: [u8; 16] = [0x5C; 16];
+        // An empty partition table: the key fits it, and the compress fails
+        // later for want of a game partition.
+        let mut toc = vec![0u8; SECTOR_SIZE];
+        toc[..4].copy_from_slice(&DECRYPTED_AREA_SIGNATURE);
+        crate::util::aes::aes128_cbc_encrypt_nopad(&KEY, &[0; 16], &mut toc).unwrap();
+        let mut wud = vec![0u8; PARTITION_TOC_OFFSET as usize];
+        wud.extend_from_slice(&toc);
+        let dir = tempfile::tempdir().unwrap();
+        let zip = dir.path().join("Game.zip");
+        write_zip(&zip, &[("Game.wud", &wud)]);
+        let req = json!({
+            "operation": "wup.compress",
+            "input": zip,
+            "output": dir.path().join("Game.wua"),
+        })
+        .to_string();
+        let missing = "no Wii U disc key";
+
+        let res = run_json(&req, CancelToken::new()).await;
+        assert!(res.message.contains(missing), "{res:?}");
+        std::fs::write(dir.path().join("Game.key"), KEY).unwrap();
+        let res = run_json(&req, CancelToken::new()).await;
+        assert!(!res.ok && !res.message.contains(missing), "{res:?}");
     }
 
     fn write_tar(archive: &Path, gz: bool, entries: &[(&str, &[u8])]) {
@@ -5665,6 +5789,69 @@ mod tests {
             .unwrap();
         // The archive row reports the member's digests, not the zip's.
         assert_eq!(crc(zip_row), crc(iso_row));
+    }
+
+    #[test]
+    fn console_of_maps_each_family_to_its_key_console() {
+        use crate::keys::console::Console;
+        for (op, console) in [
+            ("ctr.decrypt", Some(Console::N3ds)),
+            ("ntr.encrypt", Some(Console::Nds)),
+            ("rvl.compress", Some(Console::Wii)),
+            ("rvz.decompress", Some(Console::Wii)),
+            ("wup.compress", Some(Console::WiiU)),
+            ("psp.to_iso", Some(Console::Psp)),
+            ("psx.to_pbp", Some(Console::Psp)),
+            ("xenon.convert", Some(Console::Xbox360)),
+            ("nx.decrypt", None),
+            ("vita.extract", None),
+            ("dol.compress", None),
+            ("chd.compress", None),
+            ("dat.verify", None),
+            ("info", None),
+            ("organize", None),
+            ("hash", None),
+        ] {
+            assert_eq!(console_of(op), console, "{op}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_explicit_keys_file_that_is_no_key_file_fails_the_op_naming_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("game.nds");
+        std::fs::write(&input, [0u8; 0x200]).unwrap();
+        let keys = dir.path().join("notes.txt");
+        std::fs::write(&keys, "colour = 00\n").unwrap();
+
+        let req = json!({
+            "operation": "ntr.decrypt",
+            "input": input,
+            "options": { "keys": keys }
+        });
+        let res = run_json(&req.to_string(), CancelToken::new()).await;
+        assert!(!res.ok, "{res:?}");
+        assert!(res.message.contains(&keys.display().to_string()), "{res:?}");
+    }
+
+    #[tokio::test]
+    async fn a_switch_only_keys_file_serves_info_but_fails_other_ops() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("game.pkg");
+        std::fs::write(&input, [0u8; 0x200]).unwrap();
+        let keys = dir.path().join("prod.keys");
+        std::fs::write(&keys, format!("master_key_00 = {}\n", "00".repeat(16))).unwrap();
+
+        for (operation, strict) in [("vita.extract", true), ("info", false)] {
+            let req =
+                json!({ "operation": operation, "input": input, "options": { "keys": keys } });
+            let res = run_json(&req.to_string(), CancelToken::new()).await;
+            assert_eq!(
+                res.message.contains("holds only Switch keys"),
+                strict,
+                "{operation}: {res:?}"
+            );
+        }
     }
 
     #[tokio::test]

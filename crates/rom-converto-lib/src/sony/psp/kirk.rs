@@ -5,6 +5,7 @@
 use aes::Aes128;
 use aes::cipher::{BlockCipherDecrypt, KeyInit};
 
+use crate::keys::console::{ConsoleKey, key};
 use crate::util::embedded_keys::{EmbeddedKey, embedded_key};
 
 /// KIRK command 7 key seed `0x38`.
@@ -19,6 +20,18 @@ pub const KIRK7_KEY_0X39: EmbeddedKey<[u8; 16]> = embedded_key!([
 pub const KIRK7_KEY_0X63: EmbeddedKey<[u8; 16]> = embedded_key!([
     0x9c, 0x9b, 0x13, 0x72, 0xf8, 0xc6, 0x40, 0xcf, 0x1c, 0x62, 0xf5, 0xd5, 0x92, 0xdd, 0xb5, 0x82,
 ]);
+
+pub(crate) fn kirk7_key_0x38() -> EmbeddedKey<[u8; 16]> {
+    key(ConsoleKey::PspKirk7Key38, KIRK7_KEY_0X38)
+}
+
+pub(crate) fn kirk7_key_0x39() -> EmbeddedKey<[u8; 16]> {
+    key(ConsoleKey::PspKirk7Key39, KIRK7_KEY_0X39)
+}
+
+pub(crate) fn kirk7_key_0x63() -> EmbeddedKey<[u8; 16]> {
+    key(ConsoleKey::PspKirk7Key63, KIRK7_KEY_0X63)
+}
 
 /// Runs KIRK command 7 over a single block: AES-128-CBC decryption under
 /// `keyseed` with a zero IV, which for one block is a plain ECB decrypt.

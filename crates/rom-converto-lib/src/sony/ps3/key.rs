@@ -1,12 +1,26 @@
-//! PS3 disc data key loading.
+//! PS3 disc data key lookup.
 //!
-//! A `.dkey` file holds the 128 bit data key as 32 ASCII hex characters,
+//! The file passed with `--key` is the only source when given. Otherwise the
+//! candidates are `<basis>.dkey`, `<basis>.key`, every `ps3_disc.keys` in the
+//! search folders and the embedded entry for the disc's `TITLE_ID`, in that
+//! order. Every file is read as a disc key list, so a hex `.dkey`, a raw
+//! 16-byte `.key` and a list of many discs work in each place. The key is
 //! used verbatim (no transform) for sector decryption.
 
-use std::fs;
+use std::collections::HashSet;
+use std::fs::File;
 use std::path::{Path, PathBuf};
 
+use crate::keys::disc_list::{
+    DiscKeyList, MAX_FILE_KEYS, disc_basis, names_disc, parse_key_file, read_searched, stem,
+};
+use crate::keys::search::{find_files, read_capped, search_dirs};
+use crate::sony::ps3::embedded_keys::embedded_key;
 use crate::sony::ps3::error::{Ps3Error, Ps3Result};
+use crate::sony::ps3::region::Region;
+
+/// The disc key list looked up in every search folder.
+const DISC_KEY_LIST: &str = "ps3_disc.keys";
 
 /// The 16-byte AES-128 data key used to decrypt encrypted sectors.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,138 +31,638 @@ impl Ps3Key {
     pub fn as_bytes(&self) -> &[u8; 16] {
         &self.0
     }
+}
 
-    /// Parse a `.dkey` file: 32 ASCII hex characters (ASCII whitespace
-    /// tolerated, an optional leading `0x` stripped) decoded verbatim.
-    pub fn from_dkey_contents(contents: &[u8]) -> Ps3Result<Self> {
-        let stripped: String = contents
-            .iter()
-            .filter(|b| !b.is_ascii_whitespace())
-            .map(|b| *b as char)
-            .collect();
-        let text = stripped
-            .strip_prefix("0x")
-            .or_else(|| stripped.strip_prefix("0X"))
-            .unwrap_or(&stripped);
-        if text.len() != 32 || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err(Ps3Error::KeyMalformed(format!(
-                "expected 32 hex chars, got {}; supply a .dkey file holding the final disc key as hex (raw 16-byte d1 .key files and IRD files are not supported)",
-                text.len()
-            )));
+/// Where to look for the data key of one PS3 disc.
+#[derive(Debug, Clone, Default)]
+pub struct Ps3KeySource {
+    /// Naming basis for `<basis>.dkey` and `<basis>.key`.
+    pub basis: PathBuf,
+    /// The archive the disc was read from; its stem names the disc too.
+    pub archive: Option<PathBuf>,
+    /// The file passed with `--key`, read instead of every other source.
+    pub file: Option<PathBuf>,
+    /// Folders searched for `ps3_disc.keys`.
+    pub dirs: Vec<PathBuf>,
+}
+
+impl Ps3KeySource {
+    /// Looks for the key of `disc`, the file read for `input`. The basis is
+    /// `input` itself, or for an archive `input`, its folder plus the name
+    /// of `disc`. The folders are the [`search_dirs`] of the basis, and
+    /// `file` is the `--key` file.
+    pub fn new(input: &Path, disc: &Path, file: Option<PathBuf>) -> Self {
+        let (basis, archive) = disc_basis(input, disc);
+        Self {
+            dirs: search_dirs(Some(&basis)),
+            basis,
+            archive,
+            file,
         }
-        let raw = hex::decode(text).map_err(|e| Ps3Error::KeyMalformed(e.to_string()))?;
-        let mut out = [0u8; 16];
-        out.copy_from_slice(&raw);
-        Ok(Self(out))
     }
 }
 
-/// Resolve the data key for `disc_path`.
+/// A disc key to try.
+pub(super) struct Candidate {
+    key: Ps3Key,
+    /// Named for this disc: the one key of a file named after it, a list
+    /// entry whose label names it, or the embedded `TITLE_ID` entry. Only
+    /// these count without the probe.
+    targeted: bool,
+    /// The one key of a file named after the disc.
+    single: bool,
+}
+
+/// Resolves the data key of the PS3 disc `disc` with the encrypted
+/// `regions` from `source`.
 ///
-/// Precedence: an explicit `override_path` (`--key`) always wins; else
-/// the embedded disc-key database keyed by the disc's `TITLE_ID`; else a
-/// sibling `<key_basis>.dkey`. `key_basis` is the naming basis for the
-/// sibling lookup (the original input), which can differ from
-/// `disc_path` when the disc was extracted from an archive.
+/// The probe reads the encrypted sample sectors once, before any key file,
+/// and takes the first candidate that turns one into plaintext. With
+/// `skip_probe` only targeted candidates count: the one key of a file named
+/// after the disc wins, and otherwise the targeted keys from lists and the
+/// embedded table must agree.
 ///
-/// Returns [`Ps3Error::KeyMissing`] naming the override path when it was
-/// given but doesn't exist, or `key_basis` when no key is found anywhere.
-pub fn resolve_ps3_key(
-    disc_path: &Path,
-    key_basis: &Path,
-    override_path: Option<&Path>,
+/// # Errors
+/// [`Ps3Error::Keys`] when the `--key` file cannot be read,
+/// [`Ps3Error::AlreadyDecrypted`] when the samples read as plaintext,
+/// [`Ps3Error::KeyNotInFile`] when no key in the `--key` file fits,
+/// [`Ps3Error::KeyMissing`] when there is no candidate,
+/// [`Ps3Error::KeyMismatch`] when none fits, [`Ps3Error::AmbiguousKey`]
+/// when targeted keys disagree under `skip_probe`, and I/O errors.
+pub(super) fn resolve_ps3_key(
+    disc: &File,
+    regions: &[Region],
+    source: &Ps3KeySource,
+    skip_probe: bool,
 ) -> Ps3Result<Ps3Key> {
-    if let Some(p) = override_path {
-        return if p.is_file() {
-            load_key_file(p)
-        } else {
-            Err(Ps3Error::KeyMissing(p.to_path_buf()))
-        };
+    let samples = if skip_probe {
+        None
+    } else {
+        Some(super::encrypted_samples(disc, regions)?)
+    };
+    let candidates = candidates(source, title_id(disc).as_deref())?;
+    match samples {
+        Some(samples) => pick(source, &candidates, |key| {
+            super::key_decrypts_a_sample(&samples, key).is_ok()
+        }),
+        None => unprobed(source, &candidates),
     }
-    if let Some(key) = embedded_key_for_disc(disc_path) {
-        return Ok(key);
-    }
-    if let Some(sibling) = resolve_sibling_key_path(key_basis) {
-        return load_key_file(&sibling);
-    }
-    Err(Ps3Error::KeyMissing(key_basis.to_path_buf()))
 }
 
-/// Read the disc's `TITLE_ID` from the plaintext metadata and look it up
-/// in the embedded database. Any read/parse failure yields `None` so
-/// resolution falls through to a `.dkey` file.
-fn embedded_key_for_disc(disc_path: &Path) -> Option<Ps3Key> {
-    let title_id = crate::sony::ps3::read_ps3_info(disc_path).ok()?.title_id?;
-    crate::sony::ps3::embedded_keys::embedded_key(&title_id)
+/// The key `info` reports for the PS3 disc at `path`, found as by
+/// [`info_key`].
+///
+/// # Errors
+/// As [`info_key`], plus errors opening the disc or reading its region
+/// table. A disc without a valid table has nothing to probe.
+pub fn ps3_info_key(path: &Path, source: &Ps3KeySource) -> Ps3Result<Ps3Key> {
+    let file = File::open(path)?;
+    let regions = match super::read_region_table(&file) {
+        Ok((regions, _)) => regions,
+        Err(Ps3Error::InvalidRegionTable(_)) => Vec::new(),
+        Err(err) => return Err(err),
+    };
+    info_key(&file, &regions, source, title_id(&file).as_deref())
 }
 
-pub(super) fn load_key_file(path: &Path) -> Ps3Result<Ps3Key> {
-    fs::read(path)
-        .map_err(|e| {
-            Ps3Error::Io(std::io::Error::new(
-                e.kind(),
-                format!("{}: {e}", path.display()),
-            ))
-        })
-        .and_then(|contents| Ps3Key::from_dkey_contents(&contents))
+/// The key `info` reports for `disc`, a disc with the encrypted `regions`
+/// and `title_id`: the first candidate that turns an encrypted sample into
+/// plaintext, as [`resolve_ps3_key`] picks it. Only when there is nothing
+/// to probe, such as on a decrypted disc, it is the first targeted
+/// candidate.
+///
+/// # Errors
+/// [`Ps3Error::Keys`] when the `--key` file cannot be read,
+/// [`Ps3Error::KeyNotInFile`] when no key in it fits,
+/// [`Ps3Error::KeyMissing`] when there is no candidate,
+/// [`Ps3Error::KeyMismatch`] when none fits, and I/O errors.
+pub(super) fn info_key(
+    disc: &File,
+    regions: &[Region],
+    source: &Ps3KeySource,
+    title_id: Option<&str>,
+) -> Ps3Result<Ps3Key> {
+    let candidates = candidates(source, title_id)?;
+    match super::encrypted_samples(disc, regions) {
+        Ok(samples) => pick(source, &candidates, |key| {
+            super::key_decrypts_a_sample(&samples, key).is_ok()
+        }),
+        Err(Ps3Error::AlreadyDecrypted) => candidates
+            .into_iter()
+            .find(|candidate| candidate.targeted)
+            .map(|candidate| candidate.key)
+            .ok_or_else(|| not_found(source, true)),
+        Err(err) => Err(err),
+    }
 }
 
-pub(super) fn resolve_sibling_key_path(input: &Path) -> Option<PathBuf> {
-    let mut sibling = input.to_path_buf();
-    sibling.set_extension("dkey");
-    sibling.is_file().then_some(sibling)
+/// The disc's `TITLE_ID` from its plaintext metadata.
+pub(super) fn title_id(disc: &File) -> Option<String> {
+    let mut src = disc;
+    super::info::read_ps3_info_from(&mut src, 0)
+        .ok()?
+        .0
+        .title_id
+}
+
+/// Every key candidate for a disc with `title_id`, in the order they are
+/// tried.
+///
+/// # Errors
+/// Fails when the `--key` file cannot be read. A searched file that cannot
+/// be read is skipped with a warning.
+pub(super) fn candidates(
+    source: &Ps3KeySource,
+    title_id: Option<&str>,
+) -> Ps3Result<Vec<Candidate>> {
+    let hints: Vec<&str> = [
+        title_id,
+        stem(&source.basis),
+        source.archive.as_deref().and_then(stem),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let mut out = Vec::new();
+    if let Some(file) = &source.file {
+        push_file(
+            &mut out,
+            file,
+            &parse_key_file(file, &read_capped(file)?),
+            &hints,
+        );
+        return Ok(out);
+    }
+    for ext in ["dkey", "key"] {
+        let path = source.basis.with_extension(ext);
+        if let Some(list) = read_searched(&path) {
+            push_file(&mut out, &path, &list, &hints);
+        }
+    }
+    for path in find_files(&source.dirs, &[DISC_KEY_LIST]) {
+        if let Some(list) = read_searched(&path) {
+            push_list(&mut out, &list, &hints);
+        }
+    }
+    // Each candidate costs a check against the disc, so the found files
+    // together get the budget of one file.
+    if out.len() > MAX_FILE_KEYS {
+        log::warn!(
+            "{} disc key candidates found; only the first {MAX_FILE_KEYS} are tried",
+            out.len()
+        );
+        out.truncate(MAX_FILE_KEYS);
+    }
+    if let Some(key) = title_id.and_then(embedded_key) {
+        out.push(Candidate {
+            key,
+            targeted: true,
+            single: false,
+        });
+    }
+    Ok(out)
+}
+
+/// The first candidate `accepts` takes, trying each key once.
+///
+/// # Errors
+/// [`Ps3Error::KeyNotInFile`] when the `--key` file holds no accepted key,
+/// else [`Ps3Error::KeyMissing`] without any candidate and
+/// [`Ps3Error::KeyMismatch`] when none was accepted.
+pub(super) fn pick(
+    source: &Ps3KeySource,
+    candidates: &[Candidate],
+    mut accepts: impl FnMut(&Ps3Key) -> bool,
+) -> Ps3Result<Ps3Key> {
+    let mut tried = HashSet::new();
+    candidates
+        .iter()
+        .map(|candidate| candidate.key)
+        .filter(|key| tried.insert(key.0))
+        .find(|key| accepts(key))
+        .ok_or_else(|| not_found(source, candidates.is_empty()))
+}
+
+/// The key a run without the probe uses: the first targeted candidate when
+/// it is the one key of a file named after the disc, else the targeted key
+/// the lists and the embedded table agree on.
+fn unprobed(source: &Ps3KeySource, candidates: &[Candidate]) -> Ps3Result<Ps3Key> {
+    let mut targeted = candidates.iter().filter(|candidate| candidate.targeted);
+    let first = targeted.next().ok_or_else(|| not_found(source, true))?;
+    if !first.single && targeted.any(|candidate| candidate.key != first.key) {
+        return Err(Ps3Error::AmbiguousKey);
+    }
+    Ok(first.key)
+}
+
+/// The error for a disc no candidate fits; `none` means there was no
+/// candidate to try.
+fn not_found(source: &Ps3KeySource, none: bool) -> Ps3Error {
+    match &source.file {
+        Some(file) => Ps3Error::KeyNotInFile(file.clone()),
+        None if none => Ps3Error::KeyMissing(source.basis.clone()),
+        None => Ps3Error::KeyMismatch,
+    }
+}
+
+/// Adds the keys of the key file `path`, a sibling or the `--key` file. Its
+/// one key is named for the disc when its label names the disc or, without
+/// a label, when the file's name does. Any other file is read as a list, so
+/// a key labeled for another disc is never taken unchecked.
+fn push_file(out: &mut Vec<Candidate>, path: &Path, list: &DiscKeyList, hints: &[&str]) {
+    match list.entries.as_slice() {
+        [entry]
+            if entry
+                .label
+                .as_deref()
+                .or_else(|| stem(path))
+                .is_some_and(|name| names_disc(name, hints)) =>
+        {
+            out.push(Candidate {
+                key: Ps3Key(entry.key),
+                targeted: true,
+                single: true,
+            });
+        }
+        _ => push_list(out, list, hints),
+    }
+}
+
+/// Adds every key of a list, the ones whose label names the disc first.
+fn push_list(out: &mut Vec<Candidate>, list: &DiscKeyList, hints: &[&str]) {
+    let targeted = list.matching(hints).len();
+    out.extend(
+        list.ordered(hints)
+            .into_iter()
+            .enumerate()
+            .map(|(i, key)| Candidate {
+                key: Ps3Key(key),
+                targeted: i < targeted,
+                single: false,
+            }),
+    );
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::keys::KeysError;
+    use crate::sony::ps3::SECTOR_SIZE;
+    use crate::sony::ps3::crypto::encrypt_sector;
+    use crate::sony::ps3::fs::tests::{EBOOT_LBA, LIC_LBA, build_ps3_iso};
+    use crate::util::sfo::test_fixtures::{Val, build_sfo};
+    use std::fs;
 
-    const HEX_KEY: &str = "000102030405060708090A0B0C0D0E0F";
-    const RAW_KEY: [u8; 16] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+    const TITLE_ID: &str = "BLUS30490";
+    const KEY: [u8; 16] = [0x24; 16];
 
-    #[test]
-    fn missing_override_path_reports_key_missing_for_the_override() {
-        let dir = tempfile::tempdir().unwrap();
-        let input = dir.path().join("game.iso");
-        std::fs::write(&input, b"").unwrap();
-        let override_path = dir.path().join("nope.dkey");
+    fn hex(key: &[u8; 16]) -> String {
+        hex::encode_upper(key)
+    }
 
-        let err = resolve_ps3_key(&input, &input, Some(&override_path)).unwrap_err();
-        assert!(matches!(err, Ps3Error::KeyMissing(p) if p == override_path));
+    /// A disc whose `PARAM.SFO` holds `title_id` and whose one region
+    /// meant to be encrypted, `LIC.DAT` and `EBOOT.BIN`, holds
+    /// low-diversity plaintext.
+    fn clear_disc(title_id: &'static str) -> Vec<u8> {
+        let sfo = build_sfo(&[("TITLE_ID", Val::Str(title_id))]);
+        let mut iso = build_ps3_iso(b"sfb-bytes", &sfo);
+        iso.resize(iso.len() + SECTOR_SIZE, 0);
+        let last = (iso.len() / SECTOR_SIZE) as u32 - 1;
+        iso[0..4].copy_from_slice(&2u32.to_be_bytes());
+        for (i, v) in [LIC_LBA - 1, EBOOT_LBA + 1, last].iter().enumerate() {
+            iso[0x0C + i * 4..0x10 + i * 4].copy_from_slice(&v.to_be_bytes());
+        }
+        for (i, b) in iso[LIC_LBA as usize * SECTOR_SIZE..(EBOOT_LBA as usize + 1) * SECTOR_SIZE]
+            .iter_mut()
+            .enumerate()
+        {
+            *b = (i % 16) as u8;
+        }
+        iso
+    }
+
+    /// [`clear_disc`] with its encrypted region encrypted with `key`.
+    fn disc(title_id: &'static str, key: &[u8; 16]) -> Vec<u8> {
+        let mut iso = clear_disc(title_id);
+        for lba in LIC_LBA..=EBOOT_LBA {
+            let at = lba as usize * SECTOR_SIZE;
+            encrypt_sector(key, lba, &mut iso[at..at + SECTOR_SIZE]);
+        }
+        iso
+    }
+
+    /// Writes `image` as `<dir>/game/Game.iso` and returns the path plus a
+    /// source that searches `<dir>/keys` only.
+    fn setup(dir: &Path, image: &[u8]) -> (PathBuf, Ps3KeySource) {
+        let games = dir.join("game");
+        let keys = dir.join("keys");
+        fs::create_dir_all(&games).unwrap();
+        fs::create_dir_all(&keys).unwrap();
+        let iso = games.join("Game.iso");
+        fs::write(&iso, image).unwrap();
+        let source = Ps3KeySource {
+            basis: iso.clone(),
+            dirs: vec![games, keys],
+            ..Default::default()
+        };
+        (iso, source)
+    }
+
+    fn write_list(source: &Ps3KeySource, text: &str) {
+        fs::write(source.dirs[1].join(DISC_KEY_LIST), text).unwrap();
+    }
+
+    fn resolve(iso: &Path, source: &Ps3KeySource, skip_probe: bool) -> Ps3Result<Ps3Key> {
+        let file = File::open(iso).unwrap();
+        let (regions, _) = crate::sony::ps3::read_region_table(&file).unwrap();
+        resolve_ps3_key(&file, &regions, source, skip_probe)
     }
 
     #[test]
-    fn override_file_wins() {
+    fn list_picks_the_key_that_fits_among_labeled_unlabeled_and_colliding_entries() {
         let dir = tempfile::tempdir().unwrap();
-        let input = dir.path().join("game.iso");
-        std::fs::write(&input, b"").unwrap();
-        let override_path = dir.path().join("k.dkey");
-        std::fs::write(&override_path, HEX_KEY).unwrap();
+        let (iso, source) = setup(dir.path(), &disc(TITLE_ID, &KEY));
 
-        let key = resolve_ps3_key(&input, &input, Some(&override_path)).unwrap();
-        assert_eq!(key, Ps3Key(RAW_KEY));
+        // Two entries for the TITLE_ID, only the second fits; the
+        // unlabeled entries and the other game never do.
+        write_list(
+            &source,
+            &format!(
+                "# redump pack\n{}\nBLUS-30490 = {} # bad dump\nOther Game (USA) = {}\nnot a key\nblus30490 = 0x{}\n{} ; spare\n",
+                hex(&[0x01; 16]),
+                hex(&[0x02; 16]),
+                hex(&[0x03; 16]),
+                hex(&KEY),
+                hex(&[0x04; 16]),
+            ),
+        );
+        assert_eq!(resolve(&iso, &source, false).unwrap(), Ps3Key(KEY));
+
+        // An unlabeled entry fits too, after the labeled ones miss.
+        write_list(
+            &source,
+            &format!(
+                "BLUS30490 = {}\nOther Game (USA) = {}\n{}\n",
+                hex(&[0x02; 16]),
+                hex(&[0x03; 16]),
+                hex(&KEY),
+            ),
+        );
+        assert_eq!(resolve(&iso, &source, false).unwrap(), Ps3Key(KEY));
+
+        write_list(&source, &format!("BLUS30490 = {}\n", hex(&[0x02; 16])));
+        assert!(matches!(
+            resolve(&iso, &source, false),
+            Err(Ps3Error::KeyMismatch)
+        ));
     }
 
     #[test]
-    fn falls_back_to_sibling_dkey() {
-        // A non-PS3 input can't resolve an embedded key, so a sibling
-        // .dkey is used.
+    fn dkey_and_raw_key_siblings_are_read() {
         let dir = tempfile::tempdir().unwrap();
-        let input = dir.path().join("game.iso");
-        std::fs::write(&input, b"").unwrap();
-        std::fs::write(dir.path().join("game.dkey"), HEX_KEY).unwrap();
+        let (iso, source) = setup(dir.path(), &disc(TITLE_ID, &KEY));
 
-        let key = resolve_ps3_key(&input, &input, None).unwrap();
-        assert_eq!(key, Ps3Key(RAW_KEY));
+        fs::write(iso.with_extension("dkey"), hex(&KEY).to_lowercase()).unwrap();
+        assert_eq!(resolve(&iso, &source, false).unwrap(), Ps3Key(KEY));
+
+        fs::remove_file(iso.with_extension("dkey")).unwrap();
+        fs::write(iso.with_extension("key"), KEY).unwrap();
+        assert_eq!(resolve(&iso, &source, false).unwrap(), Ps3Key(KEY));
+
+        // A stale .dkey falls through to the .key that fits.
+        fs::write(iso.with_extension("dkey"), hex(&[0x99; 16])).unwrap();
+        assert_eq!(resolve(&iso, &source, false).unwrap(), Ps3Key(KEY));
+    }
+
+    #[test]
+    fn basis_and_archive_stems_name_the_disc() {
+        let dir = tempfile::tempdir().unwrap();
+        let (iso, mut source) = setup(dir.path(), &disc("ZZZZ00000", &KEY));
+        write_list(
+            &source,
+            &format!("{}\nGame = {}\n", hex(&[0x01; 16]), hex(&KEY)),
+        );
+        assert_eq!(resolve(&iso, &source, true).unwrap(), Ps3Key(KEY));
+
+        source.archive = Some(dir.path().join("game/Game (Disc).zip"));
+        write_list(
+            &source,
+            &format!("{}\nGame (Disc) = {}\n", hex(&[0x01; 16]), hex(&KEY)),
+        );
+        assert_eq!(resolve(&iso, &source, true).unwrap(), Ps3Key(KEY));
+    }
+
+    #[test]
+    fn new_names_an_archive_member_after_itself_beside_the_archive() {
+        let dir = tempfile::tempdir().unwrap();
+        let zip = dir.path().join("Game (Disc).zip");
+        let staged = dir.path().join("tmp/Game.iso");
+
+        let source = Ps3KeySource::new(&zip, &staged, None);
+        assert_eq!(source.basis, dir.path().join("Game.iso"));
+        assert_eq!(source.archive, Some(zip));
+        assert_eq!(source.dirs.first(), Some(&dir.path().to_path_buf()));
+
+        let source = Ps3KeySource::new(&staged, &staged, None);
+        assert_eq!((source.basis, source.archive), (staged, None));
+    }
+
+    #[test]
+    fn siblings_come_before_lists_and_the_embedded_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let (iso, source) = setup(dir.path(), &disc(TITLE_ID, &KEY));
+        write_list(&source, &format!("BLUS30490 = {}\n", hex(&[0x02; 16])));
+        fs::write(iso.with_extension("key"), [0x01; 16]).unwrap();
+        fs::write(iso.with_extension("dkey"), hex(&KEY)).unwrap();
+
+        let keys: Vec<Ps3Key> = candidates(&source, Some(TITLE_ID))
+            .unwrap()
+            .into_iter()
+            .map(|candidate| candidate.key)
+            .collect();
+        let mut expected = vec![Ps3Key(KEY), Ps3Key([0x01; 16]), Ps3Key([0x02; 16])];
+        expected.extend(embedded_key(TITLE_ID));
+        assert_eq!(keys, expected);
+    }
+
+    #[test]
+    fn found_files_share_one_file_budget_and_keep_the_embedded_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let (iso, source) = setup(dir.path(), &disc(TITLE_ID, &KEY));
+        let list: String = (0..MAX_FILE_KEYS as u128)
+            .map(|i| format!("{i:032X}\n"))
+            .collect();
+        fs::write(iso.with_extension("dkey"), list).unwrap();
+        write_list(&source, &format!("{}\n", hex(&KEY)));
+
+        let keys: Vec<Ps3Key> = candidates(&source, Some(TITLE_ID))
+            .unwrap()
+            .into_iter()
+            .map(|candidate| candidate.key)
+            .collect();
+        let mut expected: Vec<Ps3Key> = (0..MAX_FILE_KEYS as u128)
+            .map(|i| Ps3Key(i.to_be_bytes()))
+            .collect();
+        expected.extend(embedded_key(TITLE_ID));
+        assert_eq!(keys, expected);
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[test]
+    fn sibling_beats_the_embedded_entry() {
+        let embedded = embedded_key(TITLE_ID).expect("embedded entry");
+        let dir = tempfile::tempdir().unwrap();
+        let (iso, source) = setup(dir.path(), &disc(TITLE_ID, &embedded.0));
+
+        // Alone, the embedded entry decrypts the disc.
+        assert_eq!(resolve(&iso, &source, false).unwrap(), embedded);
+
+        // Without the probe a sibling wins over it.
+        fs::write(iso.with_extension("dkey"), hex(&KEY)).unwrap();
+        assert_eq!(resolve(&iso, &source, true).unwrap(), Ps3Key(KEY));
+    }
+
+    #[test]
+    fn key_file_replaces_the_search() {
+        let dir = tempfile::tempdir().unwrap();
+        let (iso, mut source) = setup(dir.path(), &disc(TITLE_ID, &KEY));
+        fs::write(iso.with_extension("dkey"), hex(&KEY)).unwrap();
+        write_list(&source, &format!("BLUS30490 = {}\n", hex(&KEY)));
+        let file = dir.path().join("mine.keys");
+        source.file = Some(file.clone());
+
+        let err = resolve(&iso, &source, false).unwrap_err();
+        assert!(
+            matches!(&err, Ps3Error::Keys(KeysError::Missing(p)) if *p == file),
+            "{err}"
+        );
+
+        fs::write(&file, format!("{}\n", hex(&[0x99; 16]))).unwrap();
+        let err = resolve(&iso, &source, false).unwrap_err();
+        assert!(
+            matches!(&err, Ps3Error::KeyNotInFile(p) if *p == file),
+            "{err}"
+        );
+        assert!(err.to_string().contains(&file.display().to_string()));
+
+        fs::write(&file, format!("{}\n{}\n", hex(&[0x99; 16]), hex(&KEY))).unwrap();
+        assert_eq!(resolve(&iso, &source, false).unwrap(), Ps3Key(KEY));
     }
 
     #[test]
     fn no_key_anywhere_reports_key_missing_for_the_basis() {
         let dir = tempfile::tempdir().unwrap();
-        let input = dir.path().join("game.iso");
-        std::fs::write(&input, b"").unwrap();
+        // A TITLE_ID the embedded table lacks.
+        let (iso, source) = setup(dir.path(), &disc("ZZZZ00000", &KEY));
 
-        let err = resolve_ps3_key(&input, &input, None).unwrap_err();
-        assert!(matches!(err, Ps3Error::KeyMissing(p) if p == input));
+        let err = resolve(&iso, &source, false).unwrap_err();
+        assert!(matches!(err, Ps3Error::KeyMissing(p) if p == iso));
+    }
+
+    #[test]
+    fn skip_probe_uses_the_one_targeted_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let (iso, source) = setup(dir.path(), &disc("ZZZZ00000", &KEY));
+
+        // Only the labeled entry counts, even though it is listed last.
+        write_list(
+            &source,
+            &format!("{}\nZZZZ-00000 = {}\n", hex(&[0x01; 16]), hex(&[0x02; 16])),
+        );
+        assert_eq!(resolve(&iso, &source, true).unwrap(), Ps3Key([0x02; 16]));
+
+        write_list(&source, &format!("{}\n", hex(&KEY)));
+        assert!(matches!(
+            resolve(&iso, &source, true),
+            Err(Ps3Error::KeyMissing(_))
+        ));
+    }
+
+    #[test]
+    fn skip_probe_refuses_two_targeted_keys_unless_a_sibling_names_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let (iso, source) = setup(dir.path(), &disc("ZZZZ00000", &KEY));
+        write_list(
+            &source,
+            &format!(
+                "ZZZZ00000 = {}\nZZZZ00000 = {}\n",
+                hex(&[0x01; 16]),
+                hex(&KEY)
+            ),
+        );
+        assert!(matches!(
+            resolve(&iso, &source, true),
+            Err(Ps3Error::AmbiguousKey)
+        ));
+        // The probe still tells them apart.
+        assert_eq!(resolve(&iso, &source, false).unwrap(), Ps3Key(KEY));
+
+        fs::write(iso.with_extension("dkey"), hex(&[0x03; 16])).unwrap();
+        assert_eq!(resolve(&iso, &source, true).unwrap(), Ps3Key([0x03; 16]));
+    }
+
+    #[test]
+    fn info_key_is_picked_by_the_probe_and_falls_back_to_the_first_targeted() {
+        let dir = tempfile::tempdir().unwrap();
+        let (iso, source) = setup(dir.path(), &disc("ZZZZ00000", &KEY));
+        let list = format!(
+            "ZZZZ00000 = {}\n{}\nZZZZ00000 = {}\n",
+            hex(&[0x01; 16]),
+            hex(&KEY),
+            hex(&[0x02; 16])
+        );
+        write_list(&source, &list);
+        // The unlabeled key decrypts the disc; the labeled ones do not.
+        assert_eq!(ps3_info_key(&iso, &source).unwrap(), Ps3Key(KEY));
+
+        // A decrypted disc has nothing to probe.
+        let (iso, source) = setup(dir.path(), &clear_disc("ZZZZ00000"));
+        write_list(&source, &list);
+        assert_eq!(ps3_info_key(&iso, &source).unwrap(), Ps3Key([0x01; 16]));
+        write_list(&source, &format!("{}\n", hex(&KEY)));
+        assert!(matches!(
+            ps3_info_key(&iso, &source),
+            Err(Ps3Error::KeyMissing(_))
+        ));
+    }
+
+    #[test]
+    fn a_one_key_file_counts_for_the_disc_only_when_it_names_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (iso, mut source) = setup(dir.path(), &disc("ZZZZ00000", &KEY));
+        let file = dir.path().join("keys/one.dkey");
+        source.file = Some(file.clone());
+
+        // A --key file named after something else, or labeled for another
+        // disc, is a list entry: the probe still finds it, but it is not
+        // used unchecked.
+        for text in [hex(&KEY), format!("Other Game = {}", hex(&KEY))] {
+            fs::write(&file, &text).unwrap();
+            assert_eq!(resolve(&iso, &source, false).unwrap(), Ps3Key(KEY));
+            assert!(matches!(
+                resolve(&iso, &source, true),
+                Err(Ps3Error::KeyNotInFile(_))
+            ));
+        }
+
+        // Its label or its file name names the disc.
+        fs::write(&file, format!("ZZZZ-00000 = {}", hex(&[0x01; 16]))).unwrap();
+        assert_eq!(resolve(&iso, &source, true).unwrap(), Ps3Key([0x01; 16]));
+        let file = dir.path().join("keys/Game.dkey");
+        fs::write(&file, [0x02; 16]).unwrap();
+        source.file = Some(file);
+        assert_eq!(resolve(&iso, &source, true).unwrap(), Ps3Key([0x02; 16]));
+
+        // A sibling labeled for another disc is not used unchecked either.
+        source.file = None;
+        fs::write(
+            iso.with_extension("dkey"),
+            format!("Other Game = {}", hex(&[0x03; 16])),
+        )
+        .unwrap();
+        assert!(matches!(
+            resolve(&iso, &source, true),
+            Err(Ps3Error::KeyMissing(_))
+        ));
     }
 }

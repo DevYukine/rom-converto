@@ -36,6 +36,7 @@ pub mod cso;
 pub mod dat;
 pub mod disc;
 pub mod info;
+pub mod keys;
 pub mod microsoft;
 pub mod nintendo;
 pub mod patch;

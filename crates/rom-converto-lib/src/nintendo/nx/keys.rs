@@ -8,6 +8,10 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::keys::KeysError;
+use crate::keys::console::holds_switch_key;
+use crate::keys::search::{MAX_FILE_LEN, read_capped, search_dirs};
+use crate::keys::text::parse_key_file;
 use crate::nintendo::nx::error::{NxError, NxResult};
 
 /// The three key area categories an NCA key area entry can be encrypted
@@ -133,58 +137,74 @@ impl KeySet {
     }
 }
 
-/// On miss, returns `KeyfileMissing` with every path that was tried so
-/// the error message tells the user exactly where to drop the file.
-/// When `explicit` is provided only that path is honored: as in the
-/// reference tool, the fallback search is skipped so a typo'd `--keys`
-/// flag is loud instead of silently resolving to a different file.
-pub fn load_keyset(explicit: Option<&Path>) -> NxResult<KeySet> {
-    let path = find_keys_file(explicit)
-        .ok_or_else(|| NxError::KeyfileMissing(candidate_paths(explicit)))?;
-    let content = fs::read_to_string(&path)?;
+/// File name of the Switch keyset.
+const PROD_KEYS: &str = "prod.keys";
+
+/// Returns the folders searched for `prod.keys` for `basis`: the key search
+/// folders, then the legacy `~/.switch` and `%USERPROFILE%\.switch`.
+pub fn keys_dirs(basis: Option<&Path>) -> Vec<PathBuf> {
+    let mut folders = search_dirs(basis);
+    folders.extend(dirs::home_dir().map(|home| home.join(".switch")));
+    folders.extend(
+        std::env::var_os("USERPROFILE").map(|profile| PathBuf::from(profile).join(".switch")),
+    );
+    folders
+}
+
+/// Loads the keyset from `explicit` alone when given, else from the first
+/// `prod.keys` in `dirs` (see [`keys_dirs`]). The explicit file skips the
+/// search so a typo'd `--keys` flag is loud instead of silently resolving to
+/// a different file.
+///
+/// # Errors
+/// [`NxError::KeyfileMissing`] listing every path tried, [`NxError::Keys`]
+/// when the file cannot be read or has a malformed line, and
+/// [`NxError::InvalidKeyHex`] for a Switch key of the wrong length.
+pub fn load_keyset(explicit: Option<&Path>, dirs: &[PathBuf]) -> NxResult<KeySet> {
+    let path = find_keys_file(explicit, dirs)
+        .ok_or_else(|| NxError::KeyfileMissing(candidate_paths(explicit, dirs)))?;
+    let text = String::from_utf8(read_capped(&path)?)
+        .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))?;
     let mut keyset = KeySet::default();
-    for raw in content.trim_start_matches('\u{feff}').lines() {
-        let line = strip_comment(raw).trim();
-        if line.is_empty() {
-            continue;
-        }
-        let (key, value) = match line.split_once('=') {
-            Some((k, v)) => (k.trim(), v.trim()),
-            None => return Err(NxError::KeyfileParse { line: raw.into() }),
-        };
-        ingest(&mut keyset, key, value)?;
+    for line in parse_key_file(&path, &text)? {
+        ingest(&mut keyset, &line.name, &line.value)?;
     }
     Ok(keyset)
 }
 
-/// The `prod.keys` file an operation would use: the explicit path when
-/// given (no fallback, same as `load_keyset`), else the first existing
-/// default candidate.
-pub fn find_keys_file(explicit: Option<&Path>) -> Option<PathBuf> {
-    candidate_paths(explicit).into_iter().find(|p| p.is_file())
+/// The `prod.keys` file [`load_keyset`] would read: `explicit` when it
+/// exists (no fallback), else the first one in `dirs`. A searched file over
+/// the 16 MiB key file cap is skipped with a warning.
+pub fn find_keys_file(explicit: Option<&Path>, dirs: &[PathBuf]) -> Option<PathBuf> {
+    candidate_paths(explicit, dirs).into_iter().find(|path| {
+        let Ok(meta) = fs::metadata(path) else {
+            return false;
+        };
+        if explicit.is_none() && meta.is_file() && meta.len() > MAX_FILE_LEN {
+            log::warn!("{}; skipped", KeysError::TooLarge(path.clone()));
+            return false;
+        }
+        meta.is_file()
+    })
 }
 
-fn candidate_paths(explicit: Option<&Path>) -> Vec<PathBuf> {
+/// Returns `keys` unless it is a readable file without a Switch key name
+/// (`header_key`, `master_key_*`, `titlekek_*`, `key_area_key_*`). `info`
+/// and `organize` also take console key files with `--keys` and search for
+/// `prod.keys` past those. A file that cannot be read stays, so loading it
+/// reports why.
+pub fn switch_keys(keys: Option<&Path>) -> Option<&Path> {
+    keys.filter(|path| match read_capped(path) {
+        Ok(bytes) => holds_switch_key(path, &bytes),
+        Err(_) => true,
+    })
+}
+
+fn candidate_paths(explicit: Option<&Path>, dirs: &[PathBuf]) -> Vec<PathBuf> {
     match explicit {
-        Some(p) => vec![p.to_path_buf()],
-        None => default_candidate_paths(),
+        Some(path) => vec![path.to_path_buf()],
+        None => dirs.iter().map(|dir| dir.join(PROD_KEYS)).collect(),
     }
-}
-
-fn default_candidate_paths() -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    if let Some(home) = dirs::home_dir() {
-        out.push(home.join(".switch").join("prod.keys"));
-    }
-    if let Some(profile) = std::env::var_os("USERPROFILE") {
-        out.push(PathBuf::from(profile).join(".switch").join("prod.keys"));
-    }
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(dir) = exe.parent()
-    {
-        out.push(dir.join("prod.keys"));
-    }
-    out
 }
 
 fn ingest(set: &mut KeySet, key: &str, value: &str) -> NxResult<()> {
@@ -250,6 +270,8 @@ fn strip_comment(line: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::keys::KeysError;
+    use crate::keys::search::search_dirs_from;
     use std::io::Write;
     use tempfile::NamedTempFile;
 
@@ -267,7 +289,7 @@ mod tests {
              key_area_key_application_00 = AABBCCDDEEFF00112233445566778899\n\
              # comment\n",
         );
-        let set = load_keyset(Some(f.path())).unwrap();
+        let set = load_keyset(Some(f.path()), &[]).unwrap();
         assert_eq!(set.header_key.unwrap()[0], 0x00);
         assert_eq!(set.header_key.unwrap()[1], 0x11);
         assert_eq!(set.master_key(0).unwrap()[0], 0x00);
@@ -282,8 +304,8 @@ mod tests {
     fn a_utf8_bom_on_prod_keys_is_ignored() {
         let body = "header_key = 00112233445566778899AABBCCDDEEFF112233445566778899AABBCCDDEEFF00\n\
                     master_key_00 = 00010203040506070809000102030405\n";
-        let plain = load_keyset(Some(write_keys(body).path())).unwrap();
-        let bom = load_keyset(Some(write_keys(&format!("\u{feff}{body}")).path())).unwrap();
+        let plain = load_keyset(Some(write_keys(body).path()), &[]).unwrap();
+        let bom = load_keyset(Some(write_keys(&format!("\u{feff}{body}")).path()), &[]).unwrap();
         assert_eq!(bom.header_key, plain.header_key);
         assert!(bom.header_key.is_some());
         assert_eq!(bom.master_key(0).unwrap(), plain.master_key(0).unwrap());
@@ -310,21 +332,21 @@ mod tests {
     #[test]
     fn rejects_malformed_lines() {
         let f = write_keys("garbage\n");
-        let err = load_keyset(Some(f.path())).unwrap_err();
-        assert!(matches!(err, NxError::KeyfileParse { .. }));
+        let err = load_keyset(Some(f.path()), &[]).unwrap_err();
+        assert!(matches!(err, NxError::Keys(KeysError::Syntax { .. })));
     }
 
     #[test]
     fn rejects_bad_hex_length() {
         let f = write_keys("master_key_00 = 0011\n");
-        let err = load_keyset(Some(f.path())).unwrap_err();
+        let err = load_keyset(Some(f.path()), &[]).unwrap_err();
         assert!(matches!(err, NxError::InvalidKeyHex { .. }));
     }
 
     #[test]
     fn missing_index_returns_descriptive_error() {
         let f = write_keys("master_key_00 = 00010203040506070809000102030405\n");
-        let set = load_keyset(Some(f.path())).unwrap();
+        let set = load_keyset(Some(f.path()), &[]).unwrap();
         let err = set.master_key(5).unwrap_err();
         assert!(matches!(err, NxError::MissingKey { name } if name == "master_key_05"));
     }
@@ -335,16 +357,120 @@ mod tests {
             "header_key = 00112233445566778899AABBCCDDEEFF112233445566778899AABBCCDDEEFF00\n\
              eticket_rsa_kek = 00010203040506070809000102030405\n",
         );
-        load_keyset(Some(f.path())).unwrap();
+        load_keyset(Some(f.path()), &[]).unwrap();
     }
 
     #[test]
-    fn missing_file_lists_candidates() {
+    fn missing_explicit_file_errors_without_searching() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(PROD_KEYS), HEADER_KEY_LINE).unwrap();
         let bogus = PathBuf::from("/definitely/not/here/prod.keys");
-        let err = load_keyset(Some(&bogus)).unwrap_err();
+        let err = load_keyset(Some(&bogus), &[dir.path().to_path_buf()]).unwrap_err();
         match err {
-            NxError::KeyfileMissing(paths) => assert!(paths.contains(&bogus)),
+            NxError::KeyfileMissing(paths) => assert_eq!(paths, [bogus]),
             other => panic!("unexpected error: {other:?}"),
         }
+    }
+
+    #[test]
+    fn missing_search_lists_every_candidate() {
+        let dirs = [PathBuf::from("/nowhere/a"), PathBuf::from("/nowhere/b")];
+        match load_keyset(None, &dirs).unwrap_err() {
+            NxError::KeyfileMissing(paths) => {
+                assert_eq!(paths, [dirs[0].join(PROD_KEYS), dirs[1].join(PROD_KEYS)])
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
+    }
+
+    const HEADER_KEY_LINE: &str =
+        "header_key = 00112233445566778899AABBCCDDEEFF112233445566778899AABBCCDDEEFF00\n";
+
+    #[test]
+    fn prod_keys_next_to_the_input_is_found_first() {
+        let root = tempfile::tempdir().unwrap();
+        let (games, exe) = (root.path().join("games"), root.path().join("exe"));
+        for (dir, byte) in [(&games, "11"), (&exe, "22")] {
+            std::fs::create_dir(dir).unwrap();
+            std::fs::write(
+                dir.join(PROD_KEYS),
+                format!("master_key_00 = {}\n", byte.repeat(16)),
+            )
+            .unwrap();
+        }
+        let input = games.join("game.nsp");
+        let dirs = search_dirs_from(Some(&input), Some(&exe), None, None);
+        assert_eq!(find_keys_file(None, &dirs), Some(games.join(PROD_KEYS)));
+        assert_eq!(
+            load_keyset(None, &dirs).unwrap().master_key(0).unwrap(),
+            &[0x11; 16]
+        );
+    }
+
+    #[test]
+    fn legacy_switch_folder_comes_after_the_search_folders() {
+        let folders = keys_dirs(None);
+        let search = search_dirs(None);
+        assert_eq!(folders[..search.len()], search[..]);
+        if let Some(home) = dirs::home_dir() {
+            assert!(folders[search.len()..].contains(&home.join(".switch")));
+        }
+
+        let root = tempfile::tempdir().unwrap();
+        let (config, legacy) = (root.path().join("config"), root.path().join(".switch"));
+        std::fs::create_dir(&config).unwrap();
+        std::fs::create_dir(&legacy).unwrap();
+        std::fs::write(legacy.join(PROD_KEYS), HEADER_KEY_LINE).unwrap();
+        let mut dirs = search_dirs_from(None, None, None, Some(&config));
+        dirs.push(legacy.clone());
+        assert_eq!(find_keys_file(None, &dirs), Some(legacy.join(PROD_KEYS)));
+        std::fs::write(config.join(PROD_KEYS), HEADER_KEY_LINE).unwrap();
+        assert_eq!(find_keys_file(None, &dirs), Some(config.join(PROD_KEYS)));
+    }
+
+    #[test]
+    fn oversized_prod_keys_is_skipped_by_the_search_but_an_error_when_named() {
+        let root = tempfile::tempdir().unwrap();
+        let (big, small) = (root.path().join("big"), root.path().join("small"));
+        std::fs::create_dir(&big).unwrap();
+        std::fs::create_dir(&small).unwrap();
+        let oversized = big.join(PROD_KEYS);
+        std::fs::File::create(&oversized)
+            .unwrap()
+            .set_len(MAX_FILE_LEN + 1)
+            .unwrap();
+        std::fs::write(small.join(PROD_KEYS), HEADER_KEY_LINE).unwrap();
+        let dirs = [big, small.clone()];
+
+        assert_eq!(find_keys_file(None, &dirs), Some(small.join(PROD_KEYS)));
+        assert!(load_keyset(None, &dirs).unwrap().header_key.is_some());
+        assert!(matches!(
+            load_keyset(Some(&oversized), &dirs),
+            Err(NxError::Keys(KeysError::TooLarge(_)))
+        ));
+    }
+
+    #[test]
+    fn section_headers_and_brackets_are_skipped() {
+        let f = write_keys(&format!(":AES\n[keys]\n{HEADER_KEY_LINE}"));
+        assert!(
+            load_keyset(Some(f.path()), &[])
+                .unwrap()
+                .header_key
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn switch_keys_keeps_only_a_switch_keyset() {
+        let prod = write_keys(HEADER_KEY_LINE);
+        let master = write_keys("master_key_00 = 00010203040506070809000102030405\n");
+        let console = write_keys(":AES\nslot0x2CKeyX = 00000000000000000000000000000000\n");
+        let missing = Path::new("/definitely/not/here/prod.keys");
+        assert_eq!(switch_keys(Some(prod.path())), Some(prod.path()));
+        assert_eq!(switch_keys(Some(master.path())), Some(master.path()));
+        assert_eq!(switch_keys(Some(console.path())), None);
+        assert_eq!(switch_keys(Some(missing)), Some(missing));
+        assert_eq!(switch_keys(None), None);
     }
 }

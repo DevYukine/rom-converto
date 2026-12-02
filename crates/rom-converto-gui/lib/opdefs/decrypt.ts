@@ -142,18 +142,18 @@ const ps3: OpDef = {
 	resultKind: "convert",
 	title: "Decrypt PS3 ISO",
 	subtitle: "Removes disc encryption for emulator use.",
-	dropText: "Drop encrypted .iso files or folders. Uses the built-in key database or a sibling .dkey if no key is set",
+	dropText: "Drop encrypted .iso files or folders. Without a key file, uses a sibling .dkey or .key, then ps3_disc.keys, then the built-in database",
 	acceptedExts: ["iso", ...ARCHIVE_EXTS],
 	browseFilters: [{ name: "PS3 ISO", extensions: ["iso"] }],
 	fields: [
 		{
 			kind: "file",
 			key: "key",
-			label: "Disc key (.dkey)",
-			filters: [{ name: "Disc key", extensions: ["dkey"] }],
+			label: "Disc key",
+			filters: [{ name: "Disc key", extensions: ["dkey", "key", "keys"] }],
 			display: (s) => (s.key ? `${basename(s.key)} ✓` : ""),
-			placeholder: "Automatic (database, then sibling .dkey)",
-			tooltip: "The disc's 16-byte data key. When left empty, it is looked up in the built-in database by the disc's title ID, then a sibling <input>.dkey next to the ISO.",
+			placeholder: "Automatic (sibling .dkey or .key, ps3_disc.keys, database)",
+			tooltip: "A .dkey, a raw 16-byte .key, or a disc key list such as ps3_disc.keys. Only this file is used, and each disc takes the key from it that decrypts the disc. When left empty, a sibling <input>.dkey or <input>.key is tried, then ps3_disc.keys beside the ISO, the app, the current folder or the config folder, then the built-in database by the disc's title ID.",
 		},
 		{
 			kind: "toggle",
@@ -165,7 +165,7 @@ const ps3: OpDef = {
 		...recursiveFields(),
 		deleteSourceField(),
 	],
-	note: "The data key is resolved from the key field above, else the built-in database by title ID, else a sibling <input>.dkey.",
+	note: "The data key comes from the key field above, else a sibling <input>.dkey or <input>.key, else ps3_disc.keys, else the built-in database by title ID.",
 	outputRows: [
 		{
 			kind: "directory",

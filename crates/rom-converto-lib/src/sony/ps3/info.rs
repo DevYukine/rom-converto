@@ -7,10 +7,9 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::info::{ContentKind, Image};
-use crate::sony::ps3::embedded_keys::embedded_key;
 use crate::sony::ps3::error::{Ps3Error, Ps3Result};
 use crate::sony::ps3::fs::read_plain_files;
-use crate::sony::ps3::key::{self, Ps3Key};
+use crate::sony::ps3::key::{Ps3Key, Ps3KeySource, info_key};
 use crate::sony::ps3::region::{Region, SECTOR_SIZE, parse_region_table};
 use crate::sony::ps3::sfb::Sfb;
 use crate::util::iso9660::SectorSource;
@@ -65,21 +64,19 @@ pub struct Ps3RootEntry {
     pub is_dir: bool,
 }
 
-/// Reads a PS3 disc's region-table stats and plaintext metadata; no
-/// disc key is needed since it never touches encrypted sectors.
+/// Reads a PS3 disc's region-table stats and plaintext metadata. The
+/// [`Ps3Info::encrypted`] verdict uses the disc key [`info_key`] finds in
+/// `key`; a missing key leaves it `None` without failing the read.
 ///
 /// # Errors
 /// Returns an error if the sector 0 region table cannot be parsed.
-pub fn read_ps3_info(path: &Path) -> Ps3Result<Ps3Info> {
+pub fn read_ps3_info(path: &Path, key: &Ps3KeySource) -> Ps3Result<Ps3Info> {
     let size_bytes = std::fs::metadata(path)?.len();
     let file = std::fs::File::open(path)?;
     let (mut info, regions) = read_ps3_info_from(&mut &file, size_bytes)?;
 
     // Needs the TITLE_ID the core read, so it can't run earlier.
-    let disc_key =
-        info.title_id.as_deref().and_then(embedded_key).or_else(|| {
-            key::resolve_sibling_key_path(path).and_then(|p| key::load_key_file(&p).ok())
-        });
+    let disc_key = info_key(&file, &regions, key, info.title_id.as_deref()).ok();
     info.encrypted = probe_encrypted(path, &regions, disc_key.as_ref());
     Ok(info)
 }
@@ -243,7 +240,7 @@ mod tests {
         let path = dir.path().join("game.iso");
         std::fs::write(&path, &image).expect("write fixture");
 
-        let info = read_ps3_info(&path).expect("read_ps3_info");
+        let info = read_ps3_info(&path, &Ps3KeySource::default()).expect("read_ps3_info");
         assert_eq!(info.category.as_deref(), Some("DG"));
         assert_eq!(info.content_kind, Some(ContentKind::Game));
     }
@@ -261,7 +258,7 @@ mod tests {
         let path = dir.path().join("game.iso");
         std::fs::write(&path, &image).expect("write fixture");
 
-        let info = read_ps3_info(&path).expect("read_ps3_info");
+        let info = read_ps3_info(&path, &Ps3KeySource::default()).expect("read_ps3_info");
         assert!(info.icon.is_some());
         assert!(info.root_files.iter().any(|e| e.name == "PS3_GAME"));
         // No encrypted regions at all, so no key is needed to say so.

@@ -3,23 +3,17 @@
 use super::invalid_arg;
 use super::models::{RunRequest, RunResponse};
 use super::ops::{
-    ConvertTarget, conflict_policy, convert_op, dir_op, dir_op_record, output_exists, planned,
-    preflight_space, required_input, required_output_dir, skipped, skipped_already_done,
+    ConvertTarget, conflict_policy, convert_op, dir_op, dir_op_record, key_basis, output_exists,
+    planned, preflight_space, required_input, required_output_dir, skipped, skipped_already_done,
     stage_input, staged_path,
 };
 use crate::util::ConflictPolicy;
 use std::path::{Path, PathBuf};
 
-use crate::sony::ps3::Ps3Error;
+use crate::sony::ps3::{Ps3Error, Ps3KeySource};
 use crate::util::fs::{file_len, has_ext};
 use crate::util::{CancelToken, OutputVerify, ProgressReporter, spawn_blocking_with_progress};
 use anyhow::Result;
-
-/// Naming basis for the sibling `.dkey` of `source`: next to the staged
-/// input, named after the member when that input is an archive.
-pub(crate) fn ps3_key_basis(staged: &Path, source: &Path) -> PathBuf {
-    staged.with_file_name(source.file_name().unwrap_or_default())
-}
 
 pub(crate) async fn ps3_decrypt(
     req: RunRequest,
@@ -28,7 +22,7 @@ pub(crate) async fn ps3_decrypt(
 ) -> Result<RunResponse> {
     let req = &req;
     let input = required_input(req)?;
-    let staged = input.clone();
+    let basis = key_basis(req, &input).to_path_buf();
     let result = convert_op(
         progress,
         req,
@@ -41,9 +35,7 @@ pub(crate) async fn ps3_decrypt(
         },
         cancel,
         |source, output, cancel| async move {
-            let basis = ps3_key_basis(&staged, &source);
-            let key =
-                crate::sony::ps3::resolve_ps3_key(&source, &basis, req.options.key.as_deref())?;
+            let key = Ps3KeySource::new(&basis, &source, req.options.key.clone());
             crate::sony::ps3::decrypt_ps3_iso(
                 progress,
                 source,

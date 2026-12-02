@@ -5,7 +5,9 @@
 /// Error for an operation that needs a console key this build was compiled
 /// without.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("this build has no embedded console keys (built without the `embedded-keys` feature)")]
+#[error(
+    "this build has no embedded console keys and no key file supplied the key; see docs/keys.md"
+)]
 pub struct NoEmbeddedKeys;
 
 /// Whether this build carries the console keys (the `embedded-keys` feature).
@@ -69,19 +71,21 @@ mod tests {
     }
 
     #[test]
-    fn ps3_chd_decrypt_needs_embedded_keys() {
-        use crate::sony::ps3::Ps3Error;
+    fn ps3_chd_decrypt_reads_a_disc_key_file() {
+        use crate::sony::ps3::Ps3KeySource;
         use crate::sony::ps3::fs::tests::build_ps3_game_iso;
 
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("game.iso");
         std::fs::write(&path, build_ps3_game_iso(Some(&[0x24; 16]))).unwrap();
         std::fs::write(dir.path().join("game.dkey"), "24".repeat(16)).unwrap();
+        let key = Ps3KeySource {
+            basis: path.clone(),
+            ..Default::default()
+        };
 
-        assert!(matches!(
-            crate::sony::ps3::plan_chd_source(&path, Some(&path)),
-            Err(Ps3Error::NoEmbeddedKeys(_))
-        ));
+        let reader = crate::sony::ps3::plan_chd_source(&path, Some(&key)).unwrap();
+        assert!(reader.is_some());
     }
 
     #[test]

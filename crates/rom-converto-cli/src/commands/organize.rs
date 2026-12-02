@@ -63,9 +63,17 @@ pub struct OrganizeCommand {
     #[arg(long = "report", value_name = "FILE")]
     pub report: Option<PathBuf>,
 
-    /// Path to `prod.keys`. Defaults to `$HOME/.switch/prod.keys` on Linux/macOS or `%USERPROFILE%/.switch/prod.keys` on Windows, then the binary's own directory
+    /// Key file to use instead of searching for one: `prod.keys` for Switch inputs, or a console key file for other consoles. See docs/keys.md
     #[arg(long = "keys", value_name = "PRODKEYS")]
     pub keys: Option<PathBuf>,
+
+    /// Disc key file for PS3 and Wii U discs: a .dkey, a raw .key, or a disc key list such as ps3_disc.keys, wiiu_disc.keys or Cemu keys.txt. Only this file is used for every PS3 and Wii U disc in the run, and each disc takes the key from it that decrypts the disc. Optional: when omitted, each disc's key is searched. See docs/keys.md
+    #[arg(long = "key", value_name = "FILE")]
+    pub key: Option<PathBuf>,
+
+    /// 3DS seed database (seeddb.bin) to use instead of searching for one
+    #[arg(long, value_name = "FILE")]
+    pub seeddb: Option<PathBuf>,
 
     /// Compress an encrypted ROM anyway, even though it barely compresses
     #[arg(long = "allow-encrypted", default_value_t = false)]
@@ -317,6 +325,8 @@ fn effective_options(
         .to_string(),
     );
     options.keys = cmd.keys.clone();
+    options.key = cmd.key.clone();
+    options.seeddb = cmd.seeddb.clone();
     options.api_base = cmd
         .api_base
         .clone()

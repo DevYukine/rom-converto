@@ -4,7 +4,7 @@
 mod blocks;
 mod disc;
 mod error;
-mod format;
+pub(crate) mod format;
 mod images;
 mod writer;
 
@@ -18,7 +18,7 @@ pub use error::{PsxPbpError, PsxPbpResult};
 pub(crate) use disc::test_fixtures;
 
 use disc::{DiscImage, check_chd, read_chd_disc_id, read_playlist};
-use format::{MAX_DISCS, MULTIDISC_TABLE_LEN, POPS_MULTIDISC_TABLE};
+use format::{MAX_DISCS, MULTIDISC_TABLE_LEN, pops_multidisc_table};
 use writer::{Assets, Eboot, FAT32_MAX_FILE, SFO_TITLE_SLOT};
 
 use crate::disc::chd::extract_from_chd;
@@ -101,7 +101,7 @@ pub async fn to_pbp(
         input,
         output,
         options,
-        POPS_MULTIDISC_TABLE.as_ref().ok(),
+        pops_multidisc_table(),
         cancel,
     )
     .await
@@ -1058,7 +1058,7 @@ mod tests {
         let eboot = build_one(&m3u, &dir.path().join("out"), &PbpOptions::default()).await;
         let psar = word(&eboot, 0x24) as usize;
         assert_eq!(&eboot[psar..psar + 16], b"PSTITLEIMG000000");
-        let table = POPS_MULTIDISC_TABLE.as_ref().expect("keyed build");
+        let table = pops_multidisc_table().expect("keyed build");
         assert_eq!(&eboot[psar + 0x28C..psar + 0x2CC], table);
     }
 

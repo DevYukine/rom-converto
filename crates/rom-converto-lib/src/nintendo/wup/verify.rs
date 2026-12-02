@@ -25,7 +25,9 @@ use crate::nintendo::wup::disc::compress::{
     build_partition_plan, content_partitions_with_index, parse_si_titles,
 };
 use crate::nintendo::wup::disc::partition::PartitionContentSource;
-use crate::nintendo::wup::disc::{load_disc_key, open_disc, parse_partition_table};
+use crate::nintendo::wup::disc::{
+    DiscKeySource, open_disc, parse_partition_table, resolve_disc_key,
+};
 use crate::nintendo::wup::error::WupError;
 use crate::nintendo::wup::models::WupTmd;
 use crate::nintendo::wup::nus::content_stream::{ContentBytesSource, raw_content_iv};
@@ -62,14 +64,15 @@ pub struct TitleVerdict {
     pub skipped_content: usize,
 }
 
-/// Cancellable version of [`verify_wup`].
+/// Verifies `input`. A disc image is decrypted with the key `key`
+/// resolves.
 ///
 /// # Errors
 /// Returns an error if `cancel` fires, the input type is unrecognized,
 /// or the input cannot be read.
 pub fn verify_wup(
     input: &Path,
-    key_override: Option<&Path>,
+    key: &DiscKeySource,
     progress: &dyn ProgressReporter,
     cancel: &CancelToken,
 ) -> Result<WupVerifyResult> {
@@ -81,15 +84,15 @@ pub fn verify_wup(
             .unwrap_or_default()
             .to_ascii_lowercase();
         return match ext.as_str() {
-            "wua" => structural_verdict(input, None, "wua", cancel),
-            "wud" | "wux" => verify_disc(input, key_override, progress, cancel),
+            "wua" => structural_verdict(input, "wua", cancel),
+            "wud" | "wux" => verify_disc(input, key, progress, cancel),
             other => Err(anyhow!(
                 "wup verify: unsupported file type .{other}; expected .wua, .wud, or .wux"
             )),
         };
     }
     if is_loadiine_dir(input) {
-        return structural_verdict(input, None, "loadiine", cancel);
+        return structural_verdict(input, "loadiine", cancel);
     }
     verify_nus(input, progress, cancel)
 }
@@ -100,7 +103,7 @@ pub fn verify_wup(
 /// See [`verify_wup`].
 pub async fn verify_wup_async(
     input: PathBuf,
-    key_override: Option<PathBuf>,
+    key: DiscKeySource,
     progress: &dyn ProgressReporter,
     cancel: CancelToken,
 ) -> Result<WupVerifyResult> {
@@ -118,7 +121,7 @@ pub async fn verify_wup_async(
     let cancel_bg = cancel.clone();
 
     let mut handle = tokio::task::spawn_blocking(move || -> Result<WupVerifyResult> {
-        verify_wup(&input, key_override.as_deref(), &proxy, &cancel_bg)
+        verify_wup(&input, &key, &proxy, &cancel_bg)
     });
 
     let result;
@@ -242,13 +245,13 @@ fn verify_nus(
 
 fn verify_disc(
     path: &Path,
-    key_override: Option<&Path>,
+    key: &DiscKeySource,
     progress: &dyn ProgressReporter,
     cancel: &CancelToken,
 ) -> Result<WupVerifyResult> {
     check_cancel(cancel)?;
     let mut disc = open_disc(path).map_err(|e| anyhow!("wup verify: open disc: {e}"))?;
-    let key = load_disc_key(path, key_override).map_err(|e| anyhow!("wup verify: {e}"))?;
+    let key = resolve_disc_key(&mut *disc, key).map_err(|e| anyhow!("wup verify: {e}"))?;
     let table = parse_partition_table(&mut *disc, &key)
         .map_err(|e| anyhow!("wup verify: partition table: {e}"))?;
     let si = table
@@ -310,12 +313,12 @@ fn verify_disc(
 /// parses, but no content hashes are compared.
 fn structural_verdict(
     path: &Path,
-    key_override: Option<&Path>,
     kind_label: &str,
     cancel: &CancelToken,
 ) -> Result<WupVerifyResult> {
     check_cancel(cancel)?;
-    let info = crate::nintendo::wup::info::read_info(path, key_override)
+    // `.wua` and loadiine inputs are never decrypted, so no key is needed.
+    let info = crate::nintendo::wup::info::read_info(path, &DiscKeySource::default())
         .map_err(|e| anyhow!("wup verify: parse {kind_label}: {e}"))?;
     check_cancel(cancel)?;
     let mut titles: Vec<TitleVerdict> = info

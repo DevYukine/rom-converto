@@ -834,6 +834,12 @@
       "kind": "bool",
       "explicit_off": false
     },
+    "seeddb": {
+      "flag": "--seeddb",
+      "global": false,
+      "kind": "value",
+      "explicit_off": false
+    },
     "single": {
       "flag": "--single",
       "global": false,
@@ -919,6 +925,7 @@
       "decrypt",
       "delete_source",
       "hunk_size",
+      "key",
       "level",
       "max_depth",
       "on_conflict",
@@ -1034,18 +1041,22 @@
       "compress",
       "decrypt",
       "ensure_ticket_exists",
+      "keys",
       "on_conflict",
       "output_dir",
-      "recursive"
+      "recursive",
+      "seeddb"
     ],
     "ctr.cdn_to_cia": [
       "cleanup",
       "compress",
       "decrypt",
       "ensure_ticket_exists",
+      "keys",
       "on_conflict",
       "output_dir",
-      "recursive"
+      "recursive",
+      "seeddb"
     ],
     "ctr.compress": [
       "allow_encrypted",
@@ -1059,6 +1070,7 @@
       "verify_after"
     ],
     "ctr.convert": [
+      "keys",
       "max_depth",
       "on_conflict",
       "output_dir",
@@ -1076,27 +1088,36 @@
       "verify_after"
     ],
     "ctr.decrypt": [
+      "keys",
       "max_depth",
       "on_conflict",
       "output_dir",
       "output_template",
-      "recursive"
+      "recursive",
+      "seeddb"
     ],
     "ctr.encrypt": [
+      "keys",
       "max_depth",
       "on_conflict",
       "output_dir",
       "output_template",
-      "recursive"
+      "recursive",
+      "seeddb"
     ],
-    "ctr.generate-cdn-ticket": [],
-    "ctr.generate_cdn_ticket": [],
+    "ctr.generate-cdn-ticket": [
+      "keys"
+    ],
+    "ctr.generate_cdn_ticket": [
+      "keys"
+    ],
     "ctr.unbundle": [
       "on_conflict",
       "output_dir"
     ],
     "ctr.verify": [
       "content_hashes",
+      "keys",
       "max_depth",
       "recursive"
     ],
@@ -1133,6 +1154,7 @@
       "api_base",
       "dat_id",
       "dat_name",
+      "keys",
       "max_depth",
       "on_conflict",
       "platform",
@@ -1142,10 +1164,12 @@
       "algo",
       "api_base",
       "input_checksum_max",
-      "input_checksum_min"
+      "input_checksum_min",
+      "keys"
     ],
     "dat.rename": [
       "api_base",
+      "keys",
       "max_depth",
       "on_conflict",
       "recursive",
@@ -1154,6 +1178,7 @@
     "dat.scan": [
       "algo",
       "api_base",
+      "keys",
       "max_depth",
       "quick",
       "report"
@@ -1163,6 +1188,7 @@
       "api_base",
       "input_checksum_max",
       "input_checksum_min",
+      "keys",
       "max_depth",
       "quick",
       "recursive",
@@ -1171,6 +1197,7 @@
     "dol.compress": [
       "chunk_size",
       "delete_source",
+      "keys",
       "level",
       "max_depth",
       "on_conflict",
@@ -1184,6 +1211,7 @@
       "block_size",
       "chunk_size",
       "format",
+      "keys",
       "level",
       "max_depth",
       "on_conflict",
@@ -1195,6 +1223,7 @@
     ],
     "dol.decompress": [
       "delete_source",
+      "keys",
       "max_depth",
       "on_conflict",
       "output_dir",
@@ -1206,6 +1235,7 @@
     ],
     "dol.migrate": [
       "chunk_size",
+      "keys",
       "level",
       "recursive",
       "skip_verify"
@@ -1213,22 +1243,29 @@
     "dol.verify": [
       "content_hashes",
       "full",
+      "keys",
       "max_depth",
       "recursive"
     ],
     "hash": [
       "algo",
+      "keys",
       "max_depth",
       "recursive",
       "report"
     ],
     "info": [
-      "keys"
+      "key",
+      "keys",
+      "seeddb"
     ],
     "info.read": [
-      "keys"
+      "key",
+      "keys",
+      "seeddb"
     ],
     "nds.decrypt": [
+      "keys",
       "max_depth",
       "on_conflict",
       "output_dir",
@@ -1237,6 +1274,7 @@
       "report"
     ],
     "nds.encrypt": [
+      "keys",
       "max_depth",
       "on_conflict",
       "output_dir",
@@ -1245,6 +1283,7 @@
       "report"
     ],
     "ntr.decrypt": [
+      "keys",
       "max_depth",
       "on_conflict",
       "output_dir",
@@ -1253,6 +1292,7 @@
       "report"
     ],
     "ntr.encrypt": [
+      "keys",
       "max_depth",
       "on_conflict",
       "output_dir",
@@ -1345,6 +1385,7 @@
       "filter_regex_exclude",
       "filter_region",
       "input_exclude",
+      "key",
       "keys",
       "link_mode",
       "max_depth",
@@ -1371,6 +1412,7 @@
       "prefer_verified",
       "remove_headers",
       "report",
+      "seeddb",
       "single",
       "symlink_relative",
       "trim_add_padding",
@@ -1411,11 +1453,13 @@
     ],
     "psp.extract": [],
     "psp.to-iso": [
+      "keys",
       "on_conflict",
       "output_template",
       "report"
     ],
     "psp.to_iso": [
+      "keys",
       "on_conflict",
       "output_template",
       "report"
@@ -1424,6 +1468,7 @@
       "compression",
       "disc_id",
       "icon0",
+      "keys",
       "on_conflict",
       "pic1",
       "report",
@@ -1434,6 +1479,7 @@
       "compression",
       "disc_id",
       "icon0",
+      "keys",
       "on_conflict",
       "pic1",
       "report",
@@ -1443,6 +1489,7 @@
     "rvl.compress": [
       "chunk_size",
       "delete_source",
+      "keys",
       "level",
       "max_depth",
       "on_conflict",
@@ -1457,6 +1504,7 @@
       "chunk_size",
       "compression",
       "format",
+      "keys",
       "level",
       "max_depth",
       "on_conflict",
@@ -1468,6 +1516,7 @@
     ],
     "rvl.decompress": [
       "delete_source",
+      "keys",
       "max_depth",
       "on_conflict",
       "output_dir",
@@ -1481,6 +1530,7 @@
       "chunk_size",
       "deep",
       "deep_verify",
+      "keys",
       "level",
       "recursive",
       "skip_verify"
@@ -1488,12 +1538,14 @@
     "rvl.verify": [
       "content_hashes",
       "full",
+      "keys",
       "max_depth",
       "recursive"
     ],
     "rvz.compress": [
       "chunk_size",
       "delete_source",
+      "keys",
       "level",
       "max_depth",
       "on_conflict",
@@ -1505,6 +1557,7 @@
     ],
     "rvz.decompress": [
       "delete_source",
+      "keys",
       "max_depth",
       "on_conflict",
       "output_dir",
@@ -1518,19 +1571,24 @@
       "chunk_size",
       "deep",
       "deep_verify",
+      "keys",
       "level",
       "recursive",
       "skip_verify"
     ],
-    "vita.extract": [],
+    "vita.extract": [
+      "keys"
+    ],
     "wup.compress": [
       "delete_source",
       "key",
+      "keys",
       "level",
       "on_conflict",
       "verify_after"
     ],
     "wup.decrypt": [
+      "keys",
       "on_conflict"
     ],
     "wup.to-wud": [
@@ -1575,6 +1633,7 @@
     ],
     "wup.verify": [
       "key",
+      "keys",
       "max_depth",
       "recursive"
     ],
@@ -1588,6 +1647,7 @@
       "verify_after"
     ],
     "xenon.convert": [
+      "keys",
       "max_depth",
       "on_conflict",
       "output_dir",

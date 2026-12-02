@@ -1,12 +1,13 @@
 use crate::commands::info_command::InfoCommand;
-use crate::commands::{BatchArgs, ConflictArgs, OutputArgs};
+use crate::commands::{BatchArgs, ConflictArgs, KeysArgs, OutputArgs};
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
-use crate::commands::support::{DispatchCtx, require_info_input, require_input, save_ntr_icon};
-use crate::util::{ensure_input_exists, resolve_policy};
+use crate::commands::support::{DispatchCtx, require_input, save_ntr_icon};
+use crate::util::resolve_policy;
 use crate::{batch, info_print};
 use anyhow::Result;
+use rom_converto_lib::keys::console::Console;
 use rom_converto_lib::runner::models::RunOptions;
 use rom_converto_lib::util::ConflictPolicy;
 
@@ -21,7 +22,7 @@ pub enum NtrCommands {
 /// Encrypt an NDS ROM's secure area
 #[derive(Parser, Debug, Clone, Eq, PartialEq)]
 #[command(
-    long_about = "Encrypt an NDS ROM's secure area\n\nThe KEY1-covered 2 KiB block at 0x4000 is encrypted with the key derived from the header id code; the rest of the ROM is copied unchanged. No key file is ever needed.",
+    long_about = "Encrypt an NDS ROM's secure area\n\nThe KEY1-covered 2 KiB block at 0x4000 is encrypted with the key derived from the header id code; the rest of the ROM is copied unchanged. A build without embedded keys reads the key table from bios7.bin or biosnds7.rom, given with --keys or found in the input folder, the executable folder, the current folder or the config folder. See docs/keys.md.",
     after_long_help = "EXAMPLES:\n  Single file:     rom-converto ntr encrypt game.nds\n  Whole folder:    rom-converto ntr encrypt -R ./roms --output-dir ./encrypted\n"
 )]
 pub struct EncryptNtrCommand {
@@ -54,12 +55,15 @@ pub struct EncryptNtrCommand {
 
     #[command(flatten)]
     pub batch: BatchArgs,
+
+    #[command(flatten)]
+    pub keys: KeysArgs,
 }
 
 /// Decrypt an NDS ROM's secure area
 #[derive(Parser, Debug, Clone, Eq, PartialEq)]
 #[command(
-    long_about = "Decrypt an NDS ROM's secure area\n\nThe KEY1-covered 2 KiB block at 0x4000 is decrypted with the key derived from the header id code; the rest of the ROM is copied unchanged. No key file is ever needed.",
+    long_about = "Decrypt an NDS ROM's secure area\n\nThe KEY1-covered 2 KiB block at 0x4000 is decrypted with the key derived from the header id code; the rest of the ROM is copied unchanged. A build without embedded keys reads the key table from bios7.bin or biosnds7.rom, given with --keys or found in the input folder, the executable folder, the current folder or the config folder. See docs/keys.md.",
     after_long_help = "EXAMPLES:\n  Single file:     rom-converto ntr decrypt game.nds\n  Whole folder:    rom-converto ntr decrypt -R ./roms --output-dir ./decrypted\n"
 )]
 pub struct DecryptNtrCommand {
@@ -92,6 +96,9 @@ pub struct DecryptNtrCommand {
 
     #[command(flatten)]
     pub batch: BatchArgs,
+
+    #[command(flatten)]
+    pub keys: KeysArgs,
 }
 
 /// Runs one `ntr` subcommand.
@@ -119,7 +126,7 @@ pub async fn run(command: NtrCommands, ctx: DispatchCtx<'_>) -> Result<()> {
     match command {
         NtrCommands::Encrypt(cmd) => {
             require_input(&cmd.input, cmd.recursive)?;
-            let options = RunOptions::from(batch::Common {
+            let mut options = RunOptions::from(batch::Common {
                 recursive: cmd.recursive,
                 output_dir: cmd.out.output_dir,
                 output_template: cmd.out.output_template,
@@ -132,6 +139,7 @@ pub async fn run(command: NtrCommands, ctx: DispatchCtx<'_>) -> Result<()> {
                 ),
                 skip_space_check,
             });
+            options.keys = cmd.keys.keys;
             batch::run(
                 &run,
                 "ntr.encrypt",
@@ -143,7 +151,7 @@ pub async fn run(command: NtrCommands, ctx: DispatchCtx<'_>) -> Result<()> {
         }
         NtrCommands::Decrypt(cmd) => {
             require_input(&cmd.input, cmd.recursive)?;
-            let options = RunOptions::from(batch::Common {
+            let mut options = RunOptions::from(batch::Common {
                 recursive: cmd.recursive,
                 output_dir: cmd.out.output_dir,
                 output_template: cmd.out.output_template,
@@ -156,6 +164,7 @@ pub async fn run(command: NtrCommands, ctx: DispatchCtx<'_>) -> Result<()> {
                 ),
                 skip_space_check,
             });
+            options.keys = cmd.keys.keys;
             batch::run(
                 &run,
                 "ntr.decrypt",
@@ -166,11 +175,7 @@ pub async fn run(command: NtrCommands, ctx: DispatchCtx<'_>) -> Result<()> {
             .await?;
         }
         NtrCommands::Info(cmd) => {
-            if cmd.keys.is_some() {
-                anyhow::bail!("--keys is only supported by nx, wup, and ps3 info");
-            }
-            let input = require_info_input(&cmd.input)?;
-            ensure_input_exists(input)?;
+            let input = cmd.prepared_input(Some(Console::Nds))?;
             let resolved = rom_converto_lib::util::resolve_input(input, &["nds", "dsi"], &cancel)?;
             let info = rom_converto_lib::nintendo::ntr::info::read_info(resolved.path())?;
             if let Some(dir) = &cmd.save_icon {

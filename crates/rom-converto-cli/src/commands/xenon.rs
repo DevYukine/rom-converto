@@ -1,14 +1,13 @@
 use crate::commands::info_command::InfoCommand;
-use crate::commands::{BatchArgs, ConflictPolicyArg, SourceArgs};
+use crate::commands::{BatchArgs, ConflictPolicyArg, KeysArgs, SourceArgs};
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
-use crate::commands::support::{
-    ALL_IMAGE_EXTS, DispatchCtx, require_info_input, require_input, save_xex_icon,
-};
+use crate::commands::support::{ALL_IMAGE_EXTS, DispatchCtx, require_input, save_xex_icon};
 use crate::util::{ensure_input_exists, ok_str, resolve_policy};
 use crate::{batch, info_print};
 use anyhow::Result;
+use rom_converto_lib::keys::console::Console;
 use rom_converto_lib::microsoft::xenon::{derive_god_dir, verify_zar};
 use rom_converto_lib::runner::models::{RunData, RunOptions};
 use rom_converto_lib::util::ConflictPolicy;
@@ -104,6 +103,9 @@ pub struct ConvertCommand {
 
     #[command(flatten)]
     pub batch: BatchArgs,
+
+    #[command(flatten)]
+    pub keys: KeysArgs,
 }
 
 /// Extract every file from an Xbox 360 ZArchive
@@ -202,6 +204,7 @@ pub async fn run(command: XenonCommands, ctx: DispatchCtx<'_>) -> Result<()> {
                 skip_space_check,
             });
             options.title = cmd.title;
+            options.keys = cmd.keys.keys;
             let response = batch::run(&run, "xenon.convert", cmd.input, output, options).await?;
             if let Some(RunData::XenonConvert(data)) = &response.data {
                 log::info!("Title ID: {:08X}", data.title_id);
@@ -241,11 +244,7 @@ pub async fn run(command: XenonCommands, ctx: DispatchCtx<'_>) -> Result<()> {
             }
         }
         XenonCommands::Info(cmd) => {
-            if cmd.keys.is_some() {
-                anyhow::bail!("--keys is only supported by nx and wup info");
-            }
-            let input = require_info_input(&cmd.input)?;
-            ensure_input_exists(input)?;
+            let input = cmd.prepared_input(Some(Console::Xbox360))?;
             let resolved = rom_converto_lib::util::resolve_input(input, ALL_IMAGE_EXTS, &cancel)?;
             // A not-yet-packed disc image is a valid xenon input for
             // compress, so info falls back to its XDVDFS layout rather

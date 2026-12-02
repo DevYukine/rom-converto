@@ -95,7 +95,7 @@ pub mod wud_reader;
 pub mod wux_convert;
 pub mod wux_reader;
 
-pub use disc_key::{DiscKey, load_disc_key};
+pub use disc_key::{DiscKey, DiscKeySource, resolve_disc_key};
 pub use meta_source::DiscMetaSource;
 pub use partition_table::{PartitionEntry, PartitionKind, PartitionTable, parse_partition_table};
 pub(crate) use sector_stream::is_split_continuation;

@@ -121,6 +121,7 @@ pub(crate) fn unverifiable(err: &(dyn std::error::Error + 'static)) -> bool {
                 nx,
                 NxError::KeyfileMissing(_)
                     | NxError::KeyfileParse { .. }
+                    | NxError::Keys(_)
                     | NxError::MissingKey { .. }
                     | NxError::InvalidKeyHex { .. }
             )

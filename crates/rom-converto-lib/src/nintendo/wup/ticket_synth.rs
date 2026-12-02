@@ -10,7 +10,7 @@
 //! Pair with [`super::title_key_derive::derive_title_key`] for titles
 //! that ship without a `cetk.*` file.
 
-use crate::nintendo::wup::common_keys::WII_U_COMMON_KEY;
+use crate::nintendo::wup::common_keys::wii_u_common_key;
 use crate::nintendo::wup::models::ticket::{WUP_TICKET_BASE_SIZE, WUP_TICKET_FORMAT_V1};
 use crate::util::embedded_keys::EmbeddedKey;
 
@@ -31,7 +31,7 @@ const SIG_TYPE_RSA2048_SHA256: u32 = 0x0001_0004;
 
 /// Build a byte-valid Wii U ticket for the given title id, version,
 /// and plaintext title key. The key is AES-CBC encrypted under
-/// [`WII_U_COMMON_KEY`] with IV = title_id big-endian followed by
+/// [`wii_u_common_key`] with IV = title_id big-endian followed by
 /// 8 zero bytes, matching the shape of real tickets.
 ///
 /// # Errors
@@ -57,7 +57,7 @@ pub fn synthesize_wup_ticket(
     let mut iv = [0u8; 16];
     iv[0..8].copy_from_slice(&title_id.to_be_bytes());
     let mut ciphertext = *plain_title_key;
-    cbc::Encryptor::<aes::Aes128>::new_from_slices(&WII_U_COMMON_KEY?, &iv)
+    cbc::Encryptor::<aes::Aes128>::new_from_slices(&wii_u_common_key()?, &iv)
         .expect("common key and IV are exactly 16 bytes")
         .encrypt_padded::<NoPadding>(&mut ciphertext, plain_title_key.len())
         .expect("16 byte plaintext always encrypts cleanly with NoPadding");
@@ -90,7 +90,7 @@ pub(crate) fn decrypt_synth_title_key(
     let mut iv = [0u8; 16];
     iv[0..8].copy_from_slice(&ticket.title_id.to_be_bytes());
     let mut key = ticket.encrypted_title_key;
-    crate::nintendo::wup::crypto::aes_cbc_decrypt_in_place(&WII_U_COMMON_KEY?, &iv, &mut key)?;
+    crate::nintendo::wup::crypto::aes_cbc_decrypt_in_place(&wii_u_common_key()?, &iv, &mut key)?;
     Ok(key)
 }
 
