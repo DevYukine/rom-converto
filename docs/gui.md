@@ -105,6 +105,8 @@ and `.keys` files. Inspect has one key picker: a `prod.keys` or console key file
 send the Wii U disc key as `key`. Put key files beside the input or in the config folder. The app's own folder and working directory
 are not useful on macOS. See [Key files](keys.md).
 
+On PS3 decrypt, **Skip verification probe** cannot be combined with **Delete originals after success**, or with Recursive and a key file. The job fails with an error.
+
 ### PS3 to CHD
 
 Compress to CHD takes a decrypted PS3 `.iso` and writes a DVD-mode CHD. RPCS3 opens it

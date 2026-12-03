@@ -207,6 +207,18 @@ pub async fn run_request(
             req.operation
         )));
     }
+    if req.operation == "ps3.decrypt" && req.options.skip_probe == Some(true) {
+        if req.options.delete_source == Some(true) {
+            return Err(invalid_arg(
+                "--skip-probe cannot be combined with --delete-source: without the probe a wrong key or an already decrypted ISO yields an unusable output, so the source must stay",
+            ));
+        }
+        if req.options.recursive == Some(true) && req.options.key.is_some() {
+            return Err(invalid_arg(
+                "--skip-probe cannot be combined with --recursive and --key: without the probe every disc needs its own key, so put a <disc>.dkey beside each ISO or label its entry in ps3_disc.keys",
+            ));
+        }
+    }
     let report = req.options.report.clone();
     let response = if req.options.recursive.unwrap_or(false) {
         run_batch_request(req.clone(), progress, cancel.clone()).await?
@@ -850,5 +862,51 @@ mod tests {
         req.options.input_checksum_min = Some("sha256".to_string());
         req.options.input_checksum_max = Some("crc32".to_string());
         assert!(dat_checksum_bounds(&req, &algos).is_err());
+    }
+
+    #[tokio::test]
+    async fn ps3_decrypt_refuses_skip_probe_with_delete_source_or_a_batch_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let iso = dir.path().join("game.iso");
+        std::fs::write(&iso, b"not a ps3 disc").unwrap();
+        let key = dir.path().join("mine.dkey");
+        std::fs::write(&key, "24".repeat(16)).unwrap();
+        for (input, options, refused) in [
+            (
+                iso.as_path(),
+                json!({ "skip_probe": true, "delete_source": true }),
+                true,
+            ),
+            (
+                dir.path(),
+                json!({ "skip_probe": true, "recursive": true, "key": key }),
+                true,
+            ),
+            (iso.as_path(), json!({ "skip_probe": true }), false),
+            (iso.as_path(), json!({ "delete_source": true }), false),
+            (
+                dir.path(),
+                json!({ "skip_probe": true, "recursive": true }),
+                false,
+            ),
+            (
+                iso.as_path(),
+                json!({ "skip_probe": true, "key": key }),
+                false,
+            ),
+        ] {
+            let req = json!({ "operation": "ps3.decrypt", "input": input, "options": options });
+            let res = run_json(&req.to_string(), CancelToken::new()).await;
+            assert_eq!(
+                res.status == RunStatus::InvalidArgument.as_i32(),
+                refused,
+                "{options}: {res:?}"
+            );
+            if refused {
+                assert!(res.message.contains("--skip-probe"), "{res:?}");
+            }
+            assert!(iso.exists() && key.exists());
+            assert!(!dir.path().join("game.decrypted.iso").exists());
+        }
     }
 }

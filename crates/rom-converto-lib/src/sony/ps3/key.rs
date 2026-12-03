@@ -65,9 +65,9 @@ impl Ps3KeySource {
 /// A disc key to try.
 pub(super) struct Candidate {
     key: Ps3Key,
-    /// Named for this disc: the one key of a file named after it, a list
-    /// entry whose label names it, or the embedded `TITLE_ID` entry. Only
-    /// these count without the probe.
+    /// Named for this disc: the one key of a file named after it or given
+    /// with `--key`, a list entry whose label names it, or the embedded
+    /// `TITLE_ID` entry. Only these count without the probe.
     targeted: bool,
     /// The one key of a file named after the disc.
     single: bool,
@@ -79,8 +79,8 @@ pub(super) struct Candidate {
 /// The probe reads the encrypted sample sectors once, before any key file,
 /// and takes the first candidate that turns one into plaintext. With
 /// `skip_probe` only targeted candidates count: the one key of a file named
-/// after the disc wins, and otherwise the targeted keys from lists and the
-/// embedded table must agree.
+/// after the disc or given with `--key` wins, and otherwise the targeted
+/// keys from lists and the embedded table must agree.
 ///
 /// # Errors
 /// [`Ps3Error::Keys`] when the `--key` file cannot be read,
@@ -190,13 +190,14 @@ pub(super) fn candidates(
             file,
             &parse_key_file(file, &read_capped(file)?),
             &hints,
+            true,
         );
         return Ok(out);
     }
     for ext in ["dkey", "key"] {
         let path = source.basis.with_extension(ext);
         if let Some(list) = read_searched(&path) {
-            push_file(&mut out, &path, &list, &hints);
+            push_file(&mut out, &path, &list, &hints, false);
         }
     }
     for path in find_files(&source.dirs, &[DISC_KEY_LIST]) {
@@ -244,8 +245,8 @@ pub(super) fn pick(
 }
 
 /// The key a run without the probe uses: the first targeted candidate when
-/// it is the one key of a file named after the disc, else the targeted key
-/// the lists and the embedded table agree on.
+/// it is the one key of a file named after the disc or given with `--key`,
+/// else the targeted key the lists and the embedded table agree on.
 fn unprobed(source: &Ps3KeySource, candidates: &[Candidate]) -> Ps3Result<Ps3Key> {
     let mut targeted = candidates.iter().filter(|candidate| candidate.targeted);
     let first = targeted.next().ok_or_else(|| not_found(source, true))?;
@@ -265,18 +266,24 @@ fn not_found(source: &Ps3KeySource, none: bool) -> Ps3Error {
     }
 }
 
-/// Adds the keys of the key file `path`, a sibling or the `--key` file. Its
-/// one key is named for the disc when its label names the disc or, without
-/// a label, when the file's name does. Any other file is read as a list, so
-/// a key labeled for another disc is never taken unchecked.
-fn push_file(out: &mut Vec<Candidate>, path: &Path, list: &DiscKeyList, hints: &[&str]) {
+/// Adds the keys of the key file `path`, a sibling or the `--key` file
+/// (`given`). Its one key is named for the disc when its label names the
+/// disc or, without a label, when the file was given or its name names the
+/// disc. Any other file is read as a list, so a key labeled for another
+/// disc is never taken unchecked.
+fn push_file(
+    out: &mut Vec<Candidate>,
+    path: &Path,
+    list: &DiscKeyList,
+    hints: &[&str],
+    given: bool,
+) {
     match list.entries.as_slice() {
         [entry]
-            if entry
-                .label
-                .as_deref()
-                .or_else(|| stem(path))
-                .is_some_and(|name| names_disc(name, hints)) =>
+            if match entry.label.as_deref() {
+                Some(label) => names_disc(label, hints),
+                None => given || stem(path).is_some_and(|name| names_disc(name, hints)),
+            } =>
         {
             out.push(Candidate {
                 key: Ps3Key(entry.key),
@@ -633,17 +640,19 @@ mod tests {
         let file = dir.path().join("keys/one.dkey");
         source.file = Some(file.clone());
 
-        // A --key file named after something else, or labeled for another
-        // disc, is a list entry: the probe still finds it, but it is not
-        // used unchecked.
-        for text in [hex(&KEY), format!("Other Game = {}", hex(&KEY))] {
-            fs::write(&file, &text).unwrap();
-            assert_eq!(resolve(&iso, &source, false).unwrap(), Ps3Key(KEY));
-            assert!(matches!(
-                resolve(&iso, &source, true),
-                Err(Ps3Error::KeyNotInFile(_))
-            ));
-        }
+        // A --key file labeled for another disc is a list entry: the probe
+        // still finds it, but it is not used unchecked.
+        fs::write(&file, format!("Other Game = {}", hex(&KEY))).unwrap();
+        assert_eq!(resolve(&iso, &source, false).unwrap(), Ps3Key(KEY));
+        assert!(matches!(
+            resolve(&iso, &source, true),
+            Err(Ps3Error::KeyNotInFile(_))
+        ));
+
+        // The one unlabeled key of a --key file was given for this disc,
+        // whatever the file is named.
+        fs::write(&file, hex(&[0x04; 16])).unwrap();
+        assert_eq!(resolve(&iso, &source, true).unwrap(), Ps3Key([0x04; 16]));
 
         // Its label or its file name names the disc.
         fs::write(&file, format!("ZZZZ-00000 = {}", hex(&[0x01; 16]))).unwrap();

@@ -239,7 +239,8 @@ order:
 
 `--skip-probe` skips the check, so only keys meant for the disc count: a key file with one
 key named after the disc (by its label, or by the file name when it has no label), list
-entries labeled with the disc's TITLE_ID or file name, and the embedded TITLE_ID entry. A
+entries labeled with the disc's TITLE_ID or file name, and the embedded TITLE_ID entry. The
+one unlabeled key of a `--key` file also counts for the disc. A
 single key named after the disc wins. Otherwise the targeted keys must agree, and the run
 fails when they differ. `--skip-probe` is refused together with `--recursive` and `--key`.
 

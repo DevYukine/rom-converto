@@ -1138,7 +1138,7 @@ rom-converto ps3 <SUBCOMMAND> <INPUT> [OUTPUT]
 | Flag | Applies to | Description |
 |---|---|---|
 | `--key <FILE>` | `decrypt` | Disc key file (`.dkey`, `.key`) or disc key list. Optional, see key resolution below. Works with `--recursive` |
-| `--skip-probe` | `decrypt` | Skip the encryption and key verification probe (use if a correct key is rejected) |
+| `--skip-probe` | `decrypt` | Skip the encryption and key verification probe (use if a correct key is rejected). Not allowed with `--delete-source`, or with `--recursive` and `--key`. With a `--key` file, the one unlabeled key in it is used for the disc |
 | `--output-dir <DIR>` | `decrypt` | Write outputs under this directory instead of beside each input |
 | `--output-template <TEMPLATE>` | `decrypt` | Output path template for single-file runs. See [Output-path templates](#output-path-templates) |
 | `-R, --recursive` | `decrypt` | Decrypt every `.iso` found in `INPUT` and its subdirectories |

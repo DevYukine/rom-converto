@@ -63,9 +63,10 @@ pub struct DecryptPs3Command {
     pub batch: BatchArgs,
 
     /// Skip the encryption and key verification probe (use if a correct key is rejected). Only
-    /// keys meant for this disc are used then: a key file with one key named after the disc,
-    /// a list entry labeled with the disc's title ID or file name, or the built-in entry. Not
-    /// allowed together with --recursive and --key
+    /// keys meant for this disc are used then: a key file with one key that is passed with --key
+    /// or named after the disc, a list entry labeled with the disc's title ID or file name, or
+    /// the built-in entry. Not allowed together with --delete-source, or with --recursive and
+    /// --key
     #[arg(long = "skip-probe", default_value_t = false)]
     pub skip_probe: bool,
 
