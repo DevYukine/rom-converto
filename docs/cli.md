@@ -173,7 +173,7 @@ What counts as the source:
 | `ps3 decrypt` `.iso` | The `.iso` and the `<name>.dkey` or `<name>.key` beside it, only when the disc's key came from that file and it holds one key. A sibling the probe rejected stays, and so do a list file such as `ps3_disc.keys`, the `--key` file, and an archive member's key when another file in the folder has the member's name. `--dry-run` lists both siblings, because a dry run resolves no key |
 | `wup compress` | Every input of the bundle and the key file a disc was read with when it holds one key: its `<name>.key`, or `game.key` beside `game.wud` or `game_part1.wud` once no other disc in that folder uses it. With `--key`, every key file stays |
 | `wup to-wux`, `wup to-wud` | The image only. Key files stay, because the output is still encrypted |
-| Folder (Wii U title folder, extracted Xbox or Xbox 360 tree) | The whole folder, unless the output was written inside it |
+| Folder (Wii U title folder, extracted Xbox or Xbox 360 tree) | The whole folder, unless the output was written inside it. A Wii U title folder stays when it holds anything the WUA does not include (see below) |
 | Archive | The archive, when the conversion used every entry in it (a zip with a cue and its bins). OS junk entries do not count. Otherwise it stays. A split `name.part1.rar` goes with all its volumes. A set using the old `.rNN` volume names stays |
 
 A source stays when:
@@ -183,6 +183,7 @@ A source stays when:
 - the file is already in the target format;
 - the source is outside the input folder;
 - the folder is a symlink;
+- a Wii U title folder holds something the WUA does not include. For a loadiine title that is anything beside `meta`, `code` and `content`. For a NUS title it is an older `tmd.<N>`, a content file the chosen TMD does not list, or any subfolder. The run reports `kept <dir>: it holds <name>, which the output does not include`, and `--dry-run` reports the same;
 - a track is reached through a linked folder, or a folder that could hold another sheet
   naming it cannot be listed;
 - the folder input is the current folder or one of its parents, your home folder or a folder

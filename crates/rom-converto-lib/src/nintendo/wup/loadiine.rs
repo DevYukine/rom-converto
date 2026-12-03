@@ -27,7 +27,7 @@ use crate::zar::ZarWriter;
 
 /// Top-level subdirectories a loadiine title is allowed to contain.
 /// Anything else at the root is silently ignored by the walker.
-const ALLOWED_TOP_LEVEL: &[&str] = &["meta", "code", "content"];
+pub(crate) const ALLOWED_TOP_LEVEL: &[&str] = &["meta", "code", "content"];
 
 /// Parsed metadata for a loadiine-shaped title directory, as
 /// returned by [`detect_loadiine_title`].

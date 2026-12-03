@@ -16,6 +16,10 @@ use crate::disc::cue::CueParser;
 use crate::keys::disc_list::parse_disc_keys;
 use crate::keys::search::read_capped;
 use crate::nintendo::wup::disc::sector_stream::split_part_number;
+use crate::nintendo::wup::loadiine::ALLOWED_TOP_LEVEL;
+use crate::nintendo::wup::nus::layout::{NusLayout, TicketSource};
+use crate::nintendo::wup::nus::read_tmd_file;
+use crate::nintendo::wup::{TitleInputFormat, detect_title_format};
 use crate::util::fs::{has_ext, is_os_junk_file};
 use crate::util::{CancelToken, Cancelled, FileStatus, ProgressReporter, is_archive_path};
 use anyhow::{Result, bail};
@@ -767,7 +771,7 @@ async fn release_sources(
     for (source, how) in sorted {
         let (removed, failures, kept) = match how {
             Source::Kept(note) => (Vec::new(), Vec::new(), vec![note]),
-            Source::Folder => release_folder(source, outputs, req.dry_run).await,
+            Source::Folder => release_folder(source, operation, outputs, req.dry_run).await,
             Source::Files(unit, own) => {
                 // A sheet naming an earlier child's output must not take it
                 // after that child's own sources already went.
@@ -970,8 +974,14 @@ async fn whole_tracks(sheet: &Path) -> std::result::Result<Vec<PathBuf>, String>
 }
 
 /// Deletes a folder input whole, never one holding an output of this run,
-/// the current folder, or the home folder, and never a filesystem root.
-async fn release_folder(dir: &Path, outputs: &[PathBuf], dry_run: bool) -> Removal {
+/// the current folder, or the home folder, and never a filesystem root, nor
+/// a Wii U title folder that holds an entry its WUA does not.
+async fn release_folder(
+    dir: &Path,
+    operation: &str,
+    outputs: &[PathBuf],
+    dry_run: bool,
+) -> Removal {
     let mut removal = Removal::default();
     let resolved = real_layout(dir);
     let holds = |inner: Option<PathBuf>| inner.is_some_and(|inner| inner.starts_with(&resolved));
@@ -1000,6 +1010,20 @@ async fn release_folder(dir: &Path, outputs: &[PathBuf], dry_run: bool) -> Remov
         ));
         return removal;
     }
+    if operation == "wup.compress" {
+        let reason = match unpacked_wup_entry(dir) {
+            Ok(None) => None,
+            Ok(Some(name)) => Some(format!(
+                "it holds {}, which the output does not include",
+                name.to_string_lossy()
+            )),
+            Err(err) => Some(format!("could not tell what the output includes: {err}")),
+        };
+        if let Some(reason) = reason {
+            removal.2.push(format!("kept {}: {reason}", dir.display()));
+            return removal;
+        }
+    }
     if dry_run {
         removal.0.push(dir.to_path_buf());
         return removal;
@@ -1013,6 +1037,45 @@ async fn release_folder(dir: &Path, outputs: &[PathBuf], dry_run: bool) -> Remov
         Err(err) => removal.1.push((dir.to_path_buf(), err)),
     }
     removal
+}
+
+/// The first entry of the Wii U title folder `dir` its WUA does not hold.
+/// A loadiine title packs the folders `meta`, `code` and `content`. A NUS
+/// title packs the contents its chosen TMD lists, read with that TMD, its
+/// ticket, `title.cert` and their `.h3` hashes; an older `tmd.<N>`, a
+/// content only another TMD lists, and any subfolder stay. OS junk files do
+/// not count.
+fn unpacked_wup_entry(dir: &Path) -> Result<Option<OsString>> {
+    let loadiine = detect_title_format(dir)? == TitleInputFormat::Loadiine;
+    let mut packed: HashSet<OsString> = HashSet::new();
+    if loadiine {
+        packed.extend(ALLOWED_TOP_LEVEL.iter().map(OsString::from));
+    } else {
+        let layout = NusLayout::discover(dir)?;
+        let tmd = read_tmd_file(&layout.tmd_path)?;
+        packed.insert("title.cert".into());
+        packed.extend(layout.tmd_path.file_name().map(OsString::from));
+        if let TicketSource::OnDisk(ticket) = &layout.ticket_source {
+            packed.extend(ticket.file_name().map(OsString::from));
+        }
+        for content in &tmd.contents {
+            if let Some(file) = layout.content.resolve(content.content_id) {
+                packed.extend(file.file_name().map(OsString::from));
+                packed.insert(format!("{:08x}.h3", content.content_id).into());
+            }
+        }
+    }
+    let mut first: Option<OsString> = None;
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let junk = entry.file_type()?.is_file() && name.to_str().is_some_and(is_os_junk_file);
+        let included = packed.contains(&name) && entry.path().is_dir() == loadiine;
+        if !junk && !included && first.as_ref().is_none_or(|first| name < *first) {
+            first = Some(name);
+        }
+    }
+    Ok(first)
 }
 
 /// Deletes the folder `dir` the way organize deletes a file: renamed aside
@@ -1904,6 +1967,121 @@ mod tests {
         }
     }
 
+    /// A TMD listing the contents `ids`.
+    fn tmd(ids: &[u32]) -> Vec<u8> {
+        use crate::nintendo::wup::models::tmd::{WUP_TMD_CONTENT_ENTRY_SIZE, WUP_TMD_HEADER_SIZE};
+        let mut bytes = vec![0u8; WUP_TMD_HEADER_SIZE + ids.len() * WUP_TMD_CONTENT_ENTRY_SIZE];
+        // The content count.
+        bytes[0x1DE..0x1E0].copy_from_slice(&u16::try_from(ids.len()).unwrap().to_be_bytes());
+        for (index, id) in ids.iter().enumerate() {
+            let entry = WUP_TMD_HEADER_SIZE + index * WUP_TMD_CONTENT_ENTRY_SIZE;
+            bytes[entry..entry + 4].copy_from_slice(&id.to_be_bytes());
+        }
+        bytes
+    }
+
+    fn unpacked_note(title: &Path, name: &str) -> String {
+        format!(
+            "kept {}: it holds {name}, which the output does not include",
+            title.display()
+        )
+    }
+
+    #[tokio::test]
+    async fn a_loadiine_folder_stays_while_it_holds_what_the_output_does_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = write(&dir.path().join("out/Game.wua"));
+        let title = dir.path().join("Game");
+        for file in [
+            "meta/meta.xml",
+            "code/app.xml",
+            "code/cos.xml",
+            "content/data.bin",
+            ".DS_Store",
+        ] {
+            write(&title.join(file));
+        }
+        let extra = write(&title.join("saves.txt"));
+        for dry_run in [true, false] {
+            let (removed, failures, kept) = release(
+                &request("wup.compress", &title, dry_run),
+                &single(&title),
+                &output,
+            )
+            .await;
+            assert!(removed.is_empty() && failures.is_empty());
+            assert_eq!(kept, [unpacked_note(&title, "saves.txt")]);
+            assert!(extra.exists());
+        }
+
+        std::fs::remove_file(&extra).unwrap();
+        let (removed, failures, kept) = release(
+            &request("wup.compress", &title, false),
+            &single(&title),
+            &output,
+        )
+        .await;
+        assert_eq!(removed, std::slice::from_ref(&title));
+        assert!(
+            failures.is_empty() && kept.is_empty(),
+            "{failures:?} {kept:?}"
+        );
+        assert!(!title.exists());
+    }
+
+    #[tokio::test]
+    async fn a_nus_folder_stays_while_it_holds_what_the_output_does_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = write(&dir.path().join("out/Game.wua"));
+        let compress = |title: &Path| request("wup.compress", title, false);
+
+        // Only the newest tmd.<N> is read, with the contents it lists.
+        let title = dir.path().join("Update");
+        write_with(&title.join("tmd.16"), &tmd(&[0, 1]));
+        write_with(&title.join("tmd.32"), &tmd(&[0, 2]));
+        for file in ["cetk.32", "00000000", "00000001", "00000002", "00000002.h3"] {
+            write(&title.join(file));
+        }
+        for name in ["00000001", "tmd.16"] {
+            let (removed, _, kept) = release(&compress(&title), &single(&title), &output).await;
+            assert!(removed.is_empty());
+            assert_eq!(kept, [unpacked_note(&title, name)]);
+            std::fs::remove_file(title.join(name)).unwrap();
+        }
+        let (removed, failures, kept) = release(&compress(&title), &single(&title), &output).await;
+        assert_eq!(removed, std::slice::from_ref(&title));
+        assert!(
+            failures.is_empty() && kept.is_empty(),
+            "{failures:?} {kept:?}"
+        );
+
+        // Any subfolder stays unread too.
+        let title = dir.path().join("Base");
+        write_with(&title.join("title.tmd"), &tmd(&[0, 1]));
+        for file in [
+            "title.tik",
+            "title.cert",
+            "00000000.app",
+            "00000000.h3",
+            "00000001.app",
+            ".DS_Store",
+            "dlc/00000000.app",
+        ] {
+            write(&title.join(file));
+        }
+        let (removed, _, kept) = release(&compress(&title), &single(&title), &output).await;
+        assert!(removed.is_empty());
+        assert_eq!(kept, [unpacked_note(&title, "dlc")]);
+        std::fs::remove_dir_all(title.join("dlc")).unwrap();
+        let (removed, failures, kept) = release(&compress(&title), &single(&title), &output).await;
+        assert_eq!(removed, std::slice::from_ref(&title));
+        assert!(
+            failures.is_empty() && kept.is_empty(),
+            "{failures:?} {kept:?}"
+        );
+        assert!(!title.exists());
+    }
+
     #[test]
     fn prune_removes_folders_left_with_only_os_junk() {
         let dir = tempfile::tempdir().unwrap();
@@ -2221,7 +2399,7 @@ mod tests {
         ];
         guarded.extend(dirs::home_dir().map(|home| (home, "holds the home folder")));
         for (dir, reason) in guarded {
-            let (removed, _, kept) = release_folder(&dir, &[], true).await;
+            let (removed, _, kept) = release_folder(&dir, "xbox.convert", &[], true).await;
             assert!(removed.is_empty(), "{}", dir.display());
             assert!(
                 kept[0].starts_with(&format!("kept folder {}", dir.display()))
