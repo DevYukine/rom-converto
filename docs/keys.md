@@ -264,6 +264,9 @@ Each candidate is checked against the disc's table of contents (one sector read)
 
 A candidate found by search that fails the check is skipped, and the next one is tried.
 
+With `wup compress --delete-source`, a `<name>.key` or `game.key` stays while another `.wud`
+or `.wux` in that folder, or a disc in an archive there, still reads it.
+
 ## 3DS seeds
 
 `seeddb.bin` uses the GodMode9 layout. `--seeddb FILE` is used alone. A missing or

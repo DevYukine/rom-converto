@@ -21,7 +21,9 @@ use crate::nintendo::wup::nus::layout::{NusLayout, TicketSource};
 use crate::nintendo::wup::nus::read_tmd_file;
 use crate::nintendo::wup::{TitleInputFormat, detect_title_format};
 use crate::util::fs::{has_ext, is_os_junk_file};
-use crate::util::{CancelToken, Cancelled, FileStatus, ProgressReporter, is_archive_path};
+use crate::util::{
+    CancelToken, Cancelled, FileStatus, NoMatchingMember, ProgressReporter, is_archive_path,
+};
 use anyhow::{Result, bail};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ffi::OsString;
@@ -1131,11 +1133,12 @@ async fn remove_dir_source(dir: &Path, outputs: &[PathBuf]) -> std::io::Result<b
 /// unless another disc beside it has that name), and for a Wii U
 /// disc compressed into a WUA, whose content is decrypted, the key its own
 /// lookup reads: `<disc>.key`, else the `game.key` beside a `game.wud` or
-/// `game_part1.wud`, unless another disc in the folder still falls back to
-/// it. Each goes only when it holds one disc key; a disc key list shared by
-/// many discs never goes. A re-encode to WUX or WUD keeps every key, since its
-/// output still needs one, and with a key passed by option the conversion
-/// read that one, so none goes. Returns the keys and notes on kept ones.
+/// `game_part1.wud`, unless another disc in the folder, or in an archive
+/// there, still reads it. Each goes only when it holds one disc key; a disc
+/// key list shared by many discs never goes. A re-encode to WUX or WUD keeps
+/// every key, since its output still needs one, and with a key passed by
+/// option the conversion read that one, so none goes. Returns the keys and
+/// notes on kept ones.
 async fn key_files(
     req: &RunRequest,
     operation: &str,
@@ -1166,18 +1169,8 @@ async fn key_files(
                 .map(|file| entry_location(&file));
             for source in files {
                 let basis = if is_archive_path(source) {
-                    let path = source.to_path_buf();
-                    let cancel = cancel.clone();
-                    let probed = tokio::task::spawn_blocking(move || {
-                        crate::util::probe_archive(&path, input_exts, &cancel)
-                    })
-                    .await?;
-                    let pick = match probed {
-                        Err(err) if Cancelled::in_chain(&err) => return Err(err),
-                        probed => probed.ok().flatten(),
-                    };
-                    match pick.map(|pick| pick.output_basis(source)) {
-                        Some(Ok(basis)) => basis,
+                    match archive_basis(source, input_exts, cancel).await? {
+                        Ok(Some(basis)) => basis,
                         _ => continue,
                     }
                 } else {
@@ -1206,7 +1199,10 @@ async fn key_files(
             }
         }
         "wup.compress" => {
-            let sources: HashSet<PathBuf> = files.iter().map(|path| entry_location(path)).collect();
+            let sources: HashSet<FileIdentity> = files
+                .iter()
+                .filter_map(|path| FileIdentity::probe(path).ok())
+                .collect();
             for disc in files.iter().filter(|disc| !is_archive_path(disc)) {
                 let own = disc.with_extension("key");
                 let key = if own.is_file() {
@@ -1222,19 +1218,10 @@ async fn key_files(
                 if !holds_one_disc_key(&key) {
                     continue;
                 }
-                if key
-                    .file_name()
-                    .is_some_and(|name| name.eq_ignore_ascii_case("game.key"))
-                    && let Some(other) = disc_using_game_key(disc, &sources)
-                {
-                    notes.push(format!(
-                        "kept {}: {} still falls back to it",
-                        key.display(),
-                        other.display()
-                    ));
-                    continue;
+                match kept_disc_key(&key, &sources, input_exts, cancel).await? {
+                    Some(note) => notes.push(note),
+                    None => keys.push(key),
                 }
-                keys.push(key);
             }
         }
         _ => {}
@@ -1276,24 +1263,109 @@ fn same_named_disc(basis: &Path, source: &Path) -> Option<PathBuf> {
         })
 }
 
-/// A first-part disc image beside `disc`, other than this run's `sources`,
-/// with no `<stem>.key` of its own: it still reads `game.key`.
-fn disc_using_game_key(disc: &Path, sources: &HashSet<PathBuf>) -> Option<PathBuf> {
-    let folder = disc
+/// Why the Wii U disc key file `key` stays: a first-part disc in its folder
+/// that is not among this run's `sources` may still read it, or that cannot
+/// be told. Every disc reads its own `<stem>.key` and, when that one does
+/// not fit, `game.key`. A disc in an archive is named after its member and
+/// looked up beside the archive; archives are listed only when no image
+/// file reads the key. Paths are compared by identity, so a case variant on
+/// a case-insensitive volume is the same file.
+///
+/// # Errors
+/// Errors when cancelled or a blocking task fails.
+async fn kept_disc_key(
+    key: &Path,
+    sources: &HashSet<FileIdentity>,
+    input_exts: &'static [&'static str],
+    cancel: &CancelToken,
+) -> Result<Option<String>> {
+    let identity = match FileIdentity::probe(key) {
+        Ok(identity) => identity,
+        Err(err) => {
+            return Ok(Some(format!(
+                "kept {}: could not identify it: {err}",
+                key.display()
+            )));
+        }
+    };
+    let folder = key
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    std::fs::read_dir(folder)
-        .ok()?
-        .flatten()
-        .map(|entry| entry.path())
-        .find(|path| {
-            (has_ext(path, "wud") || has_ext(path, "wux"))
-                && matches!(split_part_number(path), None | Some(1))
-                && path.is_file()
-                && !sources.contains(&entry_location(path))
-                && !path.with_extension("key").is_file()
-        })
+    let listed = std::fs::read_dir(folder).and_then(|entries| {
+        entries
+            .map(|entry| entry.map(|entry| entry.path()))
+            .collect::<std::io::Result<Vec<PathBuf>>>()
+    });
+    let mut others = match listed {
+        Ok(paths) => paths,
+        Err(err) => {
+            return Ok(Some(format!(
+                "kept {}: could not list {}: {err}",
+                key.display(),
+                folder.display()
+            )));
+        }
+    };
+    let reads = |basis: &Path| {
+        matches!(split_part_number(basis), None | Some(1))
+            && [
+                basis.with_extension("key"),
+                basis.with_file_name("game.key"),
+            ]
+            .iter()
+            .any(|read| FileIdentity::probe(read).is_ok_and(|read| read == identity))
+    };
+    let note = |disc: &Path| format!("kept {}: {} still reads it", key.display(), disc.display());
+    others.retain(|path| {
+        (has_ext(path, "wud") || has_ext(path, "wux") || is_archive_path(path))
+            && path.is_file()
+            && FileIdentity::probe(path).is_ok_and(|other| !sources.contains(&other))
+    });
+    others.sort();
+    let (archives, discs): (Vec<PathBuf>, Vec<PathBuf>) =
+        others.into_iter().partition(|path| is_archive_path(path));
+    if let Some(disc) = discs.iter().find(|disc| reads(disc)) {
+        return Ok(Some(note(disc)));
+    }
+    for archive in &archives {
+        match archive_basis(archive, input_exts, cancel).await? {
+            Ok(Some(basis)) if reads(&basis) => return Ok(Some(note(archive))),
+            Ok(_) => {}
+            Err(err) => {
+                return Ok(Some(format!(
+                    "kept {}: could not inspect {}: {err}",
+                    key.display(),
+                    archive.display()
+                )));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// The naming basis of the disc a run of `archive` reads: the member picked
+/// for `input_exts`, beside the archive. `Ok(None)` when it holds no such
+/// member; the inner error says why it could not be inspected.
+///
+/// # Errors
+/// Errors when cancelled or the blocking probe fails to run.
+async fn archive_basis(
+    archive: &Path,
+    input_exts: &'static [&'static str],
+    cancel: &CancelToken,
+) -> Result<Result<Option<PathBuf>>> {
+    let path = archive.to_path_buf();
+    let cancel = cancel.clone();
+    let probed =
+        tokio::task::spawn_blocking(move || crate::util::probe_archive(&path, input_exts, &cancel))
+            .await?;
+    Ok(match probed {
+        Err(err) if Cancelled::in_chain(&err) => return Err(err),
+        Err(err) if err.downcast_ref::<NoMatchingMember>().is_some() => Ok(None),
+        Err(err) => Err(err),
+        Ok(pick) => pick.map(|pick| pick.output_basis(archive)).transpose(),
+    })
 }
 
 /// The canonical folder `path` sits in.
@@ -1869,7 +1941,7 @@ mod tests {
         assert_eq!(removed, [game]);
         assert!(
             kept.iter()
-                .any(|note| note.contains("Disc.wud still falls back to it")),
+                .any(|note| note.contains("Disc.wud still reads it")),
             "{kept:?}"
         );
         let (removed, ..) = release(&compress(&disc), &single(&disc), &output).await;
@@ -1912,6 +1984,116 @@ mod tests {
         let (removed, ..) = release(&req, &single(&disc), &output).await;
         assert_eq!(removed, [disc]);
         assert!(own.exists());
+    }
+
+    #[tokio::test]
+    async fn a_wii_u_key_stays_while_another_disc_reads_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = write(&dir.path().join("out/Game.wua"));
+        let compress = |disc: &Path| request("wup.compress", disc, false);
+
+        // The other image of the game reads the key as its own.
+        for (stem, other) in [("Mario", "Mario.wux"), ("game", "game.wux")] {
+            let folder = dir.path().join(stem);
+            let wud = write(&folder.join(format!("{stem}.wud")));
+            let key = write_with(&folder.join(format!("{stem}.key")), &[0x24; 16]);
+            write(&folder.join(other));
+            let (removed, _, kept) = release(&compress(&wud), &single(&wud), &output).await;
+            assert_eq!(removed, [wud]);
+            assert!(
+                kept.iter()
+                    .any(|note| note.contains(&format!("{other} still reads it"))),
+                "{kept:?}"
+            );
+            assert!(key.exists());
+        }
+
+        // A disc in an archive, named after its member, falls back to it.
+        let folder = dir.path().join("zip");
+        let wud = write(&folder.join("game.wud"));
+        let key = write_with(&folder.join("game.key"), &[0x24; 16]);
+        write_zip(&folder.join("Other Game.zip"), &[("Other.wud", b"wud")]);
+        let (removed, _, kept) = release(&compress(&wud), &single(&wud), &output).await;
+        assert_eq!(removed, [wud]);
+        assert!(
+            kept.iter()
+                .any(|note| note.contains("Other Game.zip still reads it")),
+            "{kept:?}"
+        );
+        assert!(key.exists());
+
+        // A case-insensitive volume resolves another spelling to the key.
+        let folder = dir.path().join("case");
+        let wud = write(&folder.join("Mario.wud"));
+        let key = write_with(&folder.join("Mario.key"), &[0x24; 16]);
+        write(&folder.join("mario.WUX"));
+        let case_insensitive = folder.join("MARIO.KEY").is_file();
+        let (removed, ..) = release(&compress(&wud), &single(&wud), &output).await;
+        if case_insensitive {
+            assert_eq!(removed, [wud]);
+            assert!(key.exists());
+        } else {
+            assert_eq!(removed, [wud, key]);
+        }
+
+        // A lone disc still takes its key, beside an archive holding no disc.
+        let folder = dir.path().join("lone");
+        let wud = write(&folder.join("Mario.wud"));
+        let key = write_with(&folder.join("Mario.key"), &[0x24; 16]);
+        write_zip(&folder.join("Manual.zip"), &[("manual.pdf", b"pdf")]);
+        let (removed, failures, kept) = release(&compress(&wud), &single(&wud), &output).await;
+        assert_eq!(removed, [wud, key]);
+        assert!(
+            failures.is_empty() && kept.is_empty(),
+            "{failures:?} {kept:?}"
+        );
+    }
+
+    /// The lookup moves on to `game.key` when a disc's own key does not
+    /// fit, so a disc with a key of its own may still read it.
+    #[tokio::test]
+    async fn game_key_stays_while_a_disc_with_its_own_key_is_left() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = write(&dir.path().join("out/Game.wua"));
+        let wud = write(&dir.path().join("game.wud"));
+        let key = write_with(&dir.path().join("game.key"), &[0x24; 16]);
+        write(&dir.path().join("Other.wud"));
+        write_with(&dir.path().join("Other.key"), &[0x25; 16]);
+        let (removed, _, kept) = release(
+            &request("wup.compress", &wud, false),
+            &single(&wud),
+            &output,
+        )
+        .await;
+        assert_eq!(removed, [wud]);
+        assert!(
+            kept.iter()
+                .any(|note| note.contains("Other.wud still reads it")),
+            "{kept:?}"
+        );
+        assert!(key.exists());
+    }
+
+    #[tokio::test]
+    async fn an_archive_that_cannot_be_inspected_keeps_the_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = write(&dir.path().join("out/Game.wua"));
+        let wud = write(&dir.path().join("Mario.wud"));
+        let key = write_with(&dir.path().join("Mario.key"), &[0x24; 16]);
+        let broken = write(&dir.path().join("Mario (Disc 2).zip"));
+        let (removed, _, kept) = release(
+            &request("wup.compress", &wud, false),
+            &single(&wud),
+            &output,
+        )
+        .await;
+        assert_eq!(removed, [wud]);
+        assert!(
+            kept.iter()
+                .any(|note| note.contains(&format!("could not inspect {}", broken.display()))),
+            "{kept:?}"
+        );
+        assert!(key.exists());
     }
 
     #[tokio::test]
