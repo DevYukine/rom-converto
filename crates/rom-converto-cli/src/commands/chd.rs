@@ -384,7 +384,8 @@ pub async fn run(command: ChdCommands, ctx: DispatchCtx<'_>) -> Result<()> {
                 codecs: resolve_chd_codecs(cmd.codecs.clone(), &eff.codecs)?,
                 level: cmd.level.or(eff.level),
                 force: cmd.conflict.force || cmd.in_place,
-                decrypt: None,
+                ps3_key: None,
+                decrypt: false,
             };
             // --in-place names the destination itself, so a configured
             // output directory must not pull the write elsewhere.

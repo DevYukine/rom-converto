@@ -1913,13 +1913,14 @@ pub(crate) async fn chd_compress(
         cancel,
         |source, output, cancel| async move {
             let mut opts = chd_options(req)?;
-            if req.options.decrypt.unwrap_or(false) {
-                opts.decrypt = Some(crate::sony::ps3::Ps3KeySource::new(
-                    &basis,
-                    &source,
-                    req.options.key.clone(),
-                ));
-            }
+            // Without --decrypt the key still checks a 3k3y image whose
+            // watermark would be zeroed.
+            opts.ps3_key = Some(crate::sony::ps3::Ps3KeySource::new(
+                &basis,
+                &source,
+                req.options.key.clone(),
+            ));
+            opts.decrypt = req.options.decrypt.unwrap_or(false);
             let mode = disc_mode(req.options.mode.as_deref())?;
             crate::disc::chd::convert_disc_to_chd(progress, source, output, mode, opts, cancel)
                 .await
@@ -3816,7 +3817,8 @@ pub(crate) fn chd_options(req: &RunRequest) -> Result<ChdOptions> {
         codecs: opt_chd_codecs(req)?,
         level: req.options.level,
         force: true,
-        decrypt: None,
+        ps3_key: None,
+        decrypt: false,
     })
 }
 
@@ -4721,6 +4723,49 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn chd_compress_checks_a_3k3y_member_with_the_key_beside_its_archive_or_given() {
+        // A decrypted 3k3y dump whose region ends look encrypted: only a key
+        // that finds no partial decrypt lets its watermark be zeroed.
+        let plain = crate::sony::ps3::fs::tests::build_ps3_game_iso(None);
+        let mut image = plain.clone();
+        image[0xF70..0xF80].copy_from_slice(b"Encrypted 3K BLD");
+        let dir = tempfile::tempdir().unwrap();
+        let zip = dir.path().join("Game.zip");
+        write_zip(&zip, &[("Game.iso", &image)]);
+        let sibling = dir.path().join("Game.dkey");
+        let given = dir.path().join("keys/mine.dkey");
+        std::fs::create_dir_all(given.parent().unwrap()).unwrap();
+        std::fs::write(&given, "24".repeat(16)).unwrap();
+
+        for (case, key, expected) in [
+            ("no key", None, &image),
+            ("sibling", None, &plain),
+            ("--key", Some(&given), &plain),
+        ] {
+            if case == "sibling" {
+                std::fs::write(&sibling, "24".repeat(16)).unwrap();
+            } else {
+                let _ = std::fs::remove_file(&sibling);
+            }
+            let chd = dir.path().join("Game.chd");
+            let out = dir.path().join("out.iso");
+            let compress = json!({
+                "operation": "chd.compress", "input": zip, "output": chd,
+                "options": { "key": key, "on_conflict": "overwrite", "skip_space_check": true }
+            });
+            let res = run_json(&compress.to_string(), CancelToken::new()).await;
+            assert!(res.ok, "{case}: {res:?}");
+            let extract = json!({
+                "operation": "chd.extract", "input": chd, "output": out,
+                "options": { "on_conflict": "overwrite", "skip_space_check": true }
+            });
+            let res = run_json(&extract.to_string(), CancelToken::new()).await;
+            assert!(res.ok, "{case}: {res:?}");
+            assert!(std::fs::read(&out).unwrap() == *expected, "{case}");
+        }
+    }
+
+    #[tokio::test]
     async fn wup_compress_of_an_archive_finds_the_disc_key_beside_the_archive() {
         use crate::nintendo::wup::disc::SECTOR_SIZE;
         use crate::nintendo::wup::disc::partition_table::{
@@ -4868,7 +4913,8 @@ mod tests {
                 codecs: None,
                 level: None,
                 force: false,
-                decrypt: None,
+                ps3_key: None,
+                decrypt: false,
             },
             CancelToken::new(),
         )

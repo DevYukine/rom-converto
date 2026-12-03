@@ -69,7 +69,7 @@ pub(super) struct Candidate {
     /// Named for this disc: the one key of a file named after it or given
     /// with `--key`, a list entry whose label names it, or the embedded
     /// `TITLE_ID` entry. Only these count without the probe.
-    targeted: bool,
+    pub(super) targeted: bool,
     /// The one key of a file named after the disc.
     single: bool,
     /// The file the key was read from, shared by every key of that file;

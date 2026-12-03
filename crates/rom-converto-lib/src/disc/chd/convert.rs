@@ -72,9 +72,9 @@ pub(crate) async fn convert_iso_to_chd_with_kind(
 
     let ps3 = if kind == DiscKind::Ps3 {
         let plan_path = iso_path.clone();
-        let key = opts.decrypt.clone();
+        let (key, decrypt) = (opts.ps3_key.clone(), opts.decrypt);
         tokio::task::spawn_blocking(move || {
-            crate::sony::ps3::plan_chd_source(&plan_path, key.as_ref())
+            crate::sony::ps3::plan_chd_source(&plan_path, key.as_ref(), decrypt)
         })
         .await??
     } else {
@@ -584,7 +584,8 @@ mod tests {
                 codecs: allow_zstd.then(|| vec![ChdCodec::Zstd]),
                 level: None,
                 force: false,
-                decrypt: None,
+                ps3_key: None,
+                decrypt: false,
             },
             CancelToken::new(),
         )

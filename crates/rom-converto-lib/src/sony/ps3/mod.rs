@@ -230,10 +230,11 @@ fn region_of(regions: &[Region], lba: u32) -> Option<&Region> {
 }
 
 /// Plans a CHD compress of the PS3 ISO at `path`. `Ok(None)` means the
-/// image is clear and unmarked and compresses as is; otherwise the reader
-/// yields the decrypted disc. `key` says where to look for the disc key and
-/// requests decryption; without it an image that needs decrypting is
-/// refused. The first key candidate that passes the checks below is used.
+/// image compresses as is; otherwise the reader yields the decrypted disc.
+/// `key` says where to look for the disc key, beside `path` when `None`.
+/// `decrypt` requests decryption; without it an image that needs
+/// decrypting is refused. The first key candidate that passes the checks
+/// below is used.
 ///
 /// An unmarked image without a valid region table has nothing to decrypt
 /// and compresses as is. A file in [`MAGIC_FILES`] whose first sector lies
@@ -244,12 +245,14 @@ fn region_of(regions: &[Region], lba: u32) -> Option<&Region> {
 /// long, also pass the probe. The 3k3y marker is a separate signal that
 /// needs no key, only the watermark zeroed. When an image reads as clear,
 /// no key candidate may decrypt a first or last sector of an encrypted
-/// region into plaintext.
+/// region into plaintext, and a marked one keeps its watermark when no
+/// candidate can check ends that look encrypted.
 ///
 /// # Errors
-/// Returns [`Ps3Error::StillEncrypted`] for an encrypted or marked image
-/// without `key`, [`Ps3Error::PartlyDecrypted`] when the magic files
-/// disagree or a clear image still holds ciphertext,
+/// Returns [`Ps3Error::StillEncrypted`] for an encrypted image, or a marked
+/// one without a valid table, without `decrypt`,
+/// [`Ps3Error::PartlyDecrypted`] when the magic files disagree or a clear
+/// image still holds ciphertext,
 /// [`Ps3Error::InvalidRegionTable`] when a marked image has no valid
 /// table, [`Ps3Error::KeyMissing`] when a key is needed and none is found,
 /// [`Ps3Error::KeyMismatch`] (or [`Ps3Error::KeyNotInFile`] for a `--key`
@@ -258,6 +261,7 @@ fn region_of(regions: &[Region], lba: u32) -> Option<&Region> {
 pub(crate) fn plan_chd_source(
     path: &Path,
     key: Option<&Ps3KeySource>,
+    decrypt: bool,
 ) -> Ps3Result<Option<Ps3DiscReader>> {
     let mut file = File::open(path)?;
     let mut src = &file;
@@ -272,7 +276,7 @@ pub(crate) fn plan_chd_source(
     let (regions, total_sectors) = match read_region_table(&file) {
         Ok(table) => table,
         Err(Ps3Error::InvalidRegionTable(_)) if !marked => return Ok(None),
-        Err(Ps3Error::InvalidRegionTable(_)) if key.is_none() => {
+        Err(Ps3Error::InvalidRegionTable(_)) if !decrypt => {
             return Err(Ps3Error::StillEncrypted);
         }
         Err(e) => return Err(e),
@@ -309,14 +313,20 @@ pub(crate) fn plan_chd_source(
     };
     let needs_key = !encrypted.is_empty() || samples.is_some();
 
-    let Some(key_source) = key else {
-        return if marked || needs_key {
-            Err(Ps3Error::StillEncrypted)
-        } else {
-            Ok(None)
-        };
-    };
-    let candidates = key::candidates(key_source, key::title_id(&file).as_deref())?;
+    // A marked image that reads as clear, such as a 3k3y dump after `ps3
+    // decrypt`, needs no key, but still gets the end check below.
+    if !decrypt {
+        if needs_key {
+            return Err(Ps3Error::StillEncrypted);
+        }
+        if !marked {
+            return Ok(None);
+        }
+    }
+    let key_source = key
+        .cloned()
+        .unwrap_or_else(|| Ps3KeySource::new(path, path, None));
+    let candidates = key::candidates(&key_source, key::title_id(&file).as_deref())?;
     let key = if !needs_key {
         // A disc decrypted only part of the way would otherwise lose the
         // rest, and with a marker its watermark, to a clear verdict. Where
@@ -329,15 +339,24 @@ pub(crate) fn plan_chd_source(
             .filter(|r| !r.plain)
             .flat_map(|r| [r.start, r.last])
             .take(END_SAMPLES);
-        if let Ok(samples) = read_samples(&file, ends).map(ciphertext_only)
-            && key::pick(key_source, &candidates, |key| {
-                key_decrypts_a_sample(&samples, key).is_ok()
+        let samples = read_samples(&file, ends).map(ciphertext_only);
+        if let Ok(samples) = &samples
+            && key::pick(&key_source, &candidates, |key| {
+                key_decrypts_a_sample(samples, key).is_ok()
             })
             .is_ok()
         {
             return Err(Ps3Error::PartlyDecrypted);
         }
-        if !marked {
+        // The watermark holds the 3k3y key data, so it is zeroed only once
+        // a key meant for this disc found no partial decrypt or the ends
+        // read as plaintext; another disc's key proves nothing here. Ends
+        // that look encrypted with no such key may be packed payload or
+        // regions still encrypted, so the image then compresses as is,
+        // watermark included.
+        let checked = candidates.iter().any(|candidate| candidate.targeted)
+            || samples.is_ok_and(|samples| samples.is_empty());
+        if !marked || !checked {
             return Ok(None);
         }
         None
@@ -347,7 +366,7 @@ pub(crate) fn plan_chd_source(
             .iter()
             .any(|&(_, _, magic)| magic.len() >= STRONG_MAGIC_LEN);
         Some(
-            key::pick(key_source, &candidates, |key| {
+            key::pick(&key_source, &candidates, |key| {
                 encrypted.iter().all(|&(lba, mut sector, magic)| {
                     decrypt_sector(&key.0, lba, &mut sector);
                     sector.starts_with(magic)
@@ -1087,7 +1106,7 @@ mod tests {
             basis: path.to_path_buf(),
             ..Default::default()
         };
-        plan_chd_source(path, decrypt.then_some(&key))
+        plan_chd_source(path, Some(&key), decrypt)
     }
 
     fn read_in_chunks(mut reader: Ps3DiscReader, chunk: usize) -> Vec<u8> {
@@ -1134,6 +1153,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = write_iso(dir.path(), &image);
         write_dkey(&path, &KEY);
+        assert!(matches!(plan(&path, false), Err(Ps3Error::StillEncrypted)));
 
         for chunk in [1, 1000, SECTOR_SIZE, 3001, 4096, 7 * SECTOR_SIZE + 5] {
             let reader = plan(&path, true).unwrap().expect("decrypting reader");
@@ -1143,17 +1163,27 @@ mod tests {
 
     #[test]
     fn marked_clear_image_needs_no_key() {
-        let plain = build_ps3_game_iso(None);
+        // Plaintext past the magic, so the region ends read as plaintext.
+        let mut plain = build_ps3_game_iso(None);
+        let files = LIC_LBA as usize * SECTOR_SIZE..(LIC_LBA as usize + 2) * SECTOR_SIZE;
+        for sector in plain[files].chunks_mut(SECTOR_SIZE) {
+            for (i, b) in sector[8..].iter_mut().enumerate() {
+                *b = (i % 16) as u8;
+            }
+        }
         let mut image = plain.clone();
         mark_3k3y(&mut image);
         let dir = tempfile::tempdir().unwrap();
         let path = write_iso(dir.path(), &image);
 
-        assert!(matches!(plan(&path, false), Err(Ps3Error::StillEncrypted)));
-        let reader = plan(&path, true)
-            .unwrap()
-            .expect("watermark-zeroing reader");
-        assert!(read_in_chunks(reader, 3001) == plain);
+        // Without --decrypt too: a 3k3y dump keeps its marker through
+        // `ps3 decrypt`.
+        for decrypt in [false, true] {
+            let reader = plan(&path, decrypt)
+                .unwrap()
+                .expect("watermark-zeroing reader");
+            assert!(read_in_chunks(reader, 3001) == plain, "decrypt {decrypt}");
+        }
     }
 
     #[test]
@@ -1221,9 +1251,59 @@ mod tests {
         mark_3k3y(&mut image);
         let path = write_iso(dir.path(), &image);
         assert!(matches!(plan(&path, true), Err(Ps3Error::PartlyDecrypted)));
+        // Without --decrypt the key search beside the image still finds it,
+        // so the watermark is not zeroed away.
+        assert!(matches!(plan(&path, false), Err(Ps3Error::PartlyDecrypted)));
 
+        // Without a key nothing tells the encrypted tail from packed
+        // payload, so the image compresses as is, watermark included.
         std::fs::remove_file(path.with_extension("dkey")).unwrap();
-        assert!(plan(&path, true).unwrap().is_some());
+        assert!(plan(&path, true).unwrap().is_none());
+        assert!(plan(&path, false).unwrap().is_none());
+    }
+
+    #[test]
+    fn marked_clear_image_keeps_its_watermark_until_a_key_checks_its_ends() {
+        // Plain 0..=23, clear 24..=25 (the magic files), plain 26, encrypted
+        // 27..=28 ending in a sector of packed payload, plain 29.
+        let mut plain = build_ps3_game_iso(None);
+        plain.resize(30 * SECTOR_SIZE, 0);
+        plain[..SECTOR_SIZE].copy_from_slice(&region_table_sector(3, &[23, 26, 26, 29, 29]));
+        plain[28 * SECTOR_SIZE..29 * SECTOR_SIZE].copy_from_slice(&noisy_sector(1));
+        let mut image = plain.clone();
+        mark_3k3y(&mut image);
+        let dir = tempfile::tempdir().unwrap();
+        let path = write_iso(dir.path(), &image);
+
+        for decrypt in [false, true] {
+            assert!(plan(&path, decrypt).unwrap().is_none(), "decrypt {decrypt}");
+        }
+
+        // A listed key labeled for another disc proves nothing about this one.
+        std::fs::write(
+            dir.path().join("ps3_disc.keys"),
+            format!("ZZZZ99999 = {}\n", hex::encode(KEY)),
+        )
+        .unwrap();
+        let listed = Ps3KeySource {
+            basis: path.clone(),
+            dirs: vec![dir.path().to_path_buf()],
+            ..Default::default()
+        };
+        assert!(
+            plan_chd_source(&path, Some(&listed), false)
+                .unwrap()
+                .is_none()
+        );
+
+        // A key that finds no partial decrypt clears the image.
+        write_dkey(&path, &KEY);
+        for decrypt in [false, true] {
+            let reader = plan(&path, decrypt)
+                .unwrap()
+                .expect("watermark-zeroing reader");
+            assert!(read_in_chunks(reader, 4096) == plain, "decrypt {decrypt}");
+        }
     }
 
     #[test]

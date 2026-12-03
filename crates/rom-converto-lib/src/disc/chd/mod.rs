@@ -62,9 +62,11 @@ pub struct ChdOptions {
     /// default level.
     pub level: Option<i32>,
     pub force: bool,
-    /// Where to look for the disc key of a PS3 ISO to decrypt while
-    /// compressing. `None` refuses a PS3 ISO that is still encrypted.
-    pub decrypt: Option<crate::sony::ps3::Ps3KeySource>,
+    /// Where to look for the disc key of a PS3 ISO; `None` looks beside it.
+    pub ps3_key: Option<crate::sony::ps3::Ps3KeySource>,
+    /// Decrypt a PS3 ISO that is still encrypted while compressing. Without
+    /// it such an ISO is refused.
+    pub decrypt: bool,
 }
 
 /// Validate the codec list and compression level in `opts` against

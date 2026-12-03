@@ -84,7 +84,7 @@ mod tests {
             ..Default::default()
         };
 
-        let reader = crate::sony::ps3::plan_chd_source(&path, Some(&key)).unwrap();
+        let reader = crate::sony::ps3::plan_chd_source(&path, Some(&key), true).unwrap();
         assert!(reader.is_some());
     }
 

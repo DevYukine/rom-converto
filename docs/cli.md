@@ -984,6 +984,7 @@ rom-converto chd <SUBCOMMAND> <INPUT> [OUTPUT]
 
 `compress` probes the media type from the image: a `.cue` is CD mode, an `.iso` is CD or DVD
 mode depending on the detected console (a decrypted PS3 ISO is DVD mode, and RPCS3 needs a build with CHD support, PR 19459), and an `.avi` is LD mode, the `createld` equivalent.
+Without `--decrypt`, a PS3 3k3y image whose regions are already decrypted (for example one written by `ps3 decrypt`) is accepted. Its watermark holds the 3k3y key data, so it is zeroed in the CHD only when a key for this disc finds no region still encrypted, or when the regions marked encrypted read as plain data. Otherwise the image is compressed as is, watermark included. A 3k3y image the key shows to be only partly decrypted is refused. An image that still holds encrypted regions needs `--decrypt`.
 A `.gdi` set becomes a GD-ROM CHD: each track file is read up to its last whole sector and
 the gaps between tracks, including the jump to the high-density area at LBA 45000, are stored
 as zero padding, so the output matches chdman createcd 0.289 on the same `.gdi`. Other

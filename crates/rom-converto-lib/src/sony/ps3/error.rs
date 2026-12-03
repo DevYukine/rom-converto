@@ -62,8 +62,9 @@ pub enum Ps3Error {
     #[error("PS3 ISO is partly decrypted; start again from the original dump")]
     PartlyDecrypted,
 
-    /// The ISO still holds encrypted content or carries the 3k3y
-    /// encryption marker, and decryption was not requested.
+    /// The ISO still holds encrypted content, or carries the 3k3y
+    /// encryption marker without a valid region table, and decryption was
+    /// not requested.
     #[error(
         "PS3 ISO is still encrypted; pass --decrypt to decrypt it while compressing, or run ps3 decrypt first"
     )]

@@ -113,7 +113,7 @@ Compress to CHD takes a decrypted PS3 `.iso` and writes a DVD-mode CHD. RPCS3 op
 only in builds with CHD support (RPCS3 PR 19459, not in a release yet). The page refuses an
 encrypted PS3 ISO unless **Decrypt PS3** is on. That toggle decrypts while compressing and
 needs a disc key from the built-in database, or a `.dkey`, `.key`, or `ps3_disc.keys` in the search folders. It does nothing
-for other consoles. A 50 GB disc needs about 400 MB of memory for the CHD map while
+for other consoles. With the toggle off, a 3k3y image whose regions are already decrypted is accepted. Its watermark is zeroed only when a key for this disc, or plain data in the regions marked encrypted, shows nothing is still encrypted; otherwise it is kept. A 3k3y image the key shows to be partly decrypted is refused. A 50 GB disc needs about 400 MB of memory for the CHD map while
 compressing. Inspect shows the PS3 title, title ID, region, version and icon of a PS3 CHD.
 
 ### CHD migration

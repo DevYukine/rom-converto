@@ -289,7 +289,7 @@ CHD (CHGD track metadata) and reads back in Flycast and other Dreamcast emulator
 load CHD. A decrypted PS3 `.iso` (`PS3_DISC.SFB` in the root) is written as a DVD-mode CHD
 with 2048-byte units and, by default, a 4096-byte hunk and the lzma, zlib, huff, flac codecs. RPCS3 opens it
 only in builds with CHD support (RPCS3 PR 19459, not in a release yet). An encrypted PS3 ISO is
-refused unless `--decrypt` is given, which needs a disc key (`--key`, a `.dkey` or `.key` beside the ISO, `ps3_disc.keys`, or the embedded database; see [Key files](keys.md)). With `--decrypt` and a disc key, an ISO found to be partly decrypted is refused. The CHD map for a 50 GB disc takes about 400 MB of
+refused unless `--decrypt` is given, which needs a disc key (`--key`, a `.dkey` or `.key` beside the ISO, `ps3_disc.keys`, or the embedded database; see [Key files](keys.md)). With `--decrypt` and a disc key, an ISO found to be partly decrypted is refused. Without `--decrypt`, a 3k3y image whose regions are already decrypted (for example one written by `ps3 decrypt`) is accepted. Its watermark holds the 3k3y key data, so it is zeroed in the CHD only when a key for this disc finds no region still encrypted, or when the regions marked encrypted read as plain data. Otherwise the image is compressed as is, watermark included. A 3k3y image the key shows to be only partly decrypted is refused, and one that still holds encrypted regions needs `--decrypt`. The CHD map for a 50 GB disc takes about 400 MB of
 memory while compressing (twice that at `--hunk-size 2048`). `--cd`, `--dvd`, and `--ld` override
 the automatic choice where the command permits it. LaserDisc input must use uncompressed
 YUY2, UYVY, or VYUY video and 8- or 16-bit PCM audio. LaserDisc CHDs can be written but

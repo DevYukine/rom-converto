@@ -330,15 +330,25 @@ fn encrypted_iso_without_decrypt_is_refused() {
 }
 
 #[test]
-fn clear_iso_with_3k3y_marker_without_decrypt_is_refused() {
+fn clear_iso_with_3k3y_marker_without_decrypt_zeroes_the_watermark_once_a_key_checks_it() {
     let dir = tempfile::tempdir().unwrap();
-    let mut plain = build_plain_iso();
-    plain[WATERMARK_START..WATERMARK_START + 16].copy_from_slice(b"Encrypted 3K BLD");
+    let plain = build_plain_iso();
+    let mut marked = plain.clone();
+    marked[WATERMARK_START..WATERMARK_START + 16].copy_from_slice(b"Encrypted 3K BLD");
     let iso = dir.path().join("game.iso");
-    let chd = dir.path().join("game.chd");
-    fs::write(&iso, &plain).unwrap();
+    fs::write(&iso, &marked).unwrap();
 
-    assert_refused_as_encrypted(&compress(&[], &iso, &chd), &chd);
+    // Without a key the region ends cannot be checked, so the image is kept as is.
+    let chd = dir.path().join("kept.chd");
+    let output = compress(&[], &iso, &chd);
+    assert!(output.status.success(), "{}", combined(&output));
+    assert_eq!(extract(&chd, &dir.path().join("kept.iso")), marked);
+
+    write_dkey(&iso, &KEY);
+    let chd = dir.path().join("zeroed.chd");
+    let output = compress(&[], &iso, &chd);
+    assert!(output.status.success(), "{}", combined(&output));
+    assert_eq!(extract(&chd, &dir.path().join("zeroed.iso")), plain);
 }
 
 #[test]
