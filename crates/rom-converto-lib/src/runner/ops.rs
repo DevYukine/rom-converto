@@ -1148,6 +1148,12 @@ pub(crate) async fn run_single_request(
         let other = &req.operation;
         return Err(invalid_arg(format!("unknown operation {other:?}")));
     };
+    if op.name == "info"
+        && let Some(note) =
+            crate::keys::console::reroute_disc_key(&mut req.options.keys, &mut req.options.key)
+    {
+        progress.warn(&note);
+    }
     // nx and nx2 operations use only the Switch keyset: their own loader
     // finds it, and a dry run plans past a missing one.
     if !op.name.starts_with("nx.") && !op.name.starts_with("nx2.") {
@@ -6063,6 +6069,24 @@ mod tests {
         let res = run_json(&req.to_string(), CancelToken::new()).await;
         assert!(!res.ok, "{res:?}");
         assert!(res.message.contains(&keys.display().to_string()), "{res:?}");
+    }
+
+    #[tokio::test]
+    async fn the_info_op_takes_a_disc_key_given_as_keys_with_a_warning() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("game.pkg");
+        std::fs::write(&input, [0u8; 0x200]).unwrap();
+        let keys = dir.path().join("game.dkey");
+        std::fs::write(&keys, "00".repeat(16)).unwrap();
+
+        let req = json!({ "operation": "info", "input": input, "options": { "keys": keys } });
+        let res = run_json(&req.to_string(), CancelToken::new()).await;
+        assert!(!res.message.contains("pass a disc key"), "{res:?}");
+        let warned = warnings(&res);
+        assert!(warned.iter().any(|w| w.contains("use --key")), "{res:?}");
+        // Moved to the key slot before key preparation, which then has no
+        // keys file left to ignore.
+        assert!(warned.iter().all(|w| !w.contains("ignoring")), "{res:?}");
     }
 
     #[tokio::test]

@@ -1,5 +1,5 @@
 use clap::{ArgGroup, Parser};
-use rom_converto_lib::keys::console::{Console, prepare};
+use rom_converto_lib::keys::console::{Console, prepare, reroute_disc_key};
 use std::path::{Path, PathBuf};
 
 use crate::commands::support::{
@@ -58,6 +58,13 @@ impl InfoCommand {
         Ok(input)
     }
 
+    /// Moves a disc key given as `--keys` to `--key`, as v0.25.0 took it.
+    pub(crate) fn reroute_disc_key(&mut self) {
+        if let Some(note) = reroute_disc_key(&mut self.keys, &mut self.key) {
+            log::warn!("{note}");
+        }
+    }
+
     /// Returns [`Self::checked_input`] once the console keys of `--keys`
     /// were read (or searched for beside it) for `console`.
     pub(crate) fn prepared_input(&self, console: Option<Console>) -> Result<&Path> {
@@ -68,7 +75,8 @@ impl InfoCommand {
 }
 
 /// Runs one `info` subcommand.
-pub async fn run(cmd: InfoCommand, ctx: DispatchCtx<'_>) -> Result<()> {
+pub async fn run(mut cmd: InfoCommand, ctx: DispatchCtx<'_>) -> Result<()> {
+    cmd.reroute_disc_key();
     let DispatchCtx { cancel, .. } = ctx;
     let opts = rom_converto_lib::info::InfoOptions {
         keys_path: cmd.keys.clone(),

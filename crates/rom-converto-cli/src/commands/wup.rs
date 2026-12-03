@@ -407,7 +407,8 @@ pub async fn run(command: WupCommands, ctx: DispatchCtx<'_>) -> Result<()> {
                 }
             }
         }
-        WupCommands::Info(cmd) => {
+        WupCommands::Info(mut cmd) => {
+            cmd.reroute_disc_key();
             let input = cmd.prepared_input(Some(Console::WiiU))?;
             let resolved = rom_converto_lib::util::resolve_input(input, ALL_IMAGE_EXTS, &cancel)?;
             let key = DiscKeySource::new(input, resolved.path(), cmd.key.clone());

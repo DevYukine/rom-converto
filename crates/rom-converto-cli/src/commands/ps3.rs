@@ -129,7 +129,8 @@ pub async fn run(command: Ps3Commands, ctx: DispatchCtx<'_>) -> Result<()> {
             )
             .await?;
         }
-        Ps3Commands::Info(cmd) => {
+        Ps3Commands::Info(mut cmd) => {
+            cmd.reroute_disc_key();
             let input = cmd.prepared_input(None)?;
             let resolved = rom_converto_lib::util::resolve_input(input, &["iso"], &cancel)?;
             let key_source = Ps3KeySource::new(input, resolved.path(), cmd.key.clone());

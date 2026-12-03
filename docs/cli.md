@@ -1858,7 +1858,7 @@ returns the same data as structured JSON. Encrypted 3DS CIA headers are read in 
 | `--batch` | Generic `info` only. Recursively inspect every supported file under directory `INPUT` instead of reading it as one title. Archives holding a supported file are opened |
 | `--paths-file <FILE>` | Generic `info` only. Read one input path per line; skip blank lines and `#` comments. Conflicts with `INPUT` |
 | `--save-icon <DIR>` | Write embedded artwork to `DIR`. Supported for `ctr`, `dol`, `rvl`, `nx`, `wup`, `xbox`, `xenon`, `ps3`, PSP images, VPK, and PKG files (PSP, PS3, Vita, PS4, PS5) |
-| `--keys <FILE>` | `prod.keys` for `nx info`, or a console key file for the other consoles that need one (optional). See [Key files](keys.md) |
+| `--keys <FILE>` | `prod.keys` for `nx info`, or a console key file for the other consoles that need one (optional). A disc key here still works on `info`, `ps3 info`, and `wup info`, but is deprecated: use `--key`. See [Key files](keys.md) |
 | `--key <FILE>` | PS3 or Wii U disc key file or disc key list (optional) |
 | `--seeddb <FILE>` | 3DS `seeddb.bin`. `info` stays offline and never fetches a seed |
 

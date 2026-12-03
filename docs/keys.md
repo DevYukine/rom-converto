@@ -147,11 +147,14 @@ A file that matches none is an error.
 ### The `--keys` flag
 
 - A missing file is an error.
-- A file with no key rom-converto uses is an error. A Switch key file counts when it holds
-  a Switch key name (`header_key`, `master_key_*`, `titlekek_*`, `key_area_key_*`).
-- On a single-console command, a file that holds no key for that console is an error.
-  Anywhere but a Switch command, `info`, `organize` and `dat`, a file that holds only
-  Switch keys is an error too.
+- A file counts as a Switch key file when it holds a Switch key name (`header_key`,
+  `master_key_*`, `titlekek_*`, `key_area_key_*`).
+- On `info`, `ps3 info`, and `wup info`, a disc key given with `--keys` still works but is
+  deprecated. It prints `--keys with a disc key is deprecated; use --key`. Use `--key`.
+- Outside `nx` and `nx2`, a readable file that holds no keys for the command's console is
+  ignored with a warning, and the search goes on as if no file was given. A run warns
+  once, however many files it reads. A missing, unreadable, too large, or malformed file
+  is still an error.
 - On `info`, `organize` and `dat`, `--keys` can be `prod.keys` or any key file. It counts
   as `prod.keys` only when it holds a Switch key name. Otherwise it supplies console keys
   and `prod.keys` is searched as usual.

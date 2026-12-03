@@ -7,7 +7,7 @@
 
 use std::collections::HashSet;
 use std::ops::Range;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex, OnceLock, PoisonError};
 
 use hex_literal::hex;
@@ -556,6 +556,17 @@ fn shown(note: Option<String>) -> Option<String> {
     note
 }
 
+/// Moves `keys` into `key` when it holds only disc keys and `key` is unset,
+/// as `info --keys <disc key>` took one before `--key` existed. Returns the
+/// deprecation warning for the caller to show, if it moved the file.
+pub fn reroute_disc_key(keys: &mut Option<PathBuf>, key: &mut Option<PathBuf>) -> Option<String> {
+    if key.is_some() || !keys.as_deref().is_some_and(is_disc_key_file) {
+        return None;
+    }
+    *key = keys.take();
+    Some("--keys with a disc key is deprecated; use --key".to_string())
+}
+
 /// Stores the keys of `path` for `console`. `Ok(false)` means the file holds
 /// only Switch keys, which an operation taking `prod.keys` reads itself.
 fn store_explicit(
@@ -987,6 +998,80 @@ mod tests {
         let err = prepare(Some(&missing), None, None).unwrap_err();
 
         assert!(matches!(err, KeysError::Missing(_)));
+    }
+
+    #[test]
+    fn reroute_disc_key_moves_a_disc_key_only_keys_file_to_key() {
+        let dir = tempdir().unwrap();
+        let dkey = write(dir.path(), "game.dkey", format!("{ZEROS_32}\n").as_bytes());
+        let prod = write(
+            dir.path(),
+            "prod.keys",
+            format!("master_key_00 = {ZEROS_32}\n").as_bytes(),
+        );
+
+        let (mut keys, mut key) = (Some(dkey.clone()), None);
+        assert!(reroute_disc_key(&mut keys, &mut key).is_some());
+        assert_eq!((keys, key), (None, Some(dkey.clone())));
+
+        let (mut keys, mut key) = (Some(prod.clone()), None);
+        assert!(reroute_disc_key(&mut keys, &mut key).is_none());
+        assert_eq!((keys, key), (Some(prod), None));
+
+        let other = dir.path().join("other.key");
+        let (mut keys, mut key) = (Some(dkey.clone()), Some(other.clone()));
+        assert!(reroute_disc_key(&mut keys, &mut key).is_none());
+        assert_eq!((keys, key), (Some(dkey), Some(other)));
+    }
+
+    #[test]
+    fn reroute_disc_key_keeps_key_files_and_missing_paths_as_keys() {
+        let dir = tempdir().unwrap();
+        let hex = "00112233445566778899aabbccddeeff";
+        let cases = [
+            (
+                "prod.keys",
+                format!("header_key = 0000\n").into_bytes(),
+                false,
+            ),
+            ("wii.keys", b"wii_common_key = 00\n".to_vec(), false),
+            (
+                "aes_keys.txt",
+                format!("slot0x3DKeyX = {hex}\nbroken\n").into_bytes(),
+                false,
+            ),
+            (
+                "keys.txt",
+                format!("# Wii U\nstray\n{hex}\n").into_bytes(),
+                true,
+            ),
+            ("game.dkey", hex.as_bytes().to_vec(), true),
+            ("raw.key", vec![0x5a; 16], true),
+            (
+                "ps3_disc.keys",
+                format!("Game = {hex}\n").into_bytes(),
+                true,
+            ),
+        ];
+        for (name, contents, rerouted) in cases {
+            let path = write(dir.path(), name, &contents);
+            let (mut keys, mut key) = (Some(path.clone()), None);
+            assert_eq!(
+                reroute_disc_key(&mut keys, &mut key).is_some(),
+                rerouted,
+                "{name}"
+            );
+            let want = if rerouted {
+                (None, Some(path))
+            } else {
+                (Some(path), None)
+            };
+            assert_eq!((keys, key), want, "{name}");
+        }
+        let missing = dir.path().join("missing.keys");
+        let (mut keys, mut key) = (Some(missing.clone()), None);
+        assert!(reroute_disc_key(&mut keys, &mut key).is_none());
+        assert_eq!((keys, key), (Some(missing), None));
     }
 
     #[test]
