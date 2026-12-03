@@ -201,12 +201,36 @@
       "nx",
       "merge"
     ],
+    "nx.pack": [
+      "nx",
+      "pack"
+    ],
+    "nx.rebuild": [
+      "nx",
+      "rebuild"
+    ],
     "nx.split": [
       "nx",
       "split"
     ],
+    "nx.unpack": [
+      "nx",
+      "unpack"
+    ],
     "nx.verify": [
       "nx",
+      "verify"
+    ],
+    "nx2.pack": [
+      "nx2",
+      "pack"
+    ],
+    "nx2.unpack": [
+      "nx2",
+      "unpack"
+    ],
+    "nx2.verify": [
+      "nx2",
       "verify"
     ],
     "organize": [
@@ -1315,6 +1339,16 @@
       "recursive",
       "report"
     ],
+    "nx.pack": [
+      "format",
+      "keys",
+      "level",
+      "on_conflict"
+    ],
+    "nx.rebuild": [
+      "on_conflict",
+      "output_dir"
+    ],
     "nx.split": [
       "keys",
       "max_depth",
@@ -1323,8 +1357,31 @@
       "recursive",
       "report"
     ],
+    "nx.unpack": [
+      "max_depth",
+      "on_conflict",
+      "output_dir",
+      "recursive",
+      "report"
+    ],
     "nx.verify": [
       "keys",
+      "max_depth",
+      "recursive"
+    ],
+    "nx2.pack": [
+      "format",
+      "level",
+      "on_conflict"
+    ],
+    "nx2.unpack": [
+      "max_depth",
+      "on_conflict",
+      "output_dir",
+      "recursive",
+      "report"
+    ],
+    "nx2.verify": [
       "max_depth",
       "recursive"
     ],
@@ -1650,8 +1707,14 @@
     "nx.decrypt_firmware": "positional",
     "nx.extract": "output_dir",
     "nx.merge": "output_flag",
+    "nx.pack": "output_flag",
+    "nx.rebuild": "output_dir",
     "nx.split": "output_dir",
+    "nx.unpack": "output_dir",
     "nx.verify": "none",
+    "nx2.pack": "output_flag",
+    "nx2.unpack": "output_dir",
+    "nx2.verify": "none",
     "organize": "output_dir",
     "patch.apply": "positional",
     "playlist": "output_dir",

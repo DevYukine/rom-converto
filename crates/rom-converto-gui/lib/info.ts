@@ -12,6 +12,9 @@ export function pickIconImage(info: InfoResult): Image | null {
       return info.image;
     case "nx":
       return info.full?.control?.icon ?? null;
+    case "nup":
+    case "nxar":
+      return info.icon;
     case "xbox":
       return info.xbe?.icon ?? info.xex?.icon ?? null;
     case "xenon":

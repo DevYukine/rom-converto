@@ -252,8 +252,10 @@ pub(crate) fn direction(operation: &str) -> TallyDirection {
         "cso.decompress" | "ctr.decompress" | "dol.decompress" | "rvl.decompress"
         | "rvz.decompress" | "nx.decompress" | "wup.to_wud" => TallyDirection::Decompress,
         "chd.extract" | "psp.extract" | "vita.extract" | "xbox.extract" | "xenon.extract"
-        | "xenon.convert" | "nx.split" | "nx.extract" | "ctr.unbundle" | "wup.decrypt"
-        | "playlist.write" => TallyDirection::CountOnly,
+        | "xenon.convert" | "nx.split" | "nx.extract" | "nx.unpack" | "nx.rebuild"
+        | "nx2.unpack" | "ctr.unbundle" | "wup.decrypt" | "playlist.write" => {
+            TallyDirection::CountOnly
+        }
         _ => TallyDirection::Convert,
     }
 }
@@ -609,17 +611,25 @@ pub async fn nx_verify(
     progress: &dyn ProgressReporter,
     total_progress: &crate::util::TotalProgress,
     input_dir: &Path,
-    keys: rom_converto_lib::nintendo::nx::KeySet,
+    exts: &'static [&'static str],
+    keys: Option<&Path>,
     max_depth: Option<usize>,
     cancel: &CancelToken,
 ) -> Result<()> {
-    use rom_converto_lib::nintendo::nx::verify_container_async;
+    use rom_converto_lib::nintendo::nx::verify::is_nx_archive;
+    use rom_converto_lib::nintendo::nx::{KeySet, load_keyset, verify_container_async};
 
-    const EXTS: &[&str] = &["nsp", "xci", "nsz", "xcz", "dnsp", "dxci"];
-    let files = collect_or_warn(input_dir, EXTS, max_depth, cancel).await?;
+    let files = collect_or_warn(input_dir, exts, max_depth, cancel).await?;
     if files.is_empty() {
         return Ok(());
     }
+    // Load prod.keys once, and only when a container needs it, so missing
+    // keys fail before any file is verified.
+    let keyset = if files.iter().any(|file| !is_nx_archive(&file.path)) {
+        Some(load_keyset(keys)?)
+    } else {
+        None
+    };
     let total = files.len();
     total_progress.begin(total as u64, files_bytes(&files));
     let mut ok = 0usize;
@@ -635,13 +645,16 @@ pub async fn nx_verify(
             total_progress.advance(bytes);
             continue;
         }
-        let Some(resolved) = stage_or_fail(&path, EXTS, &mut failed, cancel).await? else {
+        let Some(resolved) = stage_or_fail(&path, exts, &mut failed, cancel).await? else {
             total_progress.advance(bytes);
             continue;
         };
         match verify_container_async(
             resolved.path().to_path_buf(),
-            keys.clone(),
+            match &keyset {
+                Some(keyset) if !is_nx_archive(resolved.path()) => keyset.clone(),
+                _ => KeySet::default(),
+            },
             progress,
             cancel.clone(),
         )

@@ -93,7 +93,7 @@ set through the C ABI.
 ### Operations
 
 Operations added since the first ABI v1 release: `cue.to_iso`, `cue.to_cso`, `ntr.encrypt`, `ntr.decrypt` (the original `nds.encrypt` and `nds.decrypt` ids still resolve as aliases),
-`dol.convert`, `rvl.convert`, `nx.decrypt`, `nx.decrypt_firmware`, `nx.merge`, `nx.split`, `nx.extract`, `ctr.bundle`, `ctr.unbundle`, `patch.apply`, `ps3.decrypt`, `psp.to_iso`,
+`dol.convert`, `rvl.convert`, `nx.decrypt`, `nx.decrypt_firmware`, `nx.merge`, `nx.split`, `nx.extract`, `nx.pack`, `nx.unpack`, `nx.rebuild`, `nx2.pack`, `nx2.unpack`, `nx2.verify`, `ctr.bundle`, `ctr.unbundle`, `patch.apply`, `ps3.decrypt`, `psp.to_iso`,
 `psp.extract`, `psx.to_pbp`, `vita.extract`, `xbox.convert`, `xbox.extract`, `wup.to_wux`, `wup.to_wud`,
 `xenon.compress`, `xenon.convert`, `xenon.extract`, and `xenon.verify`.
 
@@ -136,11 +136,20 @@ firmware version and NCA count.
 warnings are logged first, so a key problem shows up instead of hiding behind
 the skip. An archive holding one is staged before the title count is read,
 and its dry run plans a write. A single-title XCI converts to one NSP.
+`nx.pack` and `nx2.pack` write one `.nup` or `.nx`. `options.format` (`nup` or `nx`) is
+required, and `level` is the zstd level 1 to 22 (default 3). `nx.pack` takes several
+Switch 1 files in `options.inputs` (the first names the record) and needs `options.keys`
+only for encrypted containers (DNSP, DXCI and RAW dumps need none); `nx2.pack` takes one input. Each refuses the other
+platform's content and writes nothing. `nx.unpack` and `nx2.unpack` write a RAW dump
+folder named after the input, next to it. `output` is that folder itself; `options.output_dir` is the parent that gets `<name>` under it, and an overwrite never touches its other files.
+`nx.rebuild` writes the `<name>.dnsp` or `<name>.dxci` files of a `.nx` into `output` or
+`options.output_dir`, defaulting to the input's folder. `nx.verify` also takes `.nup` and
+`.nx`; `nx2.verify` takes only those.
 `ctr.bundle` takes its member ROM paths in `options.inputs` (the first names
 the record); an explicit `output` must end in the bundle extension the member
 set produces (`.bcci`, `.bcxi`, or `.bcia`). `ctr.unbundle` writes into
 `output` or `options.output_dir`, defaulting to a `<name>_unbundled` directory
-next to the input. Directory-output operations (`nx.split`, `nx.extract`, `ctr.unbundle`,
+next to the input. Directory-output operations (`nx.split`, `nx.extract`, `nx.unpack`, `nx2.unpack`, `nx.rebuild`, `ctr.unbundle`,
 `psp.extract`, `vita.extract`, `xbox.extract`, `xenon.extract`,
 `xenon.convert`, `wup.decrypt`) accept `on_conflict` `error`, `overwrite`, and `skip`;
 `rename` is refused when the output directory already holds files. `overwrite` replaces an

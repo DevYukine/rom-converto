@@ -19,6 +19,7 @@ import { useRvlCompressStore } from "~/stores/rvl-compress";
 import { useWupCompressStore } from "~/stores/wup-compress";
 import { useXenonCompressStore } from "~/stores/xenon-compress";
 import { nxKeysColor, nxKeysDisplay } from "./nx-keys";
+import { nxPackDef } from "./nx-archive";
 import {
 	NX_KEYS_AUTO,
 	NX_KEYS_TOOLTIP,
@@ -626,4 +627,6 @@ export const compressOps: OpDef[] = [
 			),
 		chips: (s) => `level ${s.level}`,
 	},
+	nxPackDef("nx"),
+	nxPackDef("nx2"),
 ];

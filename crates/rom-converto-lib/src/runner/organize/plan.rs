@@ -753,6 +753,8 @@ pub(super) fn classify(
             "nsz" | "xcz" | "nca" => Ok(Action::Copy),
             _ => Err("unrecognized"),
         },
+        // Decrypted Switch archives are never recompressed or DAT-matched.
+        DetectedConsole::Nup | DetectedConsole::Nxar => Err("unsupported"),
         DetectedConsole::Wup => match ext.as_str() {
             "wud" | "wux" => Ok(Action::Convert {
                 op: "wup.compress",
@@ -989,6 +991,14 @@ mod tests {
             ("nx.compress", "nsz".to_string(), None)
         );
         assert!(copy(classify(DetectedConsole::Nx, None, &path("nsz"))));
+        assert_eq!(
+            classify(DetectedConsole::Nup, None, &path("nup")),
+            Err("unsupported")
+        );
+        assert_eq!(
+            classify(DetectedConsole::Nxar, None, &path("nx")),
+            Err("unsupported")
+        );
         assert_eq!(
             classify(DetectedConsole::Ntr, None, &path("nds")),
             Ok(Action::Zip)

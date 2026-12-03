@@ -28,8 +28,10 @@ pub use crate::microsoft::xenon::ZarInfo;
 pub use crate::nintendo::ctr::info::CtrInfo;
 pub use crate::nintendo::dol::info::DolInfo;
 pub use crate::nintendo::ntr::info::NtrInfo;
+pub use crate::nintendo::nup::info::NupInfo;
 pub use crate::nintendo::nx::firmware::NxFirmwareInfo;
 pub use crate::nintendo::nx::info::NxInfo;
+pub use crate::nintendo::nxar::info::NxarInfo;
 pub use crate::nintendo::rvl::info::RvlInfo;
 pub use crate::nintendo::wup::info::WupInfo;
 pub use crate::sony::ps3::Ps3Info;
@@ -56,6 +58,8 @@ pub enum InfoResult {
     Wup(WupInfo),
     Nx(NxInfo),
     NxFirmware(NxFirmwareInfo),
+    Nup(NupInfo),
+    Nxar(NxarInfo),
     Xbox(XisoInfo),
     Xenon(ZarInfo),
     Ps3(Ps3Info),
@@ -175,10 +179,11 @@ pub enum LanguageCode {
 /// Every extension [`detect_console`] accepts. Must stay in sync with it.
 pub const SUPPORTED_INFO_EXTENSIONS: &[&str] = &[
     "chd", "cso", "zso", "dax", "cia", "3ds", "cci", "cxi", "ncch", "zcia", "zcci", "zcxi", "bcia",
-    "bcci", "bcxi", "z3dsx", "3dsx", "nsp", "nsz", "xci", "xcz", "dnsp", "dxci", "wud", "wux",
-    "wua", "gcm", "wbfs", "gcz", "wia", "xiso", "zar", "cue", "iso", "rvz", "nds", "dsi", "pbp",
-    "vpk", "pkg", "nes", "sfc", "smc", "z64", "n64", "v64", "gb", "gbc", "gba", "md", "gen", "smd",
-    "32x", "sms", "gg", "vb", "ws", "wsc", "ngp", "ngc", "lnx", "a78", "fds", "gdi", "avi",
+    "bcci", "bcxi", "z3dsx", "3dsx", "nsp", "nsz", "xci", "xcz", "dnsp", "dxci", "nup", "nx",
+    "wud", "wux", "wua", "gcm", "wbfs", "gcz", "wia", "xiso", "zar", "cue", "iso", "rvz", "nds",
+    "dsi", "pbp", "vpk", "pkg", "nes", "sfc", "smc", "z64", "n64", "v64", "gb", "gbc", "gba", "md",
+    "gen", "smd", "32x", "sms", "gg", "vb", "ws", "wsc", "ngp", "ngc", "lnx", "a78", "fds", "gdi",
+    "avi",
 ];
 
 /// Options for [`read_info`]: an optional keys file and parent image
@@ -301,6 +306,12 @@ fn read_info_cancellable(
             path,
             opts.keys_path.as_deref(),
         )?)),
+        DetectedConsole::Nup => Ok(InfoResult::Nup(crate::nintendo::nup::info::read_info(
+            path,
+        )?)),
+        DetectedConsole::Nxar => Ok(InfoResult::Nxar(crate::nintendo::nxar::info::read_info(
+            path,
+        )?)),
         DetectedConsole::Xbox => Ok(InfoResult::Xbox(crate::microsoft::xbox::read_info(path)?)),
         // sniff_xdvdfs also reports Xenon for a 360 XDVDFS *disc image*
         // (extension .iso/.rvz), not just a .zar container; only the
@@ -347,6 +358,8 @@ pub enum DetectedConsole {
     Rvl,
     Wup,
     Nx,
+    Nup,
+    Nxar,
     Xbox,
     Xenon,
     Ps3,
@@ -374,7 +387,7 @@ pub fn console_label(kind: DetectedConsole) -> Option<&'static str> {
         DetectedConsole::Dol => Some("GameCube"),
         DetectedConsole::Rvl => Some("Wii"),
         DetectedConsole::Wup => Some("WiiU"),
-        DetectedConsole::Nx => Some("Switch"),
+        DetectedConsole::Nx | DetectedConsole::Nup | DetectedConsole::Nxar => Some("Switch"),
         DetectedConsole::Xbox => Some("Xbox"),
         DetectedConsole::Xenon => Some("Xbox 360"),
         DetectedConsole::Ps3 => Some("PS3"),
@@ -413,6 +426,8 @@ pub fn detect_console(path: &Path) -> Result<DetectedConsole> {
         Some("nsp") | Some("nsz") | Some("xci") | Some("xcz") | Some("dnsp") | Some("dxci") => {
             return Ok(DetectedConsole::Nx);
         }
+        Some("nup") => return Ok(DetectedConsole::Nup),
+        Some("nx") => return Ok(DetectedConsole::Nxar),
         Some("wud") | Some("wux") | Some("wua") => return Ok(DetectedConsole::Wup),
         Some("gcm") => return Ok(DetectedConsole::Dol),
         Some("wbfs") => return Ok(DetectedConsole::Rvl),
@@ -749,6 +764,14 @@ mod tests {
             let r = detect_console(Path::new(&p)).unwrap();
             assert_eq!(r, DetectedConsole::Nx, "ext {} should route to Nx", ext);
         }
+        assert_eq!(
+            detect_console(Path::new("/tmp/x.nup")).unwrap(),
+            DetectedConsole::Nup
+        );
+        assert_eq!(
+            detect_console(Path::new("/tmp/x.NX")).unwrap(),
+            DetectedConsole::Nxar
+        );
     }
 
     #[test]

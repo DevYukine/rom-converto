@@ -428,6 +428,8 @@ fn extract_icon_png(info: &InfoResult) -> Option<Vec<u8>> {
             .and_then(|c| c.icon.as_ref())
             .map(|i| i.png_bytes.clone()),
         InfoResult::NxFirmware(_) => None,
+        InfoResult::Nup(n) => n.icon.as_ref().map(|i| i.png_bytes.clone()),
+        InfoResult::Nxar(n) => n.icon.as_ref().map(|i| i.png_bytes.clone()),
         InfoResult::Chd(c) => c.content.as_ref().and_then(disc_content_icon_png),
         InfoResult::Cso(c) => c.content.as_ref().and_then(disc_content_icon_png),
         InfoResult::Xbox(x) => x

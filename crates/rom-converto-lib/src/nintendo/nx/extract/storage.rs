@@ -2,7 +2,9 @@
 //! its own, or the virtual storage an update's indirect table builds over
 //! the base and patch RomFS sections.
 
+use std::fmt;
 use std::fs::File;
+use std::hash::{Hash, Hasher};
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -18,14 +20,70 @@ use crate::nintendo::nx::walker::{NcaInput, NcaWalker};
 use crate::util::{CancelToken, Cancelled, extent_end};
 use sha2::{Digest, Sha256};
 
-/// Where one NCA sits: its container, its entry name, and its extent.
+/// Where one NCA sits: its source, its entry name, and its extent.
 #[derive(Debug, Clone)]
 pub(crate) struct NcaRef {
-    pub path: PathBuf,
+    pub source: NcaSource,
     pub name: String,
     pub offset: u64,
     pub size: u64,
-    pub ncz: bool,
+}
+
+/// The bytes an [`NcaRef`] points into.
+#[derive(Clone)]
+pub(crate) enum NcaSource {
+    /// A container file holding the NCA, or an NCZ of it.
+    Container { path: PathBuf, ncz: bool },
+    /// Bytes read in place, such as an NCA stored in an NX archive.
+    Input(Arc<dyn NcaInput>),
+}
+
+impl fmt::Debug for NcaSource {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Container { path, ncz } => f
+                .debug_struct("Container")
+                .field("path", path)
+                .field("ncz", ncz)
+                .finish(),
+            Self::Input(_) => f.write_str("Input"),
+        }
+    }
+}
+
+/// Sources compare by what they read: a container by path and NCZ flag,
+/// bytes read in place by address, which a held clone keeps unique.
+impl PartialEq for NcaSource {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Container { path, ncz }, Self::Container { path: p, ncz: n }) => {
+                path == p && ncz == n
+            }
+            (Self::Input(a), Self::Input(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+}
+
+impl Eq for NcaSource {}
+
+impl Hash for NcaSource {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        match self {
+            Self::Container { path, ncz } => (path, ncz).hash(state),
+            Self::Input(input) => Arc::as_ptr(input).cast::<()>().hash(state),
+        }
+    }
+}
+
+impl NcaRef {
+    /// The bytes the NCA sits in: an NCZ's as stored.
+    pub(crate) fn raw(&self) -> NxResult<Arc<dyn NcaInput>> {
+        match &self.source {
+            NcaSource::Container { path, .. } => Ok(Arc::new(File::open(path)?)),
+            NcaSource::Input(input) => Ok(input.clone()),
+        }
+    }
 }
 
 /// One section of an NCA.
@@ -35,7 +93,16 @@ pub(crate) struct SectionRef {
     pub index: usize,
 }
 
+/// Identity of a section's bytes: its source, the NCA offset and size,
+/// and the section index.
+pub(crate) type SectionKey = (NcaSource, u64, u64, usize);
+
 impl SectionRef {
+    pub(crate) fn key(&self) -> SectionKey {
+        let nca = &self.nca;
+        (nca.source.clone(), nca.offset, nca.size, self.index)
+    }
+
     /// Opens the NCA under `keys` and this section of it.
     pub(crate) fn open(&self, keys: &KeySet) -> NxResult<SectionStorage> {
         SectionStorage::open(open_nca(&self.nca, keys)?, self.index, &self.nca.name)
@@ -43,16 +110,16 @@ impl SectionRef {
 }
 
 fn open_nca(nca: &NcaRef, keys: &KeySet) -> NxResult<NcaWalker> {
-    let file = Arc::new(File::open(&nca.path)?);
-    if !nca.ncz {
-        return NcaWalker::open(file, nca.offset, nca.size, keys);
-    }
+    let NcaSource::Container { path, ncz: true } = &nca.source else {
+        return NcaWalker::open(nca.raw()?, nca.offset, nca.size, keys);
+    };
+    let file = Arc::new(File::open(path)?);
     // An NCZ stores each section decrypted under the header counter
     // alone, which is wrong for a BKTR section's per-generation runs.
     // NczReader re-encrypts that payload back into the original NCA
     // bytes, so the section runs then decrypt it like any other NCA.
     // `nx decompress` takes the container, so the budget error names it too.
-    let name = format!("{} in {}", nca.name, nca.path.display());
+    let name = format!("{} in {}", nca.name, path.display());
     let reader = NczReader::open(file, nca.offset, nca.size, keys.header_key()?, &name)?;
     let size = reader.decompressed_nca_size();
     NcaWalker::open(Arc::new(reader), 0, size, keys)
@@ -124,6 +191,10 @@ impl NcaInput for SectionStorage {
         check_range(offset, buf.len(), self.size)?;
         self.walker.read_exact_at(buf, self.start + offset)?;
         apply_runs(&self.key, &self.runs, self.nca_start + offset, buf)
+    }
+
+    fn table_entries(&self) -> u64 {
+        self.runs.len() as u64
     }
 }
 
@@ -216,6 +287,13 @@ impl IndirectStorage {
 }
 
 impl NcaInput for IndirectStorage {
+    fn table_entries(&self) -> u64 {
+        let [base, patch] = &self.storages;
+        (self.entries.len() as u64)
+            .saturating_add(base.table_entries())
+            .saturating_add(patch.table_entries())
+    }
+
     fn read_exact_at(&self, buf: &mut [u8], offset: u64) -> NxResult<()> {
         check_range(offset, buf.len(), self.size)?;
         let mut done = 0;

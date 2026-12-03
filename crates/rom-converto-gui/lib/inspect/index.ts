@@ -4,8 +4,10 @@ import { ctr } from "./ctr";
 import { dol } from "./dol";
 import { laserDisc } from "./laser-disc";
 import { ntr } from "./ntr";
+import { nup } from "./nup";
 import { nx } from "./nx";
 import { nxFirmware } from "./nx-firmware";
+import { nxar } from "./nxar";
 import { pbp } from "./pbp";
 import { pkg } from "./pkg";
 import { ps3 } from "./ps3";
@@ -32,6 +34,8 @@ export const kindModules: { [K in InfoKind]: KindModule<K> } = {
 	wup,
 	nx,
 	nx_firmware: nxFirmware,
+	nup,
+	nxar,
 	xbox,
 	xenon,
 	ps3,

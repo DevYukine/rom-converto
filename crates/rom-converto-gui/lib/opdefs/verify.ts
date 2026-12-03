@@ -3,6 +3,7 @@ import { useDolVerifyStore } from "~/stores/dol-verify";
 import { useRvlVerifyStore } from "~/stores/rvl-verify";
 import { useWupVerifyStore } from "~/stores/wup-verify";
 import { useNxVerifyStore } from "~/stores/nx-verify";
+import { useNx2VerifyStore } from "~/stores/nx2-verify";
 import { useChdVerifyStore } from "~/stores/chd-verify";
 import { useCsoVerifyStore } from "~/stores/cso-verify";
 import { useXenonVerifyStore } from "~/stores/xenon-verify";
@@ -164,9 +165,9 @@ export const verifyOps: OpDef[] = [
 		title: "Verify Switch files",
 		subtitle: SUBTITLE,
 		dropText: DROP_TEXT,
-		acceptedExts: ["nsp", "nsz", "xci", "xcz", "nca", "ncz", "dnsp", "dxci", "zip", "7z", "rar", "tar", "tgz", "gz"],
+		acceptedExts: ["nsp", "nsz", "xci", "xcz", "nca", "ncz", "dnsp", "dxci", "nup", "nx", "zip", "7z", "rar", "tar", "tgz", "gz"],
 		browseFilters: [
-			{ name: "Switch container", extensions: ["nsp", "nsz", "xci", "xcz", "nca", "ncz", "dnsp", "dxci", "zip", "7z", "rar", "tar", "tgz", "gz"] },
+			{ name: "Switch container", extensions: ["nsp", "nsz", "xci", "xcz", "nca", "ncz", "dnsp", "dxci", "nup", "nx", "zip", "7z", "rar", "tar", "tgz", "gz"] },
 		],
 		fields: [
 			{
@@ -189,6 +190,30 @@ export const verifyOps: OpDef[] = [
 		buildArgs: (store, item, taskId) =>
 			runArgs("nx.verify", item.path, null, { keys: store.keys || null }, false, taskId),
 		chips: (store) => (store.keys ? "prod.keys set" : "prod.keys auto"),
+	},
+	{
+		op: "verify",
+		console: "nx2",
+		opLabel: "nx2 verify",
+		storeId: "nx2-verify",
+		useStore: useNx2VerifyStore,
+		command: "cmd_run",
+		resultKind: "verify",
+		progressKey: "nx2-verify",
+		title: "Verify Switch 2 files",
+		subtitle: SUBTITLE,
+		dropText: DROP_TEXT,
+		acceptedExts: ["nup", "nx", "zip", "7z", "rar", "tar", "tgz", "gz"],
+		browseFilters: [{ name: "NUP / NX", extensions: ["nup", "nx", "zip", "7z", "rar", "tar", "tgz", "gz"] }],
+		fields: [],
+		outputRows: [],
+		showConflict: false,
+		showVerify: false,
+		showDryRun: false,
+		actionNote: ACTION_NOTE,
+		deriveOutput: undefined,
+		buildArgs: (_store, item, taskId) => runArgs("nx2.verify", item.path, null, {}, false, taskId),
+		chips: () => "",
 	},
 	{
 		op: "verify",

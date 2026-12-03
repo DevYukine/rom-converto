@@ -39,6 +39,11 @@ export function versionDateLabel(v: number): string | null {
 	return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`;
 }
 
+// "1.2.0 (v65536)" when the package carries a display version, else "v65536".
+export function versionLabel(version: number, display: string | null): string {
+	return display ? `${display} (v${version})` : `v${version}`;
+}
+
 // Language tags differ per format ("AmericanEnglish", "english", "american_english");
 // normalize before comparing. Falls back to the first entry.
 export function englishFirst<T>(items: T[] | undefined, lang: (item: T) => string): T | undefined {

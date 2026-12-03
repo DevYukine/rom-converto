@@ -2,6 +2,7 @@ pub mod cnmt;
 pub mod hfs0;
 pub mod nacp;
 pub mod nca;
+pub mod npdm;
 pub mod pfs0;
 pub mod ticket;
 pub mod xci;

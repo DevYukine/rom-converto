@@ -85,10 +85,44 @@ impl NacpLanguage {
             Self::Portuguese => "icon_Portuguese.dat",
             Self::Russian => "icon_Russian.dat",
             Self::Korean => "icon_Korean.dat",
-            Self::TaiwaneseChinese => "icon_TaiwaneseChinese.dat",
-            Self::Chinese => "icon_Chinese.dat",
+            Self::TaiwaneseChinese => "icon_TraditionalChinese.dat",
+            Self::Chinese => "icon_SimplifiedChinese.dat",
             Self::BrazilianPortuguese => "icon_BrazilianPortuguese.dat",
         }
+    }
+
+    /// Lowercase BCP 47 tag of this language (NUP spec Appendix B).
+    pub fn tag(self) -> &'static str {
+        match self {
+            Self::AmericanEnglish => "en-us",
+            Self::BritishEnglish => "en-gb",
+            Self::Japanese => "ja",
+            Self::French => "fr",
+            Self::German => "de",
+            Self::LatinAmericanSpanish => "es-419",
+            Self::Spanish => "es",
+            Self::Italian => "it",
+            Self::Dutch => "nl",
+            Self::CanadianFrench => "fr-ca",
+            Self::Portuguese => "pt",
+            Self::Russian => "ru",
+            Self::Korean => "ko",
+            Self::TaiwaneseChinese => "zh-hant",
+            Self::Chinese => "zh-hans",
+            Self::BrazilianPortuguese => "pt-br",
+        }
+    }
+
+    /// The language a BCP 47 tag names, in any case.
+    pub fn from_tag(tag: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|l| l.tag().eq_ignore_ascii_case(tag))
+    }
+
+    /// The language of an `icon_<Language>.dat` file name.
+    pub fn from_icon_file_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|l| l.icon_file_name() == name)
     }
 }
 
@@ -240,11 +274,26 @@ mod tests {
     }
 
     #[test]
-    fn icon_file_name_round_trips() {
+    fn icon_names_and_tags_round_trip() {
         for lang in NacpLanguage::ALL {
-            let name = lang.icon_file_name();
-            assert!(name.starts_with("icon_"));
-            assert!(name.ends_with(".dat"));
+            assert_eq!(
+                NacpLanguage::from_icon_file_name(lang.icon_file_name()),
+                Some(lang)
+            );
+            assert_eq!(NacpLanguage::from_tag(lang.tag()), Some(lang));
         }
+        assert_eq!(
+            NacpLanguage::TaiwaneseChinese.icon_file_name(),
+            "icon_TraditionalChinese.dat"
+        );
+        assert_eq!(
+            NacpLanguage::Chinese.icon_file_name(),
+            "icon_SimplifiedChinese.dat"
+        );
+        assert_eq!(
+            NacpLanguage::from_tag("EN-US"),
+            Some(NacpLanguage::AmericanEnglish)
+        );
+        assert_eq!(NacpLanguage::from_tag("en"), None);
     }
 }

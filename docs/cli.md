@@ -15,7 +15,8 @@ Use `rom-converto --help`, `rom-converto <command> --help`, or
 | `dol` | Convert, compress, decompress, migrate, and verify GameCube disc images (ISO/GCZ/RVZ) |
 | `rvl` | Convert, compress, decompress, migrate, and verify Wii disc images (ISO/WBFS/GCZ/WIA/RVZ) |
 | `wup` | Bundle and decrypt Wii U titles (WUA); convert WUD and WUX disc images |
-| `nx` | Compress, decompress, verify, and inspect Switch containers; merge or split uncompressed NSP/XCI; decrypt NSP/XCI to NxEmu DNSP/DXCI and firmware dumps to an NxEmu firmware DNSP |
+| `nx` | Compress, decompress, verify, and inspect Switch containers; merge or split uncompressed NSP/XCI; decrypt NSP/XCI to NxEmu DNSP/DXCI and firmware dumps to an NxEmu firmware DNSP; pack, unpack, and rebuild `.nup` and `.nx` archives |
+| `nx2` | Pack, unpack, verify, and inspect Switch 2 `.nup` and `.nx` archives |
 | `chd` | Compress, extract, and verify CD/DVD/LaserDisc images (CHD) |
 | `cso` | Compress and verify PSP/PS2 ISOs (CSO/ZSO) |
 | `cue` | Merge a multi-bin `.cue` into one `.bin`/`.cue` pair |
@@ -645,22 +646,28 @@ rom-converto nx <SUBCOMMAND> <INPUT>
 | `merge <INPUT>... [-o OUTPUT] [-R] [--output-dir DIR]` | Combine base, update, or DLC containers into one NSP or XCI. A game folder is one game; with `-R` each subfolder of a base folder is one game |
 | `split <INPUT> [--output-dir DIR] [-R]` | Write one NSP per title from an NSP or XCI, or from every one under a directory |
 | `extract <INPUT>... [--output-dir DIR] [--romfs] [--exefs]` | Write the RomFS and ExeFS of base games, updates, and DLC from NSP, XCI, NSZ, or XCZ inputs |
-| `verify <INPUT>` | Check that the header and the start of every section of each NCA decrypt and read back, including in compressed and decrypted containers |
-| `info <INPUT>` | Inspect container metadata. See [info](#info) |
+| `pack <INPUT>... --format <nup\|nx> [-o OUTPUT]` | Pack Switch 1 files, a folder, or a RAW dump into a `.nup` or `.nx`, or convert a `.nup` to `.nx` or back. See [NUP and NX](#nup-and-nx) |
+| `unpack <INPUT> [--output-dir DIR]` | Write a `.nup` or `.nx` (either platform) into a RAW dump folder |
+| `rebuild <INPUT>... [--output-dir DIR]` | Write the original DNSP/DXCI files from a `.nx` with native Switch 1 snapshots |
+| `verify <INPUT>` | Check that the header and the start of every section of each NCA decrypt and read back, including in compressed and decrypted containers. On a `.nup` or `.nx`, check every stored file, block, and record against its hash |
+| `info <INPUT>` | Inspect container metadata, including `.nup` and `.nx`. See [info](#info) |
 
 | Flag | Applies to | Description |
 |---|---|---|
-| `--keys <PRODKEYS>` | all | Use this key file. Otherwise search the user's `.switch/prod.keys`, then beside the executable. See [key files](configuration.md#key-files) |
+| `--keys <PRODKEYS>` | all except `unpack` and `rebuild` | Use this key file. `pack` needs keys only for encrypted containers (NSP, NSZ, XCI, XCZ); DNSP, DXCI, and RAW dump inputs need none. Otherwise search the user's `.switch/prod.keys`, then beside the executable. See [key files](configuration.md#key-files) |
 | `-l, --level <LEVEL>` | `compress` | Zstd level 1..=22; default 18 |
+| `--format <nup\|nx>` | `pack` | Archive to write. Required |
+| `-l, --level <LEVEL>` | `pack` | Zstd level 1..=22; default 3 |
+| `-o, --output <FILE>` | `pack` | Output path. Default: `<stem>.<format>` next to the first input, or `<folder name>.<format>` beside a folder input |
 | `--mode <MODE>` | `compress` | `solid` (one zstd frame per NCA, default for NSP) or `block` (default for XCI) |
 | `--block-size-exp <EXP>` | `compress` | Block size is `1 << exp` bytes; range 14..=32, default 20 (1 MiB) |
-| `--output-dir <DIR>` | `compress`, `decompress`, `decrypt`, `decrypt-firmware`, `merge`, `split`, `extract` | Choose the output directory. On `merge` it conflicts with `-o`, on `decrypt-firmware` with any output path |
+| `--output-dir <DIR>` | `compress`, `decompress`, `decrypt`, `decrypt-firmware`, `merge`, `split`, `extract`, `unpack`, `rebuild` | Choose the output directory. On `merge` it conflicts with `-o`, on `decrypt-firmware` with any output path. For one `unpack` input it is the dump folder itself, so `-f` replaces it; with `-R` each input gets `<name>/` under it. `unpack` defaults to `<input stem>/` next to the input; `rebuild` to the input's folder |
 | `--romfs`, `--exefs` | `extract` | Extract only the RomFS or only the ExeFS. With neither flag, or both, extract both |
 | `--format <nsp\|xci>` | `merge` | Default NSP. XCI output accepts NSP and XCI inputs. See [Merge and split](#merge-and-split) |
-| `--on-conflict <POLICY>`, `-f, --force` | `compress`, `decompress`, `decrypt`, `decrypt-firmware`, `merge`, `split`, `extract` | Default `error` (`compress`, `decompress`, `decrypt`, and `decrypt-firmware` take the config's `on_conflict` first); `-f` means overwrite. The flags conflict |
-| `-R, --recursive` | `compress`, `decompress`, `decrypt`, `verify`, `merge`, `split` | Process every container found in `INPUT` and its subdirectories. On `merge`, each subfolder of `INPUT` is one game |
-| `--max-depth <N>` | `compress`, `decompress`, `decrypt`, `verify`, `merge`, `split` | Maximum directory depth under `--recursive`. 1 = top level only. On `merge`, depth counts from each game folder |
-| `--report <FILE>` | `compress`, `decompress`, `decrypt`, `merge`, `split` | Write a run report. See [Run reports](#run-reports) |
+| `--on-conflict <POLICY>`, `-f, --force` | `compress`, `decompress`, `decrypt`, `decrypt-firmware`, `merge`, `split`, `extract`, `pack`, `unpack`, `rebuild` | Default `error` (`compress`, `decompress`, `decrypt`, and `decrypt-firmware` take the config's `on_conflict` first); `-f` means overwrite. The flags conflict |
+| `-R, --recursive` | `compress`, `decompress`, `decrypt`, `verify`, `merge`, `split`, `unpack` | Process every container found in `INPUT` and its subdirectories. On `merge`, each subfolder of `INPUT` is one game |
+| `--max-depth <N>` | `compress`, `decompress`, `decrypt`, `verify`, `merge`, `split`, `unpack` | Maximum directory depth under `--recursive`. 1 = top level only. On `merge`, depth counts from each game folder |
+| `--report <FILE>` | `compress`, `decompress`, `decrypt`, `merge`, `split`, `unpack` | Write a run report. See [Run reports](#run-reports) |
 | `--delete-source` | `compress`, `decompress` | Delete the input after its output was written. See [Delete sources after conversion](#delete-sources-after-conversion) |
 | `--verify-after` | `compress`, `decompress` | Delete a source only after its output passed its check. Needs `--delete-source`. See [Delete sources after conversion](#delete-sources-after-conversion) |
 
@@ -813,6 +820,81 @@ default `error` policy, any existing non-empty target fails the run before anyth
 written. `skip` and `overwrite-invalid` leave that target alone and write the rest.
 `overwrite` replaces it. `rename` is rejected, as for `split`. A target directory that
 holds one of the inputs is refused. The free-space check sizes the sum of all targets.
+
+### NUP and NX
+
+`nx pack` writes the decrypted archives described in [Formats](formats.md#nup-and-nx).
+`pack` takes `.nsp`, `.nsz`, `.xci`, `.xcz`, `.dnsp`, and `.dxci` files of one game
+(base, updates, DLC), one folder holding them, a Switch 1 RAW dump folder, or one `.nup`
+or `.nx` to convert to the other format. It needs `prod.keys` only for encrypted
+containers; DNSP and DXCI files and RAW dumps need none, and a missing key file fails
+only when an encrypted NCA turns up. A `.nup` packed to `nup`, or a `.nx` packed to `nx`, is rejected.
+
+Switch 2 content given to `nx pack` fails before anything is written, with a message that
+points to `nx2 pack`.
+
+`unpack` writes the RAW dump layout: `base/`, `updates/<version>/`, and
+`dlc/<add-on id>/<version>/`. It takes either platform. A `.nx` with more than one
+application is refused. A configured `[nx].output_dir` is a parent: the dump goes to
+`<output_dir>/<name>`, so an overwrite never replaces the configured folder.
+
+`rebuild` turns a `.nx` made from Switch 1 files back into the `<name>.dnsp` and
+`<name>.dxci` files, byte for byte. An NSZ or XCZ source gives the DNSP or DXCI of the
+decompressed NSP or XCI. A `.nx` without native snapshots and a rebuild recipe is
+refused.
+
+`verify` and `info` accept `.nup` and `.nx`. `info` shows the platform (Switch 1 or
+Switch 2), titles, versions, kinds, and contents. Corruption in a stored file or block
+fails `verify` with a nonzero exit code.
+
+```sh
+rom-converto nx pack game.nsp update.nsp dlc.nsp --format nx --keys prod.keys
+rom-converto nx pack ./dump --format nup -o game.nup
+rom-converto nx pack game.nup --format nx -o game.nx
+rom-converto nx unpack game.nx --output-dir ./dump
+rom-converto nx rebuild game.nx --output-dir ./out
+rom-converto nx verify game.nx
+```
+
+## nx2 (Nintendo Switch 2)
+
+```sh
+rom-converto nx2 <SUBCOMMAND> <INPUT>
+```
+
+Switch 2 has no NSP or XCI here. It uses decrypted RAW dumps and the `.nup` and `.nx`
+archives described in [Formats](formats.md#nup-and-nx). No `prod.keys` is needed.
+
+| Subcommand | Description |
+|---|---|
+| `pack <INPUT> --format <nup\|nx> [-o OUTPUT]` | Pack a RAW dump folder into a `.nup` or `.nx`, or convert a `.nup` to `.nx` or back |
+| `unpack <INPUT> [--output-dir DIR]` | Write a `.nup` or `.nx` into a RAW dump folder |
+| `verify <INPUT>` | Check every stored file, block, and record against its hash |
+| `info <INPUT>` | Inspect archive metadata. See [info](#info) |
+
+| Option | Use it to |
+|---|---|
+| `--format <nup\|nx>` | Choose the archive to write (`pack`). Required |
+| `-o, --output <FILE>` | Set the output path (`pack`). Default: `<name>.<format>` next to the input |
+| `-l, --level <LEVEL>` | Set the zstd level 1..=22 (`pack`). Default 3 |
+| `--output-dir <DIR>` | Choose the folder to write the dump into (`unpack`). With `-R`, each input gets `<name>/` under it. Default: `<input stem>/` next to the input |
+| `--on-conflict <POLICY>`, `-f, --force` | Handle an existing output (`pack`, `unpack`). Default `error`; `-f` means overwrite. `rename` is refused for the `unpack` folder |
+| `-R, --recursive` | Process every `.nup` and `.nx` under a directory (`unpack`, `verify`) |
+| `--max-depth <N>` | Limit directory depth under `--recursive` (`unpack`, `verify`) |
+| `--report <FILE>` | Write a run report (`unpack`). See [Run reports](#run-reports) |
+
+`nx2 pack` and `nx pack` differ only in the platform they accept. `nx2 pack` refuses
+Switch 1 content and names `nx pack`. With no `exefs/main.npdm` to decide, the command
+family sets the platform. A Switch 2 Edition (two programs) packs to `.nx` only, and its
+extra programs unpack to `program<N>/` folders. `unpack`, `verify`, and `info` accept
+either platform.
+
+```sh
+rom-converto nx2 pack ./dump --format nx
+rom-converto nx2 pack game.nx --format nup -o game.nup
+rom-converto nx2 unpack game.nup --output-dir ./dump
+rom-converto nx2 verify -R ./archives
+```
 
 ## ntr (Nintendo DS)
 

@@ -15,17 +15,20 @@ use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 
+use crate::nintendo::nup::{NupError, NupReader};
 use crate::nintendo::nx::container::{ContainerKind, detect_container, xci_root_partitions};
 use crate::nintendo::nx::error::{NxError, NxResult};
-use crate::nintendo::nx::keys::KeySet;
+use crate::nintendo::nx::keys::{KeySet, load_keyset};
 use crate::nintendo::nx::models::hfs0 as hfs0_mod;
 use crate::nintendo::nx::models::pfs0 as pfs0_mod;
 use crate::nintendo::nx::models::ticket::Ticket;
 use crate::nintendo::nx::ncz::ncz_to_nca;
 use crate::nintendo::nx::walker::NcaWalker;
+use crate::nintendo::nxar::{NxReader, NxarError, VerifyTarget};
+use crate::util::fs::has_ext;
 use crate::util::positional_reader::PositionalReader;
 use crate::util::pread::file_read_exact_at;
-use crate::util::{CancelToken, Cancelled, ProgressReporter};
+use crate::util::{CancelToken, Cancelled, ProgressReporter, derive_output_stem};
 
 /// AES block size; section reads decrypt in whole blocks.
 const AES_BLOCK_SIZE: usize = 16;
@@ -65,6 +68,16 @@ pub fn verify_container(
     cancel: &CancelToken,
 ) -> NxResult<NxVerifyResult> {
     check_cancel(cancel)?;
+    match input
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("nup") => return verify_nup(input, progress, cancel),
+        Some("nx") => return verify_nxar(input, progress, cancel),
+        _ => {}
+    }
     let kind = detect_container(input)?;
     progress.start(0, "Verifying Switch container");
     let in_file = Arc::new(File::open(input)?);
@@ -117,6 +130,114 @@ pub fn verify_container(
         kind: format!("{kind:?}"),
         ok: overall_ok,
         ncas,
+    })
+}
+
+/// A verdict row for one failing file, block or media record of a `.nup`
+/// or `.nx` archive.
+fn failure_row(name: String, partition: Option<String>) -> NcaVerdict {
+    NcaVerdict {
+        name,
+        partition,
+        ok: false,
+        mismatched_sections: 1,
+    }
+}
+
+fn input_name(input: &Path) -> String {
+    input
+        .file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+}
+
+/// Whether `input` is a `.nup` or `.nx` (maybe inside an archive wrapper).
+/// They hold decrypted content, so they verify without keys.
+pub fn is_nx_archive(input: &Path) -> bool {
+    let stem = Path::new(derive_output_stem(input.file_name().unwrap_or_default()));
+    has_ext(stem, "nup") || has_ext(stem, "nx")
+}
+
+/// Keys for verifying `input`: none for a `.nup` or `.nx`, else `prod.keys`
+/// from `explicit` or the default places.
+pub fn verify_keys(input: &Path, explicit: Option<&Path>) -> NxResult<KeySet> {
+    if is_nx_archive(input) {
+        return Ok(KeySet::default());
+    }
+    load_keyset(explicit)
+}
+
+/// Hashes every file of a `.nup`; a structure too damaged to open is one
+/// failing row.
+fn verify_nup(
+    input: &Path,
+    progress: &dyn ProgressReporter,
+    cancel: &CancelToken,
+) -> NxResult<NxVerifyResult> {
+    let reader = match NupReader::open(File::open(input)?) {
+        Ok(reader) => reader,
+        Err(NupError::Io(e)) => return Err(e.into()),
+        Err(e) => {
+            return Ok(NxVerifyResult {
+                kind: "Nup".to_string(),
+                ok: false,
+                ncas: vec![failure_row(format!("{}: {e}", input_name(input)), None)],
+            });
+        }
+    };
+    let report = reader.verify(progress, cancel)?;
+    Ok(NxVerifyResult {
+        kind: "Nup".to_string(),
+        ok: report.failures.is_empty(),
+        ncas: report
+            .failures
+            .into_iter()
+            .map(|f| {
+                failure_row(
+                    format!("{}: {}", f.path, f.error),
+                    f.package.map(|p| format!("package {p}")),
+                )
+            })
+            .collect(),
+    })
+}
+
+/// Hashes every media payload, block and file of an `.nx`; a structure too
+/// damaged to open is one failing row.
+fn verify_nxar(
+    input: &Path,
+    progress: &dyn ProgressReporter,
+    cancel: &CancelToken,
+) -> NxResult<NxVerifyResult> {
+    let reader = match NxReader::open(File::open(input)?) {
+        Ok(reader) => reader,
+        Err(NxarError::Io(e)) => return Err(e.into()),
+        Err(NxarError::Cancelled(c)) => return Err(c.into()),
+        Err(e) => {
+            return Ok(NxVerifyResult {
+                kind: "Nx".to_string(),
+                ok: false,
+                ncas: vec![failure_row(format!("{}: {e}", input_name(input)), None)],
+            });
+        }
+    };
+    let report = reader.verify(progress, cancel)?;
+    Ok(NxVerifyResult {
+        kind: "Nx".to_string(),
+        ok: report.ok(),
+        ncas: report
+            .failures
+            .into_iter()
+            .map(|f| {
+                let target = match f.target {
+                    VerifyTarget::Media(m) => format!("media {}", m.0),
+                    VerifyTarget::Block(b) => format!("block {b}"),
+                    VerifyTarget::File { file, path } => {
+                        path.unwrap_or_else(|| format!("file {}", file.0))
+                    }
+                };
+                failure_row(format!("{target}: {}", f.reason), None)
+            })
+            .collect(),
     })
 }
 
@@ -358,6 +479,7 @@ mod tests {
         TEST_HEADER_KEY, build_meta_nca, build_test_nsp, build_test_xci, synthetic_keyset,
     };
     use crate::util::NoProgress;
+    use std::io::{Read, Seek, Write};
 
     #[derive(Default)]
     struct PhaseRecorder {
@@ -449,5 +571,109 @@ mod tests {
             assert!(result.ok, "{}", path.display());
             assert_eq!(result.ncas.len(), 1);
         }
+    }
+    fn save(mut file: File, path: &Path) {
+        file.rewind().unwrap();
+        std::io::copy(&mut file, &mut File::create(path).unwrap()).unwrap();
+    }
+
+    fn flip(path: &Path, offset: u64) {
+        let mut f = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)
+            .unwrap();
+        let mut byte = [0u8];
+        f.seek(SeekFrom::Start(offset)).unwrap();
+        f.read_exact(&mut byte).unwrap();
+        f.seek(SeekFrom::Start(offset)).unwrap();
+        f.write_all(&[byte[0] ^ 0xff]).unwrap();
+    }
+
+    fn write_nup(path: &Path) {
+        use crate::nintendo::nup::TreeNode;
+        use crate::nintendo::nup::{NupKind, NupPackageSpec, NupWriter};
+
+        let data = (0..4096u32)
+            .map(|i| (i * 31 % 251) as u8)
+            .collect::<Vec<_>>();
+        let spec = NupPackageSpec {
+            title_id: 0x0100_0000_0000_1000,
+            version: 0,
+            kind: NupKind::Base,
+            standalone: false,
+            meta: Vec::new(),
+            tree: vec![TreeNode {
+                path: "exefs/main".to_string(),
+                size: Some(data.len() as u64),
+            }],
+        };
+        let (mut writer, ids) =
+            NupWriter::create(tempfile::tempfile().unwrap(), vec![spec], 3).unwrap();
+        for (_, id) in ids.into_iter().flatten() {
+            writer
+                .write_file(id, &mut data.as_slice(), &CancelToken::new())
+                .unwrap();
+        }
+        save(writer.finish().unwrap(), path);
+    }
+
+    fn verify_path(path: &Path) -> NxVerifyResult {
+        verify_container(path, &KeySet::default(), &NoProgress, &CancelToken::new()).unwrap()
+    }
+
+    #[test]
+    fn nup_verify_passes_a_good_file_and_fails_a_flipped_byte() {
+        let dir = tempfile::tempdir().unwrap();
+        let nup = dir.path().join("game.nup");
+        write_nup(&nup);
+        let good = verify_path(&nup);
+        assert_eq!(good.kind, "Nup");
+        assert!(good.ok && good.ncas.is_empty(), "{good:?}");
+
+        flip(&nup, std::fs::metadata(&nup).unwrap().len() - 1);
+        let bad = verify_path(&nup);
+        assert!(!bad.ok);
+        assert_eq!(bad.ncas.len(), 1, "{bad:?}");
+        assert!(bad.ncas[0].name.starts_with("exefs/main"), "{bad:?}");
+    }
+
+    #[test]
+    fn nx_verify_passes_a_good_file_and_fails_a_flipped_byte() {
+        let dir = tempfile::tempdir().unwrap();
+        let nx = dir.path().join("game.nx");
+        save(crate::nintendo::nxar::write::tests::sample().0, &nx);
+        let good = verify_path(&nx);
+        assert_eq!(good.kind, "Nx");
+        assert!(good.ok && good.ncas.is_empty(), "{good:?}");
+
+        flip(&nx, 8192 + 100);
+        let bad = verify_path(&nx);
+        assert!(!bad.ok);
+        assert!(
+            bad.ncas.iter().any(|r| r.name.starts_with("block ")),
+            "{bad:?}"
+        );
+        assert!(
+            bad.ncas.iter().any(|r| r.name.contains("exefs/main")),
+            "{bad:?}"
+        );
+    }
+
+    #[test]
+    fn a_truncated_archive_is_one_failing_row() {
+        let dir = tempfile::tempdir().unwrap();
+        let nup = dir.path().join("cut.nup");
+        write_nup(&nup);
+        let len = std::fs::metadata(&nup).unwrap().len();
+        File::options()
+            .write(true)
+            .open(&nup)
+            .unwrap()
+            .set_len(len - 8)
+            .unwrap();
+        let result = verify_path(&nup);
+        assert!(!result.ok);
+        assert_eq!(result.ncas.len(), 1);
     }
 }

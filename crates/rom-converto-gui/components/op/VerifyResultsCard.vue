@@ -73,14 +73,19 @@ function summarize(data: Record<string, any>, console: string): { ok: boolean; d
 			);
 			return { ok, detail, lines };
 		}
-		case "nx": {
+		case "nx":
+		case "nx2": {
 			const ok = !!data.ok;
 			const ncas = data.ncas ?? [];
 			const bad = ncas.filter((n: any) => !n.ok).length;
-			const detail = `${data.kind} · ${ncas.length} NCA(s)${bad ? ` · ${bad} mismatch` : ""}`;
+			// A NUP or NX reports only its failures, so it has no NCA count.
+			const archive = data.kind === "Nup" || data.kind === "Nx";
+			const detail = archive
+				? `${data.kind.toUpperCase()} · ${bad ? `${bad} failure(s)` : "all files ok"}`
+				: `${data.kind} · ${ncas.length} NCA(s)${bad ? ` · ${bad} mismatch` : ""}`;
 			const lines = ncas
 				.filter((n: any) => !n.ok)
-				.map((n: any) => `${n.name}${n.partition ? ` (${n.partition})` : ""}: ${n.mismatched_sections} section(s) mismatched`);
+				.map((n: any) => `${n.name}${n.partition ? ` (${n.partition})` : ""}${archive ? "" : `: ${n.mismatched_sections} section(s) mismatched`}`);
 			return { ok, detail, lines };
 		}
 		case "chd": {

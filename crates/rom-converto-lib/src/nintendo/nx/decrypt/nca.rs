@@ -18,6 +18,7 @@
 //! mount them. A plaintext NCA (NCA3 magic, header and sections in the
 //! clear) only needs the header rewrite.
 
+#[cfg(test)]
 use std::fs::File;
 use std::io::Write;
 use std::sync::Arc;
@@ -39,9 +40,8 @@ use crate::nintendo::nx::models::nca::{
     HASH_TYPE_HIERARCHICAL_SHA256,
 };
 use crate::nintendo::nx::romfs::ROMFS_HEADER_SIZE;
-use crate::nintendo::nx::walker::{NcaSection, NcaWalker};
+use crate::nintendo::nx::walker::{NcaInput, NcaSection, NcaWalker};
 use crate::util::bytes::u64_le;
-use crate::util::pread::file_read_exact_at;
 use crate::util::{CancelToken, Cancelled, ProgressReporter};
 
 const FS_HEADER_HASH_OFFSET: usize = 0x280;
@@ -71,7 +71,7 @@ impl NcaPlainPlan {
     /// Opens the NCA of `size` bytes at `nca_offset` and resolves its
     /// plaintext layout. `name` only labels errors.
     pub fn open(
-        file: Arc<File>,
+        file: Arc<dyn NcaInput>,
         nca_offset: u64,
         size: u64,
         name: &str,
@@ -81,7 +81,7 @@ impl NcaPlainPlan {
             return Err(NxError::NcaTruncated(name.to_string()));
         }
         let mut raw_magic = [0u8; 4];
-        file_read_exact_at(&file, &mut raw_magic, nca_offset + 0x200)?;
+        file.read_exact_at(&mut raw_magic, nca_offset + 0x200)?;
         if raw_magic == DNCA_MAGIC {
             return Err(NxError::AlreadyDecrypted(name.to_string()));
         }
@@ -121,7 +121,7 @@ impl NcaPlainPlan {
         };
         if !walker.plaintext {
             for section in &walker.sections {
-                plan.check_key(&file, nca_offset, &walker, section, name)?;
+                plan.check_key(&*file, nca_offset, &walker, section, name)?;
             }
         }
         Ok(plan)
@@ -135,7 +135,7 @@ impl NcaPlainPlan {
     /// compressed stream.
     fn check_key(
         &self,
-        file: &File,
+        file: &dyn NcaInput,
         nca_offset: u64,
         walker: &NcaWalker,
         section: &NcaSection,
@@ -157,7 +157,7 @@ impl NcaPlainPlan {
         };
         let at = section.raw_offset - nca_offset + target;
         let mut probe = [0u8; 16];
-        file_read_exact_at(file, &mut probe, nca_offset + at)?;
+        file.read_exact_at(&mut probe, nca_offset + at)?;
         self.apply(at, &mut probe)?;
         let valid = match fs.fs_type {
             FS_TYPE_ROMFS => u64_le(&probe, 0) == ROMFS_HEADER_SIZE,
@@ -174,28 +174,48 @@ impl NcaPlainPlan {
         }
     }
 
+    /// Fills `buf` with the plaintext NCA bytes from offset `pos`,
+    /// reading the encrypted bytes from `file` at `nca_offset`.
+    pub fn read_plain(
+        &self,
+        file: &dyn NcaInput,
+        nca_offset: u64,
+        pos: u64,
+        buf: &mut [u8],
+    ) -> NxResult<()> {
+        let head = (NCA_HEADER_SIZE as u64)
+            .saturating_sub(pos)
+            .min(buf.len() as u64) as usize;
+        if head > 0 {
+            buf[..head].copy_from_slice(&self.header[pos as usize..pos as usize + head]);
+        }
+        let rest = &mut buf[head..];
+        if rest.is_empty() {
+            return Ok(());
+        }
+        let at = pos + head as u64;
+        file.read_exact_at(rest, nca_offset + at)?;
+        self.apply(at, rest)
+    }
+
     /// Streams the plaintext NCA to `out`, reading the encrypted bytes
     /// from `file` at `nca_offset`.
     pub fn write_plain<W: Write>(
         &self,
-        file: &File,
+        file: &dyn NcaInput,
         nca_offset: u64,
         out: &mut W,
         progress: &dyn ProgressReporter,
         cancel: Option<&CancelToken>,
     ) -> NxResult<()> {
-        out.write_all(self.header.as_slice())?;
-        progress.inc(NCA_HEADER_SIZE as u64);
-
         let mut buf = vec![0u8; CHUNK];
-        let mut pos = NCA_HEADER_SIZE as u64;
+        let mut pos = 0;
         while pos < self.size {
             if cancel.is_some_and(|c| c.is_cancelled()) {
                 return Err(Cancelled.into());
             }
             let take = (CHUNK as u64).min(self.size - pos) as usize;
-            file_read_exact_at(file, &mut buf[..take], nca_offset + pos)?;
-            self.apply(pos, &mut buf[..take])?;
+            self.read_plain(file, nca_offset, pos, &mut buf[..take])?;
             out.write_all(&buf[..take])?;
             progress.inc(take as u64);
             pos += take as u64;
@@ -209,20 +229,17 @@ impl NcaPlainPlan {
     /// from the untrusted HFS0 entry header.
     pub fn plain_prefix_digest(
         &self,
-        file: &File,
+        file: &dyn NcaInput,
         nca_offset: u64,
         len: u64,
     ) -> NxResult<[u8; 32]> {
         let len = len.min(self.size);
-        let head = len.min(NCA_HEADER_SIZE as u64);
         let mut hasher = Sha256::new();
-        hasher.update(&self.header[..head as usize]);
-        let mut buf = vec![0u8; (CHUNK as u64).min(len - head) as usize];
-        let mut pos = head;
+        let mut buf = vec![0u8; (CHUNK as u64).min(len) as usize];
+        let mut pos = 0;
         while pos < len {
             let take = (CHUNK as u64).min(len - pos) as usize;
-            file_read_exact_at(file, &mut buf[..take], nca_offset + pos)?;
-            self.apply(pos, &mut buf[..take])?;
+            self.read_plain(file, nca_offset, pos, &mut buf[..take])?;
             hasher.update(&buf[..take]);
             pos += take as u64;
         }

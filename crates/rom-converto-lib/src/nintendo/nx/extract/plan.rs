@@ -1,25 +1,21 @@
 //! Groups extract inputs by CNMT and lists the target directories.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use super::storage::{NcaRef, SectionRef};
+use super::storage::{NcaRef, NcaSource, SectionRef};
 use super::{NxExtractPart, NxExtractParts, NxExtractPlan, NxExtractTarget};
-use crate::nintendo::nx::container::{ContainerEntry, ContainerListing, list_container};
+use crate::nintendo::nx::container::{ContainerListing, list_container};
 use crate::nintendo::nx::error::{NxError, NxResult};
 use crate::nintendo::nx::keys::KeySet;
 use crate::nintendo::nx::meta::{merge_inline_tickets, read_meta_cnmt};
 use crate::nintendo::nx::models::cnmt::{
     CNMT_CONTENT_TYPE_DATA, CNMT_CONTENT_TYPE_PROGRAM, CNMT_TYPE_ADD_ON_CONTENT,
-    CNMT_TYPE_APPLICATION, CNMT_TYPE_PATCH,
+    CNMT_TYPE_APPLICATION, CNMT_TYPE_PATCH, PATCH_ID_BIT,
 };
 use crate::nintendo::nx::models::nca::{FS_TYPE_PARTITION_FS, FS_TYPE_ROMFS};
-use crate::nintendo::nx::walker::{NcaSection, NcaWalker};
-
-/// Bit that turns an application's program id into its update's.
-const PATCH_ID_BIT: u64 = 0x800;
+use crate::nintendo::nx::walker::{NcaInput, NcaSection, NcaWalker};
 
 /// Classifies `inputs`, pairs updates with their base, and lists every
 /// target. Reads only headers, CNMTs and tickets (never RomFS tables).
@@ -37,18 +33,60 @@ pub fn plan_extract(
     keys: &KeySet,
 ) -> NxResult<NxExtractPlan> {
     let mut keys = keys.clone();
-    let mut listings = Vec::with_capacity(inputs.len());
+    let mut sets = Vec::with_capacity(inputs.len());
     for path in inputs {
         let listing = list_container(path)?;
         merge_inline_tickets(path, &listing, &mut keys);
-        listings.push(listing);
+        sets.push(container_set(path, &listing));
     }
+    plan_sets(&sets, output_dir, parts, keys)
+}
+
+/// Decrypted NCAs read in place: name, input, offset and size.
+pub(crate) type PlainNcas = Vec<(String, Arc<dyn NcaInput>, u64, u64)>;
+
+/// Plans the targets of already decrypted NCAs read in place, such as
+/// those of a native NX snapshot. `label` names their source in messages.
+///
+/// # Errors
+/// As [`plan_extract`].
+pub(crate) fn plan_ncas(
+    label: &Path,
+    ncas: PlainNcas,
+    output_dir: &Path,
+    parts: NxExtractParts,
+) -> NxResult<NxExtractPlan> {
+    let ncas = ncas
+        .into_iter()
+        .map(|(name, input, offset, size)| {
+            let nca = NcaRef {
+                source: NcaSource::Input(input),
+                name,
+                offset,
+                size,
+            };
+            (None, nca)
+        })
+        .collect();
+    let set = NcaSet {
+        path: label.to_path_buf(),
+        ncas,
+    };
+    plan_sets(&[set], output_dir, parts, KeySet::default())
+}
+
+fn plan_sets(
+    sets: &[NcaSet],
+    output_dir: &Path,
+    parts: NxExtractParts,
+    keys: KeySet,
+) -> NxResult<NxExtractPlan> {
     let mut metas = BTreeMap::new();
     let mut warnings = Vec::new();
-    for (input, (path, listing)) in inputs.iter().zip(&listings).enumerate() {
-        read_metas(input, path, listing, &keys, &mut metas, &mut warnings)?;
+    for (input, set) in sets.iter().enumerate() {
+        read_metas(input, set, &keys, &mut metas, &mut warnings)?;
     }
-    let titles = Titles::open(&metas, inputs, &listings, &keys)?;
+    let titles = Titles::open(&metas, sets, &keys)?;
     let targets = titles.targets(output_dir, parts, &mut warnings);
     if targets.is_empty() {
         return Err(NxError::NothingToExtract);
@@ -68,29 +106,61 @@ struct Meta {
     content_ids: Vec<String>,
 }
 
-/// Reads every CNMT of `listing` into `metas`, keyed by CNMT type and
+/// The entries of one input, each with the gamecard partition holding
+/// it, and the path messages name the input by.
+struct NcaSet {
+    path: PathBuf,
+    ncas: Vec<(Option<&'static str>, NcaRef)>,
+}
+
+/// The entries of a container's game partitions: an XCI's update
+/// partition carries system firmware, not the game.
+fn container_set(path: &Path, listing: &ContainerListing) -> NcaSet {
+    let ncas = listing
+        .entries
+        .iter()
+        .filter(|e| e.partition != Some("update"))
+        .map(|e| {
+            let source = NcaSource::Container {
+                path: path.to_path_buf(),
+                ncz: e.name.to_ascii_lowercase().ends_with(".ncz"),
+            };
+            let nca = NcaRef {
+                source,
+                name: e.name.clone(),
+                offset: e.abs_offset,
+                size: e.size,
+            };
+            (e.partition, nca)
+        })
+        .collect();
+    NcaSet {
+        path: path.to_path_buf(),
+        ncas,
+    }
+}
+
+/// Reads every CNMT of `set` into `metas`, keyed by CNMT type and
 /// title id. Only the newest version is kept, so the content of a
 /// superseded one is never opened.
 fn read_metas(
     input: usize,
-    path: &Path,
-    listing: &ContainerListing,
+    set: &NcaSet,
     keys: &KeySet,
     metas: &mut BTreeMap<(u8, u64), Meta>,
     warnings: &mut Vec<String>,
 ) -> NxResult<()> {
-    let file = Arc::new(File::open(path)?);
-    for meta in game_entries(listing) {
+    for (partition, meta) in &set.ncas {
         if !meta.name.to_ascii_lowercase().ends_with(".cnmt.nca") {
             continue;
         }
-        let cnmt = match read_meta_cnmt(file.clone(), meta.abs_offset, meta.size, keys) {
+        let cnmt = match read_meta_cnmt(meta.raw()?, meta.offset, meta.size, keys) {
             Ok(cnmt) => cnmt,
-            Err(err) if !matches!(meta.partition, None | Some("secure")) => {
+            Err(err) if !matches!(partition, None | Some("secure")) => {
                 warnings.push(format!(
                     "Skipped unreadable {} in {}: {err}",
                     meta.name,
-                    path.display()
+                    set.path.display()
                 ));
                 continue;
             }
@@ -126,15 +196,6 @@ fn read_metas(
     Ok(())
 }
 
-/// The entries of a container's game partitions: an XCI's update
-/// partition carries system firmware, not the game.
-fn game_entries(listing: &ContainerListing) -> impl Iterator<Item = &ContainerEntry> {
-    listing
-        .entries
-        .iter()
-        .filter(|e| e.partition != Some("update"))
-}
-
 /// The Program (or DLC Data) content of every newest title, per program id.
 #[derive(Default)]
 struct Titles {
@@ -163,27 +224,23 @@ struct Filesystem {
 
 impl Titles {
     /// Opens the header of every content NCA the metas list.
-    fn open(
-        metas: &BTreeMap<(u8, u64), Meta>,
-        inputs: &[PathBuf],
-        listings: &[ContainerListing],
-        keys: &KeySet,
-    ) -> NxResult<Self> {
+    fn open(metas: &BTreeMap<(u8, u64), Meta>, sets: &[NcaSet], keys: &KeySet) -> NxResult<Self> {
         let mut titles = Self::default();
         for (&(meta_type, _), meta) in metas {
-            let path = &inputs[meta.input];
-            let file = Arc::new(File::open(path)?);
+            let set = &sets[meta.input];
             for id in &meta.content_ids {
                 let (nca, ncz) = (format!("{id}.nca"), format!("{id}.ncz"));
-                let entry = game_entries(&listings[meta.input])
-                    .find(|e| {
+                let (_, entry) = set
+                    .ncas
+                    .iter()
+                    .find(|(_, e)| {
                         e.name.eq_ignore_ascii_case(&nca) || e.name.eq_ignore_ascii_case(&ncz)
                     })
                     .ok_or_else(|| NxError::MissingReferencedNca {
-                        input: path.clone(),
+                        input: set.path.clone(),
                         nca_id: id.clone(),
                     })?;
-                let content = Content::read(path, &file, entry, keys)?;
+                let content = Content::read(entry, keys)?;
                 let (map, key) = match meta_type {
                     CNMT_TYPE_APPLICATION => (&mut titles.bases, content.title_id),
                     CNMT_TYPE_PATCH => (&mut titles.patches, content.title_id & !PATCH_ID_BIT),
@@ -283,22 +340,10 @@ impl Titles {
 }
 
 impl Content {
-    fn read(
-        path: &Path,
-        file: &Arc<File>,
-        entry: &ContainerEntry,
-        keys: &KeySet,
-    ) -> NxResult<Self> {
+    fn read(nca: &NcaRef, keys: &KeySet) -> NxResult<Self> {
         // An NCZ keeps the NCA header verbatim, so it reads straight from
         // the container without decompressing anything.
-        let walker = NcaWalker::open(file.clone(), entry.abs_offset, entry.size, keys)?;
-        let nca = NcaRef {
-            path: path.to_path_buf(),
-            name: entry.name.clone(),
-            offset: entry.abs_offset,
-            size: entry.size,
-            ncz: entry.name.to_ascii_lowercase().ends_with(".ncz"),
-        };
+        let walker = NcaWalker::open(nca.raw()?, nca.offset, nca.size, keys)?;
         let filesystem = |section: &NcaSection| {
             let fs = walker.header.fs_headers[section.index];
             Filesystem {

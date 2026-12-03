@@ -30,22 +30,7 @@ const CHUNK: u64 = 4 << 20;
 /// more than the PFS0; with [`NxError::UnsafeEntryName`] for a name that
 /// cannot be a file name.
 pub(crate) fn list_pfs0(storage: &dyn NcaInput, offset: u64, size: u64) -> NxResult<Tree> {
-    if size < PFS0_HEADER_SIZE as u64 {
-        return Err(NxError::InvalidPfs0("smaller than its header"));
-    }
-    let mut head = [0u8; PFS0_HEADER_SIZE];
-    storage.read_exact_at(&mut head, offset)?;
-    if head[..4] != PFS0_MAGIC {
-        return Err(NxError::Pfs0BadMagic);
-    }
-    let header_len = PFS0_HEADER_SIZE as u64
-        + u64::from(u32_le(&head, 4)) * PFS0_ENTRY_SIZE as u64
-        + u64::from(u32_le(&head, 8));
-    if header_len > size.min(MAX_TABLE_SIZE) {
-        return Err(NxError::InvalidPfs0(
-            "header is larger than the filesystem or 256 MiB",
-        ));
-    }
+    let header_len = pfs0_header_len(storage, offset, size)?;
     let mut raw = vec![0u8; header_len as usize];
     storage.read_exact_at(&mut raw, offset)?;
     let pfs0 = Pfs0::read(&mut Cursor::new(&raw))?;
@@ -84,6 +69,32 @@ pub(crate) fn list_pfs0(storage: &dyn NcaInput, offset: u64, size: u64) -> NxRes
     })
 }
 
+/// Bytes of the PFS0 header at `offset` in `storage`: the fixed part,
+/// the entries and the string table, read from the fixed part.
+///
+/// # Errors
+/// Fails with [`NxError::InvalidPfs0`] on a header larger than the PFS0
+/// of `size` bytes or 256 MiB, and [`NxError::Pfs0BadMagic`].
+pub(crate) fn pfs0_header_len(storage: &dyn NcaInput, offset: u64, size: u64) -> NxResult<u64> {
+    if size < PFS0_HEADER_SIZE as u64 {
+        return Err(NxError::InvalidPfs0("smaller than its header"));
+    }
+    let mut head = [0u8; PFS0_HEADER_SIZE];
+    storage.read_exact_at(&mut head, offset)?;
+    if head[..4] != PFS0_MAGIC {
+        return Err(NxError::Pfs0BadMagic);
+    }
+    let header_len = PFS0_HEADER_SIZE as u64
+        + u64::from(u32_le(&head, 4)) * PFS0_ENTRY_SIZE as u64
+        + u64::from(u32_le(&head, 8));
+    if header_len > size.min(MAX_TABLE_SIZE) {
+        return Err(NxError::InvalidPfs0(
+            "header is larger than the filesystem or 256 MiB",
+        ));
+    }
+    Ok(header_len)
+}
+
 /// Writes target `i` of `targets` from the storage and tree `open(i)`
 /// returns, then publishes every target. Each target is a `(dir,
 /// overwrite)` pair: `overwrite` replaces an existing dir, otherwise
@@ -104,11 +115,26 @@ pub(crate) fn write_targets(
     cancel: &CancelToken,
     mut open: impl FnMut(usize) -> NxResult<(Box<dyn NcaInput>, Tree)>,
 ) -> NxResult<Vec<u64>> {
+    publish_dirs(targets, progress, cancel, |i, root| {
+        let (storage, tree) = open(i)?;
+        write_tree(&*storage, &tree, root, progress, cancel)
+    })
+}
+
+/// [`write_targets`] for any writer: `write(i, root)` creates `root` and
+/// fills it with target `i`, returning the bytes it wrote. The scratch,
+/// publish and rollback rules are the same.
+pub(crate) fn publish_dirs(
+    targets: &[(&Path, bool)],
+    progress: &dyn ProgressReporter,
+    cancel: &CancelToken,
+    mut write: impl FnMut(usize, &Path) -> NxResult<u64>,
+) -> NxResult<Vec<u64>> {
     for &(target, overwrite) in targets {
         check_target(target, overwrite)?;
     }
     let mut created = Vec::new();
-    let result = write_and_publish(targets, progress, cancel, &mut open, &mut created);
+    let result = write_and_publish(targets, progress, cancel, &mut write, &mut created);
     if result.is_err() {
         // Leaves a parent that still holds something, such as a kept
         // scratch dir.
@@ -123,26 +149,19 @@ fn write_and_publish(
     targets: &[(&Path, bool)],
     progress: &dyn ProgressReporter,
     cancel: &CancelToken,
-    open: &mut impl FnMut(usize) -> NxResult<(Box<dyn NcaInput>, Tree)>,
+    write: &mut impl FnMut(usize, &Path) -> NxResult<u64>,
     created: &mut Vec<PathBuf>,
 ) -> NxResult<Vec<u64>> {
     let mut scratches = Vec::with_capacity(targets.len());
     let mut written = Vec::with_capacity(targets.len());
     for (i, &(target, _)) in targets.iter().enumerate() {
-        let (storage, tree) = open(i)?;
         let parent = target
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
             .unwrap_or(Path::new("."));
         create_dirs(parent, created)?;
         let scratch = Scratch::new(target, parent)?;
-        written.push(write_tree(
-            &*storage,
-            &tree,
-            &scratch.new_tree(),
-            progress,
-            cancel,
-        )?);
+        written.push(write(i, &scratch.new_tree())?);
         scratches.push(scratch);
     }
     // Publishing runs to the end once it starts, so this is the last

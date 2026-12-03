@@ -10,6 +10,7 @@ pub mod compress;
 pub mod compress_worker;
 pub mod decompress;
 pub mod decompress_worker;
+pub(crate) mod expand;
 pub mod header;
 pub mod reader;
 pub mod reencrypt;

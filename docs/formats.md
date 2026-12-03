@@ -12,7 +12,8 @@ and `info` extensions in the installed build.
 | GameCube (`dol`) | `.iso`, `.gcm`, `.rvz`, `.gcz`, `.nkit.iso`, `.nkit.gcz` | `.iso`, `.gcz`, `.rvz` | convert, compress, migrate, decompress |
 | Wii (`rvl`) | `.iso`, `.wbfs`, `.rvz`, `.gcz`, `.wia`, `.nkit.iso`, `.nkit.gcz` | `.iso`, `.wbfs`, `.gcz`, `.wia`, `.rvz` | convert, compress, migrate, decompress |
 | Wii U (`wup`) | NUS or loadiine title directory, `.wud`, `.wux` | `.wua`; `.wux` or `.wud` | compress, to-wux, to-wud, decrypt NUS to loadiine |
-| Switch (`nx`) | `.nsp`, `.xci`; firmware folder or `.zip` | `.nsz`, `.xcz`, merged NSP/XCI, per-title NSPs, `.dnsp`/`.dxci`, firmware `.dnsp` | compress, decompress, decrypt, decrypt firmware, merge, split |
+| Switch (`nx`) | `.nsp`, `.xci`, `.nsz`, `.xcz`, `.dnsp`, `.dxci`, RAW dump folders, `.nup`, `.nx`; firmware folder or `.zip` | `.nsz`, `.xcz`, merged NSP/XCI, per-title NSPs, `.dnsp`/`.dxci`, firmware `.dnsp`, `.nup`, `.nx`, RAW dump folders | compress, decompress, decrypt, decrypt firmware, merge, split, extract, pack, unpack, rebuild |
+| Switch 2 (`nx2`) | RAW dump folders, `.nup`, `.nx` | `.nup`, `.nx`, RAW dump folders | pack, unpack, verify, info |
 | CHD (`chd`) | `.cue` with tracks, Dreamcast `.gdi` sets, suitable `.iso` (including decrypted PS3), LaserDisc `.avi`, or legacy CHD v1 to v4 | CHD v5 | compress, migrate, extract, convert DVD CHD to CSO/ZSO |
 | CSO (`cso`) | `.iso` | `.cso` or `.zso` | compress, decompress, convert to CHD |
 | CUE (`cue`) | Multi-file `.cue`/`.bin` | single `.cue`/`.bin`, `.iso`, CSO/ZSO | merge, to-iso, to-cso |
@@ -219,6 +220,65 @@ An update given without its base game yields only its ExeFS, because its RomFS o
 describes changes to the base. Sparse and compressed NCA sections are not supported and
 fail with an error. XCI update partitions (system firmware) are ignored.
 
+### NUP and NX
+
+Both are decrypted, compressed archives of a game's files. They hold no encryption and
+no signatures, so they are never turned back into NSP or XCI.
+
+| | NUP | NX |
+|---|---|---|
+| Holds | One exefs and romfs tree per package (base, each update, each DLC). Each file is zstd-compressed on its own | Complete snapshots of each package in deduplicated 64 KiB to 256 KiB blocks, stored RAW or zstd, with CRC-32C and SHA-256 checks |
+| Metadata | Title and version per package | A catalog with titles, versions, kinds, and icons |
+| Platform | Switch 1 and Switch 2 | Switch 1 and Switch 2 |
+
+`nx pack` and `nx2 pack` write either one. A `.nup` converts to `.nx` and a `.nx` converts
+to `.nup`. Every stored game file keeps its exact bytes.
+
+**Switch 1 inputs.** `nx pack` reads `.nsp`, `.nsz`, `.xci`, `.xcz`, `.dnsp`, and `.dxci`
+files of one game (base, updates, DLC), a folder holding them, or a Switch 1 RAW dump
+folder. It needs `prod.keys` unless every NCA is already plaintext.
+
+- `.nup`: exefs and romfs trees. Each update is stored as the complete patched tree.
+- `.nx`: the decrypted NCAs as native snapshots, plus a rebuild recipe. `nx rebuild`
+  writes the DNSP or DXCI that `nx decrypt` writes for that input, byte for byte. For an
+  NSZ or XCZ it is the DNSP or DXCI of the decompressed NSP or XCI. A DXCI `update`
+  partition is kept as a source resource.
+
+**Switch 2 inputs.** `nx2 pack` reads a RAW dump folder, or a `.nup` or `.nx` to convert.
+A Switch 2 Edition holds two programs; the extra program goes in a `program<N>/` folder.
+
+**RAW dump layout.** `unpack` writes it, and `pack` reads it. Packing a dump and
+unpacking it again gives byte-identical files.
+
+| Path | Holds |
+|---|---|
+| `base/exefs/`, `base/romfs/` | The base game trees |
+| `base/data/` | Other files the dump had (optional) |
+| `base/program<N>/exefs/`, `romfs/` | Extra program N (1 to 15) of a Switch 2 Edition (NX only) |
+| `base/control.nacp`, `base/icon_<Language>.dat` | Metadata beside `exefs/` (optional, written when the archive has it) |
+| `updates/<version>/` | One complete patched update, same shape as `base/` |
+| `dlc/<add-on id>/<version>/romfs/` | One DLC package, add-on id in 16 lowercase hex digits |
+
+A bare folder with `exefs/` or `romfs/` at its root packs as one base. A folder with only
+`updates/` packs each update on its own.
+
+`nx pack` refuses Switch 2 content and `nx2 pack` refuses Switch 1 content, before writing
+anything. The platform comes from `exefs/main.npdm`, or from the command family when
+there is none. `unpack`, `verify`, and `info` take either platform.
+
+Limits:
+
+- A `.nup` cannot hold a Switch 2 Edition (two programs). Pack it to `.nx`.
+- A `.nx` with more than one application is refused for `unpack` and for conversion to `.nup`.
+- An update read from a `.nup` is an overlay on its base, so the base `data/` folder is
+  not carried into the update snapshots.
+- A `.nup` cannot record files an update removes from the base RomFS. Packing such an
+  update to `.nup` warns, and readers see those files from the base.
+- A native Switch 1 `.nx` converts to `.nup` or unpacks from its NCAs, with updates applied over the base.
+- NUP and NX are never encrypted back to NSP or XCI.
+- Switch 2 has no NSP, XCI, NSZ, or XCZ output.
+- `organize` and `dat` ignore `.nup` and `.nx`.
+
 ### CHD
 
 CHD mode is chosen from the input: CUE input makes a CD CHD, suitable ISO input is
@@ -278,7 +338,8 @@ rom-converto's compression and disc-conversion targets. Sources checked October 
 | Nintendo 3DS | Z3DS (`.zcci`) | [Azahar 2123+](https://github.com/azahar-emu/azahar/releases/tag/2123), using decrypted ROMs. Compressed CIA packages (`.zcia`) are installed instead. A `.bcci` bundle packs a game with its update and DLC for Azahar. |
 | GameCube / Wii | RVZ | [Dolphin](https://github.com/dolphin-emu/dolphin/blob/master/Readme.md). For a real Wii with [USB Loader GX](https://github.com/wiidev/usbloadergx/blob/enhanced/source/usbloader/wbfs/wbfs_fat.cpp), decompress to WBFS or ISO. |
 | Wii U | WUA | [Cemu](https://github.com/cemu-project/Cemu/blob/main/src/Cafe/TitleList/TitleList.cpp). Can bundle the base game, updates, and DLC. |
-| Switch | NSP / XCI for playback | [Eden](https://github.com/eden-emulator/mirror/blob/master/src/core/loader/loader.cpp) loads NSP/XCI. [NxEmu](https://www.nxemu.com/) loads the DNSP/DXCI that `nx decrypt` produces and installs the firmware DNSP from `nx decrypt-firmware`. [NSZ / XCZ](https://github.com/nicoboss/nsz/blob/master/docs/usage.md) are compressed storage formats; use `nx decompress` first. |
+| Switch | NSP / XCI for playback; `.nx` or `.nup` for Lichii | [Eden](https://github.com/eden-emulator/mirror/blob/master/src/core/loader/loader.cpp) loads NSP/XCI. [NxEmu](https://www.nxemu.com/) loads the DNSP/DXCI that `nx decrypt` or `nx rebuild` produces and installs the firmware DNSP from `nx decrypt-firmware`. Lichii loads `.nx` (tree and native snapshots) and `.nup`. Eglantine and Orchid load `.nup`. [NSZ / XCZ](https://github.com/nicoboss/nsz/blob/master/docs/usage.md) are compressed storage formats; use `nx decompress` first. |
+| Switch 2 | `.nx` or `.nup` | Lichii loads `.nx` and `.nup`. Eglantine and Orchid load `.nup`. Decrypted dumps only; there is no NSP or XCI for Switch 2. |
 | PlayStation | CHD | [DuckStation](https://github.com/stenzek/duckstation/blob/master/README.md). Convert from CUE/BIN and retain any required SBI file for LibCrypt games. |
 | PlayStation 2 | CHD for emulation; ZSO for hardware | [PCSX2](https://github.com/PCSX2/pcsx2/blob/master/pcsx2/VMManager.cpp) reads CHD. Use ZSO with [Open PS2 Loader](https://github.com/ps2homebrew/Open-PS2-Loader/blob/master/README.md) on a real PS2. |
 | PSP | CSO | [PPSSPP and real PSPs with custom firmware](https://www.ppsspp.org/docs/getting-started/dumping-games/). PPSSPP also reads DVD-mode CHD, but CSO works across both targets. |

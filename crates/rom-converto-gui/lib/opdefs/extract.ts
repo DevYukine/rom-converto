@@ -1,4 +1,5 @@
 import { nxKeysColor, nxKeysDisplay } from "./nx-keys";
+import { nxUnpackDef } from "./nx-archive";
 import {
 	NX_KEYS_AUTO,
 	NX_KEYS_TOOLTIP,
@@ -481,4 +482,4 @@ const vita: OpDef = {
 	chips: () => "",
 };
 
-export const extractOps: OpDef[] = [ctr, dol, rvl, nx, chd, cso, xbox, xenon, psp, vita];
+export const extractOps: OpDef[] = [ctr, dol, rvl, nx, nxUnpackDef("nx"), nxUnpackDef("nx2"), chd, cso, xbox, xenon, psp, vita];

@@ -34,6 +34,9 @@ pub(crate) fn apply_config_defaults(mut req: RunRequest) -> Result<RunRequest> {
             &mut req.options,
             preset.as_ref().and_then(|p| p.nx.as_ref()),
             config.nx.as_ref(),
+            // The NSZ level, mode and block size do not apply to a .nup or
+            // .nx pack.
+            operation != "nx.pack",
         ),
         Some("chd") => apply_chd_defaults(
             &mut req.options,
@@ -85,14 +88,17 @@ pub(crate) fn apply_nx_defaults(
     options: &mut RunOptions,
     top: Option<&crate::config::NxDefaults>,
     base: Option<&crate::config::NxDefaults>,
+    nsz: bool,
 ) {
     let defaults = crate::config::NxDefaults::merge_layers(top, base);
-    fill(&mut options.level, defaults.level);
-    fill(&mut options.mode, defaults.mode);
-    fill(
-        &mut options.block_size_exp,
-        defaults.block_size_exp.map(u32::from),
-    );
+    if nsz {
+        fill(&mut options.level, defaults.level);
+        fill(&mut options.mode, defaults.mode);
+        fill(
+            &mut options.block_size_exp,
+            defaults.block_size_exp.map(u32::from),
+        );
+    }
     fill(&mut options.on_conflict, defaults.on_conflict);
     fill(&mut options.output_dir, defaults.output_dir);
     fill(&mut options.report, defaults.report);
@@ -201,5 +207,36 @@ pub fn apply_organize_defaults(
 pub(crate) fn fill<T>(slot: &mut Option<T>, value: Option<T>) {
     if slot.is_none() {
         *slot = value;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn nx_pack_skips_the_nsz_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("rom-converto.toml");
+        std::fs::write(
+            &config,
+            "[nx]\nlevel = 18\nmode = \"block\"\non_conflict = \"skip\"\n",
+        )
+        .unwrap();
+        for (operation, level, mode) in [
+            ("nx.compress", Some(18), Some("block")),
+            ("nx.pack", None, None),
+        ] {
+            let req: RunRequest =
+                serde_json::from_value(json!({ "operation": operation, "config": config }))
+                    .unwrap();
+
+            let options = apply_config_defaults(req).unwrap().options;
+
+            assert_eq!(options.level, level, "{operation}");
+            assert_eq!(options.mode.as_deref(), mode, "{operation}");
+            assert_eq!(options.on_conflict.as_deref(), Some("skip"), "{operation}");
+        }
     }
 }

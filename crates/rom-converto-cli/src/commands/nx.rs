@@ -1,17 +1,19 @@
 use crate::commands::info_command::InfoCommand;
 use crate::commands::{BatchArgs, ConflictArgs, ConflictPolicyArg, OutputArgs, SourceArgs};
 use clap::{Parser, Subcommand};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::commands::support::{
-    ALL_IMAGE_EXTS, DispatchCtx, require_dir, require_info_input, require_input, save_nx_icon,
+    ALL_IMAGE_EXTS, DispatchCtx, require_dir, require_info_input, require_input, save_info_icon,
 };
 use crate::util::{ensure_input_exists, resolve_policy};
 use crate::{batch, config, info_print};
 use anyhow::Result;
-use rom_converto_lib::nintendo::nx::{load_keyset, verify_container_async};
+use rom_converto_lib::info::{InfoOptions, InfoResult};
+use rom_converto_lib::nintendo::nx::verify_container_async;
 use rom_converto_lib::runner::models::{RunOptions, WupTitleInputOption};
-use rom_converto_lib::util::{CancelToken, ConflictPolicy, FileStatus};
+use rom_converto_lib::util::fs::has_ext;
+use rom_converto_lib::util::{CancelToken, ConflictPolicy, FileStatus, ProgressReporter};
 
 /// Commands specific to Nintendo Switch (NX) NSP/XCI containers
 #[derive(Subcommand, Debug, Eq, PartialEq)]
@@ -24,6 +26,9 @@ pub enum NxCommands {
     Merge(NxMergeCommand),
     Split(NxSplitCommand),
     Extract(NxExtractCommand),
+    Pack(NxPackCommand),
+    Unpack(NxUnpackCommand),
+    Rebuild(NxRebuildCommand),
     Info(InfoCommand),
 }
 
@@ -221,11 +226,11 @@ pub struct NxVerifyCommand {
     #[arg(long = "keys", value_name = "PRODKEYS")]
     pub keys: Option<PathBuf>,
 
-    /// Input container (NSP / NSZ / XCI / XCZ, or a decrypted DNSP / DXCI), or a directory with --recursive
+    /// Input container (NSP / NSZ / XCI / XCZ, a decrypted DNSP / DXCI, or a NUP / NX archive), or a directory with --recursive. NUP and NX archives need no keys
     #[arg(value_name = "INPUT")]
     pub input: PathBuf,
 
-    /// Verify every .nsp, .xci, .nsz, .xcz, .dnsp and .dxci found in the INPUT directory and its subdirectories
+    /// Verify every .nsp, .xci, .nsz, .xcz, .dnsp, .dxci, .nup and .nx found in the INPUT directory and its subdirectories
     #[arg(long, short = 'R', default_value_t = false)]
     pub recursive: bool,
 
@@ -355,6 +360,171 @@ pub struct NxExtractCommand {
         conflicts_with = "on_conflict"
     )]
     pub force: bool,
+}
+
+/// Pack a Switch game into a .nup or .nx archive
+#[derive(Parser, Debug, Clone, Eq, PartialEq)]
+#[command(
+    long_about = "Pack a Switch game into a .nup or .nx archive\n\nINPUT is the .nsp, .nsz, .xci, .xcz, .dnsp or .dxci files of one game (base, updates and DLC), a folder holding them, a RAW dump folder with the decrypted exefs and romfs trees (`base/`, `updates/<version>/` and `dlc/<add-on id>/<version>/`, or `exefs/` and `romfs/` at its root), or a .nup or .nx to convert to the other format. Encrypted containers need prod.keys; decrypted ones (.dnsp, .dxci) do not. Switch 2 content is refused; pack it with `nx2 pack`.",
+    after_long_help = "EXAMPLES:\n  Containers: rom-converto nx pack base.nsp update.nsp dlc.nsp --format nx --keys prod.keys\n  Game folder: rom-converto nx pack ./Game --format nup\n  Decrypted:  rom-converto nx pack game.dnsp --format nx\n  RAW dump:   rom-converto nx pack ./dump --format nup\n  NUP to NX:  rom-converto nx pack game.nup --format nx -o game.nx\n"
+)]
+pub struct NxPackCommand {
+    /// Path to `prod.keys`, needed only for encrypted containers (.nsp, .nsz, .xci, .xcz). Defaults to `$HOME/.switch/prod.keys` on Linux/macOS or `%USERPROFILE%/.switch/prod.keys` on Windows, then the binary's own directory
+    #[arg(long = "keys", value_name = "PRODKEYS")]
+    pub keys: Option<PathBuf>,
+
+    /// Switch containers (.nsp, .nsz, .xci, .xcz, .dnsp, .dxci) of one game or a folder holding them, a RAW dump folder, or a .nup or .nx to convert to the other format
+    #[arg(required = true, num_args = 1.., value_name = "INPUT")]
+    pub inputs: Vec<PathBuf>,
+
+    /// Output path. Defaults to `<input's name>.<nup|nx>` next to the first input
+    #[arg(short = 'o', long = "output", value_name = "OUTPUT")]
+    pub output: Option<PathBuf>,
+
+    /// Archive format to write: `nup` or `nx`
+    #[arg(long = "format", value_parser = ["nup", "nx"])]
+    pub format: String,
+
+    /// Zstd compression level, 1 to 22. Defaults to 3
+    #[arg(
+        short = 'l',
+        long = "level",
+        value_name = "LEVEL",
+        value_parser = clap::value_parser!(i32).range(1..=22)
+    )]
+    pub level: Option<i32>,
+
+    #[command(flatten)]
+    pub conflict: ConflictArgs,
+}
+
+/// Unpack a .nup or .nx archive into a RAW dump folder
+#[derive(Parser, Debug, Clone, Eq, PartialEq)]
+#[command(
+    long_about = "Unpack a .nup or .nx archive into a RAW dump folder\n\nThe folder holds `base/`, `updates/<version>/` and `dlc/<add-on id>/<version>/`, each with its exefs and romfs trees, plus control.nacp and icons when the archive has them. Packing the folder again gives the same files. Switch and Switch 2 archives both unpack.",
+    after_long_help = "EXAMPLES:\n  rom-converto nx unpack game.nup\n  rom-converto nx unpack game.nx --output-dir ./dump\n  rom-converto nx unpack ./archives -R --output-dir ./dumps\n"
+)]
+pub struct NxUnpackCommand {
+    /// Input .nup or .nx, or a directory with --recursive
+    #[arg(value_name = "INPUT")]
+    pub input: PathBuf,
+
+    /// Folder to write the dump into. Created if missing. Defaults to `<input's name>` next to the input. With --recursive, each input gets its own `<name>` folder under it, mirroring the scanned tree
+    #[arg(long = "output-dir", value_name = "DIR")]
+    pub output_dir: Option<PathBuf>,
+
+    /// What to do when the output folder already holds files: error, overwrite, or skip. `rename` is rejected for directory outputs
+    #[arg(long = "on-conflict", value_enum)]
+    pub on_conflict: Option<ConflictPolicyArg>,
+
+    /// Alias for --on-conflict overwrite
+    #[arg(
+        long,
+        short = 'f',
+        default_value_t = false,
+        conflicts_with = "on_conflict"
+    )]
+    pub force: bool,
+
+    /// Unpack every .nup and .nx under INPUT, descending into subdirectories. Archives holding one are opened
+    #[arg(long, short = 'R', default_value_t = false)]
+    pub recursive: bool,
+
+    #[command(flatten)]
+    pub batch: BatchArgs,
+}
+
+/// Rebuild the DNSP and DXCI files of the containers a .nx was packed from
+#[derive(Parser, Debug, Clone, Eq, PartialEq)]
+#[command(
+    long_about = "Rebuild the DNSP and DXCI files of the containers a .nx was packed from\n\nEach file is byte for byte what `nx decrypt` writes for the container it was packed from; an NSZ or XCZ gives the DNSP or DXCI of the decompressed NSP or XCI. Only a .nx packed from NSP, NSZ, XCI, XCZ, DNSP or DXCI files can be rebuilt.",
+    after_long_help = "EXAMPLES:\n  rom-converto nx rebuild game.nx\n  rom-converto nx rebuild game.nx other.nx --output-dir ./nxemu\n"
+)]
+pub struct NxRebuildCommand {
+    /// Input .nx files
+    #[arg(required = true, num_args = 1.., value_name = "INPUT")]
+    pub inputs: Vec<PathBuf>,
+
+    /// Directory to write the rebuilt files into. Created if missing. Defaults to each input's folder
+    #[arg(long = "output-dir", value_name = "DIR")]
+    pub output_dir: Option<PathBuf>,
+
+    /// What to do when a rebuilt file already exists: error, overwrite, or skip that input. `rename` is rejected
+    #[arg(long = "on-conflict", value_enum)]
+    pub on_conflict: Option<ConflictPolicyArg>,
+
+    /// Alias for --on-conflict overwrite
+    #[arg(
+        long,
+        short = 'f',
+        default_value_t = false,
+        conflicts_with = "on_conflict"
+    )]
+    pub force: bool,
+}
+
+/// Verifies one Switch container or `.nup` / `.nx` archive and logs a
+/// verdict per NCA, file or block. `exts` picks the member of an archive.
+pub(crate) async fn verify_file(
+    progress: &dyn ProgressReporter,
+    input: &Path,
+    exts: &[&str],
+    keys: Option<&Path>,
+    cancel: &CancelToken,
+) -> Result<()> {
+    ensure_input_exists(input)?;
+    let resolved = rom_converto_lib::util::resolve_input(input, exts, cancel)?;
+    let keys = rom_converto_lib::nintendo::nx::verify::verify_keys(resolved.path(), keys)?;
+    let result = verify_container_async(
+        resolved.path().to_path_buf(),
+        keys,
+        progress,
+        CancelToken::new(),
+    )
+    .await?;
+    log::info!("Container kind: {}", result.kind);
+    log::info!("Overall: {}", if result.ok { "OK" } else { "FAIL" });
+    for v in &result.ncas {
+        let prefix = match &v.partition {
+            Some(p) => format!("[{p}] "),
+            None => String::new(),
+        };
+        log::info!(
+            "  {prefix}{}: {} (sections mismatched: {})",
+            v.name,
+            if v.ok { "OK" } else { "FAIL" },
+            v.mismatched_sections
+        );
+    }
+    if !result.ok {
+        anyhow::bail!("verification failed");
+    }
+    Ok(())
+}
+
+/// Prints `nx info` and `nx2 info`: a `.nup` or `.nx` through the shared
+/// info reader, anything else as a Switch container.
+pub(crate) fn print_info(cmd: &InfoCommand, cancel: &CancelToken) -> Result<()> {
+    let input = require_info_input(&cmd.input)?;
+    ensure_input_exists(input)?;
+    let resolved = rom_converto_lib::util::resolve_input(input, ALL_IMAGE_EXTS, cancel)?;
+    let path = resolved.path();
+    let info = if has_ext(path, "nup") || has_ext(path, "nx") {
+        let opts = InfoOptions {
+            keys_path: cmd.keys.clone(),
+            parent_path: None,
+        };
+        rom_converto_lib::info::read_info(path, &opts)?
+    } else {
+        InfoResult::Nx(rom_converto_lib::nintendo::nx::info::read_info(
+            path,
+            cmd.keys.as_deref(),
+        )?)
+    };
+    if let Some(dir) = &cmd.save_icon {
+        save_info_icon(&info, dir)?;
+    }
+    info_print::print(&info, cmd.json)
 }
 
 /// `nx decompress` and `nx decrypt` are the same dispatch up to the
@@ -518,50 +688,30 @@ pub async fn run(command: NxCommands, ctx: DispatchCtx<'_>) -> Result<()> {
             }
         }
         NxCommands::Verify(cmd) => {
-            let keys = load_keyset(cmd.keys.as_deref())?;
             if cmd.recursive {
                 require_dir(&cmd.input)?;
                 batch::nx_verify(
                     &progress,
                     &total_progress,
                     &cmd.input,
-                    keys,
+                    &["nsp", "xci", "nsz", "xcz", "dnsp", "dxci", "nup", "nx"],
+                    cmd.keys.as_deref(),
                     cmd.max_depth,
                     &cancel,
                 )
                 .await?;
                 return Ok(());
             }
-            ensure_input_exists(&cmd.input)?;
-            let resolved = rom_converto_lib::util::resolve_input(
-                &cmd.input,
-                &["nsp", "xci", "nca", "nsz", "xcz", "ncz", "dnsp", "dxci"],
-                &cancel,
-            )?;
-            let result = verify_container_async(
-                resolved.path().to_path_buf(),
-                keys,
+            verify_file(
                 &progress,
-                CancelToken::new(),
+                &cmd.input,
+                &[
+                    "nsp", "xci", "nca", "nsz", "xcz", "ncz", "dnsp", "dxci", "nup", "nx",
+                ],
+                cmd.keys.as_deref(),
+                &cancel,
             )
             .await?;
-            log::info!("Container kind: {}", result.kind);
-            log::info!("Overall: {}", if result.ok { "OK" } else { "FAIL" });
-            for v in &result.ncas {
-                let prefix = match &v.partition {
-                    Some(p) => format!("[{p}] "),
-                    None => String::new(),
-                };
-                log::info!(
-                    "  {prefix}{}: {} (sections mismatched: {})",
-                    v.name,
-                    if v.ok { "OK" } else { "FAIL" },
-                    v.mismatched_sections
-                );
-            }
-            if !result.ok {
-                anyhow::bail!("verification failed");
-            }
         }
         NxCommands::Merge(cmd) => {
             let eff = &effective.nx;
@@ -643,6 +793,92 @@ pub async fn run(command: NxCommands, ctx: DispatchCtx<'_>) -> Result<()> {
                 log::info!("{}", response.message);
             }
         }
+        NxCommands::Pack(cmd) => {
+            let eff = &effective.nx;
+            for input in &cmd.inputs {
+                ensure_input_exists(input)?;
+            }
+            let mut options = RunOptions::from(batch::Common {
+                recursive: false,
+                output_dir: None,
+                output_template: None,
+                max_depth: None,
+                report: None,
+                policy: resolve_policy(
+                    cmd.conflict.on_conflict,
+                    cmd.conflict.force,
+                    config::policy_fallback(&eff.on_conflict)?,
+                ),
+                skip_space_check,
+            });
+            options.keys = cmd.keys;
+            options.format = Some(cmd.format);
+            options.level = cmd.level;
+            if cmd.inputs.len() > 1 {
+                options.inputs = Some(
+                    cmd.inputs
+                        .iter()
+                        .cloned()
+                        .map(WupTitleInputOption::Path)
+                        .collect(),
+                );
+            }
+            let first = cmd.inputs[0].clone();
+            batch::run(&run, "nx.pack", first, cmd.output, options).await?;
+        }
+        NxCommands::Unpack(cmd) => {
+            let eff = &effective.nx;
+            require_input(&cmd.input, cmd.recursive)?;
+            // A single input's `--output-dir` is the dump folder itself. The
+            // config fallback is a parent that gets `<name>` under it, so an
+            // overwrite never replaces the configured folder.
+            let (output, output_dir) = match (cmd.recursive, cmd.output_dir) {
+                (false, Some(dir)) => (Some(dir), eff.output_dir.clone()),
+                (_, dir) => (None, dir.or_else(|| eff.output_dir.clone())),
+            };
+            let options = RunOptions::from(batch::Common {
+                recursive: cmd.recursive,
+                output_dir,
+                output_template: None,
+                max_depth: cmd.batch.max_depth,
+                report: cmd.batch.report.or_else(|| eff.report.clone()),
+                policy: resolve_policy(cmd.on_conflict, cmd.force, ConflictPolicy::Error),
+                skip_space_check,
+            });
+            let response = batch::run(&run, "nx.unpack", cmd.input, output, options).await?;
+            if response.records.iter().any(|r| r.status == FileStatus::Ok) {
+                log::info!("{}", response.message);
+            }
+        }
+        NxCommands::Rebuild(cmd) => {
+            let eff = &effective.nx;
+            for input in &cmd.inputs {
+                ensure_input_exists(input)?;
+            }
+            let mut options = RunOptions::from(batch::Common {
+                recursive: false,
+                output_dir: cmd.output_dir.or_else(|| eff.output_dir.clone()),
+                output_template: None,
+                max_depth: None,
+                report: None,
+                policy: resolve_policy(cmd.on_conflict, cmd.force, ConflictPolicy::Error),
+                skip_space_check,
+            });
+            if cmd.inputs.len() > 1 {
+                options.inputs = Some(
+                    cmd.inputs
+                        .iter()
+                        .cloned()
+                        .map(WupTitleInputOption::Path)
+                        .collect(),
+                );
+            }
+            let first = cmd.inputs[0].clone();
+            let response = batch::run(&run, "nx.rebuild", first, None, options).await?;
+            if response.records.iter().any(|r| r.status == FileStatus::Ok) {
+                log::info!("{}", response.message);
+            }
+        }
         NxCommands::Split(cmd) => {
             let eff = &effective.nx;
             require_input(&cmd.input, cmd.recursive)?;
@@ -661,19 +897,7 @@ pub async fn run(command: NxCommands, ctx: DispatchCtx<'_>) -> Result<()> {
                 log::info!("{}", response.message);
             }
         }
-        NxCommands::Info(cmd) => {
-            let input = require_info_input(&cmd.input)?;
-            ensure_input_exists(input)?;
-            let resolved = rom_converto_lib::util::resolve_input(input, ALL_IMAGE_EXTS, &cancel)?;
-            let info = rom_converto_lib::nintendo::nx::info::read_info(
-                resolved.path(),
-                cmd.keys.as_deref(),
-            )?;
-            if let Some(dir) = &cmd.save_icon {
-                save_nx_icon(&info, dir)?;
-            }
-            info_print::print(&rom_converto_lib::info::InfoResult::Nx(info), cmd.json)?;
-        }
+        NxCommands::Info(cmd) => print_info(&cmd, &cancel)?,
     }
     Ok(())
 }

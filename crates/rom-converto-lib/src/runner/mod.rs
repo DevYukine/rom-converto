@@ -18,6 +18,7 @@ pub mod defaults;
 pub(crate) mod ops;
 mod ops_misc;
 mod ops_ms;
+mod ops_nx_pack;
 mod ops_sony;
 mod organize;
 mod release;

@@ -218,7 +218,7 @@ fn ntr_already_done(
 }
 
 /// Reads `options.inputs` as a path list, rejecting an absent or empty one.
-fn option_inputs(req: &RunRequest) -> Result<Vec<PathBuf>> {
+pub(crate) fn option_inputs(req: &RunRequest) -> Result<Vec<PathBuf>> {
     req.options
         .inputs
         .as_ref()
@@ -543,7 +543,7 @@ fn settle_targets(plan: &mut NxExtractPlan, decisions: Vec<PlanDecision>) -> Vec
 }
 
 /// A dry run's plan lines, streamed and answered as one `Plans` payload.
-fn plans_response(
+pub(crate) fn plans_response(
     plans: Vec<PlanLine>,
     progress: &dyn ProgressReporter,
     started: Instant,
@@ -580,7 +580,7 @@ fn extract_decision(dir: &std::path::Path, policy: ConflictPolicy) -> Result<Pla
 }
 
 /// One response for all targets of an extract run.
-fn extract_response(
+pub(crate) fn extract_response(
     message: String,
     data: Option<RunData>,
     records: Vec<ReportRecord>,

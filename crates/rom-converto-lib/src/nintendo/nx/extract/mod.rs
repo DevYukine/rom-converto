@@ -15,6 +15,7 @@ pub(crate) mod write;
 
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::nintendo::nx::error::{NxError, NxResult};
 use crate::nintendo::nx::keys::KeySet;
@@ -23,8 +24,11 @@ use crate::nintendo::nx::romfs::{Tree, read_romfs_header, walk_romfs};
 use crate::nintendo::nx::walker::NcaInput;
 use crate::util::{CancelToken, ProgressReporter, spawn_blocking_with_progress};
 pub use plan::plan_extract;
-use storage::{IndirectStorage, SectionRef, check_master_hash, data_layer};
-use write::list_pfs0;
+pub(crate) use plan::{PlainNcas, plan_ncas};
+use storage::{
+    IndirectStorage, NcaRef, NcaSource, SectionKey, SectionRef, check_master_hash, data_layer,
+};
+use write::{list_pfs0, pfs0_header_len};
 
 /// Which filesystems to write. The caller maps "neither flag" to both.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,7 +38,7 @@ pub struct NxExtractParts {
 }
 
 /// One filesystem of a title.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum NxExtractPart {
     Romfs,
     Exefs,
@@ -66,7 +70,7 @@ pub struct NxExtractTarget {
 pub struct NxExtractPlan {
     pub targets: Vec<NxExtractTarget>,
     pub warnings: Vec<String>,
-    keys: KeySet,
+    pub(crate) keys: KeySet,
 }
 
 /// Leaves out the keys, so logging a plan never prints them.
@@ -79,9 +83,40 @@ impl fmt::Debug for NxExtractPlan {
     }
 }
 
+/// What [`NxExtractTarget::open`] reads: the part it lists, its section
+/// and the base section it patches.
+pub(crate) type OpenKey = (NxExtractPart, SectionKey, Option<SectionKey>);
+
 impl NxExtractTarget {
+    /// What [`open`](Self::open) reads, so a caller can open each distinct
+    /// target once.
+    pub(crate) fn open_key(&self) -> OpenKey {
+        (
+            self.part,
+            self.source.key(),
+            self.base.as_ref().map(SectionRef::key),
+        )
+    }
+
     /// Opens the storage this target reads and lists the tree inside it.
-    fn open(&self, keys: &KeySet, cancel: &CancelToken) -> NxResult<(Box<dyn NcaInput>, Tree)> {
+    pub(crate) fn open(
+        &self,
+        keys: &KeySet,
+        cancel: &CancelToken,
+    ) -> NxResult<(Box<dyn NcaInput>, Tree)> {
+        self.open_charged(keys, cancel, None)
+    }
+
+    /// [`open`](Self::open), first passing `charge` the declared size of
+    /// each filesystem table it reads: a patch's indirect table, then the
+    /// PFS0 header or the RomFS metadata tables. Only the small headers
+    /// that declare them are read before `charge` may refuse.
+    pub(crate) fn open_charged(
+        &self,
+        keys: &KeySet,
+        cancel: &CancelToken,
+        mut charge: Option<&mut dyn FnMut(u64) -> NxResult<()>>,
+    ) -> NxResult<(Box<dyn NcaInput>, Tree)> {
         let source = self.source.open(keys)?;
         let fs = source.fs;
         let name = &self.source.nca.name;
@@ -99,20 +134,61 @@ impl NxExtractTarget {
                 read_romfs_header(&base, offset, layer).map_err(|err| {
                     wrong_key_or(err, &base, base.size(), &base.fs, base.index, base_name)
                 })?;
+                if let Some(charge) = charge.as_mut() {
+                    charge(fs.patch.indirect_size)?;
+                }
                 let patched = IndirectStorage::open(base, source, name, cancel)?;
                 let size = patched.size();
                 (Box::new(patched), size)
             }
         };
         let (offset, layer_size) = data_layer(&fs, self.source.index, size, name)?;
+        let wrong_key = |err| wrong_key_or(err, &*storage, size, &fs, self.source.index, name);
+        if let Some(charge) = charge {
+            let tables = match self.part {
+                NxExtractPart::Exefs => pfs0_header_len(&*storage, offset, layer_size),
+                NxExtractPart::Romfs => read_romfs_header(&*storage, offset, layer_size)
+                    .map(|h| h.dir_meta_table_size.saturating_add(h.file_meta_table_size)),
+            };
+            charge(tables.map_err(wrong_key)?)?;
+        }
         let listed = match self.part {
             NxExtractPart::Exefs => list_pfs0(&*storage, offset, layer_size),
             NxExtractPart::Romfs => walk_romfs(&*storage, offset, layer_size),
         };
-        let tree = listed
-            .map_err(|err| wrong_key_or(err, &*storage, size, &fs, self.source.index, name))?;
+        let tree = listed.map_err(wrong_key)?;
         Ok((storage, tree))
     }
+}
+
+/// Opens section `index` of the plaintext NCA `name`, `size` bytes at
+/// `offset` in `nca`, and lists the PFS0 (`Exefs`) or RomFS (`Romfs`)
+/// inside. Tree offsets are in the returned storage.
+///
+/// # Errors
+/// Fails when the NCA is not plaintext, the section is absent or
+/// unsupported, or its filesystem is malformed.
+pub(crate) fn open_plain_section(
+    nca: Arc<dyn NcaInput>,
+    offset: u64,
+    size: u64,
+    name: &str,
+    index: usize,
+    part: NxExtractPart,
+) -> NxResult<(Box<dyn NcaInput>, Tree)> {
+    let nca = NcaRef {
+        source: NcaSource::Input(nca),
+        name: name.to_string(),
+        offset,
+        size,
+    };
+    let section = SectionRef { nca, index }.open(&KeySet::default())?;
+    let (offset, layer) = data_layer(&section.fs, index, section.size(), name)?;
+    let tree = match part {
+        NxExtractPart::Exefs => list_pfs0(&section, offset, layer)?,
+        NxExtractPart::Romfs => walk_romfs(&section, offset, layer)?,
+    };
+    Ok((Box::new(section), tree))
 }
 
 /// A filesystem that does not parse is usually a wrong title key; only
@@ -188,7 +264,7 @@ mod tests {
         CnmtRecord, DATA_LEVEL, FixtureSection, TEST_BODY_KEY, build_common_ticket,
         build_meta_nca_records, build_nca, build_plaintext_nca, build_test_nsp,
         build_test_xci_partitions, noise, patch_romfs_section, pfs0_section, romfs_image,
-        romfs_section, synthetic_keyset, synthetic_keyset_with_titlekek,
+        romfs_section, synthetic_keyset, synthetic_keyset_with_titlekek, titles,
     };
     use crate::util::NoProgress;
     use sha2::{Digest, Sha256};
@@ -214,38 +290,29 @@ mod tests {
     type Files = Vec<(String, Vec<u8>)>;
 
     fn exefs(seed: u32) -> Files {
-        vec![
-            ("main".into(), noise(0x400, seed)),
-            ("main.npdm".into(), noise(0x80, seed + 1)),
-        ]
+        titles::exefs(seed)
     }
 
+    /// [`titles::base_romfs`] plus a nested `dir/sub/b.txt` between its files.
     fn base_romfs(seed: u32) -> Files {
-        vec![
-            ("a.bin".into(), noise(0x3000, seed)),
-            ("dir/sub/b.txt".into(), b"base text\n".to_vec()),
-            ("dir/c.dat".into(), noise(0x1234, seed + 1)),
-        ]
+        let mut files = titles::base_romfs(seed);
+        files.insert(1, ("dir/sub/b.txt".into(), b"base text\n".to_vec()));
+        files
     }
 
     /// What an update of `version` makes of [`base_romfs`]: `dir/c.dat`
-    /// changed and moved first, `a.bin` read from the base, `new/d.bin`
-    /// added.
+    /// changed and moved first, `a.bin` and `b.txt` read from the base,
+    /// `new/d.bin` added.
     fn patched_romfs(seed: u32, version: u32) -> Files {
-        let base = base_romfs(seed);
-        vec![
-            ("dir/c.dat".into(), noise(0x1500, seed + 40 + version)),
-            base[0].clone(),
-            base[1].clone(),
-            ("new/d.bin".into(), noise(0x800, seed + 50 + version)),
-        ]
+        let mut files = titles::patched_romfs(seed, version);
+        files.insert(2, base_romfs(seed)[1].clone());
+        files
     }
 
     fn dlc_romfs() -> Files {
-        vec![
-            ("item.bin".into(), noise(0x900, 60)),
-            ("data/level.dat".into(), noise(0x40, 61)),
-        ]
+        let mut files = titles::dlc_romfs();
+        files.push(("data/level.dat".into(), noise(0x40, 61)));
+        files
     }
 
     fn program(title_id: u64, rights_id: [u8; 16], seed: u32) -> Vec<u8> {

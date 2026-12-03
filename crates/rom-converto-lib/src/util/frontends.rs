@@ -1009,6 +1009,8 @@ mod tests {
             DetectedConsole::Rvl,
             DetectedConsole::Wup,
             DetectedConsole::Nx,
+            DetectedConsole::Nup,
+            DetectedConsole::Nxar,
             DetectedConsole::Xbox,
             DetectedConsole::Xenon,
             DetectedConsole::Ps3,

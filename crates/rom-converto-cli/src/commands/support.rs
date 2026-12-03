@@ -21,7 +21,8 @@ use std::time::Instant;
 pub(crate) const ALL_IMAGE_EXTS: &[&str] = &[
     "iso", "gcm", "wbfs", "rvz", "gcz", "wia", "nkit", "chd", "cso", "zso", "dax", "cue", "gdi",
     "cia", "3ds", "cci", "cxi", "3dsx", "zcia", "zcci", "zcxi", "z3dsx", "bcia", "bcci", "bcxi",
-    "nsp", "xci", "nca", "nsz", "xcz", "ncz", "dnsp", "dxci", "wud", "wux", "xiso", "zar",
+    "nsp", "xci", "nca", "nsz", "xcz", "ncz", "dnsp", "dxci", "nup", "nx", "wud", "wux", "xiso",
+    "zar",
 ];
 
 pub(crate) fn hash_single(
@@ -430,6 +431,20 @@ pub(crate) fn save_info_icon(info: &rom_converto_lib::info::InfoResult, dir: &Pa
         InfoResult::Rvl(i) => save_rvl_image(i, dir),
         InfoResult::Wup(i) => save_wup_image(i, dir),
         InfoResult::Nx(i) => save_nx_icon(i, dir),
+        InfoResult::Nup(i) => save_archive_icon(
+            i.icon.as_ref(),
+            i.packages
+                .iter()
+                .find_map(|p| p.program_id.as_deref().or(p.addon_id.as_deref())),
+            "nup-icon",
+            dir,
+        ),
+        InfoResult::Nxar(i) => save_archive_icon(
+            i.icon.as_ref(),
+            i.apps.first().map(|a| a.id.as_str()),
+            "nx-icon",
+            dir,
+        ),
         InfoResult::Xbox(i) => save_xbox_icon(i, dir),
         InfoResult::Xenon(i) => save_xex_icon(i.xex.as_ref(), dir),
         InfoResult::Psp(i) => save_psp_icon(i, dir),
@@ -530,6 +545,19 @@ pub(crate) fn save_nx_icon(info: &rom_converto_lib::info::NxInfo, dir: &Path) ->
     };
     let id = format!("{:016X}", full.application_title_id);
     save_png(&img.png_bytes, &id, "nx-icon", dir)
+}
+
+fn save_archive_icon(
+    icon: Option<&rom_converto_lib::info::Image>,
+    id: Option<&str>,
+    fallback_stem: &str,
+    dir: &Path,
+) -> Result<()> {
+    let Some(img) = icon else {
+        log::warn!("No icon present; nothing to save");
+        return Ok(());
+    };
+    save_png(&img.png_bytes, id.unwrap_or_default(), fallback_stem, dir)
 }
 
 pub(crate) fn save_rvl_image(info: &rom_converto_lib::info::RvlInfo, dir: &Path) -> Result<()> {

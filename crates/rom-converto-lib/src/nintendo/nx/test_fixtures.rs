@@ -349,13 +349,13 @@ pub fn build_test_xci(ncas: &[(String, Vec<u8>)]) -> Vec<u8> {
 pub type PartitionFiles<'a> = (&'a str, &'a [(String, Vec<u8>)]);
 
 /// Serialize a minimal but valid XCI where each named partition holds
-/// its given NCAs and the remaining partitions are empty stubs. Mirrors
-/// the layout produced by the super-XCI writer so `list_container`
-/// relists it.
+/// its given NCAs and the remaining partitions are empty stubs; a `logo`
+/// partition exists only when given. Mirrors the layout produced by the
+/// super-XCI writer so `list_container` relists it.
 pub fn build_test_xci_partitions(files_by_partition: &[PartitionFiles<'_>]) -> Vec<u8> {
     for (name, _) in files_by_partition {
         assert!(
-            matches!(*name, "update" | "normal" | "secure"),
+            matches!(*name, "update" | "logo" | "normal" | "secure"),
             "unknown XCI partition {name}"
         );
     }
@@ -399,21 +399,23 @@ pub fn build_test_xci_partitions(files_by_partition: &[PartitionFiles<'_>]) -> V
         blob
     };
 
-    let update_blob = partition_blob("update");
-    let normal_blob = partition_blob("normal");
-    let secure_blob = partition_blob("secure");
+    let names: Vec<&str> = crate::nintendo::nx::constants::XCI_PARTITIONS
+        .iter()
+        .copied()
+        .filter(|name| *name != "logo" || files_by_partition.iter().any(|(p, _)| *p == "logo"))
+        .collect();
+    let blobs: Vec<Vec<u8>> = names.iter().map(|name| partition_blob(name)).collect();
 
-    let root_spec = |name: &str, header: &[u8], size: u64| Hfs0FileSpec {
-        name: name.into(),
-        size,
-        sha256: hash_first_chunk(header, DEFAULT_HASHED_REGION),
-        hashed_region_size: DEFAULT_HASHED_REGION,
-    };
-    let root_specs = vec![
-        root_spec("update", &update_blob, update_blob.len() as u64),
-        root_spec("normal", &normal_blob, normal_blob.len() as u64),
-        root_spec("secure", &secure_blob, secure_blob.len() as u64),
-    ];
+    let root_specs: Vec<Hfs0FileSpec> = names
+        .iter()
+        .zip(&blobs)
+        .map(|(name, blob)| Hfs0FileSpec {
+            name: (*name).into(),
+            size: blob.len() as u64,
+            sha256: hash_first_chunk(blob, DEFAULT_HASHED_REGION),
+            hashed_region_size: DEFAULT_HASHED_REGION,
+        })
+        .collect();
     let root_header = hfs0_mod::build_header(
         &root_specs,
         &Hfs0LayoutHints {
@@ -423,16 +425,15 @@ pub fn build_test_xci_partitions(files_by_partition: &[PartitionFiles<'_>]) -> V
     )
     .unwrap();
 
-    let secure_offset = XCI_PREFIX_SIZE as u64
-        + root_header.bytes.len() as u64
-        + update_blob.len() as u64
-        + normal_blob.len() as u64;
-
     let mut out = vec![0u8; XCI_PREFIX_SIZE];
     out.extend_from_slice(&root_header.bytes);
-    out.extend_from_slice(&update_blob);
-    out.extend_from_slice(&normal_blob);
-    out.extend_from_slice(&secure_blob);
+    let mut secure_offset = 0;
+    for (name, blob) in names.iter().zip(&blobs) {
+        if *name == "secure" {
+            secure_offset = out.len() as u64;
+        }
+        out.extend_from_slice(blob);
+    }
 
     let total_size = out.len() as u64;
     let prefix = build_xci_prefix(secure_offset, total_size, &root_header.bytes);
@@ -885,4 +886,237 @@ fn assemble_nca(
     }
     nca[..NCA_HEADER_SIZE].copy_from_slice(&header);
     nca
+}
+
+/// One Switch 1 game as NSP members: a base with a Program and a Control
+/// NCA, an update whose RomFS patches the base, and a DLC, each NCA named
+/// after its content ID.
+pub mod titles {
+    use super::*;
+    use crate::nintendo::nx::models::cnmt::{
+        CNMT_CONTENT_TYPE_CONTROL, CNMT_CONTENT_TYPE_DATA, CNMT_TYPE_ADD_ON_CONTENT,
+        CNMT_TYPE_APPLICATION, CNMT_TYPE_PATCH,
+    };
+    use crate::nintendo::nx::models::nacp::{
+        NACP_NAME_SIZE, NACP_OFFSET_DISPLAY_VERSION, NACP_TITLE_ENTRY_SIZE,
+    };
+    use crate::nintendo::nx::models::nca::{
+        CONTENT_TYPE_CONTROL, CONTENT_TYPE_DATA, CONTENT_TYPE_PROGRAM,
+    };
+
+    pub const APP: u64 = 0x0100_1234_AAAA_0000;
+    pub const PATCH: u64 = APP | 0x800;
+    pub const DLC: u64 = 0x0100_1234_AAAA_1001;
+    pub const FIRMWARE: u32 = 0x0C00_0000;
+    pub const V1: u32 = 1 << 16;
+
+    pub type Files = Vec<(String, Vec<u8>)>;
+
+    /// An NSO header and body whose build ID is bytes 0x40..0x60 of
+    /// `noise(0x400, seed)`.
+    pub fn nso(seed: u32) -> Vec<u8> {
+        let mut main = noise(0x400, seed);
+        main[..4].copy_from_slice(b"NSO0");
+        main
+    }
+
+    pub fn exefs(seed: u32) -> Files {
+        vec![
+            ("main".into(), nso(seed)),
+            ("main.npdm".into(), noise(0x80, seed + 1)),
+        ]
+    }
+
+    pub fn base_romfs(seed: u32) -> Files {
+        vec![
+            ("a.bin".into(), noise(0x3000, seed)),
+            ("dir/c.dat".into(), noise(0x1234, seed + 1)),
+        ]
+    }
+
+    /// What update `version` makes of [`base_romfs`]: `dir/c.dat`
+    /// changed, `a.bin` read from the base, `new/d.bin` added.
+    pub fn patched_romfs(seed: u32, version: u32) -> Files {
+        vec![
+            ("dir/c.dat".into(), noise(0x1500, seed + 40 + version)),
+            base_romfs(seed)[0].clone(),
+            ("new/d.bin".into(), noise(0x800, seed + 50 + version)),
+        ]
+    }
+
+    pub fn program(seed: u32) -> Vec<u8> {
+        let romfs = romfs_section(&romfs_image(&base_romfs(seed)).0);
+        build_nca(
+            CONTENT_TYPE_PROGRAM,
+            APP,
+            [0; 16],
+            &[pfs0_section(&exefs(seed)), romfs],
+        )
+    }
+
+    pub fn patch_program(seed: u32, version: u32) -> Vec<u8> {
+        let base_a = DATA_LEVEL + romfs_image(&base_romfs(seed)).1[0];
+        let (image, offsets) = romfs_image(&patched_romfs(seed, version));
+        let a_len = base_romfs(seed)[0].1.len() as u64;
+        let patch = patch_romfs_section(&image, &[(DATA_LEVEL + offsets[1], a_len, base_a)]);
+        build_nca(
+            CONTENT_TYPE_PROGRAM,
+            PATCH,
+            [0; 16],
+            &[pfs0_section(&exefs(seed + 20 + version)), patch],
+        )
+    }
+
+    pub fn png(seed: u32) -> Vec<u8> {
+        let mut icon = b"\x89PNG\r\n\x1a\n".to_vec();
+        icon.extend(noise(0x100, seed));
+        icon
+    }
+
+    /// A NACP naming `title` in American English (publisher `Pub`) and
+    /// Japanese.
+    pub fn nacp(title: &str, display_version: &str) -> Vec<u8> {
+        let mut nacp = vec![0u8; 0x4000];
+        nacp[..title.len()].copy_from_slice(title.as_bytes());
+        nacp[NACP_NAME_SIZE..NACP_NAME_SIZE + 3].copy_from_slice(b"Pub");
+        let japanese = 2 * NACP_TITLE_ENTRY_SIZE;
+        nacp[japanese..japanese + 9].copy_from_slice("ゲーム".as_bytes());
+        nacp[NACP_OFFSET_DISPLAY_VERSION..NACP_OFFSET_DISPLAY_VERSION + display_version.len()]
+            .copy_from_slice(display_version.as_bytes());
+        nacp
+    }
+
+    /// A Control NCA of `title_id` with [`nacp`] and an American English
+    /// icon.
+    pub fn control(title_id: u64, title: &str, display_version: &str) -> Vec<u8> {
+        let files = [
+            ("control.nacp", nacp(title, display_version)),
+            ("icon_AmericanEnglish.dat", png(7)),
+        ];
+        build_nca(
+            CONTENT_TYPE_CONTROL,
+            title_id,
+            [0; 16],
+            &[romfs_section(&romfs_image(&files).0)],
+        )
+    }
+
+    pub fn cnmt(
+        meta_type: u8,
+        title_id: u64,
+        version: u32,
+        platform: u8,
+        ext: &[u8],
+        records: &[([u8; 16], u8)],
+    ) -> Vec<u8> {
+        let mut b = Vec::new();
+        b.extend_from_slice(&title_id.to_le_bytes());
+        b.extend_from_slice(&version.to_le_bytes());
+        b.extend_from_slice(&[meta_type, platform]);
+        b.extend_from_slice(&(ext.len() as u16).to_le_bytes());
+        b.extend_from_slice(&(records.len() as u16).to_le_bytes());
+        b.extend_from_slice(&[0; 14]);
+        b.extend_from_slice(ext);
+        for (id, record_type) in records {
+            b.extend_from_slice(&[0; 32]);
+            b.extend_from_slice(id);
+            b.extend_from_slice(&[0; 6]);
+            b.extend_from_slice(&[*record_type, 0]);
+        }
+        b
+    }
+
+    pub fn ext(first: u64, second: u32, len: usize) -> Vec<u8> {
+        let mut ext = vec![0u8; len];
+        ext[..8].copy_from_slice(&first.to_le_bytes());
+        ext[8..12].copy_from_slice(&second.to_le_bytes());
+        ext
+    }
+
+    pub fn content_id(nca: &[u8]) -> [u8; 16] {
+        Sha256::digest(nca)[..16]
+            .try_into()
+            .expect("16 bytes of a digest")
+    }
+
+    /// Container members of one title: its meta NCA and the NCAs its CNMT
+    /// lists, each named after its content ID.
+    pub fn title(
+        meta_type: u8,
+        title_id: u64,
+        version: u32,
+        platform: u8,
+        ext: &[u8],
+        contents: Vec<(Vec<u8>, u8)>,
+    ) -> Files {
+        let mut members = Files::new();
+        let mut records = Vec::new();
+        for (nca, record_type) in contents {
+            let id = content_id(&nca);
+            records.push((id, record_type));
+            members.push((format!("{}.nca", hex::encode(id)), nca));
+        }
+        let cnmt = cnmt(meta_type, title_id, version, platform, ext, &records);
+        let meta = build_nca(
+            CONTENT_TYPE_META,
+            title_id,
+            [0; 16],
+            &[pfs0_section(&[(format!("{title_id:016x}.cnmt"), cnmt)])],
+        );
+        let id = hex::encode(content_id(&meta));
+        members.insert(0, (format!("{id}.cnmt.nca"), meta));
+        members
+    }
+
+    pub fn base_title() -> Files {
+        title(
+            CNMT_TYPE_APPLICATION,
+            APP,
+            0,
+            0,
+            &ext(PATCH, FIRMWARE, 0x10),
+            vec![
+                (program(1), CNMT_CONTENT_TYPE_PROGRAM),
+                (control(APP, "Game", "1.0.0"), CNMT_CONTENT_TYPE_CONTROL),
+            ],
+        )
+    }
+
+    pub fn update_title() -> Files {
+        title(
+            CNMT_TYPE_PATCH,
+            PATCH,
+            V1,
+            0,
+            &ext(APP, FIRMWARE + 1, 0x18),
+            vec![
+                (patch_program(1, 1), CNMT_CONTENT_TYPE_PROGRAM),
+                (
+                    control(PATCH, "Game Plus", "1.1.0"),
+                    CNMT_CONTENT_TYPE_CONTROL,
+                ),
+            ],
+        )
+    }
+
+    pub fn dlc_romfs() -> Files {
+        vec![("item.bin".into(), noise(0x900, 60))]
+    }
+
+    pub fn dlc_title() -> Files {
+        let data = build_nca(
+            CONTENT_TYPE_DATA,
+            DLC,
+            [0; 16],
+            &[romfs_section(&romfs_image(&dlc_romfs()).0)],
+        );
+        title(
+            CNMT_TYPE_ADD_ON_CONTENT,
+            DLC,
+            0,
+            0,
+            &ext(APP, 0, 0x10),
+            vec![(data, CNMT_CONTENT_TYPE_DATA)],
+        )
+    }
 }

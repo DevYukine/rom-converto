@@ -15,6 +15,7 @@ use super::ops_misc::{
 use super::ops_ms::{
     xbox_convert, xbox_extract, xenon_compress, xenon_convert, xenon_extract, xenon_verify,
 };
+use super::ops_nx_pack::{derive_pack_path, derive_unpack_dir, nx_pack, nx_rebuild, nx_unpack};
 use super::ops_sony::{
     ps3_decrypt, ps3_key_basis, psp_extract, psp_to_iso, psx_to_pbp, vita_extract,
 };
@@ -72,7 +73,7 @@ fn batch_output_key(
 
 /// The output of a directory-output child: the derived directory name for
 /// `input`, placed under `output_dir` when one is set.
-fn batch_dir_output(
+pub(crate) fn batch_dir_output(
     derive: fn(&Path) -> PathBuf,
     input: &Path,
     output_dir: Option<PathBuf>,
@@ -578,13 +579,15 @@ pub(crate) static OPS: &[OpSpec] = &[
     OpSpec {
         name: "nx.verify",
         aliases: &[],
-        batch_exts: Some(&["nsp", "xci", "nca", "nsz", "xcz", "ncz", "dnsp", "dxci"]),
+        batch_exts: Some(&[
+            "nsp", "xci", "nca", "nsz", "xcz", "ncz", "dnsp", "dxci", "nup", "nx",
+        ]),
         input_exts: None,
         batch_output_dir: None,
         writes_output: false,
         derive_output: None,
         required_bytes: None,
-        run: |req, progress, cancel| Box::pin(nx_verify(req, progress, cancel)),
+        run: |req, progress, cancel| Box::pin(nx_verify(req, "nx.verify", progress, cancel)),
     },
     OpSpec {
         name: "wup.compress",
@@ -746,6 +749,86 @@ pub(crate) static OPS: &[OpSpec] = &[
         derive_output: None,
         required_bytes: None,
         run: |req, progress, cancel| Box::pin(nx_split(req, progress, cancel)),
+    },
+    OpSpec {
+        name: "nx.pack",
+        aliases: &[],
+        batch_exts: None,
+        input_exts: None,
+        batch_output_dir: None,
+        writes_output: true,
+        derive_output: Some(derive_pack_path),
+        required_bytes: Some(pack_required_bytes),
+        run: |req, progress, cancel| {
+            Box::pin(nx_pack(
+                req,
+                crate::nintendo::nx::Platform::Switch1,
+                progress,
+                cancel,
+            ))
+        },
+    },
+    OpSpec {
+        name: "nx.unpack",
+        aliases: &[],
+        batch_exts: Some(&["nup", "nx"]),
+        input_exts: None,
+        batch_output_dir: Some(derive_unpack_dir),
+        writes_output: true,
+        derive_output: None,
+        required_bytes: None,
+        run: |req, progress, cancel| Box::pin(nx_unpack(req, "nx.unpack", progress, cancel)),
+    },
+    OpSpec {
+        name: "nx.rebuild",
+        aliases: &[],
+        batch_exts: None,
+        input_exts: Some(&["nx"]),
+        batch_output_dir: None,
+        writes_output: true,
+        derive_output: None,
+        required_bytes: None,
+        run: |req, progress, cancel| Box::pin(nx_rebuild(req, progress, cancel)),
+    },
+    OpSpec {
+        name: "nx2.pack",
+        aliases: &[],
+        batch_exts: None,
+        input_exts: None,
+        batch_output_dir: None,
+        writes_output: true,
+        derive_output: Some(derive_pack_path),
+        required_bytes: Some(pack_required_bytes),
+        run: |req, progress, cancel| {
+            Box::pin(nx_pack(
+                req,
+                crate::nintendo::nx::Platform::Switch2,
+                progress,
+                cancel,
+            ))
+        },
+    },
+    OpSpec {
+        name: "nx2.unpack",
+        aliases: &[],
+        batch_exts: Some(&["nup", "nx"]),
+        input_exts: None,
+        batch_output_dir: Some(derive_unpack_dir),
+        writes_output: true,
+        derive_output: None,
+        required_bytes: None,
+        run: |req, progress, cancel| Box::pin(nx_unpack(req, "nx2.unpack", progress, cancel)),
+    },
+    OpSpec {
+        name: "nx2.verify",
+        aliases: &[],
+        batch_exts: Some(&["nup", "nx"]),
+        input_exts: None,
+        batch_output_dir: None,
+        writes_output: false,
+        derive_output: None,
+        required_bytes: None,
+        run: |req, progress, cancel| Box::pin(nx_verify(req, "nx2.verify", progress, cancel)),
     },
     OpSpec {
         name: "ps3.decrypt",
@@ -1004,6 +1087,22 @@ fn inputs_total_len(req: &RunRequest) -> u64 {
             }
         })
         .sum()
+}
+
+/// Bytes a pack reads: every input file, or every file under an input folder.
+fn pack_required_bytes(req: &RunRequest, source: &Path) -> u64 {
+    if let Some(inputs) = &req.options.inputs {
+        inputs
+            .iter()
+            .map(|input| match input {
+                WupTitleInputOption::Path(path) | WupTitleInputOption::Object { path, .. } => {
+                    input_size(path)
+                }
+            })
+            .sum()
+    } else {
+        input_size(source)
+    }
 }
 
 impl OpSpec {
@@ -2818,15 +2917,25 @@ pub(crate) async fn nx_decrypt(
     Ok(response)
 }
 
+/// Verifies a Switch container, or a `.nup` or `.nx` archive; `nx2.verify`
+/// takes only the archives. The archives hold decrypted content, so they
+/// verify without keys.
 pub(crate) async fn nx_verify(
     req: RunRequest,
+    operation: &str,
     progress: &dyn ProgressReporter,
     cancel: CancelToken,
 ) -> Result<RunResponse> {
     let input = required_input(&req)?;
-    let keys = crate::nintendo::nx::load_keyset(req.options.keys.as_deref())?;
-    let resolved = stage_input(&input, "nx.verify", &cancel).await?;
+    let resolved = stage_input(&input, operation, &cancel).await?;
     let source = staged_path(&resolved, &input).to_path_buf();
+    if operation == "nx2.verify" && !crate::nintendo::nx::verify::is_nx_archive(&source) {
+        return Err(invalid_arg(format!(
+            "{} is not a .nup or .nx archive",
+            input.display()
+        )));
+    }
+    let keys = crate::nintendo::nx::verify::verify_keys(&source, req.options.keys.as_deref())?;
     let result =
         crate::nintendo::nx::verify_container_async(source, keys, progress, cancel).await?;
     Ok(RunResponse::ok(
@@ -4991,6 +5100,36 @@ mod tests {
             prepared.line.unwrap().decision,
             crate::util::PlanDecision::Skip
         );
+    }
+
+    #[test]
+    fn pack_required_bytes_counts_folder_inputs() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("games");
+        std::fs::create_dir_all(folder.join("sub")).unwrap();
+        std::fs::write(folder.join("a.nsp"), [0u8; 10]).unwrap();
+        std::fs::write(folder.join("sub/b.nsp"), [0u8; 5]).unwrap();
+        let file = dir.path().join("c.nsp");
+        std::fs::write(&file, [0u8; 3]).unwrap();
+        let req = RunRequest {
+            schema: None,
+            operation: "nx.pack".to_string(),
+            input: Some(file.clone()),
+            output: None,
+            config: None,
+            preset: None,
+            options: RunOptions {
+                inputs: Some(vec![
+                    WupTitleInputOption::Path(folder),
+                    WupTitleInputOption::Path(file.clone()),
+                ]),
+                ..RunOptions::default()
+            },
+            dry_run: false,
+            ctx: Default::default(),
+        };
+
+        assert_eq!(pack_required_bytes(&req, &file), 18);
     }
 
     /// `overwrite` removes a file at a directory output's path, so an output

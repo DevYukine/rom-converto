@@ -10,6 +10,7 @@ use crate::commands::info_command::InfoCommand;
 use crate::commands::misc::{CapabilitiesCommand, SelfUpdateCommand};
 use crate::commands::ntr::NtrCommands;
 use crate::commands::nx::NxCommands;
+use crate::commands::nx2::Nx2Commands;
 use crate::commands::organize::OrganizeCommand;
 use crate::commands::patch::PatchCommands;
 use crate::commands::playlist::PlaylistCommand;
@@ -38,6 +39,7 @@ pub mod info_command;
 pub mod misc;
 pub mod ntr;
 pub mod nx;
+pub mod nx2;
 pub mod organize;
 pub mod patch;
 pub mod playlist;
@@ -58,7 +60,7 @@ pub mod xenon;
 	author,                   // pulls env!("CARGO_PKG_AUTHORS")
 	version = env!("ROM_CONVERTO_DISPLAY_VERSION"),
 	about,                    // doc-comment or Cargo.toml description
-	long_about = "Encrypt, decrypt, compress, convert, and verify ROMs and disc images\n\nEach top-level command is a console/format family (ctr, dol, rvl, wup, nx, chd, cso, cue, ps3, psp, psx, vita, ntr, xbox, xenon, patch); each has operations like compress, decompress, verify and info. Output is auto-derived from the input unless you pass an explicit OUTPUT, -o/--output, or --output-dir. Pass -R/--recursive to process every matching file in a directory.",
+	long_about = "Encrypt, decrypt, compress, convert, and verify ROMs and disc images\n\nEach top-level command is a console/format family (ctr, dol, rvl, wup, nx, nx2, chd, cso, cue, ps3, psp, psx, vita, ntr, xbox, xenon, patch); each has operations like compress, decompress, verify and info. Output is auto-derived from the input unless you pass an explicit OUTPUT, -o/--output, or --output-dir. Pass -R/--recursive to process every matching file in a directory.",
 	help_template = "\
 {before-help}{name} {version}\n\
 {about-with-newline}\n\
@@ -128,6 +130,9 @@ pub enum Commands {
 
     #[command(subcommand)]
     Nx(NxCommands),
+
+    #[command(subcommand)]
+    Nx2(Nx2Commands),
 
     #[command(subcommand)]
     Xbox(XboxCommands),
@@ -311,6 +316,8 @@ mod tests {
         ("vita extract", &[&["out"]]),
         ("xbox extract", &[&["out"]]),
         ("xenon extract", &[&["out"]]),
+        ("nx pack", &[&["--format", "nup"]]),
+        ("nx2 pack", &[&["--format", "nup"]]),
         ("wup compress", &[&["--output", "out"]]),
         ("wup decrypt", &[&["--output", "out"]]),
         (

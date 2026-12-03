@@ -8,7 +8,7 @@ use crate::nintendo::nx::models::cnmt::Cnmt;
 use crate::nintendo::nx::models::nca::CONTENT_TYPE_META;
 use crate::nintendo::nx::models::pfs0::Pfs0;
 use crate::nintendo::nx::models::ticket::Ticket;
-use crate::nintendo::nx::walker::NcaWalker;
+use crate::nintendo::nx::walker::{NcaInput, NcaWalker};
 use crate::util::pread::file_read_exact_at;
 use std::fs::File;
 use std::io::Cursor;
@@ -44,7 +44,7 @@ pub(crate) fn merge_inline_tickets(path: &Path, listing: &ContainerListing, keys
 /// Decrypts the meta NCA at `nca_offset` and parses the CNMT inside its
 /// first section.
 pub(crate) fn read_meta_cnmt(
-    file: Arc<File>,
+    file: Arc<dyn NcaInput>,
     nca_offset: u64,
     nca_size: u64,
     keys: &KeySet,

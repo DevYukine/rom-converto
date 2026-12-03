@@ -20,6 +20,7 @@
 //! zeroed padding at 0x340, which ciphertext never leaves.
 
 use std::fs::File;
+use std::io::{self, Read, Seek, SeekFrom};
 use std::sync::Arc;
 
 use aes::Aes128;
@@ -36,6 +37,7 @@ use crate::nintendo::nx::crypto::derive::{body_key, decrypt_key_area};
 use crate::nintendo::nx::error::{NxError, NxResult};
 use crate::nintendo::nx::keys::KeySet;
 use crate::nintendo::nx::models::nca::{NcaHeader, initial_ctr_for_offset};
+use crate::util::positional_reader::seek_target;
 use crate::util::pread::file_read_exact_at;
 
 /// Backing store an [`NcaWalker`] reads NCA bytes from. Implemented for
@@ -44,11 +46,71 @@ pub trait NcaInput: Send + Sync {
     /// Fills `buf` from the backing store starting at absolute
     /// `offset`, failing if fewer bytes than `buf.len()` are available.
     fn read_exact_at(&self, buf: &mut [u8], offset: u64) -> NxResult<()>;
+
+    /// Entries of the tables this storage parsed to map its bytes, so
+    /// callers can charge the work a crafted table makes them do.
+    fn table_entries(&self) -> u64 {
+        0
+    }
 }
 
 impl NcaInput for File {
     fn read_exact_at(&self, buf: &mut [u8], offset: u64) -> NxResult<()> {
         Ok(file_read_exact_at(self, buf, offset)?)
+    }
+}
+
+impl<T: NcaInput + ?Sized> NcaInput for Arc<T> {
+    fn read_exact_at(&self, buf: &mut [u8], offset: u64) -> NxResult<()> {
+        (**self).read_exact_at(buf, offset)
+    }
+
+    fn table_entries(&self) -> u64 {
+        (**self).table_entries()
+    }
+}
+
+/// `Read`/`Seek` over `len` bytes of an [`NcaInput`] from `start`, for
+/// header parsers and streaming consumers.
+pub(crate) struct InputReader<'a> {
+    src: &'a dyn NcaInput,
+    start: u64,
+    len: u64,
+    pos: u64,
+}
+
+impl<'a> InputReader<'a> {
+    pub(crate) fn new(src: &'a dyn NcaInput, start: u64, len: u64) -> Self {
+        Self {
+            src,
+            start,
+            len,
+            pos: 0,
+        }
+    }
+}
+
+impl Read for InputReader<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = (buf.len() as u64).min(self.len.saturating_sub(self.pos)) as usize;
+        if n == 0 {
+            return Ok(0);
+        }
+        self.src
+            .read_exact_at(&mut buf[..n], self.start + self.pos)
+            .map_err(|e| match e {
+                NxError::IoError(e) => e,
+                other => io::Error::other(other),
+            })?;
+        self.pos += n as u64;
+        Ok(n)
+    }
+}
+
+impl Seek for InputReader<'_> {
+    fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
+        self.pos = seek_target(self.pos, self.len, pos)?;
+        Ok(self.pos)
     }
 }
 

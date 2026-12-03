@@ -176,6 +176,36 @@ never one job per NCA. The page takes `prod.keys`, an output directory, and a co
 policy. The output is `<name>.dnsp` beside the input, or in the output directory. Inspect
 shows a firmware folder, `.zip`, or `.dnsp` as its version and NCA and title counts.
 
+Under Tools, **Rebuild DNSP / DXCI** writes the original DNSP or DXCI files back from
+`.nx` files. All staged files rebuild in one job, into the input's folder by default.
+On conflict has no Rename, and applies to each rebuilt file. An `.nx` without a rebuild
+recipe is refused.
+
+### Pack and unpack NUP and NX
+
+Under Compress, **Switch** with the hint `→ NUP/NX` opens **Pack to NUP / NX**. It packs
+the files of one game (base, updates, DLC) into one archive. Stage several files, or one
+RAW dump folder, or one `.nup` or `.nx` to convert to the other format.
+
+| Option | Use it to |
+|---|---|
+| Format | Choose NUP (default) or NX |
+| Zstd level | Set the level, default 3 |
+| Keys | Pick `prod.keys` (Switch only). Needed only for encrypted containers |
+| Output file | Set the archive path. Default: `<name>.nup` or `.nx` next to the first input |
+| On conflict | Handle an existing output |
+
+**Switch 2** with the hint `→ NUP/NX` opens the same page without keys. It takes one RAW
+dump folder or one `.nup` or `.nx`. Each page refuses the other platform's content.
+
+Under Extract, **Switch** and **Switch 2** with the hint `NUP/NX →` open **Unpack NUP / NX**.
+It writes a RAW dump folder and has On conflict (no Rename, since the output is a
+directory). See [Formats](formats.md#nup-and-nx) for the layout and limits.
+
+Verify takes `.nup` and `.nx` on **Switch**, and has a **Verify Switch 2 files** entry.
+Inspect shows the platform, the packages or snapshots, and the icon of a `.nup` or `.nx`.
+Quick verify routes each file by its platform.
+
 ### Bundle and unbundle 3DS ROMs
 
 **Bundle 3DS ROM (Azahar)** stages every selected file into one job and packs them
@@ -228,7 +258,7 @@ database, filed under `<output>/<console>/` following the layout template
 {funkeyos} {minui} {mister} {miyoocfw} {onion} {pocket} {retrodeck}
 {rocknix} {romm} {spruce} {twmenu}`), and converted to the best archival
 format for its console: GameCube and Wii compress to RVZ, 3DS to Z3DS, Switch
-to NSZ/XCZ (requires `prod.keys`), Wii U to WUA, PS1, PS2, Saturn, Sega CD,
+to NSZ/XCZ (requires `prod.keys`; `.nup` and `.nx` are not organize targets), Wii U to WUA, PS1, PS2, Saturn, Sega CD,
 Dreamcast and LaserDisc to CHD, PSP to CSO, Xbox to XISO, Xbox 360 to ZAR, PS3 to a
 decrypted ISO, and cartridge ROMs including DS to ZIP (or 7z, tar, or tar.gz with
 Archive format). Files already in their target

@@ -174,6 +174,12 @@ impl TemplateTokens {
             InfoResult::NxFirmware(_) => {
                 tokens.console = console_label(DetectedConsole::Nx).map(str::to_string);
             }
+            InfoResult::Nup(_) => {
+                tokens.console = console_label(DetectedConsole::Nup).map(str::to_string);
+            }
+            InfoResult::Nxar(_) => {
+                tokens.console = console_label(DetectedConsole::Nxar).map(str::to_string);
+            }
             InfoResult::Chd(_) => {
                 tokens.console = console_label(DetectedConsole::Chd).map(str::to_string);
             }

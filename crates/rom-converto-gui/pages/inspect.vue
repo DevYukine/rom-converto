@@ -87,7 +87,7 @@ function sizeOf(i: InfoResult): number {
 	if (i.kind === "laser_disc") return i.file_size_bytes;
 	if (i.kind === "retro") return i.file_size;
 	if (i.kind === "vpk" || i.kind === "pkg") return i.total_size;
-	if (i.kind === "ps4_pkg" || i.kind === "ps5_pkg") return i.file_size;
+	if (i.kind === "ps4_pkg" || i.kind === "ps5_pkg" || i.kind === "nup" || i.kind === "nxar") return i.file_size;
 	// Firmware info carries no byte count.
 	if (i.kind === "nx_firmware") return 0;
 	return i.physical_bytes;
@@ -96,7 +96,13 @@ function sizeOf(i: InfoResult): number {
 // A bundle is not an input for the 3DS compress/verify ops, only for unbundle.
 const isBundle = computed(() => info.value?.kind === "ctr" && !!info.value.bundle_kind);
 const compressDef = computed(() => (info.value && !isBundle.value ? opDef("compress", info.value.kind) : undefined));
-const verifyDef = computed(() => (info.value && !isBundle.value ? opDef("verify", info.value.kind) : undefined));
+// NUP and NX archives verify under the family of the platform they hold.
+const verifyConsole = computed(() => {
+	const i = info.value;
+	if (i?.kind === "nup" || i?.kind === "nxar") return i.platform === "Switch 2" ? "nx2" : "nx";
+	return i?.kind;
+});
+const verifyDef = computed(() => (verifyConsole.value && !isBundle.value ? opDef("verify", verifyConsole.value) : undefined));
 
 function runQuick(kind: "compress" | "verify") {
 	const def = kind === "compress" ? compressDef.value : verifyDef.value;

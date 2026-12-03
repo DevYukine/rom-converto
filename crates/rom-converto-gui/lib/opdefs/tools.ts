@@ -8,6 +8,7 @@ import { useCtrGenerateTicketStore } from "~/stores/ctr-generate-ticket";
 import { useNxMergeStore } from "~/stores/nx-merge";
 import { useNxSplitStore } from "~/stores/nx-split";
 import { useNxExtractStore } from "~/stores/nx-extract";
+import { useNxRebuildStore } from "~/stores/nx-rebuild";
 import { useCtrBundleStore } from "~/stores/ctr-bundle";
 import { useCtrUnbundleStore } from "~/stores/ctr-unbundle";
 import {
@@ -826,6 +827,57 @@ function extractArgs(store: OpStore, inputs: string[], taskId: string): RunPaylo
 	);
 }
 
+// A rebuild conflict is per written file and the default folder is never
+// empty, so rename has no meaning; it falls back to error like a directory.
+function rebuildArgs(store: OpStore, inputs: string[], taskId: string): RunPayload {
+	return runArgs(
+		"nx.rebuild",
+		inputs[0] ?? null,
+		store.outputDir || null,
+		{
+			inputs,
+			on_conflict: directoryConflict(store.onConflict),
+			skip_space_check: store.skipSpaceCheck,
+		},
+		false,
+		taskId,
+	);
+}
+
+const nxRebuild: OpDef = {
+	op: "tools",
+	console: "nx-rebuild",
+	opLabel: "Tools",
+	storeId: "nx-rebuild",
+	useStore: () => useNxRebuildStore(),
+	command: "cmd_run",
+	resultKind: "text",
+
+	title: "Rebuild DNSP / DXCI",
+	subtitle: "Writes the original DNSP or DXCI files back from NX archives.",
+	dropText: "Drop NX files",
+	acceptedExts: ["nx"],
+	browseFilters: [{ name: "NX", extensions: ["nx"] }],
+	progressKey: "nx-rebuild",
+
+	fields: [],
+	note: "An NX needs a rebuild recipe, which only archives packed from Switch containers carry. Tree-only archives are refused.",
+	outputRows: directoryOutputRows(
+		"Where the DNSP and DXCI files are written. Leave empty to write them next to the input.",
+		"Next to the input",
+	),
+
+	renameDisabled: true,
+	showConflict: true,
+	showDryRun: true,
+	actionNote: "All staged files rebuild in one queue job. On conflict applies to each rebuilt file.",
+
+	deriveOutput: (input, store) => store.outputDir || dirName(input),
+	buildArgs: (store, item, taskId) => rebuildArgs(store, [item.path], taskId),
+	buildArgsAll: (store, items, taskId) => rebuildArgs(store, items.map((i) => i.path), taskId),
+	chips: () => "",
+};
+
 // The extension follows the main member, so the name is derived from the
 // staged members and joined with the chosen folder (default: beside the main).
 function bundleOutput(store: OpStore, inputs: string[]): string {
@@ -956,6 +1008,7 @@ export const toolOps: OpDef[] = [
 	nxMerge,
 	nxSplit,
 	nxExtract,
+	nxRebuild,
 	ctrBundle,
 	ctrUnbundle,
 ];

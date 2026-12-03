@@ -2,6 +2,8 @@ use std::path::PathBuf;
 
 use thiserror::Error;
 
+use crate::nintendo::nup::NupError;
+use crate::nintendo::nx::models::npdm::Platform;
 use crate::util::worker_pool::PoolChannelClosed;
 
 /// Errors from parsing, encrypting, compressing, or decompressing
@@ -212,6 +214,40 @@ pub enum NxError {
         backup: PathBuf,
         source: std::io::Error,
     },
+
+    #[error(transparent)]
+    Nup(NupError),
+
+    #[error("main.npdm is invalid: {0}")]
+    InvalidNpdm(&'static str),
+
+    #[error("unsupported pack input: {0}")]
+    UnsupportedPackInput(String),
+
+    #[error("RAW dump is invalid: {0}")]
+    InvalidDump(String),
+
+    #[error("the input is {found} content; use the {} commands for it", .found.family())]
+    WrongPlatform { found: Platform },
+
+    #[error(
+        "a Switch 2 Edition holds more than one program, which a .nup cannot store; pack it to .nx"
+    )]
+    EditionNeedsNx,
+
+    #[error("the input already is a .{0}; choose the other format")]
+    SameFormat(&'static str),
+}
+
+/// Keeps the [`crate::util::Cancelled`] marker of a NUP error.
+impl From<NupError> for NxError {
+    fn from(err: NupError) -> Self {
+        match err {
+            NupError::Cancelled(c) => Self::Cancelled(c),
+            NupError::Io(err) => Self::IoError(err),
+            other => Self::Nup(other),
+        }
+    }
 }
 
 fn format_paths(paths: &[PathBuf]) -> String {

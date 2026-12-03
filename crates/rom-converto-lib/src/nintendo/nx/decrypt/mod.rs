@@ -7,37 +7,50 @@
 //! byte for byte except for the rewritten NCAs, the HFS0 entry hashes
 //! that cover their headers, and the gamecard header's root-HFS0 hash.
 //! Tickets, certificates, and CNMT XMLs are copied through untouched.
+//!
+//! A [`DecryptPlan`] reads the output at any offset and
+//! [`DecryptPlan::stream`] sends it in order to a [`DecryptSink`]: a file
+//! for `nx decrypt`, the NX writer for a native pack.
 
 pub(crate) mod bucket_tree;
 pub(crate) mod nca;
 
 use std::fs::File;
-use std::io::{BufReader, BufWriter, Seek, SeekFrom, Write};
+use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use sha2::{Digest, Sha256};
 
-use crate::nintendo::nx::constants::{HFS0_ENTRY_SIZE, HFS0_HEADER_SIZE};
+use crate::nintendo::nx::constants::{
+    DNCA_MAGIC, HFS0_ENTRY_SIZE, HFS0_HEADER_SIZE, NCA_HEADER_SIZE,
+};
 use crate::nintendo::nx::container::{
-    ContainerKind, DXCI_MAGIC, XCI_HEAD_MAGIC_OFFSET, list_container, read_xci_hfs0_offset,
+    ContainerEntry, ContainerKind, DXCI_MAGIC, XCI_HEAD_MAGIC_OFFSET, list_container,
     xci_root_partitions,
 };
 use crate::nintendo::nx::error::{NxError, NxResult};
 use crate::nintendo::nx::keys::KeySet;
 use crate::nintendo::nx::meta::merge_inline_tickets;
-use crate::nintendo::nx::models::hfs0::Hfs0;
-use crate::nintendo::nx::util::copy_range;
+use crate::nintendo::nx::models::hfs0::{Hfs0, Hfs0FileRef};
+use crate::nintendo::nx::ncz::expand::expand;
+use crate::nintendo::nx::walker::{InputReader, NcaInput};
 use crate::util::bytes::u64_le;
-use crate::util::pread::file_read_exact_at;
-use crate::util::{AtomicProgress, CancelToken, ProgressReporter, run_scratch_write};
+use crate::util::{
+    AtomicProgress, CancelToken, Cancelled, ProgressReporter, extent_end, run_scratch_write,
+};
 use nca::NcaPlainPlan;
 
+const XCI_HFS0_OFFSET_FIELD: u64 = 0x130;
 const XCI_ROOT_HEADER_SIZE_OFFSET: usize = 0x138;
 const XCI_ROOT_HEADER_HASH_OFFSET: usize = 0x140;
 /// Gamecard header length; the root HFS0 can never start inside it.
 const XCI_HEADER_SIZE: u64 = 0x200;
 const HFS0_ENTRY_HASH_OFFSET: usize = 0x20;
+const CHUNK: usize = 4 << 20;
+
+/// The name [`DecryptPlan::stream`] gives a gamecard's update partition.
+pub(crate) const UPDATE_PARTITION: &str = "partition.hfs0";
 
 /// Decrypts the NSP or XCI at `input` into the DNSP/DXCI at `output`.
 /// Tickets bundled in the container supply the title keys of
@@ -65,7 +78,14 @@ pub fn decrypt_container(
     let never = CancelToken::new();
     let cancel = cancel.unwrap_or(&never);
     let mut out = BufWriter::new(File::create(output)?);
-    write_segments(&plan, &mut out, progress, cancel)?;
+    plan.stream(
+        &mut WriteSink {
+            out: &mut out,
+            cancel,
+        },
+        progress,
+        cancel,
+    )?;
     out.flush()?;
     Ok(())
 }
@@ -95,7 +115,11 @@ pub async fn decrypt_container_async(
                 counter: bytes_done,
             };
             let mut out = BufWriter::new(file);
-            write_segments(&plan, &mut out, &proxy, &cancel)?;
+            let mut sink = WriteSink {
+                out: &mut out,
+                cancel: &cancel,
+            };
+            plan.stream(&mut sink, &proxy, &cancel)?;
             out.flush()?;
             Ok(())
         },
@@ -103,43 +127,145 @@ pub async fn decrypt_container_async(
     .await
 }
 
-/// Everything a decrypt run writes: the rewritten byte ranges of the
-/// input plus the warnings planning produced.
-struct DecryptPlan {
-    file: Arc<File>,
-    total: u64,
+/// Receives the output of a [`DecryptPlan`] front to back.
+pub(crate) trait DecryptSink {
+    /// Container bytes outside every NCA, in chunks: rewritten headers
+    /// and ranges copied from the input.
+    fn bytes(&mut self, bytes: &[u8]) -> NxResult<()>;
+    /// One whole NCA as written (plaintext), or a gamecard's whole
+    /// update partition named [`UPDATE_PARTITION`]. `src` yields exactly
+    /// `size` bytes.
+    fn file(&mut self, name: &str, size: u64, src: &mut dyn Read) -> NxResult<()>;
+}
+
+/// [`DecryptSink`] writing the output as one file.
+struct WriteSink<'a, W> {
+    out: &'a mut W,
+    cancel: &'a CancelToken,
+}
+
+impl<W: Write> DecryptSink for WriteSink<'_, W> {
+    fn bytes(&mut self, bytes: &[u8]) -> NxResult<()> {
+        Ok(self.out.write_all(bytes)?)
+    }
+
+    fn file(&mut self, _: &str, size: u64, src: &mut dyn Read) -> NxResult<()> {
+        let mut buf = vec![0u8; CHUNK.min(size as usize)];
+        let mut left = size;
+        while left > 0 {
+            if self.cancel.is_cancelled() {
+                return Err(Cancelled.into());
+            }
+            let n = (CHUNK as u64).min(left) as usize;
+            src.read_exact(&mut buf[..n])?;
+            self.out.write_all(&buf[..n])?;
+            left -= n as u64;
+        }
+        Ok(())
+    }
+}
+
+/// Counts the bytes read through it towards the progress.
+pub(crate) struct Counted<'a, R> {
+    pub inner: R,
+    pub progress: &'a dyn ProgressReporter,
+}
+
+impl<R: Read> Read for Counted<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.progress.inc(n as u64);
+        Ok(n)
+    }
+}
+
+/// Everything a decrypt run writes: the byte ranges of the source that
+/// differ in the output, plus the warnings planning produced.
+pub(crate) struct DecryptPlan {
+    src: Arc<dyn NcaInput>,
+    /// Output size, which is the source's.
+    pub(crate) total: u64,
+    /// Ascending and disjoint.
     segments: Vec<Segment>,
+    /// The `(offset, size)` of a gamecard's update partition when it
+    /// holds files.
+    update: Option<(u64, u64)>,
     /// Planning runs off the reporter (behind a byte-counter proxy under
     /// `spawn_blocking`), so its warnings are replayed by the caller.
-    warnings: Vec<String>,
+    pub(crate) warnings: Vec<String>,
 }
 
 fn plan_decrypt(input: &Path, keys: &KeySet) -> NxResult<DecryptPlan> {
     let listing = list_container(input)?;
-    if listing.kind.is_compressed() {
+    // An NSZ renamed to .nsp passes the extension gate, so the entry
+    // names are the only reliable compression signal.
+    if listing.kind.is_compressed() || listing.entries.iter().any(|e| is_ncz(&e.name)) {
         return Err(NxError::CompressedInputUnsupported(input.to_path_buf()));
     }
     let mut keys = keys.clone();
     merge_inline_tickets(input, &listing, &mut keys);
-
-    let file = Arc::new(File::open(input)?);
+    let file = File::open(input)?;
     let total = file.metadata()?.len();
-    let mut warnings = Vec::new();
-    let segments = match listing.kind {
-        ContainerKind::Nsp => nsp_segments(&file, total, input, &listing.entries, &keys)?,
-        ContainerKind::Xci => xci_segments(&file, total, input, &keys, &mut warnings)?,
-        ContainerKind::Nsz | ContainerKind::Xcz => unreachable!("compressed kinds rejected above"),
-    };
-    Ok(DecryptPlan {
-        file,
-        total,
-        segments,
-        warnings,
-    })
+    DecryptPlan::new(Arc::new(file), total, listing.kind, &listing.entries, &keys)
+}
+
+/// Plans the DNSP or DXCI a native pack keeps for `input`: what
+/// `nx decrypt` writes for an NSP or XCI, or for the NSP or XCI an NSZ or
+/// XCZ decompresses to (read in place, nothing decompressed to disk), and
+/// the input itself when every game NCA in it is already `DNCA`.
+///
+/// # Errors
+/// As [`decrypt_container`], plus NCZ header and size errors.
+pub(crate) fn plan_pack(input: &Path, keys: &KeySet) -> NxResult<DecryptPlan> {
+    let listing = list_container(input)?;
+    let mut keys = keys.clone();
+    merge_inline_tickets(input, &listing, &mut keys);
+    let (src, total, kind, entries): (Arc<dyn NcaInput>, _, _, _) =
+        if listing.kind.is_compressed() || listing.entries.iter().any(|e| is_ncz(&e.name)) {
+            let kind = if listing.kind.is_xci() {
+                ContainerKind::Xcz
+            } else {
+                ContainerKind::Nsz
+            };
+            let e = expand(input, kind, keys.header_key()?)?;
+            (e.src, e.total, e.kind, e.entries)
+        } else {
+            let file = File::open(input)?;
+            let total = file.metadata()?.len();
+            (Arc::new(file), total, listing.kind, listing.entries)
+        };
+    if all_dnca(&*src, total, &entries)? {
+        DecryptPlan::plain(src, total, kind, &entries)
+    } else {
+        DecryptPlan::new(src, total, kind, &entries, &keys)
+    }
+}
+
+/// Whether every NCA outside an update partition already carries `DNCA`.
+fn all_dnca(src: &dyn NcaInput, total: u64, entries: &[ContainerEntry]) -> NxResult<bool> {
+    let mut ncas = entries
+        .iter()
+        .filter(|e| is_nca(&e.name) && e.partition != Some("update"))
+        .peekable();
+    if ncas.peek().is_none() {
+        return Ok(false);
+    }
+    let mut magic = [0u8; 4];
+    for e in ncas {
+        if e.size < NCA_HEADER_SIZE as u64 || extent_end(e.abs_offset, e.size, total).is_none() {
+            return Ok(false);
+        }
+        src.read_exact_at(&mut magic, e.abs_offset + 0x200)?;
+        if magic != DNCA_MAGIC {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// One byte range of the output that differs from the input: either
-/// replacement bytes (patched headers) or an NCA to rewrite.
+/// replacement bytes (patched headers) or an NCA, rewritten as
+/// plaintext or (`None`) kept as it is.
 struct Segment {
     abs: u64,
     len: u64,
@@ -148,7 +274,10 @@ struct Segment {
 
 enum SegmentKind {
     Bytes(Vec<u8>),
-    Nca(NcaPlainPlan),
+    Nca {
+        name: String,
+        plan: Option<NcaPlainPlan>,
+    },
 }
 
 fn is_nca(name: &str) -> bool {
@@ -159,44 +288,261 @@ fn is_ncz(name: &str) -> bool {
     name.to_ascii_lowercase().ends_with(".ncz")
 }
 
+impl DecryptPlan {
+    fn new(
+        src: Arc<dyn NcaInput>,
+        total: u64,
+        kind: ContainerKind,
+        entries: &[ContainerEntry],
+        keys: &KeySet,
+    ) -> NxResult<Self> {
+        let mut warnings = Vec::new();
+        let (segments, update) = match kind {
+            ContainerKind::Nsp => (nsp_segments(&src, total, entries, keys)?, None),
+            ContainerKind::Xci => {
+                let layout = xci_layout(&*src, total)?;
+                let update = layout.update;
+                (
+                    xci_segments(&src, total, layout, keys, &mut warnings)?,
+                    update,
+                )
+            }
+            ContainerKind::Nsz | ContainerKind::Xcz => {
+                unreachable!("compressed kinds are expanded or rejected first")
+            }
+        };
+        Self::assemble(src, total, segments, update, warnings)
+    }
+
+    /// The plan of an already decrypted container: its NCAs as they are.
+    fn plain(
+        src: Arc<dyn NcaInput>,
+        total: u64,
+        kind: ContainerKind,
+        entries: &[ContainerEntry],
+    ) -> NxResult<Self> {
+        let segments = entries
+            .iter()
+            .filter(|e| is_nca(&e.name))
+            .map(|e| Segment {
+                abs: e.abs_offset,
+                len: e.size,
+                kind: SegmentKind::Nca {
+                    name: e.name.clone(),
+                    plan: None,
+                },
+            })
+            .collect();
+        let update = match kind {
+            ContainerKind::Xci => xci_layout(&*src, total)?.update,
+            _ => None,
+        };
+        Self::assemble(src, total, segments, update, Vec::new())
+    }
+
+    fn assemble(
+        src: Arc<dyn NcaInput>,
+        total: u64,
+        mut segments: Vec<Segment>,
+        update: Option<(u64, u64)>,
+        warnings: Vec<String>,
+    ) -> NxResult<Self> {
+        segments.sort_by_key(|s| s.abs);
+        let mut pos = 0;
+        for s in &segments {
+            if s.abs < pos {
+                return Err(NxError::OverlappingEntries);
+            }
+            pos = extent_end(s.abs, s.len, total).ok_or(NxError::OverlappingEntries)?;
+        }
+        if update.is_some_and(|(at, len)| extent_end(at, len, total).is_none()) {
+            return Err(NxError::OverlappingEntries);
+        }
+        Ok(Self {
+            src,
+            total,
+            segments,
+            update,
+            warnings,
+        })
+    }
+
+    /// The NCAs outside a gamecard's update partition as `(name, offset,
+    /// size)` in the output, in output order.
+    pub(crate) fn ncas(&self) -> Vec<(&str, u64, u64)> {
+        let in_update = |abs: u64| {
+            self.update
+                .is_some_and(|(at, len)| abs >= at && abs - at < len)
+        };
+        self.segments
+            .iter()
+            .filter_map(|s| match &s.kind {
+                SegmentKind::Nca { name, .. } if !in_update(s.abs) => {
+                    Some((name.as_str(), s.abs, s.len))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Sends the output to `sink` front to back: every NCA (and an
+    /// update partition) through [`DecryptSink::file`], everything
+    /// between them through [`DecryptSink::bytes`].
+    ///
+    /// # Errors
+    /// Fails on read errors, sink errors, and with
+    /// [`NxError::Cancelled`] once `cancel` fires.
+    pub(crate) fn stream(
+        &self,
+        sink: &mut dyn DecryptSink,
+        progress: &dyn ProgressReporter,
+        cancel: &CancelToken,
+    ) -> NxResult<()> {
+        let mut units = self.ncas();
+        units.extend(self.update.map(|(at, len)| (UPDATE_PARTITION, at, len)));
+        units.sort_by_key(|u| u.1);
+
+        let mut buf = vec![0u8; CHUNK];
+        let mut pos = 0;
+        for (name, abs, len) in units {
+            if abs < pos {
+                return Err(NxError::OverlappingEntries);
+            }
+            self.stream_bytes(pos, abs, &mut buf, sink, progress, cancel)?;
+            let mut src = Counted {
+                inner: InputReader::new(self, abs, len),
+                progress,
+            };
+            sink.file(name, len, &mut src)?;
+            pos = abs + len;
+        }
+        self.stream_bytes(pos, self.total, &mut buf, sink, progress, cancel)
+    }
+
+    fn stream_bytes(
+        &self,
+        mut pos: u64,
+        end: u64,
+        buf: &mut [u8],
+        sink: &mut dyn DecryptSink,
+        progress: &dyn ProgressReporter,
+        cancel: &CancelToken,
+    ) -> NxResult<()> {
+        while pos < end {
+            if cancel.is_cancelled() {
+                return Err(Cancelled.into());
+            }
+            let n = (buf.len() as u64).min(end - pos) as usize;
+            self.read_exact_at(&mut buf[..n], pos)?;
+            sink.bytes(&buf[..n])?;
+            progress.inc(n as u64);
+            pos += n as u64;
+        }
+        Ok(())
+    }
+}
+
+/// The output, readable at any offset.
+impl NcaInput for DecryptPlan {
+    fn read_exact_at(&self, mut buf: &mut [u8], mut offset: u64) -> NxResult<()> {
+        if extent_end(offset, buf.len() as u64, self.total).is_none() {
+            return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into());
+        }
+        while !buf.is_empty() {
+            let i = self.segments.partition_point(|s| s.abs + s.len <= offset);
+            let n = match self.segments.get(i) {
+                Some(s) if s.abs <= offset => {
+                    let rel = offset - s.abs;
+                    let n = (s.len - rel).min(buf.len() as u64) as usize;
+                    let head = &mut buf[..n];
+                    match &s.kind {
+                        SegmentKind::Bytes(bytes) => {
+                            head.copy_from_slice(&bytes[rel as usize..rel as usize + n]);
+                        }
+                        SegmentKind::Nca {
+                            plan: Some(plan), ..
+                        } => plan.read_plain(&*self.src, s.abs, rel, head)?,
+                        SegmentKind::Nca { plan: None, .. } => {
+                            self.src.read_exact_at(head, offset)?;
+                        }
+                    }
+                    n
+                }
+                next => {
+                    let end = next.map_or(self.total, |s| s.abs);
+                    let n = (end - offset).min(buf.len() as u64) as usize;
+                    self.src.read_exact_at(&mut buf[..n], offset)?;
+                    n
+                }
+            };
+            buf = &mut buf[n..];
+            offset += n as u64;
+        }
+        Ok(())
+    }
+}
+
 fn nsp_segments(
-    file: &Arc<File>,
+    src: &Arc<dyn NcaInput>,
     total: u64,
-    input: &Path,
-    entries: &[crate::nintendo::nx::container::ContainerEntry],
+    entries: &[ContainerEntry],
     keys: &KeySet,
 ) -> NxResult<Vec<Segment>> {
-    // An NSZ renamed to .nsp passes the extension gate, so the entry
-    // names are the only reliable compression signal.
-    if entries.iter().any(|e| is_ncz(&e.name)) {
-        return Err(NxError::CompressedInputUnsupported(input.to_path_buf()));
-    }
     let mut segments = Vec::new();
     for entry in entries.iter().filter(|e| is_nca(&e.name)) {
         // An entry running past the end of the file is refused while
         // planning, before any scratch output exists or a read runs off
         // the end.
-        if entry
-            .abs_offset
-            .checked_add(entry.size)
-            .is_none_or(|end| end > total)
-        {
+        if extent_end(entry.abs_offset, entry.size, total).is_none() {
             return Err(NxError::OverlappingEntries);
         }
-        let plan = NcaPlainPlan::open(
-            file.clone(),
-            entry.abs_offset,
-            entry.size,
-            &entry.name,
-            keys,
-        )?;
+        let plan =
+            NcaPlainPlan::open(src.clone(), entry.abs_offset, entry.size, &entry.name, keys)?;
         segments.push(Segment {
             abs: entry.abs_offset,
             len: entry.size,
-            kind: SegmentKind::Nca(plan),
+            kind: SegmentKind::Nca {
+                name: entry.name.clone(),
+                plan: Some(plan),
+            },
         });
     }
     Ok(segments)
+}
+
+/// A gamecard's root HFS0 and its partitions.
+struct XciLayout {
+    hfs0_off: u64,
+    root: Hfs0,
+    /// Root entry, absolute offset and header of each partition.
+    partitions: Vec<(Hfs0FileRef, u64, Hfs0)>,
+    update: Option<(u64, u64)>,
+}
+
+fn xci_layout(src: &dyn NcaInput, total: u64) -> NxResult<XciLayout> {
+    let mut field = [0u8; 8];
+    src.read_exact_at(&mut field, XCI_HFS0_OFFSET_FIELD)?;
+    let hfs0_off = u64::from_le_bytes(field);
+    if hfs0_off < XCI_HEADER_SIZE {
+        return Err(NxError::InvalidXci);
+    }
+    let mut reader = BufReader::new(InputReader::new(src, 0, total));
+    reader.seek(SeekFrom::Start(hfs0_off))?;
+    let root = Hfs0::read(&mut reader)?;
+    let partitions: Vec<(Hfs0FileRef, u64, Hfs0)> = xci_root_partitions(&mut reader, &root)?
+        .into_iter()
+        .map(|(entry, abs, sub)| (entry.clone(), abs, sub))
+        .collect();
+    let update = partitions
+        .iter()
+        .find(|(entry, _, sub)| entry.name.eq_ignore_ascii_case("update") && !sub.files.is_empty())
+        .map(|(entry, abs, _)| (*abs, entry.size));
+    Ok(XciLayout {
+        hfs0_off,
+        root,
+        partitions,
+        update,
+    })
 }
 
 /// Plans an XCI rewrite: the gamecard prefix with the `DXCI` magic and
@@ -208,35 +554,20 @@ fn nsp_segments(
 /// cannot be planned is copied through with a warning instead of
 /// failing the conversion. I/O errors stay fatal.
 fn xci_segments(
-    file: &Arc<File>,
+    src: &Arc<dyn NcaInput>,
     total: u64,
-    input: &Path,
+    layout: XciLayout,
     keys: &KeySet,
     warnings: &mut Vec<String>,
 ) -> NxResult<Vec<Segment>> {
-    let hfs0_off = {
-        let mut probe = File::open(input)?;
-        read_xci_hfs0_offset(&mut probe)?
-    };
-    if hfs0_off < XCI_HEADER_SIZE {
-        return Err(NxError::InvalidXci);
-    }
-    let mut reader = BufReader::new(File::open(input)?);
-    reader.seek(SeekFrom::Start(hfs0_off))?;
-    let root = Hfs0::read(&mut reader)?;
-    let mut root_header = read_at(file, hfs0_off, root.data_section_offset - hfs0_off)?;
+    let hfs0_off = layout.hfs0_off;
+    let mut root_header = read_at(&**src, hfs0_off, layout.root.data_section_offset - hfs0_off)?;
 
     let mut segments = Vec::new();
-    for (index, (partition, part_abs, sub)) in xci_root_partitions(&mut reader, &root)?
-        .into_iter()
-        .enumerate()
-    {
-        let mut sub_header = read_at(file, part_abs, sub.data_section_offset - part_abs)?;
+    for (index, (partition, part_abs, sub)) in layout.partitions.iter().enumerate() {
+        let mut sub_header = read_at(&**src, *part_abs, sub.data_section_offset - part_abs)?;
 
         for (i, entry) in sub.files.iter().enumerate() {
-            if is_ncz(&entry.name) {
-                return Err(NxError::CompressedInputUnsupported(input.to_path_buf()));
-            }
             if !is_nca(&entry.name) {
                 continue;
             }
@@ -244,10 +575,10 @@ fn xci_segments(
                 .data_section_offset
                 .checked_add(entry.data_offset)
                 .ok_or(NxError::InvalidXci)?;
-            if abs.checked_add(entry.size).is_none_or(|end| end > total) {
+            if extent_end(abs, entry.size, total).is_none() {
                 return Err(NxError::OverlappingEntries);
             }
-            let plan = match NcaPlainPlan::open(file.clone(), abs, entry.size, &entry.name, keys) {
+            let plan = match NcaPlainPlan::open(src.clone(), abs, entry.size, &entry.name, keys) {
                 Err(err)
                     if partition.name.eq_ignore_ascii_case("update")
                         && !matches!(err, NxError::IoError(_)) =>
@@ -261,12 +592,15 @@ fn xci_segments(
                 plan => plan?,
             };
             let digest =
-                plan.plain_prefix_digest(file, abs, u64::from(entry.hashed_region_size))?;
+                plan.plain_prefix_digest(&**src, abs, u64::from(entry.hashed_region_size))?;
             set_entry_hash(&mut sub_header, i, &digest);
             segments.push(Segment {
                 abs,
                 len: entry.size,
-                kind: SegmentKind::Nca(plan),
+                kind: SegmentKind::Nca {
+                    name: entry.name.clone(),
+                    plan: Some(plan),
+                },
             });
         }
 
@@ -282,13 +616,13 @@ fn xci_segments(
             &Sha256::digest(&sub_header[..hashed]).into(),
         );
         segments.push(Segment {
-            abs: part_abs,
+            abs: *part_abs,
             len: sub_header.len() as u64,
             kind: SegmentKind::Bytes(sub_header),
         });
     }
 
-    let mut prefix = read_at(file, 0, hfs0_off)?;
+    let mut prefix = read_at(&**src, 0, hfs0_off)?;
     prefix[XCI_HEAD_MAGIC_OFFSET as usize..XCI_HEAD_MAGIC_OFFSET as usize + 4]
         .copy_from_slice(&DXCI_MAGIC);
     let hashed = u64_le(&prefix, XCI_ROOT_HEADER_SIZE_OFFSET) as usize;
@@ -312,9 +646,9 @@ fn xci_segments(
     Ok(segments)
 }
 
-fn read_at(file: &File, abs: u64, len: u64) -> NxResult<Vec<u8>> {
+fn read_at(src: &dyn NcaInput, abs: u64, len: u64) -> NxResult<Vec<u8>> {
     let mut buf = vec![0u8; len as usize];
-    file_read_exact_at(file, &mut buf, abs)?;
+    src.read_exact_at(&mut buf, abs)?;
     Ok(buf)
 }
 
@@ -322,44 +656,6 @@ fn read_at(file: &File, abs: u64, len: u64) -> NxResult<Vec<u8>> {
 fn set_entry_hash(header: &mut [u8], index: usize, digest: &[u8; 32]) {
     let at = HFS0_HEADER_SIZE + index * HFS0_ENTRY_SIZE + HFS0_ENTRY_HASH_OFFSET;
     header[at..at + 32].copy_from_slice(digest);
-}
-
-/// Streams the input to `out`, copying every byte outside a segment
-/// verbatim and emitting each segment in its place.
-fn write_segments<W: Write>(
-    plan: &DecryptPlan,
-    out: &mut W,
-    progress: &dyn ProgressReporter,
-    cancel: &CancelToken,
-) -> NxResult<()> {
-    let file = &*plan.file;
-    let total = plan.total;
-    let mut order: Vec<&Segment> = plan.segments.iter().collect();
-    order.sort_by_key(|s| s.abs);
-
-    let mut pos = 0u64;
-    for segment in order {
-        let end = segment
-            .abs
-            .checked_add(segment.len)
-            .filter(|end| *end <= total)
-            .ok_or(NxError::OverlappingEntries)?;
-        if segment.abs < pos {
-            return Err(NxError::OverlappingEntries);
-        }
-        copy_range(file, pos, segment.abs - pos, out, progress, cancel)?;
-        match &segment.kind {
-            SegmentKind::Bytes(bytes) => {
-                out.write_all(bytes)?;
-                progress.inc(bytes.len() as u64);
-            }
-            SegmentKind::Nca(plan) => {
-                plan.write_plain(file, segment.abs, out, progress, Some(cancel))?
-            }
-        }
-        pos = end;
-    }
-    copy_range(file, pos, total - pos, out, progress, cancel)
 }
 
 #[cfg(test)]

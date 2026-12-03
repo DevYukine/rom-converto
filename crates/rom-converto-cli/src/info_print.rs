@@ -107,6 +107,8 @@ pub fn print(result: &InfoResult, json: bool) -> Result<()> {
         InfoResult::Wup(info) => render_wup(info),
         InfoResult::Nx(info) => render_nx(info),
         InfoResult::NxFirmware(info) => render_nx_firmware(info),
+        InfoResult::Nup(info) => render_nup(info),
+        InfoResult::Nxar(info) => render_nxar(info),
         InfoResult::Xbox(info) => render_xbox(info),
         InfoResult::Xenon(info) => render_xenon(info),
         InfoResult::Ps3(info) => render_ps3(info),
@@ -819,6 +821,97 @@ fn render_nx_firmware(info: &rom_converto_lib::info::NxFirmwareInfo) -> String {
     section(&mut out, "Container", &c);
     section(&mut out, "ROM", &t);
     out
+}
+
+fn render_nup(info: &rom_converto_lib::info::NupInfo) -> String {
+    let mut c = KeyValueTable::new();
+    c.push("Format", "NUP (decrypted Switch package)");
+    c.push("Platform", info.platform.clone());
+    c.push("File size", format!("{} bytes", info.file_size));
+    c.push("Packages", format!("{}", info.packages.len()));
+
+    let mut out = String::new();
+    section(&mut out, "Container", &c);
+    for p in &info.packages {
+        let mut t = KeyValueTable::new();
+        if let Some(name) = &p.name {
+            t.push("Title", name.clone());
+        }
+        if let Some(publisher) = &p.publisher {
+            t.push("Publisher", publisher.clone());
+        }
+        if let Some(id) = &p.program_id {
+            t.push("Title ID", id.clone());
+        }
+        if let Some(id) = &p.addon_id {
+            t.push("Add-on ID", id.clone());
+        }
+        t.push(
+            "Version",
+            version_text(p.version, p.display_version.as_deref()),
+        );
+        t.push("Files", format!("{}", p.file_count));
+        t.push("Logical size", format!("{} bytes", p.logical_size));
+        t.push(
+            "Codecs",
+            format!("{} raw, {} zstd", p.raw_files, p.zstd_files),
+        );
+        out.push('\n');
+        section(&mut out, &format!("Package ({})", p.kind), &t);
+    }
+    out
+}
+
+fn render_nxar(info: &rom_converto_lib::info::NxarInfo) -> String {
+    let mut c = KeyValueTable::new();
+    c.push("Format", "NX archive (decrypted Switch snapshots)");
+    c.push("Platform", info.platform.clone());
+    c.push("File size", format!("{} bytes", info.file_size));
+    c.push("Applications", format!("{}", info.apps.len()));
+    c.push("Snapshots", format!("{}", info.snapshots.len()));
+
+    let mut out = String::new();
+    section(&mut out, "Container", &c);
+    for app in &info.apps {
+        let mut t = KeyValueTable::new();
+        if let Some(title) = &app.title {
+            t.push("Title", title.clone());
+        }
+        if let Some(publisher) = &app.publisher {
+            t.push("Publisher", publisher.clone());
+        }
+        t.push("Title ID", app.id.clone());
+        t.push("Platform", app.platform.clone());
+        out.push('\n');
+        section(&mut out, "Application", &t);
+    }
+    for s in &info.snapshots {
+        let mut t = KeyValueTable::new();
+        t.push("Application", s.app_id.clone());
+        if let Some(id) = &s.program_id {
+            t.push("Title ID", id.clone());
+        }
+        if let Some(id) = &s.addon_id {
+            t.push("Add-on ID", id.clone());
+        }
+        t.push(
+            "Version",
+            version_text(s.version, s.display_version.as_deref()),
+        );
+        t.push("Files", format!("{}", s.file_count));
+        t.push("Logical size", format!("{} bytes", s.logical_size));
+        t.push("Storage", s.storage.clone());
+        out.push('\n');
+        section(&mut out, &format!("Snapshot ({})", s.kind), &t);
+    }
+    out
+}
+
+fn version_text(version: u32, display: Option<&str>) -> String {
+    match display {
+        Some(d) => format!("{d} ({version})"),
+        None => format!("{version}"),
+    }
 }
 
 fn render_nx(info: &rom_converto_lib::info::NxInfo) -> String {
@@ -2993,6 +3086,66 @@ mod tests {
         };
         let out = render_ps3(&info);
         assert!(has_field(&out, "Content type", "XX"));
+    }
+
+    #[test]
+    fn render_nup_shows_platform_and_packages() {
+        let info = rom_converto_lib::info::NupInfo {
+            platform: "Switch 2".to_string(),
+            file_size: 1234,
+            packages: vec![rom_converto_lib::nintendo::nup::info::NupPackageInfo {
+                kind: "base".to_string(),
+                program_id: Some("0400000000001000".to_string()),
+                version: 0,
+                display_version: Some("1.2.0".to_string()),
+                name: Some("Game".to_string()),
+                publisher: Some("Pub".to_string()),
+                file_count: 3,
+                logical_size: 99,
+                raw_files: 1,
+                zstd_files: 2,
+                ..Default::default()
+            }],
+            icon: None,
+        };
+        let out = render_nup(&info);
+        assert!(has_field(&out, "Platform", "Switch 2"));
+        assert!(out.contains("Package (base):"));
+        assert!(has_field(&out, "Title", "Game"));
+        assert!(has_field(&out, "Title ID", "0400000000001000"));
+        assert!(has_field(&out, "Version", "1.2.0 (0)"));
+        assert!(has_field(&out, "Codecs", "1 raw, 2 zstd"));
+    }
+
+    #[test]
+    fn render_nxar_shows_apps_and_snapshots() {
+        use rom_converto_lib::nintendo::nxar::info::{NxarAppInfo, NxarSnapshotInfo};
+
+        let info = rom_converto_lib::info::NxarInfo {
+            platform: "Switch 1".to_string(),
+            file_size: 10,
+            apps: vec![NxarAppInfo {
+                id: "0100000000010000".to_string(),
+                platform: "Switch 1".to_string(),
+                title: Some("Sample".to_string()),
+                publisher: None,
+            }],
+            snapshots: vec![NxarSnapshotInfo {
+                kind: "update".to_string(),
+                app_id: "0100000000010000".to_string(),
+                version: 65536,
+                storage: "tree".to_string(),
+                file_count: 4,
+                ..Default::default()
+            }],
+            icon: None,
+        };
+        let out = render_nxar(&info);
+        assert!(has_field(&out, "Platform", "Switch 1"));
+        assert!(has_field(&out, "Title", "Sample"));
+        assert!(out.contains("Snapshot (update):"));
+        assert!(has_field(&out, "Version", "65536"));
+        assert!(has_field(&out, "Storage", "tree"));
     }
 
     #[test]

@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from "pinia";
 import { registeredCommands, runOptionKeys } from "../source-parsers";
 import { buildCliCommand, setWindowsQuoting } from "~/composables/useCliEcho";
 import { allOpDefs, opCommand } from "./index";
+import { unpackDir } from "./nx-archive";
 import { pageEchoArgs, type OpStore, type RunPayload, type StagedItem } from "./types";
 
 const ITEM: StagedItem = {
@@ -424,5 +425,122 @@ describe("disc extract verification options", () => {
 		expect(buildCliCommand(payload)).toContain("--skip-verify");
 		store[field.key] = false;
 		expect(def.buildArgs(store, ITEM, "task-1").request.options).not.toHaveProperty("skip_verify");
+	});
+});
+
+describe("NUP / NX pages", () => {
+	beforeEach(() => {
+		setActivePinia(createPinia());
+		setWindowsQuoting(false);
+	});
+
+	const def = (storeId: string) => defs.find((def) => def.storeId === storeId)!;
+
+	it("echoes nx pack with every staged file of one game", () => {
+		const d = def("nx-pack");
+		const store = d.useStore();
+		store.format = "nx";
+		store.keys = "/k/prod.keys";
+		const items = [
+			{ ...ITEM, path: "/roms/Game.nsp" },
+			{ ...ITEM, path: "/roms/Game [upd].nsp" },
+		];
+		const payload = pageEchoArgs(d, store, items, items[0]!, "task-1");
+		expect(payload.request.operation).toBe("nx.pack");
+		expect(payload.request.output).toBe("/roms/Game.nx");
+		expect(payload.request.options).toMatchObject({ format: "nx", level: 3, inputs: items.map((i) => i.path) });
+		expect(buildCliCommand(payload)).toBe(
+			"rom-converto nx pack /roms/Game.nsp '/roms/Game [upd].nsp' --output /roms/Game.nx --format nx --keys /k/prod.keys --level 3 --on-conflict " +
+				`${store.onConflict}`,
+		);
+	});
+
+	it("names a folder input after the folder and honours the chosen file", () => {
+		const d = def("nx-pack");
+		const store = d.useStore();
+		expect(d.buildArgs(store, { ...ITEM, path: "/dumps/Game v1.0", dir: true }, "t").request.output).toBe("/dumps/Game v1.0.nup");
+		store.output = "Custom.nup";
+		store.outputDir = "/out";
+		expect(d.buildArgs(store, { ...ITEM, path: "/dumps/Game" }, "t").request.output).toBe("/out/Custom.nup");
+	});
+
+	it("echoes nx2 pack for one input without keys", () => {
+		const d = def("nx2-pack");
+		const store = d.useStore();
+		store.format = "nx";
+		const payload = d.buildArgs(store, { ...ITEM, path: "/dumps/Game2" }, "task-1");
+		expect(payload.request.operation).toBe("nx2.pack");
+		expect(payload.request.options).not.toHaveProperty("keys");
+		expect(payload.request.options).not.toHaveProperty("inputs");
+		expect(buildCliCommand(payload)).toMatch(/^rom-converto nx2 pack \/dumps\/Game2 --output \/dumps\/Game2\.nx --format nx --level 3 --on-conflict /);
+		expect(d.singleInput).toBe(true);
+	});
+
+	it.each([
+		["nx-unpack", "nx.unpack", "nx unpack"],
+		["nx2-unpack", "nx2.unpack", "nx2 unpack"],
+	])("echoes %s", (storeId, operation, command) => {
+		const d = def(storeId);
+		const store = d.useStore();
+		const payload = d.buildArgs(store, { ...ITEM, path: "/roms/Game.nx" }, "task-1");
+		expect(payload.request.operation).toBe(operation);
+		expect(payload.request.output).toBe("/roms/Game");
+		expect(buildCliCommand(payload)).toMatch(new RegExp(`^rom-converto ${command} /roms/Game\\.nx --output-dir /roms/Game --on-conflict `));
+		store.outputDir = "/out";
+		store.onConflict = "rename";
+		const placed = d.buildArgs(store, { ...ITEM, path: "/roms/Game.nup.zip" }, "task-1").request;
+		expect(placed.output).toBe("/out/Game");
+		expect(placed.options.on_conflict).not.toBe("rename");
+	});
+
+	it("echoes nx2 verify and lets Switch verify take NUP and NX", () => {
+		const d = def("nx2-verify");
+		expect(buildCliCommand(d.buildArgs(d.useStore(), { ...ITEM, path: "/roms/Game.nup" }, "task-1"))).toBe("rom-converto nx2 verify /roms/Game.nup");
+		expect(def("nx-verify").acceptedExts).toEqual(expect.arrayContaining(["nup", "nx"]));
+	});
+});
+
+describe("nx rebuild page", () => {
+	beforeEach(() => {
+		setActivePinia(createPinia());
+		setWindowsQuoting(false);
+	});
+
+	it("sends every staged file and echoes nx rebuild", () => {
+		const d = defs.find((def) => def.storeId === "nx-rebuild")!;
+		const store = d.useStore();
+		const items = [
+			{ ...ITEM, path: "/roms/A.nx" },
+			{ ...ITEM, path: "/roms/B.nx" },
+		];
+		store.onConflict = "skip";
+		const payload = pageEchoArgs(d, store, items, items[0]!, "task-1");
+		expect(payload.request.operation).toBe("nx.rebuild");
+		expect(payload.request.output).toBeNull();
+		expect(payload.request.options.inputs).toEqual(["/roms/A.nx", "/roms/B.nx"]);
+		expect(buildCliCommand(payload)).toBe("rom-converto nx rebuild /roms/A.nx /roms/B.nx --on-conflict skip");
+		store.outputDir = "/out";
+		store.onConflict = "rename";
+		const placed = d.buildArgsAll!(store, items, "task-1");
+		expect(placed.request.output).toBe("/out");
+		expect(placed.request.options.on_conflict).not.toBe("rename");
+		expect(buildCliCommand(placed)).toContain("--output-dir /out");
+	});
+});
+
+describe("nx unpackDir", () => {
+	it.each([
+		["/roms/Game.nx", "/roms/Game"],
+		["/roms/Game.nup.zip", "/roms/Game"],
+		["/roms/...nx", "/roms/...nx_unpacked"],
+		["/roms/..nup", "/roms/..nup_unpacked"],
+		["/roms/...nx.zip", "/roms/...nx.zip_unpacked"],
+		["/roms/.nx", "/roms/.nx_unpacked"],
+		["/roms/.nup.zip", "/roms/.nup.zip_unpacked"],
+		["/roms/....nx", "/roms/....nx_unpacked"],
+		["/roms/. .nx", "/roms/. .nx_unpacked"],
+		["C:\\roms\\Game.nx", "C:\\roms\\Game"],
+	])("derives %s", (input, expected) => {
+		expect(unpackDir(input)).toBe(expected);
 	});
 });

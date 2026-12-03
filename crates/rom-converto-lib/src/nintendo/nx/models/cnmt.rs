@@ -10,6 +10,8 @@ pub const CNMT_TYPE_SYSTEM_DATA: u8 = 0x02;
 pub const CNMT_TYPE_SYSTEM_UPDATE: u8 = 0x03;
 pub const CNMT_TYPE_APPLICATION: u8 = 0x80;
 pub const CNMT_TYPE_PATCH: u8 = 0x81;
+/// Bit that turns a program ID into the ID of its update.
+pub const PATCH_ID_BIT: u64 = 0x800;
 pub const CNMT_TYPE_ADD_ON_CONTENT: u8 = 0x82;
 pub const CNMT_TYPE_DELTA: u8 = 0x83;
 
@@ -20,6 +22,8 @@ pub struct Cnmt {
     pub title_id: u64,
     pub version: u32,
     pub content_type: u8,
+    /// Byte 0x0D: 0 for Switch 1 content, 1 for Switch 2.
+    pub platform: u8,
     pub extended_header_size: u16,
     pub content_count: u16,
     pub content_meta_count: u16,
@@ -36,7 +40,7 @@ pub struct Cnmt {
 
 /// One entry in the CNMT content table: identifies an NCA that belongs
 /// to this content meta and the hash used to verify it.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CnmtContent {
     pub hash: [u8; 32],
     pub content_id: [u8; 16],
@@ -71,7 +75,7 @@ impl Cnmt {
         let title_id = cur.read_u64::<LE>()?;
         let version = cur.read_u32::<LE>()?;
         let content_type = cur.read_u8()?;
-        let _reserved1 = cur.read_u8()?;
+        let platform = cur.read_u8()?;
         let extended_header_size = cur.read_u16::<LE>()?;
         let content_count = cur.read_u16::<LE>()?;
         let content_meta_count = cur.read_u16::<LE>()?;
@@ -115,6 +119,7 @@ impl Cnmt {
             title_id,
             version,
             content_type,
+            platform,
             extended_header_size,
             content_count,
             content_meta_count,
