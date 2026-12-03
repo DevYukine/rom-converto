@@ -169,7 +169,9 @@ uses `block_size_exp` to set the block size.
 and skips an NSP that holds a single title, while a single-title XCI converts to one
 NSP. Both read their inputs from archives as well. Merge selects the highest content versions and drops unselected files, so
 splitting is not a lossless reversal. A game folder is one merge input, and `nx merge -R`
-merges each subfolder of a base folder as its own game. NSP output preserves the selected
+merges each subfolder of a base folder as its own game. Delta fragment NCAs that an
+update lists but does not contain are skipped, since only an older installed update needs
+them; any other missing NCA fails the merge. NSP output preserves the selected
 NCA bytes. XCI output accepts NSP and XCI inputs: NCAs with a rights ID are converted to
 standard crypto using the common ticket in their NSP, so their headers are rewritten and
 no longer match the original signatures or metadata hashes, while NCA bodies are

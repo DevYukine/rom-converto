@@ -29,7 +29,7 @@ use crate::nintendo::nx::crypto::derive::{
 use crate::nintendo::nx::error::{NxError, NxResult};
 use crate::nintendo::nx::keys::KeySet;
 use crate::nintendo::nx::meta::{merge_inline_tickets, read_meta_cnmt};
-use crate::nintendo::nx::models::cnmt::Cnmt;
+use crate::nintendo::nx::models::cnmt::{CNMT_CONTENT_TYPE_DELTA_FRAGMENT, Cnmt};
 use crate::nintendo::nx::models::hfs0::{
     self as hfs0_mod, DEFAULT_HASHED_REGION, Hfs0FileSpec, Hfs0LayoutHints, hash_first_chunk,
 };
@@ -61,7 +61,8 @@ pub enum NxMergeFormat {
 /// Returns [`NxError::NoInputs`] for an empty `inputs`,
 /// [`NxError::OutputIsInput`] when `output` is one of them, and an error
 /// if an input is a compressed container, yields no CNMT content, or
-/// references an NCA it does not contain. For [`NxMergeFormat::Xci`] it
+/// references an NCA it does not contain. A missing delta fragment is
+/// skipped instead. For [`NxMergeFormat::Xci`] it
 /// also fails, before writing, on an NCA header that is truncated or
 /// invalid, on a missing key, and with [`NxError::MergeMissingTitleKey`]
 /// when a rights-protected NCA's input has no common ticket for it.
@@ -433,6 +434,11 @@ fn select_content(inputs: &[PathBuf], keys: &KeySet) -> NxResult<Selection> {
                 .iter()
                 .find(|e| e.name.eq_ignore_ascii_case(&want))
             else {
+                // Delta fragments only upgrade an older installed update, so
+                // update dumps routinely leave them out.
+                if content.content_type == CNMT_CONTENT_TYPE_DELTA_FRAGMENT {
+                    continue;
+                }
                 return Err(NxError::MissingReferencedNca {
                     input: states[kept.src_index].path.clone(),
                     nca_id: hex::encode(content.content_id),
@@ -489,10 +495,16 @@ fn nca_dedup_key(name: &str) -> String {
 mod tests {
     use super::*;
     use crate::nintendo::nx::models::cnmt::{
-        CNMT_TYPE_ADD_ON_CONTENT, CNMT_TYPE_APPLICATION, CNMT_TYPE_PATCH,
+        CNMT_CONTENT_TYPE_CONTROL, CNMT_CONTENT_TYPE_DATA, CNMT_CONTENT_TYPE_DELTA_FRAGMENT,
+        CNMT_CONTENT_TYPE_HTML_DOCUMENT, CNMT_CONTENT_TYPE_LEGAL_INFORMATION,
+        CNMT_CONTENT_TYPE_PROGRAM, CNMT_TYPE_ADD_ON_CONTENT, CNMT_TYPE_APPLICATION,
+        CNMT_TYPE_PATCH,
     };
     use crate::nintendo::nx::models::pfs0::Pfs0;
-    use crate::nintendo::nx::test_fixtures::{build_meta_nca, build_test_nsp, synthetic_keyset};
+    use crate::nintendo::nx::test_fixtures::{
+        CnmtRecord, WarnRecorder, build_meta_nca, build_meta_nca_records, build_test_nsp,
+        synthetic_keyset,
+    };
     use crate::util::NoProgress;
     use std::io::{Cursor, Write};
     use tempfile::{Builder, NamedTempFile};
@@ -523,6 +535,19 @@ mod tests {
         (
             format!("{}.cnmt.nca", hex::encode(meta_id)),
             build_meta_nca(title_id, version, ty, contents),
+        )
+    }
+
+    fn meta_file_records(
+        meta_id: [u8; 16],
+        title_id: u64,
+        version: u32,
+        ty: u8,
+        records: &[CnmtRecord],
+    ) -> (String, Vec<u8>) {
+        (
+            format!("{}.cnmt.nca", hex::encode(meta_id)),
+            build_meta_nca_records(title_id, version, ty, &[], records),
         )
     }
 
@@ -855,6 +880,215 @@ mod tests {
         ];
         want.sort();
         assert_eq!(secure, want);
+    }
+
+    #[test]
+    fn nsp_merge_skips_absent_delta_fragments() {
+        let base = write_nsp(&[
+            meta_file(
+                nca_id(0x01),
+                0x0100_DDDD_0000_0000,
+                0,
+                CNMT_TYPE_APPLICATION,
+                &[nca_id(0x11)],
+            ),
+            prog(nca_id(0x11), 0x800),
+        ]);
+        let update = write_nsp(&[
+            meta_file_records(
+                nca_id(0x02),
+                0x0100_DDDD_0000_0800,
+                0x10000,
+                CNMT_TYPE_PATCH,
+                &[
+                    (nca_id(0x22), CNMT_CONTENT_TYPE_PROGRAM, 0),
+                    (nca_id(0x23), CNMT_CONTENT_TYPE_CONTROL, 0),
+                    (nca_id(0x24), CNMT_CONTENT_TYPE_DELTA_FRAGMENT, 0),
+                    (nca_id(0x25), CNMT_CONTENT_TYPE_DELTA_FRAGMENT, 0),
+                ],
+            ),
+            prog(nca_id(0x22), 0x800),
+            prog(nca_id(0x23), 0x800),
+        ]);
+
+        let out = NamedTempFile::new().unwrap();
+        let recorder = WarnRecorder::default();
+        merge_containers(
+            &[base.path().to_path_buf(), update.path().to_path_buf()],
+            out.path(),
+            NxMergeFormat::Nsp,
+            &synthetic_keyset(),
+            &recorder,
+            &CancelToken::new(),
+        )
+        .unwrap();
+        assert_eq!(recorder.warnings.into_inner().unwrap(), [SIGNATURE_WARNING]);
+
+        let mut want = vec![
+            format!("{}.cnmt.nca", hex::encode(nca_id(0x01))),
+            format!("{}.nca", hex::encode(nca_id(0x11))),
+            format!("{}.cnmt.nca", hex::encode(nca_id(0x02))),
+            format!("{}.nca", hex::encode(nca_id(0x22))),
+            format!("{}.nca", hex::encode(nca_id(0x23))),
+        ];
+        want.sort();
+        assert_eq!(output_names(out.path()), want);
+    }
+
+    #[test]
+    fn nsp_merge_keeps_present_delta_fragment_and_skips_absent_one() {
+        let base = write_nsp(&[
+            meta_file(
+                nca_id(0x01),
+                0x0100_DDDD_0000_0000,
+                0,
+                CNMT_TYPE_APPLICATION,
+                &[nca_id(0x11)],
+            ),
+            prog(nca_id(0x11), 0x800),
+        ]);
+        let update = write_nsp(&[
+            meta_file_records(
+                nca_id(0x02),
+                0x0100_DDDD_0000_0800,
+                0x10000,
+                CNMT_TYPE_PATCH,
+                &[
+                    (nca_id(0x22), CNMT_CONTENT_TYPE_PROGRAM, 0),
+                    (nca_id(0x23), CNMT_CONTENT_TYPE_CONTROL, 0),
+                    (nca_id(0x24), CNMT_CONTENT_TYPE_DELTA_FRAGMENT, 0),
+                    (nca_id(0x25), CNMT_CONTENT_TYPE_DELTA_FRAGMENT, 0),
+                ],
+            ),
+            prog(nca_id(0x22), 0x800),
+            prog(nca_id(0x23), 0x800),
+            prog(nca_id(0x25), 0x800),
+        ]);
+
+        let out = NamedTempFile::new().unwrap();
+        merge_containers(
+            &[base.path().to_path_buf(), update.path().to_path_buf()],
+            out.path(),
+            NxMergeFormat::Nsp,
+            &synthetic_keyset(),
+            &NoProgress,
+            &CancelToken::new(),
+        )
+        .unwrap();
+
+        let mut want = vec![
+            format!("{}.cnmt.nca", hex::encode(nca_id(0x01))),
+            format!("{}.nca", hex::encode(nca_id(0x11))),
+            format!("{}.cnmt.nca", hex::encode(nca_id(0x02))),
+            format!("{}.nca", hex::encode(nca_id(0x22))),
+            format!("{}.nca", hex::encode(nca_id(0x23))),
+            format!("{}.nca", hex::encode(nca_id(0x25))),
+        ];
+        want.sort();
+        assert_eq!(output_names(out.path()), want);
+    }
+
+    #[test]
+    fn xci_merge_skips_absent_delta_fragments() {
+        let base = write_xci(&[
+            meta_file(
+                nca_id(0x01),
+                0x0100_7777_0000_0000,
+                0,
+                CNMT_TYPE_APPLICATION,
+                &[nca_id(0x11)],
+            ),
+            standard_nca(nca_id(0x11)),
+        ]);
+        let update = write_xci(&[
+            meta_file_records(
+                nca_id(0x02),
+                0x0100_7777_0000_0800,
+                0x10000,
+                CNMT_TYPE_PATCH,
+                &[
+                    (nca_id(0x22), CNMT_CONTENT_TYPE_PROGRAM, 0),
+                    (nca_id(0x23), CNMT_CONTENT_TYPE_CONTROL, 0),
+                    (nca_id(0x24), CNMT_CONTENT_TYPE_DELTA_FRAGMENT, 0),
+                    (nca_id(0x25), CNMT_CONTENT_TYPE_DELTA_FRAGMENT, 0),
+                ],
+            ),
+            standard_nca(nca_id(0x22)),
+            standard_nca(nca_id(0x23)),
+            standard_nca(nca_id(0x25)),
+        ]);
+
+        let out = Builder::new().suffix(".xci").tempfile().unwrap();
+        let recorder = WarnRecorder::default();
+        merge_containers(
+            &[base.path().to_path_buf(), update.path().to_path_buf()],
+            out.path(),
+            NxMergeFormat::Xci,
+            &synthetic_keyset(),
+            &recorder,
+            &CancelToken::new(),
+        )
+        .unwrap();
+        assert_eq!(recorder.warnings.into_inner().unwrap(), [SIGNATURE_WARNING]);
+
+        let listing = list_container(out.path()).unwrap();
+        let mut secure: Vec<String> = listing
+            .entries
+            .iter()
+            .filter(|e| e.partition == Some("secure"))
+            .map(|e| e.name.clone())
+            .collect();
+        secure.sort();
+        let mut want = vec![
+            format!("{}.cnmt.nca", hex::encode(nca_id(0x01))),
+            format!("{}.nca", hex::encode(nca_id(0x11))),
+            format!("{}.cnmt.nca", hex::encode(nca_id(0x02))),
+            format!("{}.nca", hex::encode(nca_id(0x22))),
+            format!("{}.nca", hex::encode(nca_id(0x23))),
+            format!("{}.nca", hex::encode(nca_id(0x25))),
+        ];
+        want.sort();
+        assert_eq!(secure, want);
+    }
+
+    #[test]
+    fn missing_non_delta_nca_still_fails_after_absent_delta_fragment() {
+        let missing = nca_id(0x31);
+        for ty in [
+            CNMT_CONTENT_TYPE_PROGRAM,
+            CNMT_CONTENT_TYPE_DATA,
+            CNMT_CONTENT_TYPE_CONTROL,
+            CNMT_CONTENT_TYPE_HTML_DOCUMENT,
+            CNMT_CONTENT_TYPE_LEGAL_INFORMATION,
+        ] {
+            let update = write_nsp(&[meta_file_records(
+                nca_id(0x02),
+                0x0100_DDDD_0000_0800,
+                0x10000,
+                CNMT_TYPE_PATCH,
+                &[
+                    (nca_id(0x24), CNMT_CONTENT_TYPE_DELTA_FRAGMENT, 0),
+                    (missing, ty, 0),
+                ],
+            )]);
+
+            let out = NamedTempFile::new().unwrap();
+            let err = merge_containers(
+                &[update.path().to_path_buf()],
+                out.path(),
+                NxMergeFormat::Nsp,
+                &synthetic_keyset(),
+                &NoProgress,
+                &CancelToken::new(),
+            )
+            .unwrap_err();
+            match err {
+                NxError::MissingReferencedNca { nca_id: got, .. } => {
+                    assert_eq!(got, hex::encode(missing), "content type {ty}");
+                }
+                other => panic!("content type {ty}: {other}"),
+            }
+        }
     }
 
     use crate::nintendo::nx::constants::NCA_HEADER_SIZE;
