@@ -22,6 +22,7 @@ use super::switch1::{self, Sections};
 use crate::nintendo::nx::error::{NxError, NxResult};
 use crate::nintendo::nx::models::npdm::{AcidProfile, Npdm, Platform};
 use crate::nintendo::nxar::native::{is_native, snapshot_ncas};
+use crate::nintendo::nxar::write::check_snapshot_strings;
 use crate::nintendo::nxar::{
     self, AppSpec, DependencyKind, MediaKind, MediaRef, NxFileRef, NxReader, NxWriter, ProgramKind,
     SnapshotId, SnapshotMetadata, SnapshotSpec, SnapshotType,
@@ -290,6 +291,28 @@ pub(crate) fn write(
     };
     let upgraded = packages.iter().any(is_upgrade);
 
+    // Bad metadata must fail before any content is compressed.
+    for p in packages {
+        let metadata = SnapshotMetadata {
+            title: p.meta.name.clone(),
+            publisher: p.meta.publisher.clone(),
+            icon: None,
+            nacp: None,
+            localized: p
+                .meta
+                .localized
+                .iter()
+                .filter(|(_, title, icon)| title.is_some() || icon.as_deref().is_some_and(is_image))
+                .map(|(tag, title, _)| (tag.clone(), title.clone(), None))
+                .collect(),
+        };
+        check_snapshot_strings(
+            p.meta.display_version.as_deref(),
+            p.meta.has_display().then_some(&metadata),
+        )
+        .map_err(NxError::from)?;
+    }
+
     let mut w = NxWriter::create(out, level)?;
     // Dependencies point back, so bases go first and every update after
     // the updates it may require.
@@ -456,6 +479,45 @@ mod tests {
         let out = dir.join("out");
         raw::write(&back, &out, &NoProgress, &CancelToken::new()).unwrap();
         (back, out)
+    }
+
+    #[derive(Default)]
+    struct CountingProgress(std::sync::atomic::AtomicU64);
+
+    impl ProgressReporter for CountingProgress {
+        fn start(&self, _total: u64, _msg: &str) {}
+        fn inc(&self, delta: u64) {
+            self.0
+                .fetch_add(delta, std::sync::atomic::Ordering::Relaxed);
+        }
+        fn finish(&self) {}
+    }
+
+    #[test]
+    fn invalid_metadata_fails_before_any_content_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src");
+        dump(&src, 0x300, S2, false);
+        let mut set = raw::scan(&src, &mut Vec::new()).unwrap();
+        set.packages.last_mut().unwrap().meta.localized.push((
+            "EN_us".into(),
+            Some("Title".into()),
+            None,
+        ));
+        let file = File::create_new(dir.path().join("game.nx")).unwrap();
+        let progress = CountingProgress::default();
+
+        let result = write(
+            &set,
+            Platform::Switch2,
+            file,
+            3,
+            &progress,
+            &CancelToken::new(),
+        );
+
+        assert!(result.is_err());
+        assert_eq!(progress.0.load(std::sync::atomic::Ordering::Relaxed), 0);
     }
 
     #[test]

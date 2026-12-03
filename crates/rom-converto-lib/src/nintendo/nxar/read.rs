@@ -26,8 +26,6 @@ use crate::nintendo::nx::walker::NcaInput;
 use crate::util::is_safe_dirent_name;
 use crate::util::pread::file_read_exact_at;
 
-/// Largest Manifest this reader loads into memory.
-const MANIFEST_BUDGET: u64 = 128 << 20;
 /// Largest hot index plus integrity table this reader loads into memory.
 const INDEX_BUDGET: u64 = 256 << 20;
 /// Snapshot nodes visited across all identity checks; directories may be

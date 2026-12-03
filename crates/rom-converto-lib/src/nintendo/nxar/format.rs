@@ -44,6 +44,8 @@ pub(crate) const MAX_MEDIA: u32 = 65535;
 pub(crate) const MAX_MEDIA_PAYLOAD: u64 = 64 << 20;
 pub(crate) const MAX_MEDIA_REGION: u64 = 4 << 30;
 pub(crate) const MAX_MANIFEST: u64 = 4 << 30;
+/// Largest Manifest the writer emits and the reader loads into memory.
+pub(crate) const MANIFEST_BUDGET: u64 = 128 << 20;
 pub(crate) const MAX_DIRECTORIES: u32 = 16_777_216;
 pub(crate) const MAX_FILES: u32 = 33_554_432;
 pub(crate) const MAX_ENTRIES: u32 = 50_331_648;

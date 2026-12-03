@@ -407,6 +407,7 @@ impl NxWriter {
         if s.npdm.is_some() && s.program.is_none() {
             return Err(input_err("an NPDM needs a program"));
         }
+        check_snapshot_strings(s.display_version.as_deref(), s.metadata.as_ref())?;
         let mut root = Dir::default();
         for (node, file) in std::mem::take(&mut s.entries) {
             let leaf = match (node.size, file) {
@@ -1054,6 +1055,16 @@ impl<'a> ManifestBuilder<'a> {
     }
 }
 
+/// Refuses a Manifest the reader would not load.
+fn check_manifest_size(total: u64) -> NxarResult<()> {
+    if total > MANIFEST_BUDGET {
+        return Err(NxarError::Limit(
+            "Manifest exceeds the reader budget".into(),
+        ));
+    }
+    Ok(())
+}
+
 fn build_manifest(
     r: &Resolved<'_>,
     snapshots: &[Snapshot],
@@ -1149,9 +1160,7 @@ fn build_manifest(
     let (offsets, end) = table_layout(MANIFEST_HEADER, &tables).ok_or_else(overflow)?;
     let pool_offset = align_up(end, 8).ok_or_else(overflow)?;
     let total = pool_offset + b.pool.len() as u64;
-    if total > MAX_MANIFEST {
-        return Err(NxarError::Limit("Manifest exceeds 4 GiB".into()));
-    }
+    check_manifest_size(total)?;
     let mut m = vec![0u8; total as usize];
     ManifestHeader {
         total_size: total,
@@ -1201,6 +1210,46 @@ fn build_manifest(
     Ok(built)
 }
 
+/// Returns the string when it is present and valid for the catalog, `None`
+/// when absent or empty.
+fn check_string(s: Option<&str>, max: u32) -> NxarResult<Option<&str>> {
+    let Some(s) = s.filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    if s.len() > max as usize || s.contains('\0') {
+        return Err(input_err(format!(
+            "catalog string {s:?} is longer than {max} bytes or holds NUL"
+        )));
+    }
+    Ok(Some(s))
+}
+
+fn check_language(lang: &str) -> NxarResult<()> {
+    if !valid_language(lang.as_bytes()) {
+        return Err(input_err(format!("invalid language tag {lang:?}")));
+    }
+    Ok(())
+}
+
+/// Runs the catalog string checks on a snapshot's metadata, so a bad value
+/// fails before any content is written.
+pub(crate) fn check_snapshot_strings(
+    display_version: Option<&str>,
+    metadata: Option<&SnapshotMetadata>,
+) -> NxarResult<()> {
+    check_string(display_version, MAX_DISPLAY_VERSION)?;
+    let Some(m) = metadata else {
+        return Ok(());
+    };
+    check_string(m.title.as_deref(), MAX_STRING)?;
+    check_string(m.publisher.as_deref(), MAX_STRING)?;
+    for (lang, title, _) in &m.localized {
+        check_language(lang)?;
+        check_string(title.as_deref(), MAX_STRING)?;
+    }
+    Ok(())
+}
+
 #[derive(Default)]
 struct Strings {
     pool: Vec<u8>,
@@ -1209,14 +1258,9 @@ struct Strings {
 
 impl Strings {
     fn add(&mut self, s: Option<&str>, max: u32) -> NxarResult<StrRef> {
-        let Some(s) = s.filter(|s| !s.is_empty()) else {
+        let Some(s) = check_string(s, max)? else {
             return Ok(StrRef::ABSENT);
         };
-        if s.len() > max as usize || s.contains('\0') {
-            return Err(input_err(format!(
-                "catalog string {s:?} is longer than {max} bytes or holds NUL"
-            )));
-        }
         if let Some(&r) = self.map.get(s) {
             return Ok(r);
         }
@@ -1239,9 +1283,7 @@ fn localized_rows(
 ) -> NxarResult<Vec<LocalizedRow>> {
     let mut rows: Vec<(&str, StrRef, u32)> = Vec::with_capacity(localized.len());
     for (lang, title, icon) in localized {
-        if !valid_language(lang.as_bytes()) {
-            return Err(input_err(format!("invalid language tag {lang:?}")));
-        }
+        check_language(lang)?;
         let title = strings.add(title.as_deref(), MAX_STRING)?;
         if title == StrRef::ABSENT && icon.is_none() {
             return Err(input_err(format!(
@@ -1783,6 +1825,42 @@ pub(crate) mod tests {
             deps: Vec::new(),
             entries,
         }
+    }
+
+    #[test]
+    fn manifest_over_the_reader_budget_is_refused() {
+        assert!(check_manifest_size(MANIFEST_BUDGET).is_ok());
+        assert!(matches!(
+            check_manifest_size(MANIFEST_BUDGET + 1),
+            Err(NxarError::Limit(_))
+        ));
+    }
+
+    #[test]
+    fn add_snapshot_rejects_bad_metadata_up_front() {
+        let mut w = NxWriter::create(tempfile::tempfile().unwrap(), 3).unwrap();
+        let with_meta = |m: SnapshotMetadata| {
+            let mut s = snapshot(Some(APP), SnapshotType::Base, 0, Vec::new());
+            s.metadata = Some(m);
+            s
+        };
+        let meta = |localized| SnapshotMetadata {
+            title: None,
+            publisher: None,
+            icon: None,
+            nacp: None,
+            localized,
+        };
+        let bad_lang = meta(vec![("EN_us".into(), Some("Game".into()), None)]);
+        assert!(w.add_snapshot(with_meta(bad_lang)).is_err());
+        let nul_title = SnapshotMetadata {
+            title: Some("a\0b".into()),
+            ..meta(Vec::new())
+        };
+        assert!(w.add_snapshot(with_meta(nul_title)).is_err());
+        let mut long_version = snapshot(Some(APP), SnapshotType::Base, 0, Vec::new());
+        long_version.display_version = Some("x".repeat(MAX_DISPLAY_VERSION as usize + 1));
+        assert!(w.add_snapshot(long_version).is_err());
     }
 
     fn deep_path() -> String {
