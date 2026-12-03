@@ -12,6 +12,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use super::is_tree_folder;
 use super::model::{Archive, Budget, FileSource, Metadata, Package, PackageKind, PackageSet};
 use crate::nintendo::nup::TreeNode;
 use crate::nintendo::nx::error::{NxError, NxResult};
@@ -22,6 +23,7 @@ use crate::nintendo::nx::walker::NcaInput;
 use crate::nintendo::nxar::SnapshotType;
 use crate::nintendo::nxar::native::{NativePlan, Planned};
 use crate::util::CancelToken;
+use crate::util::fs::{is_os_junk_dir, is_os_junk_file};
 
 const EXTENSIONS: [&str; 6] = ["nsp", "nsz", "xci", "xcz", "dnsp", "dxci"];
 
@@ -32,29 +34,52 @@ pub(crate) fn is_container(path: &Path) -> bool {
         .is_some_and(|e| EXTENSIONS.iter().any(|x| e.eq_ignore_ascii_case(x)))
 }
 
-/// The containers in `dir` by name, or `None` when it is a RAW dump folder
-/// (it holds a `base`, `updates`, `exefs` or `romfs` folder) or holds none.
+/// The containers anywhere below `dir`, sorted, or `None` when it is a RAW
+/// dump folder: it has an `exefs` or `romfs` folder at its root, or no
+/// container below it. The search skips symlinks and OS junk and never
+/// enters an `exefs`, `romfs` or `program<N>` folder, which marks a RAW
+/// dump tree.
 ///
 /// # Errors
 ///
-/// I/O errors listing `dir`.
+/// [`NxError::UnsupportedPackInput`] when `dir` holds both containers and
+/// RAW dump trees; I/O errors listing it.
 pub(crate) fn folder_containers(dir: &Path) -> NxResult<Option<Vec<PathBuf>>> {
     let is_dir = |name| fs::symlink_metadata(dir.join(name)).is_ok_and(|m| m.is_dir());
-    if ["base", "updates", "exefs", "romfs"]
-        .into_iter()
-        .any(is_dir)
-    {
+    if ["exefs", "romfs"].into_iter().any(is_dir) {
         return Ok(None);
     }
     let mut files = Vec::new();
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
-        if entry.file_type()?.is_file() && is_container(&entry.path()) {
-            files.push(entry.path());
+    let mut trees = Vec::new();
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        for entry in fs::read_dir(&dir)? {
+            let entry = entry?;
+            let kind = entry.file_type()?;
+            let name = entry.file_name();
+            let name = name.to_str().unwrap_or_default();
+            if kind.is_dir() {
+                if is_tree_folder(name) {
+                    trees.push(entry.path());
+                } else if !is_os_junk_dir(name) {
+                    pending.push(entry.path());
+                }
+            } else if kind.is_file() && !is_os_junk_file(name) && is_container(&entry.path()) {
+                files.push(entry.path());
+            }
         }
     }
     files.sort();
-    Ok((!files.is_empty()).then_some(files))
+    match (files.first(), trees.iter().min()) {
+        (None, _) => Ok(None),
+        (Some(_), None) => Ok(Some(files)),
+        (Some(file), Some(tree)) => Err(NxError::UnsupportedPackInput(format!(
+            "{} holds both Switch containers ({}) and a RAW dump tree ({}); pack them separately",
+            dir.display(),
+            file.display(),
+            tree.display()
+        ))),
+    }
 }
 
 /// The application and snapshots of the one game `plan` holds.
@@ -787,5 +812,55 @@ mod tests {
             folder_containers(&only).unwrap(),
             Some(vec![only.join("game.NSZ")])
         );
+    }
+
+    #[tokio::test]
+    async fn package_folders_of_containers_pack_like_their_files() {
+        let g = Game::new();
+        let (mut want, dlc) = g.expected().await;
+        want.extend(dlc);
+        let folder = g.path("Game");
+        for (input, rel) in [
+            (&g.base, "base/Game.nsp"),
+            (&g.update, "updates/Game-v65536.nsp"),
+            (&g.dlc, "dlc/Game-dlc.nsp"),
+        ] {
+            fs::create_dir_all(folder.join(rel).parent().unwrap()).unwrap();
+            fs::copy(input, folder.join(rel)).unwrap();
+        }
+        fs::write(folder.join("base/._Game.nsp"), b"junk").unwrap();
+        let archive = g.path("game.nup");
+
+        pack(std::slice::from_ref(&folder), &archive, PackFormat::Nup)
+            .await
+            .unwrap();
+
+        assert_eq!(unpack(&archive, &g.path("out")).await, want);
+    }
+
+    #[test]
+    fn containers_beside_a_dump_tree_are_refused() {
+        let dir = TempDir::new().unwrap();
+        let raw = dir.path().join("dump");
+        dump(&raw, 0x200, APP, true);
+        assert_eq!(folder_containers(&raw).unwrap(), None);
+
+        for (i, (tree, leaf)) in [
+            ("updates/65536/romfs", "romfs"),
+            ("base/program1", "program1"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let game = dir.path().join(format!("game{i}"));
+            fs::create_dir_all(game.join(tree)).unwrap();
+            fs::create_dir_all(game.join("base")).unwrap();
+            fs::write(game.join("base/game.nsp"), b"x").unwrap();
+
+            let Err(NxError::UnsupportedPackInput(why)) = folder_containers(&game) else {
+                panic!("{tree}: containers and a RAW tree must be refused");
+            };
+            assert!(why.contains("game.nsp") && why.contains(leaf), "{why}");
+        }
     }
 }

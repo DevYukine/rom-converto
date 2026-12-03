@@ -850,7 +850,13 @@ holds one of the inputs is refused. The free-space check sizes the sum of all ta
 `nx pack` writes the decrypted archives described in [Formats](formats.md#nup-and-nx).
 `pack` takes `.nsp`, `.nsz`, `.xci`, `.xcz`, `.dnsp`, and `.dxci` files of one game
 (base, updates, DLC), one folder holding them, a Switch 1 RAW dump folder, or one `.nup`
-or `.nx` to convert to the other format. It needs `prod.keys` only for encrypted
+or `.nx` to convert to the other format. A game folder is searched through its subfolders
+(any names, such as `base/`, `updates/`, `dlc/`) for NSP, NSZ, XCI, XCZ, DNSP, and DXCI files, and
+packs them like the files passed one by one. A folder with `exefs/` or `romfs/` at its root, or
+with no container in it, is a RAW dump. Containers next to an `exefs/`, `romfs/`, or
+`program<N>/` tree are refused. A RAW package folder (`base/`, `updates/<version>/`,
+`dlc/<add-on id>/<version>/`) that holds files but none of those trees is refused. A folder
+with only `control.nacp` and icons is fine. It needs `prod.keys` only for encrypted
 containers; DNSP and DXCI files and RAW dumps need none, and a missing key file fails
 only when an encrypted NCA turns up. A `.nup` packed to `nup`, or a `.nx` packed to `nx`, is rejected.
 

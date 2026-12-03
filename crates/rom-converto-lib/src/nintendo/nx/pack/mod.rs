@@ -30,6 +30,7 @@ use std::path::{Path, PathBuf};
 
 pub(crate) use model::npdm_platform;
 use model::{Budget, PackageSet, check_family};
+pub(crate) use raw::is_tree_folder;
 
 use crate::nintendo::nx::error::{NxError, NxResult};
 use crate::nintendo::nx::extract::write::publish_dirs;
@@ -164,9 +165,10 @@ fn read_input(
 /// # Errors
 ///
 /// [`NxError::UnsupportedPackInput`] for another input or several that
-/// are not all containers, containers with encrypted NCAs `keys` cannot
-/// open, containers of several games or of several base versions packed
-/// to `.nup`, a `.nx` holding other than one application or native NCA
+/// are not all containers, a folder holding both containers and RAW dump
+/// trees, a RAW package folder without a tree, containers with encrypted
+/// NCAs `keys` cannot open, containers of several games or of several
+/// base versions packed to `.nup`, a `.nx` holding other than one application or native NCA
 /// snapshots beside file trees, or a `.nx` output without a known
 /// application ID; [`NxError::SameFormat`] for a `.nup` to `.nup` or
 /// `.nx` to `.nx`; [`NxError::WrongPlatform`] for content of the other

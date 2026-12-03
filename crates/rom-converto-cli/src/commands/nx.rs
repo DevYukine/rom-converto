@@ -366,7 +366,7 @@ pub struct NxExtractCommand {
 /// Pack a Switch game into a .nup or .nx archive
 #[derive(Parser, Debug, Clone, Eq, PartialEq)]
 #[command(
-    long_about = "Pack a Switch game into a .nup or .nx archive\n\nINPUT is the .nsp, .nsz, .xci, .xcz, .dnsp or .dxci files of one game (base, updates and DLC), a folder holding them, a RAW dump folder with the decrypted exefs and romfs trees (`base/`, `updates/<version>/` and `dlc/<add-on id>/<version>/`, or `exefs/` and `romfs/` at its root), or a .nup or .nx to convert to the other format. Encrypted containers need prod.keys; decrypted ones (.dnsp, .dxci) do not. Switch 2 content is refused; pack it with `nx2 pack`.",
+    long_about = "Pack a Switch game into a .nup or .nx archive\n\nINPUT is the .nsp, .nsz, .xci, .xcz, .dnsp or .dxci files of one game (base, updates and DLC), a folder holding them in any of its subfolders, a RAW dump folder with the decrypted exefs and romfs trees (`base/`, `updates/<version>/` and `dlc/<add-on id>/<version>/`, or `exefs/` and `romfs/` at its root), or a .nup or .nx to convert to the other format. Encrypted containers need prod.keys; decrypted ones (.dnsp, .dxci) do not. Switch 2 content is refused; pack it with `nx2 pack`.",
     after_long_help = "EXAMPLES:\n  Containers: rom-converto nx pack base.nsp update.nsp dlc.nsp --format nx --keys prod.keys\n  Game folder: rom-converto nx pack ./Game --format nup\n  Decrypted:  rom-converto nx pack game.dnsp --format nx\n  RAW dump:   rom-converto nx pack ./dump --format nup\n  NUP to NX:  rom-converto nx pack game.nup --format nx -o game.nx\n"
 )]
 pub struct NxPackCommand {
@@ -374,7 +374,7 @@ pub struct NxPackCommand {
     #[arg(long = "keys", value_name = "PRODKEYS")]
     pub keys: Option<PathBuf>,
 
-    /// Switch containers (.nsp, .nsz, .xci, .xcz, .dnsp, .dxci) of one game or a folder holding them, a RAW dump folder, or a .nup or .nx to convert to the other format
+    /// Switch containers (.nsp, .nsz, .xci, .xcz, .dnsp, .dxci) of one game or a folder holding them in any of its subfolders, a RAW dump folder, or a .nup or .nx to convert to the other format
     #[arg(required = true, num_args = 1.., value_name = "INPUT")]
     pub inputs: Vec<PathBuf>,
 

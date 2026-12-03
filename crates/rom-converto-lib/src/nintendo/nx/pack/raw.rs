@@ -19,6 +19,7 @@ use crate::nintendo::nup::TreeNode;
 use crate::nintendo::nx::error::{NxError, NxResult};
 use crate::nintendo::nx::models::nacp::{Nacp, NacpLanguage};
 use crate::nintendo::nx::models::npdm::{MAX_NPDM_SIZE, NSO_BUILD_ID_END, Npdm, nso_build_id};
+use crate::util::fs::is_os_junk_file;
 use crate::util::{CancelToken, Cancelled, ProgressReporter, is_safe_dirent_name};
 
 /// Files and folders one dump may hold.
@@ -48,6 +49,33 @@ impl Folder {
             && self.programs.iter().all(|(_, p)| p.is_empty())
     }
 
+    /// Refuses a folder whose files all sit outside `exefs/`, `romfs/`
+    /// and `program<N>/`, such as one holding containers or archives. OS
+    /// junk does not count, so a metadata-only folder (an overlay update
+    /// without changed files) still passes.
+    fn check_trees(&self) -> NxResult<()> {
+        let mut files = self
+            .tree
+            .iter()
+            .filter(|(node, _)| node.size.is_some())
+            .map(|(node, _)| node.path.as_str());
+        let in_tree = |path: &str| {
+            path.split_once('/')
+                .is_some_and(|(root, _)| is_tree_folder(root))
+        };
+        if !self.programs.is_empty() || files.clone().any(in_tree) {
+            return Ok(());
+        }
+        let stray = files.find(|path| !is_os_junk_file(path.rsplit('/').next().unwrap_or(path)));
+        match stray {
+            Some(path) => Err(NxError::UnsupportedPackInput(format!(
+                "{} holds {path} but no exefs, romfs or program<N> folder",
+                self.path.display()
+            ))),
+            None => Ok(()),
+        }
+    }
+
     /// The RAW path of tree file `path`, if the tree holds it.
     fn file(&self, path: &str) -> Option<(&Path, u64)> {
         self.tree
@@ -73,8 +101,9 @@ struct Scanner<'a> {
 ///
 /// # Errors
 ///
-/// [`NxError::UnsupportedPackInput`] when `root` holds neither layout;
-/// [`NxError::InvalidDump`] for a name that is not UTF-8 or not safe, a
+/// [`NxError::UnsupportedPackInput`] when `root` holds neither layout or
+/// a package folder holds files but no `exefs`, `romfs` or `program<N>`
+/// tree; [`NxError::InvalidDump`] for a name that is not UTF-8 or not safe, a
 /// bad `program<N>` folder or Edition NPDM, two folders for one version,
 /// or more than a million entries; I/O errors.
 pub(crate) fn scan(root: &Path, warnings: &mut Vec<String>) -> NxResult<PackageSet> {
@@ -119,6 +148,7 @@ pub(crate) fn scan(root: &Path, warnings: &mut Vec<String>) -> NxResult<PackageS
         .chain(found)
     {
         if !folder.is_empty() {
+            folder.check_trees()?;
             let standalone = standalone && kind == PackageKind::Update;
             s.package(kind, standalone, id, version, folder, &mut packages)?;
         }
@@ -171,6 +201,12 @@ fn program_index(name: &str) -> NxResult<Option<u8>> {
             "{name} is not a Switch 2 Edition program folder (program1 to program15)"
         ))),
     }
+}
+
+/// Whether a folder named `name` holds a RAW dump tree: `exefs`, `romfs`
+/// or a `program<N>` Edition program, valid or not.
+pub(crate) fn is_tree_folder(name: &str) -> bool {
+    name == "exefs" || name == "romfs" || !matches!(program_index(name), Ok(None))
 }
 
 /// Up to `max` bytes from the start of `path`.
@@ -718,6 +754,43 @@ mod tests {
             scan(dir.path(), &mut Vec::new()),
             Err(NxError::UnsupportedPackInput(_))
         ));
+    }
+
+    #[test]
+    fn package_folders_need_a_tree_unless_they_hold_only_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        let stray = dir.path().join("stray");
+        put(&stray, "base/Game.nsp", b"x");
+        put(&stray, "updates/65536/Game-v65536.nsp", b"x");
+        let notes = dir.path().join("notes");
+        dump(&notes, 0x300, S2, false);
+        put(&notes, "dlc/0400aaaa00012001/0/readme.txt", b"x");
+        let overlay = dir.path().join("overlay");
+        dump(&overlay, 0x300, S2, false);
+        fs::remove_dir_all(overlay.join("updates/65536")).unwrap();
+        put(
+            &overlay,
+            "updates/65536/control.nacp",
+            &nacp("Test Game v2"),
+        );
+        put(&overlay, "updates/65536/icon_AmericanEnglish.dat", &icon());
+        put(&overlay, "updates/65536/.DS_Store", b"junk");
+
+        for (root, file) in [(&stray, "Game.nsp"), (&notes, "readme.txt")] {
+            let Err(NxError::UnsupportedPackInput(why)) = scan(root, &mut Vec::new()) else {
+                panic!("{} holds no tree", root.display());
+            };
+            assert!(why.contains(file) && why.contains("no exefs"), "{why}");
+        }
+        let (set, _) = scan_ok(&overlay);
+        let update = &set.packages[1];
+        assert_eq!(update.kind, PackageKind::Update);
+        assert!(update.meta.nacp.is_some());
+        assert!(
+            !paths(update)
+                .iter()
+                .any(|p| p.starts_with("exefs") || p.starts_with("romfs"))
+        );
     }
 
     #[test]
