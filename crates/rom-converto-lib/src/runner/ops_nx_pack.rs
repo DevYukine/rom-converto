@@ -9,7 +9,7 @@ use super::ops::{
 };
 use super::ops_misc::{extract_response, option_inputs, plans_response};
 use super::organize::location_under_root;
-use crate::nintendo::nx::pack::switch1;
+use crate::nintendo::nx::pack::{is_tree_folder, switch1};
 use crate::nintendo::nx::{
     NxError, PackFormat, Platform, RebuildPlan, keys_dirs, load_keyset, pack_async, plan_pack,
     plan_rebuild, plan_unpack, rebuild_async, unpack_async,
@@ -17,7 +17,7 @@ use crate::nintendo::nx::{
 use crate::util::fs::{file_len, has_ext};
 use crate::util::{
     CancelToken, ConflictPolicy, OutputVerify, PlanDecision, PlanLine, ProgressReporter,
-    derive_output_stem,
+    derive_output_stem, is_archive_path,
 };
 use anyhow::Result;
 use std::collections::HashSet;
@@ -163,6 +163,30 @@ pub(crate) async fn nx_pack(
     Ok(response)
 }
 
+/// The first `.nup`, `.nx` or archive below `dir`, outside the `exefs`,
+/// `romfs` and `program<N>` trees whose game files may have any name.
+/// Links are not followed: replacing `dir` removes a link, not its target.
+fn held_input(dir: &Path) -> std::io::Result<Option<PathBuf>> {
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(&dir)? {
+            let entry = entry?;
+            let kind = entry.file_type()?;
+            let path = entry.path();
+            if kind.is_dir() {
+                if !entry.file_name().to_str().is_some_and(is_tree_folder) {
+                    pending.push(path);
+                }
+            } else if kind.is_file()
+                && (has_ext(&path, "nup") || has_ext(&path, "nx") || is_archive_path(&path))
+            {
+                return Ok(Some(path));
+            }
+        }
+    }
+    Ok(None)
+}
+
 /// Unpacks a `.nup` or `.nx` into a RAW dump folder. The archive is planned
 /// before a dry run returns, so its tables are checked either way, and the
 /// space preflight counts the tree bytes the folder will hold.
@@ -201,6 +225,18 @@ pub(crate) async fn nx_unpack(
             "{} holds the input; unpacking there would overwrite it",
             output.display()
         )));
+    }
+    // An overwrite replaces the whole folder, so it must not hold another
+    // input of a recursive run.
+    if output.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        let target = output.clone();
+        if let Some(held) = tokio::task::spawn_blocking(move || held_input(&target)).await?? {
+            return Err(invalid_arg(format!(
+                "{} holds {}; unpacking there would overwrite it",
+                output.display(),
+                held.display()
+            )));
+        }
     }
     let resolved = stage_input(&input, operation, &cancel).await?;
     let source = staged_path(&resolved, &input).to_path_buf();
@@ -451,6 +487,55 @@ mod tests {
         assert_eq!(std::fs::read(parent.join("keep.txt")).unwrap(), b"keep");
         assert_eq!(
             std::fs::read(parent.join("raw/base/romfs/a.bin")).unwrap(),
+            b"data"
+        );
+    }
+
+    #[tokio::test]
+    async fn unpack_never_replaces_a_folder_holding_other_inputs() {
+        let dir = tempfile::tempdir().unwrap();
+        let raw = dir.path().join("raw");
+        std::fs::create_dir_all(raw.join("romfs")).unwrap();
+        std::fs::write(raw.join("romfs/a.bin"), b"data").unwrap();
+        let lib = dir.path().join("lib");
+        std::fs::create_dir(&lib).unwrap();
+        let archive = lib.join("Game.nup");
+        let packed = run(json!({
+            "operation": "nx2.pack", "input": raw, "output": archive,
+            "options": { "format": "nup" }
+        }))
+        .await;
+        assert!(packed.ok, "{packed:?}");
+        let target = lib.join("Game");
+        let unpack = || {
+            run(json!({
+                "operation": "nx2.unpack", "input": archive,
+                "options": { "on_conflict": "overwrite" }
+            }))
+        };
+
+        for held in ["Sub.nup", "updates/Other.NX", "base/notes.zip"] {
+            let held = target.join(held);
+            std::fs::create_dir_all(held.parent().unwrap()).unwrap();
+            std::fs::write(&held, b"keep").unwrap();
+
+            let res = unpack().await;
+
+            assert!(!res.ok, "{}: {res:?}", held.display());
+            assert!(res.message.contains("would overwrite it"), "{res:?}");
+            assert_eq!(std::fs::read(&held).unwrap(), b"keep");
+            std::fs::remove_file(held).unwrap();
+        }
+
+        // Game files may be archives, so an earlier dump holding one inside
+        // its romfs is replaced.
+        std::fs::create_dir_all(target.join("base/romfs")).unwrap();
+        std::fs::write(target.join("base/romfs/old.zip"), b"old").unwrap();
+        let res = unpack().await;
+        assert!(res.ok, "{res:?}");
+        assert!(!target.join("base/romfs/old.zip").exists());
+        assert_eq!(
+            std::fs::read(target.join("base/romfs/a.bin")).unwrap(),
             b"data"
         );
     }

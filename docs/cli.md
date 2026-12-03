@@ -682,7 +682,7 @@ rom-converto nx <SUBCOMMAND> <INPUT>
 | `-o, --output <FILE>` | `pack` | Output path. Default: `<stem>.<format>` next to the first input, or `<folder name>.<format>` beside a folder input |
 | `--mode <MODE>` | `compress` | `solid` (one zstd frame per NCA, default for NSP) or `block` (default for XCI) |
 | `--block-size-exp <EXP>` | `compress` | Block size is `1 << exp` bytes; range 14..=32, default 20 (1 MiB) |
-| `--output-dir <DIR>` | `compress`, `decompress`, `decrypt`, `decrypt-firmware`, `merge`, `split`, `extract`, `unpack`, `rebuild` | Choose the output directory. On `merge` it conflicts with `-o`, on `decrypt-firmware` with any output path. For one `unpack` input it is the dump folder itself, so `-f` replaces it; with `-R` each input gets `<name>/` under it. `unpack` defaults to `<input stem>/` next to the input; `rebuild` to the input's folder |
+| `--output-dir <DIR>` | `compress`, `decompress`, `decrypt`, `decrypt-firmware`, `merge`, `split`, `extract`, `unpack`, `rebuild` | Choose the output directory. On `merge` it conflicts with `-o`, on `decrypt-firmware` with any output path. For one `unpack` input it is the dump folder itself, so `-f` replaces it, unless it holds a `.nup`, `.nx`, or archive (zip, 7z, tar, tgz, gz, rar) outside its `exefs/`, `romfs/`, and `program<N>/` trees, which is refused; with `-R` each input gets `<name>/` under it. `unpack` defaults to `<input stem>/` next to the input; `rebuild` to the input's folder |
 | `--romfs`, `--exefs` | `extract` | Extract only the RomFS or only the ExeFS. With neither flag, or both, extract both |
 | `--format <nsp\|xci>` | `merge` | Default NSP. XCI output accepts NSP and XCI inputs. See [Merge and split](#merge-and-split) |
 | `--on-conflict <POLICY>`, `-f, --force` | `compress`, `decompress`, `decrypt`, `decrypt-firmware`, `merge`, `split`, `extract`, `pack`, `unpack`, `rebuild` | Default `error` (`compress`, `decompress`, `decrypt`, and `decrypt-firmware` take the config's `on_conflict` first); `-f` means overwrite. The flags conflict |
@@ -864,7 +864,9 @@ Switch 2 content given to `nx pack` fails before anything is written, with a mes
 points to `nx2 pack`.
 
 `unpack` writes the RAW dump layout: `base/`, `updates/<version>/`, and
-`dlc/<add-on id>/<version>/`. It takes either platform. A `.nx` with more than one
+`dlc/<add-on id>/<version>/`. It takes either platform. `-f` refuses to replace an existing folder
+that holds a `.nup`, `.nx`, or archive (zip, 7z, tar, tgz, gz, rar) outside its `exefs/`,
+`romfs/`, and `program<N>/` trees. A `.nx` with more than one
 application is refused. A configured `[nx].output_dir` is a parent: the dump goes to
 `<output_dir>/<name>`, so an overwrite never replaces the configured folder.
 
@@ -908,7 +910,7 @@ archives described in [Formats](formats.md#nup-and-nx). No `prod.keys` is needed
 | `-o, --output <FILE>` | Set the output path (`pack`). Default: `<name>.<format>` next to the input |
 | `-l, --level <LEVEL>` | Set the zstd level 1..=22 (`pack`). Default 3 |
 | `--output-dir <DIR>` | Choose the folder to write the dump into (`unpack`). With `-R`, each input gets `<name>/` under it. Default: `<input stem>/` next to the input |
-| `--on-conflict <POLICY>`, `-f, --force` | Handle an existing output (`pack`, `unpack`). Default `error`; `-f` means overwrite. `rename` is refused for the `unpack` folder |
+| `--on-conflict <POLICY>`, `-f, --force` | Handle an existing output (`pack`, `unpack`). Default `error`; `-f` means overwrite. `rename` is refused for the `unpack` folder. `-f` also refuses a folder that holds a `.nup`, `.nx`, or archive outside its `exefs/`, `romfs/`, and `program<N>/` trees |
 | `-R, --recursive` | Process every `.nup` and `.nx` under a directory (`unpack`, `verify`) |
 | `--max-depth <N>` | Limit directory depth under `--recursive` (`unpack`, `verify`) |
 | `--report <FILE>` | Write a run report (`unpack`). See [Run reports](#run-reports) |
