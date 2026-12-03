@@ -1062,9 +1062,10 @@ async fn remove_dir_source(dir: &Path, outputs: &[PathBuf]) -> std::io::Result<b
     Ok(true)
 }
 
-/// The per-game key files the conversion read beside its images: a PS3
-/// disc's `<iso>.dkey` and `<iso>.key` (named after the member for an
-/// archive, unless another disc beside it has that name), and for a Wii U
+/// The per-game key files the conversion read beside its images: the
+/// `<iso>.dkey` or `<iso>.key` a PS3 disc's key came from (both in a dry
+/// run, which resolves no key; named after the member for an archive,
+/// unless another disc beside it has that name), and for a Wii U
 /// disc compressed into a WUA, whose content is decrypted, the key its own
 /// lookup reads: `<disc>.key`, else the `game.key` beside a `game.wud` or
 /// `game_part1.wud`, unless another disc in the folder still falls back to
@@ -1091,6 +1092,15 @@ async fn key_files(
     }
     match operation {
         "ps3.decrypt" => {
+            // A sibling the probe rejected stays. A dry run never decrypted,
+            // so it lists every sibling that holds one key.
+            let used = req
+                .ctx
+                .ps3_key_file
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take()
+                .map(|file| entry_location(&file));
             for source in files {
                 let basis = if is_archive_path(source) {
                     let path = source.to_path_buf();
@@ -1113,6 +1123,7 @@ async fn key_files(
                 let found = ["dkey", "key"]
                     .map(|ext| basis.with_extension(ext))
                     .into_iter()
+                    .filter(|key| req.dry_run || used.as_ref() == Some(&entry_location(key)))
                     .filter(|key| holds_one_disc_key(key));
                 // A member, which the archive names, may share its name with
                 // another disc in the folder, and that disc's key must stay.
@@ -1604,9 +1615,9 @@ mod tests {
         let key = write_with(&dir.path().join("ps3/Game.key"), &[0x24; 16]);
         let list = write(&dir.path().join("ps3/ps3_disc.keys"));
         let (removed, failures, kept) =
-            release(&request("ps3.decrypt", &iso, false), &single(&iso), &output).await;
-        assert_eq!(removed, [iso, dkey, key]);
-        assert!(list.exists());
+            release(&decrypted_with(&iso, &dkey), &single(&iso), &output).await;
+        assert_eq!(removed, [iso, dkey]);
+        assert!(key.exists() && list.exists());
         assert!(
             failures.is_empty() && kept.is_empty(),
             "{failures:?} {kept:?}"
@@ -1619,8 +1630,7 @@ mod tests {
             format!("{}\n{}\n", "24".repeat(16), "25".repeat(16)).as_bytes(),
         );
         let key = write(&dir.path().join("lists/Game.key"));
-        let (removed, ..) =
-            release(&request("ps3.decrypt", &iso, false), &single(&iso), &output).await;
+        let (removed, ..) = release(&decrypted_with(&iso, &dkey), &single(&iso), &output).await;
         assert_eq!(removed, [iso]);
         assert!(dkey.exists() && key.exists());
 
@@ -1659,7 +1669,7 @@ mod tests {
         write_zip(&zip, &[("Game.iso", b"iso")]);
         let dkey = write_with(&dir.path().join("zip/Game.dkey"), &[0x24; 16]);
         let (removed, failures, kept) =
-            release(&request("ps3.decrypt", &zip, false), &single(&zip), &output).await;
+            release(&decrypted_with(&zip, &dkey), &single(&zip), &output).await;
         assert_eq!(removed, [zip.clone(), dkey.clone()]);
         assert!(
             failures.is_empty() && kept.is_empty(),
@@ -1674,7 +1684,7 @@ mod tests {
         let victim = write(&dir.path().join("crafted/Victim.iso"));
         let dkey = write_with(&dir.path().join("crafted/Victim.dkey"), &[0x24; 16]);
         let (removed, _, kept) =
-            release(&request("ps3.decrypt", &zip, false), &single(&zip), &output).await;
+            release(&decrypted_with(&zip, &dkey), &single(&zip), &output).await;
         assert_eq!(removed, [zip]);
         assert!(kept[0].contains("Victim.iso shares its name"), "{kept:?}");
         assert!(victim.exists() && dkey.exists());
@@ -1684,9 +1694,10 @@ mod tests {
         // finds no key of that name.
         let zip = dir.path().join("crafted/Other.zip");
         write_zip(&zip, &[("VICTIM.iso", b"iso")]);
-        let case_insensitive = dir.path().join("crafted/VICTIM.dkey").is_file();
+        let cased_dkey = dir.path().join("crafted/VICTIM.dkey");
+        let case_insensitive = cased_dkey.is_file();
         let (removed, _, kept) =
-            release(&request("ps3.decrypt", &zip, false), &single(&zip), &output).await;
+            release(&decrypted_with(&zip, &cased_dkey), &single(&zip), &output).await;
         assert_eq!(removed, [zip]);
         assert!(victim.exists() && dkey.exists());
         if case_insensitive {
@@ -1701,7 +1712,7 @@ mod tests {
             write_zip(&folder.join("GAME.zip"), &[("GAME.iso", b"iso")]);
             let dkey = write_with(&folder.join("GAME.dkey"), &[0x24; 16]);
             let (removed, _, kept) =
-                release(&request("ps3.decrypt", &zip, false), &single(&zip), &output).await;
+                release(&decrypted_with(&zip, &dkey), &single(&zip), &output).await;
             assert_eq!(removed, [zip]);
             assert!(kept[0].contains("GAME.zip shares its name"), "{kept:?}");
             assert!(dkey.exists());
@@ -1714,6 +1725,56 @@ mod tests {
             release(&request("wup.to_wux", &wud, false), &single(&wud), &output).await;
         assert_eq!(removed, [wud]);
         assert!(key.exists());
+    }
+
+    /// A `ps3.decrypt` of `input` whose decrypt read its key from `key_file`.
+    fn decrypted_with(input: &Path, key_file: &Path) -> RunRequest {
+        let req = request("ps3.decrypt", input, false);
+        *req.ctx.ps3_key_file.lock().unwrap() = Some(key_file.to_path_buf());
+        req
+    }
+
+    #[tokio::test]
+    async fn a_ps3_decrypt_takes_only_the_sibling_its_key_came_from() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = write(&dir.path().join("out/Game.iso"));
+        let siblings = |folder: &str| {
+            let folder = dir.path().join(folder);
+            (
+                write(&folder.join("Game.iso")),
+                write_with(&folder.join("Game.dkey"), "24".repeat(16).as_bytes()),
+                write_with(&folder.join("Game.key"), &[0x99; 16]),
+            )
+        };
+
+        // The probe rejected the .key and took the .dkey.
+        let (iso, dkey, key) = siblings("probed");
+        let (removed, ..) = release(&decrypted_with(&iso, &dkey), &single(&iso), &output).await;
+        assert_eq!(removed, [iso, dkey]);
+        assert!(key.exists());
+
+        // A key from ps3_disc.keys or the embedded table leaves both.
+        let (iso, dkey, key) = siblings("listed");
+        let list = write_with(
+            &dir.path().join("listed/ps3_disc.keys"),
+            "24".repeat(16).as_bytes(),
+        );
+        let (removed, ..) = release(&decrypted_with(&iso, &list), &single(&iso), &output).await;
+        assert_eq!(removed, [iso]);
+        assert!(dkey.exists() && key.exists() && list.exists());
+
+        let (iso, dkey, key) = siblings("embedded");
+        let (removed, ..) =
+            release(&request("ps3.decrypt", &iso, false), &single(&iso), &output).await;
+        assert_eq!(removed, [iso]);
+        assert!(dkey.exists() && key.exists());
+
+        // A dry run never decrypted, so it lists both.
+        let (iso, dkey, key) = siblings("dry");
+        let (removed, ..) =
+            release(&request("ps3.decrypt", &iso, true), &single(&iso), &output).await;
+        assert_eq!(removed, [iso.clone(), dkey.clone(), key.clone()]);
+        assert!(iso.exists() && dkey.exists() && key.exists());
     }
 
     #[tokio::test]

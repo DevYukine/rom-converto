@@ -648,6 +648,10 @@ pub struct RunContext {
     /// The path keys and seeds are looked up beside when `input` is a temp
     /// copy of it: the organize unit behind a staged member or patched ROM.
     pub(crate) key_basis: Option<PathBuf>,
+    /// The key file a `ps3.decrypt` took its disc key from, so its
+    /// `delete_source` release deletes only that sibling. Clones of the
+    /// request share it, so the release reads what the handler wrote.
+    pub(crate) ps3_key_file: std::sync::Arc<std::sync::Mutex<Option<PathBuf>>>,
 }
 
 impl std::fmt::Debug for RunContext {
@@ -659,6 +663,7 @@ impl std::fmt::Debug for RunContext {
             .field("release", &self.release.is_some())
             .field("output_claim", &self.output_claim.is_some())
             .field("key_basis", &self.key_basis)
+            .field("ps3_key_file", &self.ps3_key_file)
             .finish()
     }
 }

@@ -170,7 +170,7 @@ What counts as the source:
 | `.cue` or `.gdi` | Every track it lists. A track another sheet still uses stays until the last of those sheets is converted. The whole set stays when it lists a file that is not read as whole tracks |
 | Split `game_partN.wud` set | All parts, or none |
 | `.wbfs` | The `.wbf1` to `.wbf9` parts beside it |
-| `ps3 decrypt` `.iso` | The `.iso` and the `<name>.dkey` or `<name>.key` beside it when it holds one key, unless you passed `--key`. A list file such as `ps3_disc.keys` stays, and so does an archive member's key when another file in the folder has the member's name |
+| `ps3 decrypt` `.iso` | The `.iso` and the `<name>.dkey` or `<name>.key` beside it, only when the disc's key came from that file and it holds one key. A sibling the probe rejected stays, and so do a list file such as `ps3_disc.keys`, the `--key` file, and an archive member's key when another file in the folder has the member's name. `--dry-run` lists both siblings, because a dry run resolves no key |
 | `wup compress` | Every input of the bundle and the key file a disc was read with when it holds one key: its `<name>.key`, or `game.key` beside `game.wud` or `game_part1.wud` once no other disc in that folder uses it. With `--key`, every key file stays |
 | `wup to-wux`, `wup to-wud` | The image only. Key files stay, because the output is still encrypted |
 | Folder (Wii U title folder, extracted Xbox or Xbox 360 tree) | The whole folder, unless the output was written inside it |
@@ -1155,6 +1155,8 @@ The data key is resolved in order: explicit `--key` (used alone), else a sibling
 or `<input>.key`, else `ps3_disc.keys` in the search folders, else the built-in disc key
 database looked up by the disc's title ID. A list file is matched by label first, and the
 sector probe picks the key. See [PS3 disc keys](keys.md#ps3-disc-keys).
+
+`--delete-source` removes the `<name>.dkey` or `<name>.key` only when the disc's key came from that file and it holds one key. See [Delete sources after conversion](#delete-sources-after-conversion).
 
 `info --save-icon <DIR>` writes the `ICON0.PNG` icon as `<title_id>.png`; no key is needed
 to read it.

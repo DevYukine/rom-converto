@@ -9,6 +9,7 @@ use super::ops::{
 };
 use crate::util::ConflictPolicy;
 use std::path::{Path, PathBuf};
+use std::sync::PoisonError;
 
 use crate::sony::ps3::{Ps3Error, Ps3KeySource};
 use crate::util::fs::{file_len, has_ext};
@@ -36,7 +37,7 @@ pub(crate) async fn ps3_decrypt(
         cancel,
         |source, output, cancel| async move {
             let key = Ps3KeySource::new(&basis, &source, req.options.key.clone());
-            crate::sony::ps3::decrypt_ps3_iso(
+            let key_file = crate::sony::ps3::decrypt_ps3_iso(
                 progress,
                 source,
                 output,
@@ -45,8 +46,12 @@ pub(crate) async fn ps3_decrypt(
                 req.options.skip_probe.unwrap_or(false),
                 cancel,
             )
-            .await
-            .map_err(anyhow::Error::from)
+            .await?;
+            *req.ctx
+                .ps3_key_file
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = key_file;
+            Ok(())
         },
     )
     .await;
@@ -340,6 +345,52 @@ mod tests {
             assert_eq!(data["operation"], operation);
             assert_eq!(data["decision"], "New", "{operation}");
             assert_eq!(data["output"].as_str(), expected.to_str(), "{operation}");
+        }
+    }
+
+    #[tokio::test]
+    async fn ps3_decrypt_delete_source_takes_only_the_key_file_it_read() {
+        use crate::sony::ps3::SECTOR_SIZE;
+        use crate::sony::ps3::crypto::encrypt_sector;
+        use crate::sony::ps3::fs::tests::{EBOOT_LBA, LIC_LBA, build_ps3_game_iso};
+
+        const KEY: [u8; 16] = [0x24; 16];
+        const STALE: [u8; 16] = [0x99; 16];
+        // The encrypted region holds plaintext the probe recognizes.
+        let mut image = build_ps3_game_iso(None);
+        for lba in LIC_LBA..=EBOOT_LBA {
+            let sector = &mut image[lba as usize * SECTOR_SIZE..(lba as usize + 1) * SECTOR_SIZE];
+            for (i, b) in sector.iter_mut().enumerate() {
+                *b = (i % 16) as u8;
+            }
+            encrypt_sector(&KEY, lba, sector);
+        }
+        let dir = tempfile::tempdir().unwrap();
+        // The .dkey is tried first: once it fits, once the probe rejects it.
+        for (folder, dkey_holds, key_holds) in [("dkey", KEY, STALE), ("key", STALE, KEY)] {
+            let iso = dir.path().join(folder).join("Game.iso");
+            std::fs::create_dir_all(iso.parent().unwrap()).unwrap();
+            std::fs::write(&iso, &image).unwrap();
+            let dkey = iso.with_extension("dkey");
+            let key = iso.with_extension("key");
+            std::fs::write(&dkey, hex::encode(dkey_holds)).unwrap();
+            std::fs::write(&key, key_holds).unwrap();
+
+            let req = json!({
+                "operation": "ps3.decrypt",
+                "input": iso,
+                "options": { "delete_source": true, "skip_space_check": true }
+            });
+            let res = run_json(&req.to_string(), CancelToken::new()).await;
+            assert!(res.ok, "{folder}: {res:?}");
+            assert!(iso.with_file_name("Game.decrypted.iso").exists());
+            assert!(!iso.exists(), "{folder}");
+            let (used, rejected) = if folder == "dkey" {
+                (dkey, key)
+            } else {
+                (key, dkey)
+            };
+            assert!(!used.exists() && rejected.exists(), "{folder}");
         }
     }
 

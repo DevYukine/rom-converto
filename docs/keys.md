@@ -245,8 +245,11 @@ single key named after the disc wins. Otherwise the targeted keys must agree, an
 fails when they differ. `--skip-probe` is refused together with `--recursive` and `--key`.
 
 `--key` works with `--recursive`: each disc takes the key from the list that decrypts it, so one `ps3_disc.keys` serves a whole batch. `--delete-source` removes the `<name>.dkey` or
-`<name>.key` beside the disc when it holds one key, and never a list file. For an archive,
-the key named after its member stays when another file in the folder has that name.
+`<name>.key` beside the disc only when the disc's key came from that file and it holds one
+key. A sibling the probe rejected, a list file such as `ps3_disc.keys`, and the `--key` file
+stay. A dry run lists both siblings, because it resolves no key. For an archive, the key
+named after its member stays when another file in the folder has that name. `--skip-probe`
+cannot be combined with `--delete-source`.
 
 ## Wii U disc keys
 

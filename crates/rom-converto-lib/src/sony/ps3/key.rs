@@ -10,6 +10,7 @@
 use std::collections::HashSet;
 use std::fs::File;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use crate::keys::disc_list::{
     DiscKeyList, MAX_FILE_KEYS, disc_basis, names_disc, parse_key_file, read_searched, stem,
@@ -64,17 +65,21 @@ impl Ps3KeySource {
 
 /// A disc key to try.
 pub(super) struct Candidate {
-    key: Ps3Key,
+    pub(super) key: Ps3Key,
     /// Named for this disc: the one key of a file named after it or given
     /// with `--key`, a list entry whose label names it, or the embedded
     /// `TITLE_ID` entry. Only these count without the probe.
     targeted: bool,
     /// The one key of a file named after the disc.
     single: bool,
+    /// The file the key was read from, shared by every key of that file;
+    /// `None` for the embedded entry.
+    file: Option<Rc<Path>>,
 }
 
 /// Resolves the data key of the PS3 disc `disc` with the encrypted
-/// `regions` from `source`.
+/// `regions` from `source`, with the file it was read from (`None` for the
+/// embedded table).
 ///
 /// The probe reads the encrypted sample sectors once, before any key file,
 /// and takes the first candidate that turns one into plaintext. With
@@ -94,19 +99,20 @@ pub(super) fn resolve_ps3_key(
     regions: &[Region],
     source: &Ps3KeySource,
     skip_probe: bool,
-) -> Ps3Result<Ps3Key> {
+) -> Ps3Result<(Ps3Key, Option<PathBuf>)> {
     let samples = if skip_probe {
         None
     } else {
         Some(super::encrypted_samples(disc, regions)?)
     };
     let candidates = candidates(source, title_id(disc).as_deref())?;
-    match samples {
+    let found = match samples {
         Some(samples) => pick(source, &candidates, |key| {
             super::key_decrypts_a_sample(&samples, key).is_ok()
         }),
         None => unprobed(source, &candidates),
-    }
+    }?;
+    Ok((found.key, found.file.as_deref().map(Path::to_path_buf)))
 }
 
 /// The key `info` reports for the PS3 disc at `path`, found as by
@@ -146,7 +152,8 @@ pub(super) fn info_key(
     match super::encrypted_samples(disc, regions) {
         Ok(samples) => pick(source, &candidates, |key| {
             super::key_decrypts_a_sample(&samples, key).is_ok()
-        }),
+        })
+        .map(|candidate| candidate.key),
         Err(Ps3Error::AlreadyDecrypted) => candidates
             .into_iter()
             .find(|candidate| candidate.targeted)
@@ -202,7 +209,7 @@ pub(super) fn candidates(
     }
     for path in find_files(&source.dirs, &[DISC_KEY_LIST]) {
         if let Some(list) = read_searched(&path) {
-            push_list(&mut out, &list, &hints);
+            push_list(&mut out, &path, &list, &hints);
         }
     }
     // Each candidate costs a check against the disc, so the found files
@@ -219,6 +226,7 @@ pub(super) fn candidates(
             key,
             targeted: true,
             single: false,
+            file: None,
         });
     }
     Ok(out)
@@ -230,30 +238,29 @@ pub(super) fn candidates(
 /// [`Ps3Error::KeyNotInFile`] when the `--key` file holds no accepted key,
 /// else [`Ps3Error::KeyMissing`] without any candidate and
 /// [`Ps3Error::KeyMismatch`] when none was accepted.
-pub(super) fn pick(
+pub(super) fn pick<'a>(
     source: &Ps3KeySource,
-    candidates: &[Candidate],
+    candidates: &'a [Candidate],
     mut accepts: impl FnMut(&Ps3Key) -> bool,
-) -> Ps3Result<Ps3Key> {
+) -> Ps3Result<&'a Candidate> {
     let mut tried = HashSet::new();
     candidates
         .iter()
-        .map(|candidate| candidate.key)
-        .filter(|key| tried.insert(key.0))
-        .find(|key| accepts(key))
+        .filter(|candidate| tried.insert(candidate.key.0))
+        .find(|candidate| accepts(&candidate.key))
         .ok_or_else(|| not_found(source, candidates.is_empty()))
 }
 
-/// The key a run without the probe uses: the first targeted candidate when
+/// The candidate a run without the probe uses: the first targeted one when
 /// it is the one key of a file named after the disc or given with `--key`,
 /// else the targeted key the lists and the embedded table agree on.
-fn unprobed(source: &Ps3KeySource, candidates: &[Candidate]) -> Ps3Result<Ps3Key> {
+fn unprobed<'a>(source: &Ps3KeySource, candidates: &'a [Candidate]) -> Ps3Result<&'a Candidate> {
     let mut targeted = candidates.iter().filter(|candidate| candidate.targeted);
     let first = targeted.next().ok_or_else(|| not_found(source, true))?;
     if !first.single && targeted.any(|candidate| candidate.key != first.key) {
         return Err(Ps3Error::AmbiguousKey);
     }
-    Ok(first.key)
+    Ok(first)
 }
 
 /// The error for a disc no candidate fits; `none` means there was no
@@ -289,15 +296,18 @@ fn push_file(
                 key: Ps3Key(entry.key),
                 targeted: true,
                 single: true,
+                file: Some(Rc::from(path)),
             });
         }
-        _ => push_list(out, list, hints),
+        _ => push_list(out, path, list, hints),
     }
 }
 
-/// Adds every key of a list, the ones whose label names the disc first.
-fn push_list(out: &mut Vec<Candidate>, list: &DiscKeyList, hints: &[&str]) {
+/// Adds every key of the list `path`, the ones whose label names the disc
+/// first.
+fn push_list(out: &mut Vec<Candidate>, path: &Path, list: &DiscKeyList, hints: &[&str]) {
     let targeted = list.matching(hints).len();
+    let file: Rc<Path> = Rc::from(path);
     out.extend(
         list.ordered(hints)
             .into_iter()
@@ -306,6 +316,7 @@ fn push_list(out: &mut Vec<Candidate>, list: &DiscKeyList, hints: &[&str]) {
                 key: Ps3Key(key),
                 targeted: i < targeted,
                 single: false,
+                file: Some(file.clone()),
             }),
     );
 }
@@ -379,10 +390,18 @@ mod tests {
         fs::write(source.dirs[1].join(DISC_KEY_LIST), text).unwrap();
     }
 
-    fn resolve(iso: &Path, source: &Ps3KeySource, skip_probe: bool) -> Ps3Result<Ps3Key> {
+    fn resolve_from(
+        iso: &Path,
+        source: &Ps3KeySource,
+        skip_probe: bool,
+    ) -> Ps3Result<(Ps3Key, Option<PathBuf>)> {
         let file = File::open(iso).unwrap();
         let (regions, _) = crate::sony::ps3::read_region_table(&file).unwrap();
         resolve_ps3_key(&file, &regions, source, skip_probe)
+    }
+
+    fn resolve(iso: &Path, source: &Ps3KeySource, skip_probe: bool) -> Ps3Result<Ps3Key> {
+        resolve_from(iso, source, skip_probe).map(|(key, _)| key)
     }
 
     #[test]
@@ -439,6 +458,29 @@ mod tests {
         // A stale .dkey falls through to the .key that fits.
         fs::write(iso.with_extension("dkey"), hex(&[0x99; 16])).unwrap();
         assert_eq!(resolve(&iso, &source, false).unwrap(), Ps3Key(KEY));
+    }
+
+    #[test]
+    fn the_key_comes_with_the_file_it_was_read_from() {
+        let dir = tempfile::tempdir().unwrap();
+        let (iso, source) = setup(dir.path(), &disc(TITLE_ID, &KEY));
+        let (dkey, key) = (iso.with_extension("dkey"), iso.with_extension("key"));
+
+        // The probe rejects the .dkey and takes the .key.
+        fs::write(&dkey, hex(&[0x99; 16])).unwrap();
+        fs::write(&key, KEY).unwrap();
+        assert_eq!(
+            resolve_from(&iso, &source, false).unwrap(),
+            (Ps3Key(KEY), Some(key.clone()))
+        );
+
+        // Neither sibling fits, the list does.
+        fs::write(&key, [0x98; 16]).unwrap();
+        write_list(&source, &format!("{}\n", hex(&KEY)));
+        assert_eq!(
+            resolve_from(&iso, &source, false).unwrap(),
+            (Ps3Key(KEY), Some(source.dirs[1].join(DISC_KEY_LIST)))
+        );
     }
 
     #[test]

@@ -346,15 +346,18 @@ pub(crate) fn plan_chd_source(
         let strong_magic = encrypted
             .iter()
             .any(|&(_, _, magic)| magic.len() >= STRONG_MAGIC_LEN);
-        Some(key::pick(key_source, &candidates, |key| {
-            encrypted.iter().all(|&(lba, mut sector, magic)| {
-                decrypt_sector(&key.0, lba, &mut sector);
-                sector.starts_with(magic)
-            }) && (strong_magic
-                || samples
-                    .as_deref()
-                    .is_some_and(|samples| key_decrypts_a_sample(samples, key).is_ok()))
-        })?)
+        Some(
+            key::pick(key_source, &candidates, |key| {
+                encrypted.iter().all(|&(lba, mut sector, magic)| {
+                    decrypt_sector(&key.0, lba, &mut sector);
+                    sector.starts_with(magic)
+                }) && (strong_magic
+                    || samples
+                        .as_deref()
+                        .is_some_and(|samples| key_decrypts_a_sample(samples, key).is_ok()))
+            })?
+            .key,
+        )
     };
 
     check_table_span(&file, total_sectors)?;
@@ -475,7 +478,8 @@ fn build_chunks(regions: &[Region]) -> Vec<Chunk> {
 /// meant for this disc), observing `cancel` at every chunk boundary. On
 /// cancel the partial output is removed and a pre-existing overwrite
 /// target is left untouched (the writer targets a sibling temp file that
-/// is renamed into place only on success).
+/// is renamed into place only on success). Returns the key file the key
+/// came from, `None` for the embedded table.
 ///
 /// # Errors
 /// Key lookup errors such as [`Ps3Error::AlreadyDecrypted`],
@@ -490,14 +494,14 @@ pub async fn decrypt_ps3_iso(
     // Escape hatch for probe false positives on discs whose sampled sectors are all packed payload.
     skip_probe: bool,
     cancel: CancelToken,
-) -> Ps3Result<()> {
+) -> Ps3Result<Option<PathBuf>> {
     let preexisting = tokio::fs::metadata(&output_path).await.is_ok();
     if preexisting && !force {
         return Err(Ps3Error::OutputAlreadyExists);
     }
 
     let peek_path = input_path.clone();
-    let (regions, total_sectors, key) = tokio::task::spawn_blocking(move || {
+    let (regions, total_sectors, (key, key_file)) = tokio::task::spawn_blocking(move || {
         let file = File::open(&peek_path)?;
         let (regions, total_sectors) = read_region_table(&file)?;
         check_table_span(&file, total_sectors)?;
@@ -569,7 +573,7 @@ pub async fn decrypt_ps3_iso(
         total_mb,
         input_path.display()
     );
-    Ok(())
+    Ok(key_file)
 }
 
 #[cfg(test)]
@@ -775,9 +779,9 @@ mod tests {
         std::fs::write(&input, &image).unwrap();
 
         let source = dkey_source(&input, &key);
-        decrypt_ps3_iso(
+        let key_file = decrypt_ps3_iso(
             &NoProgress,
-            input,
+            input.clone(),
             output.clone(),
             source,
             false,
@@ -786,6 +790,7 @@ mod tests {
         )
         .await
         .unwrap();
+        assert_eq!(key_file, Some(input.with_extension("dkey")));
 
         let out = std::fs::read(&output).unwrap();
         assert_eq!(out.len(), image.len());
