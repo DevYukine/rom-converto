@@ -693,7 +693,9 @@ rom-converto nx <SUBCOMMAND> <INPUT>
 | `--verify-after` | `compress`, `decompress` | Delete a source only after its output passed its check. Needs `--delete-source`. See [Delete sources after conversion](#delete-sources-after-conversion) |
 
 A valid `prod.keys` is required and is never modified. Merge and split accept only
-uncompressed NSP/XCI inputs; decompress NSZ/XCZ first.
+uncompressed NSP/XCI inputs; decompress NSZ/XCZ first. With `-R`, `verify` decides per file
+whether `prod.keys` is needed, from the file inside an archive. A zipped `.nx` or `.nup` verifies
+without it. A file that needs keys and has none fails on its own, and the run goes on.
 
 `nx decrypt` converts an encrypted NSP/XCI into the plaintext container that
 [NxEmu](https://www.nxemu.com/) loads: `<name>.dnsp` from an NSP, `<name>.dxci` from an

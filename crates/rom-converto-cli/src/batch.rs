@@ -628,13 +628,11 @@ pub async fn nx_verify(
     if files.is_empty() {
         return Ok(());
     }
-    // Load prod.keys once, and only when a container needs it, so missing
-    // keys fail before any file is verified.
-    let keyset = if files.iter().any(|file| !is_nx_archive(&file.path)) {
-        Some(load_keyset(keys, &keys_dirs(Some(input_dir)))?)
-    } else {
-        None
-    };
+    let key_dirs = keys_dirs(Some(input_dir));
+    // An explicit --keys fails fast. Otherwise prod.keys loads on the first
+    // file that needs it and the outcome is reused for the rest of the run.
+    let mut keyset = keys.map(|_| load_keyset(keys, &key_dirs)).transpose()?;
+    let mut keys_error: Option<String> = None;
     let total = files.len();
     total_progress.begin(total as u64, files_bytes(&files));
     let mut ok = 0usize;
@@ -654,12 +652,31 @@ pub async fn nx_verify(
             total_progress.advance(bytes);
             continue;
         };
+        // Decided from the staged member, so a zipped `.nx` needs no keys.
+        let file_keys = if is_nx_archive(resolved.path()) {
+            Ok(KeySet::default())
+        } else if let Some(keyset) = &keyset {
+            Ok(keyset.clone())
+        } else if let Some(e) = &keys_error {
+            Err(e.clone())
+        } else {
+            match load_keyset(keys, &key_dirs) {
+                Ok(loaded) => Ok(keyset.insert(loaded).clone()),
+                Err(e) => Err(keys_error.insert(e.to_string()).clone()),
+            }
+        };
+        let file_keys = match file_keys {
+            Ok(k) => k,
+            Err(e) => {
+                failed += 1;
+                warn!("[FAIL] {}: {e}", path.display());
+                total_progress.advance(bytes);
+                continue;
+            }
+        };
         match verify_container_async(
             resolved.path().to_path_buf(),
-            match &keyset {
-                Some(keyset) if !is_nx_archive(resolved.path()) => keyset.clone(),
-                _ => KeySet::default(),
-            },
+            file_keys,
             progress,
             cancel.clone(),
         )
