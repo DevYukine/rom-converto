@@ -22,7 +22,9 @@ order:
 5. The legacy Switch spot `~/.switch/prod.keys` (`%USERPROFILE%\.switch\prod.keys` on
    Windows). Only `prod.keys` looks here.
 
-A repeated folder is searched once. A file over 16 MiB is skipped with a warning.
+A repeated folder is searched once. A file over 16 MiB is skipped with a warning. When a
+command loads `prod.keys`, it logs `using keys from <path>`, once per file while the program
+runs.
 
 `prod.keys` and the `nx` and `nx2` commands use only `prod.keys`, never the console key files. For
 console key files, the build decides. A normal build without `--keys` uses its embedded keys

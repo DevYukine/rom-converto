@@ -4,9 +4,10 @@
 //! in `NCZSECTN`, but every operation here demands a keyfile so the
 //! tool stays gated behind console-key ownership.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex};
 
 use crate::keys::KeysError;
 use crate::keys::console::holds_switch_key;
@@ -151,6 +152,8 @@ pub fn keys_dirs(basis: Option<&Path>) -> Vec<PathBuf> {
     folders
 }
 
+static LOGGED_KEYSETS: LazyLock<Mutex<HashSet<PathBuf>>> = LazyLock::new(Default::default);
+
 /// Loads the keyset from `explicit` alone when given, else from the first
 /// `prod.keys` in `dirs` (see [`keys_dirs`]). The explicit file skips the
 /// search so a typo'd `--keys` flag is loud instead of silently resolving to
@@ -163,6 +166,13 @@ pub fn keys_dirs(basis: Option<&Path>) -> Vec<PathBuf> {
 pub fn load_keyset(explicit: Option<&Path>, dirs: &[PathBuf]) -> NxResult<KeySet> {
     let path = find_keys_file(explicit, dirs)
         .ok_or_else(|| NxError::KeyfileMissing(candidate_paths(explicit, dirs)))?;
+    // Once per path, so a recursive run does not repeat it.
+    if LOGGED_KEYSETS
+        .lock()
+        .is_ok_and(|mut logged| logged.insert(path.clone()))
+    {
+        log::info!("using keys from {}", path.display());
+    }
     let text = String::from_utf8(read_capped(&path)?)
         .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))?;
     let mut keyset = KeySet::default();
