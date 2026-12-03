@@ -5,9 +5,10 @@
 //! Accepted keys go into a process-wide store that the key accessors read
 //! before falling back to the embedded constant.
 
+use std::collections::HashSet;
 use std::ops::Range;
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::{LazyLock, Mutex, OnceLock, PoisonError};
 
 use hex_literal::hex;
 use sha2::{Digest, Sha256};
@@ -481,17 +482,21 @@ pub fn load_key_file(path: &Path) -> Result<Vec<(ConsoleKey, Vec<u8>)>, KeysErro
 ///
 /// # Errors
 ///
-/// For `explicit` only: any [`load_key_file`] error,
-/// [`KeysError::NoKeys`] when it holds neither a console key nor a Switch
-/// key (also for a disc key file passed in place of a console key file),
-/// [`KeysError::NoKeysFor`] when it holds no key for `console`, and
-/// [`KeysError::SwitchOnly`] when it holds only Switch keys.
+/// For `explicit` only: any [`load_key_file`] error. A readable file that
+/// holds no key for the operation ([`KeysError::NoKeys`], also for a disc key
+/// file passed in place of a console key file, [`KeysError::NoKeysFor`] and
+/// [`KeysError::SwitchOnly`]) is ignored with a warning instead, and the
+/// search runs as if no file was given.
+///
+/// The warning is logged once while the program runs, so a batch does not
+/// repeat it. See [`prepare_noted`] to get its text instead.
 pub fn prepare(
     explicit: Option<&Path>,
     input: Option<&Path>,
     console: Option<Console>,
 ) -> Result<(), KeysError> {
-    prepare_keys(explicit, input, console, false)
+    log_note(prepare_keys(explicit, input, console, false)?);
+    Ok(())
 }
 
 /// As [`prepare`] for an operation that also takes the Switch `prod.keys`
@@ -500,9 +505,92 @@ pub fn prepare(
 ///
 /// # Errors
 ///
-/// As [`prepare`], without [`KeysError::SwitchOnly`].
+/// As [`prepare`].
 pub fn prepare_any(explicit: Option<&Path>, input: Option<&Path>) -> Result<(), KeysError> {
-    prepare_keys(explicit, input, None, true)
+    log_note(prepare_keys(explicit, input, None, true)?);
+    Ok(())
+}
+
+fn log_note(note: Option<String>) {
+    if let Some(note) = note
+        && first_time(&note)
+    {
+        log::warn!("{note}");
+    }
+}
+
+/// As [`prepare`], returning the text of the warning instead of logging it
+/// when the explicit file was ignored. The caller shows it, so [`prepare`]
+/// does not log it again later.
+pub fn prepare_noted(
+    explicit: Option<&Path>,
+    input: Option<&Path>,
+    console: Option<Console>,
+) -> Result<Option<String>, KeysError> {
+    prepare_keys(explicit, input, console, false).map(shown)
+}
+
+/// As [`prepare_any`], returning the warning text like [`prepare_noted`].
+pub fn prepare_any_noted(
+    explicit: Option<&Path>,
+    input: Option<&Path>,
+) -> Result<Option<String>, KeysError> {
+    prepare_keys(explicit, input, None, true).map(shown)
+}
+
+/// The warnings already shown. The info readers prepare again after the
+/// runner did, and a batch of them prepares for every file.
+static GIVEN_NOTES: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
+
+fn first_time(note: &str) -> bool {
+    GIVEN_NOTES
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(note.to_owned())
+}
+
+fn shown(note: Option<String>) -> Option<String> {
+    if let Some(note) = &note {
+        first_time(note);
+    }
+    note
+}
+
+/// Stores the keys of `path` for `console`. `Ok(false)` means the file holds
+/// only Switch keys, which an operation taking `prod.keys` reads itself.
+fn store_explicit(
+    path: &Path,
+    console: Option<Console>,
+    switch_ok: bool,
+) -> Result<bool, KeysError> {
+    let bytes = read_capped(path)?;
+    let keys = match entries(path, &bytes) {
+        Err(KeysError::Syntax { .. } | KeysError::Unrecognized(_))
+            if holds_only_disc_keys(&bytes) =>
+        {
+            return Err(KeysError::NoKeys(path.to_path_buf()));
+        }
+        found => found?.into_iter().collect::<Result<Vec<_>, _>>()?,
+    };
+    if keys.is_empty() && !holds_switch_key(path, &bytes) {
+        return Err(KeysError::NoKeys(path.to_path_buf()));
+    }
+    if let Some(console) = console
+        && !keys.iter().any(|(key, _)| key.console() == console)
+    {
+        return Err(KeysError::NoKeysFor {
+            path: path.to_path_buf(),
+            console: console.label(),
+        });
+    }
+    if !keys.is_empty() {
+        keys.into_iter().for_each(store);
+        return Ok(true);
+    }
+    if !switch_ok {
+        return Err(KeysError::SwitchOnly(path.to_path_buf()));
+    }
+    Ok(false)
 }
 
 fn prepare_keys(
@@ -510,38 +598,25 @@ fn prepare_keys(
     input: Option<&Path>,
     console: Option<Console>,
     switch_ok: bool,
-) -> Result<(), KeysError> {
+) -> Result<Option<String>, KeysError> {
+    let mut note = None;
     if let Some(path) = explicit {
-        let bytes = read_capped(path)?;
-        let keys = match entries(path, &bytes) {
-            Err(KeysError::Syntax { .. } | KeysError::Unrecognized(_))
-                if holds_only_disc_keys(&bytes) =>
-            {
-                return Err(KeysError::NoKeys(path.to_path_buf()));
+        match store_explicit(path, console, switch_ok) {
+            Ok(true) => return Ok(None),
+            Ok(false) => {}
+            Err(
+                err @ (KeysError::NoKeys(_)
+                | KeysError::NoKeysFor { .. }
+                | KeysError::SwitchOnly(_)),
+            ) => {
+                let text = format!("{err}; ignoring {} and searching for keys", path.display());
+                note = Some(text);
             }
-            found => found?.into_iter().collect::<Result<Vec<_>, _>>()?,
-        };
-        if keys.is_empty() && !holds_switch_key(path, &bytes) {
-            return Err(KeysError::NoKeys(path.to_path_buf()));
-        }
-        if let Some(console) = console
-            && !keys.iter().any(|(key, _)| key.console() == console)
-        {
-            return Err(KeysError::NoKeysFor {
-                path: path.to_path_buf(),
-                console: console.label(),
-            });
-        }
-        if !keys.is_empty() {
-            keys.into_iter().for_each(store);
-            return Ok(());
-        }
-        if !switch_ok {
-            return Err(KeysError::SwitchOnly(path.to_path_buf()));
+            Err(err) => return Err(err),
         }
     }
     if embedded_keys::ENABLED {
-        return Ok(());
+        return Ok(note);
     }
     let names: Vec<&str> = TEXT_FILES.iter().chain(BINARY_FILES).copied().collect();
     for path in find_files(&search_dirs(input), &names) {
@@ -559,7 +634,7 @@ fn prepare_keys(
             }
         }
     }
-    Ok(())
+    Ok(note)
 }
 
 /// Returns `keys` when it can serve an operation on `console`: the file
@@ -934,53 +1009,46 @@ mod tests {
     }
 
     #[test]
-    fn prepare_explicit_file_without_any_known_key_is_no_keys() {
+    fn prepare_explicit_file_without_any_known_key_is_ignored_with_a_note() {
         let dir = tempdir().unwrap();
         let path = write(dir.path(), "notes.keys", b"something_else = 00\n");
 
-        let err = prepare(Some(&path), None, None).unwrap_err();
+        let note = prepare_noted(Some(&path), None, None).unwrap().unwrap();
 
-        assert!(matches!(err, KeysError::NoKeys(_)));
+        assert!(note.contains("notes.keys"), "{note}");
+        // Every caller gets it, and the logging prepare stays quiet after.
+        assert_eq!(
+            prepare_noted(Some(&path), None, None).unwrap(),
+            Some(note.clone())
+        );
+        assert!(!first_time(&note));
     }
 
     #[test]
-    fn prepare_explicit_switch_keys_file_is_accepted_only_where_prod_keys_is() {
+    fn prepare_explicit_switch_keys_file_is_used_only_where_prod_keys_is() {
         let dir = tempdir().unwrap();
         let text = format!("header_key = {ZEROS_32}{ZEROS_32}\nmaster_key_00 = {ZEROS_32}\n");
         let path = write(dir.path(), "prod.keys", text.as_bytes());
 
-        assert!(prepare_any(Some(&path), None).is_ok());
-        assert!(matches!(
-            prepare(Some(&path), None, None),
-            Err(KeysError::SwitchOnly(_))
-        ));
-        assert!(matches!(
-            prepare(Some(&path), None, Some(Console::N3ds)),
-            Err(KeysError::NoKeysFor { console: "3DS", .. })
-        ));
+        assert_eq!(prepare_any_noted(Some(&path), None).unwrap(), None);
+        for console in [None, Some(Console::N3ds)] {
+            let note = prepare_noted(Some(&path), None, console).unwrap().unwrap();
+            assert!(note.contains("prod.keys"), "{note}");
+        }
     }
 
     #[test]
-    fn prepare_explicit_disc_key_file_is_no_keys() {
+    fn prepare_explicit_disc_key_file_is_ignored_with_a_note() {
         let dir = tempdir().unwrap();
         let dkey = write(dir.path(), "game.dkey", format!("{ZEROS_32}\n").as_bytes());
         let raw = write(dir.path(), "game.key", &[0x5a; 16]);
-
-        for path in [dkey, raw] {
-            assert!(matches!(
-                prepare(Some(&path), None, None),
-                Err(KeysError::NoKeys(_))
-            ));
-        }
-
-        // A list with a stray line is still a list, while a key file with
-        // a broken line names the line.
         let list = format!("header\nGame = {ZEROS_32}\n");
         let list = write(dir.path(), "ps3_disc.keys", list.as_bytes());
-        assert!(matches!(
-            prepare(Some(&list), None, None),
-            Err(KeysError::NoKeys(_))
-        ));
+
+        for path in [dkey, raw, list] {
+            assert!(prepare_noted(Some(&path), None, None).unwrap().is_some());
+        }
+        // A key file with a broken line still names the line.
         let text = format!("slot0x3DKeyX = {ZEROS_32}\nbroken\n");
         let path = write(dir.path(), "aes_keys.txt", text.as_bytes());
         assert!(matches!(
@@ -1235,7 +1303,7 @@ mod tests {
 
     #[cfg(feature = "embedded-keys")]
     #[test]
-    fn prepare_explicit_file_for_another_console_is_no_keys_for() {
+    fn prepare_explicit_file_for_another_console_is_ignored_with_a_note() {
         let dir = tempdir().unwrap();
         let text = format!(
             "wii_common_key = {}\n",
@@ -1243,8 +1311,10 @@ mod tests {
         );
         let path = write(dir.path(), "wii.keys", text.as_bytes());
 
-        let err = prepare(Some(&path), None, Some(Console::Psp)).unwrap_err();
+        let note = prepare_noted(Some(&path), None, Some(Console::Psp))
+            .unwrap()
+            .unwrap();
 
-        assert!(matches!(err, KeysError::NoKeysFor { console: "PSP", .. }));
+        assert!(note.contains("PSP"), "{note}");
     }
 }

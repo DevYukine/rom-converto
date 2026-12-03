@@ -652,6 +652,9 @@ pub struct RunContext {
     /// `delete_source` release deletes only that sibling. Clones of the
     /// request share it, so the release reads what the handler wrote.
     pub(crate) ps3_key_file: std::sync::Arc<std::sync::Mutex<Option<PathBuf>>>,
+    /// The warnings about an ignored `keys` file this run already gave, so
+    /// a recursive run warns once for all its children.
+    pub(crate) key_notes: std::sync::Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
 }
 
 impl std::fmt::Debug for RunContext {
@@ -664,6 +667,7 @@ impl std::fmt::Debug for RunContext {
             .field("output_claim", &self.output_claim.is_some())
             .field("key_basis", &self.key_basis)
             .field("ps3_key_file", &self.ps3_key_file)
+            .field("key_notes", &self.key_notes)
             .finish()
     }
 }

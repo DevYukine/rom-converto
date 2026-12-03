@@ -1165,15 +1165,25 @@ pub(crate) async fn run_single_request(
                 .map_or(op.name, |(family, _)| family),
             "organize" | "info" | "dat"
         );
-        tokio::task::spawn_blocking(move || {
-            use crate::keys::console::{prepare, prepare_any};
+        let ignored = tokio::task::spawn_blocking(move || {
+            use crate::keys::console::{prepare_any_noted, prepare_noted};
             if takes_prod_keys {
-                prepare_any(keys.as_deref(), basis.as_deref())
+                prepare_any_noted(keys.as_deref(), basis.as_deref())
             } else {
-                prepare(keys.as_deref(), basis.as_deref(), console_of(op.name))
+                prepare_noted(keys.as_deref(), basis.as_deref(), console_of(op.name))
             }
         })
         .await??;
+        if let Some(note) = ignored
+            && req
+                .ctx
+                .key_notes
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(note.clone())
+        {
+            progress.warn(&note);
+        }
     }
     if req.options.delete_source != Some(true) {
         return (op.run)(req, progress, cancel).await;
@@ -6003,12 +6013,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_explicit_keys_file_that_is_no_key_file_fails_the_op_naming_it() {
+    async fn a_malformed_explicit_keys_file_fails_the_op_naming_it() {
         let dir = tempfile::tempdir().unwrap();
         let input = dir.path().join("game.nds");
         std::fs::write(&input, [0u8; 0x200]).unwrap();
         let keys = dir.path().join("notes.txt");
-        std::fs::write(&keys, "colour = 00\n").unwrap();
+        std::fs::write(&keys, "colour\n").unwrap();
 
         let req = json!({
             "operation": "ntr.decrypt",
@@ -6021,23 +6031,69 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_switch_only_keys_file_serves_info_but_fails_other_ops() {
+    async fn a_switch_only_keys_file_is_ignored_with_a_warning_by_other_ops() {
         let dir = tempfile::tempdir().unwrap();
         let input = dir.path().join("game.pkg");
         std::fs::write(&input, [0u8; 0x200]).unwrap();
         let keys = dir.path().join("prod.keys");
         std::fs::write(&keys, format!("master_key_00 = {}\n", "00".repeat(16))).unwrap();
 
-        for (operation, strict) in [("vita.extract", true), ("info", false)] {
+        for (operation, warned) in [("vita.extract", true), ("info", false)] {
             let req =
                 json!({ "operation": operation, "input": input, "options": { "keys": keys } });
             let res = run_json(&req.to_string(), CancelToken::new()).await;
+            assert!(!res.message.contains("holds only Switch keys"), "{res:?}");
             assert_eq!(
-                res.message.contains("holds only Switch keys"),
-                strict,
+                warnings(&res).iter().any(|w| w.contains("prod.keys")),
+                warned,
                 "{operation}: {res:?}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn a_missing_keys_file_still_fails_the_op() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("game.pkg");
+        std::fs::write(&input, [0u8; 0x200]).unwrap();
+        let keys = dir.path().join("missing.keys");
+
+        let req =
+            json!({ "operation": "vita.extract", "input": input, "options": { "keys": keys } });
+        let res = run_json(&req.to_string(), CancelToken::new()).await;
+        assert!(!res.ok, "{res:?}");
+        assert!(res.message.contains(&keys.display().to_string()), "{res:?}");
+    }
+
+    #[tokio::test]
+    async fn an_unknown_key_file_on_a_console_op_is_ignored_with_a_warning_naming_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("game.nds");
+        std::fs::write(&input, [0u8; 0x200]).unwrap();
+        let keys = dir.path().join("notes.txt");
+        std::fs::write(&keys, "colour = 00\n").unwrap();
+
+        let ignored = |res: &RunResponse| {
+            warnings(res)
+                .iter()
+                .filter(|w| w.contains(&keys.display().to_string()) && w.contains("ignoring"))
+                .count()
+        };
+        let req =
+            json!({ "operation": "ntr.decrypt", "input": input, "options": { "keys": keys } });
+        // Every run warns, and a recursive one once for all its files.
+        for _ in 0..2 {
+            let res = run_json(&req.to_string(), CancelToken::new()).await;
+            assert_eq!(ignored(&res), 1, "{res:?}");
+        }
+        std::fs::write(dir.path().join("other.nds"), [0u8; 0x200]).unwrap();
+        let req = json!({
+            "operation": "ntr.decrypt",
+            "input": dir.path(),
+            "options": { "keys": keys, "recursive": true }
+        });
+        let res = run_json(&req.to_string(), CancelToken::new()).await;
+        assert_eq!(ignored(&res), 1, "{res:?}");
     }
 
     #[tokio::test]

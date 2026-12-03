@@ -86,7 +86,7 @@ options include `on_conflict`, `recursive`, `output_dir`, `output_template`,
 for `nx` operations, a console key file for the rest, either one for `info`, `organize`
 and `dat`), `key` (a disc key or disc key list), and
 `seeddb` (a 3DS `seeddb.bin`). Each names one file and replaces the search; see
-[Key files](keys.md). `output` and
+[Key files](keys.md). Outside `nx` and `nx2` operations, a readable `keys` file that holds no keys for the operation's console is ignored with a warning. `ps3.decrypt` with `skip_probe` and `delete_source`, or with `skip_probe`, `recursive`, and `key`, returns `invalid_argument`. `output` and
 `options.output_template` cannot both be set. `dry_run: true` returns the plan
 without writing files.
 

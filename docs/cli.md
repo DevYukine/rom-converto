@@ -93,7 +93,7 @@ full rules are in [Key files](keys.md).
 | `--key <FILE>` | A disc key or a disc key list | `ps3 decrypt`, `chd compress` (PS3 `--decrypt`), `wup compress`, `wup verify`, `organize`, every `info` |
 | `--seeddb <FILE>` | A 3DS `seeddb.bin` | `ctr cdn-to-cia`, `ctr decrypt`, `ctr encrypt`, `organize`, every `info` |
 
-`--help` on a command shows which of the three it accepts. Other commands take none, for example `ctr compress`, `wup to-wux`, `chd extract`, `xbox extract`, and `xenon extract`. `organize` passes `--keys` to a conversion only when the file holds keys for that console, and passes `--key` and `--seeddb` to every conversion it runs.
+`--help` on a command shows which of the three it accepts. Other commands take none, for example `ctr compress`, `wup to-wux`, `chd extract`, `xbox extract`, and `xenon extract`. `organize` passes `--keys` to a conversion only when the file holds keys for that console, and passes `--key` and `--seeddb` to every conversion it runs. Outside `nx` and `nx2`, a readable `--keys` file that holds no keys for the command's console is ignored with a warning (once per run), and the search goes on as if no file was given. A missing, unreadable, too large, or malformed file still fails. Commands that load `prod.keys` log which file they use.
 
 ### Conflict policy
 

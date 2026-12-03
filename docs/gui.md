@@ -101,7 +101,7 @@ The CLI equivalent is `rom-converto patch apply`.
 
 The app uses the same key search as the CLI. The PS3 key picker accepts `.dkey`, `.key`,
 and `.keys` files. Inspect has one key picker: a `prod.keys` or console key file goes in as
-`keys`, and any other file, such as a `.dkey` or `wiiu_disc.keys`, as the disc key. Bundles
+`keys`, and any other file, such as a `.dkey` or `wiiu_disc.keys`, as the disc key. A `keys` file that holds no keys for the console is ignored, and the search runs as usual. A job shows a warning about it; Inspect only writes it to the log. Bundles
 send the Wii U disc key as `key`. Put key files beside the input or in the config folder. The app's own folder and working directory
 are not useful on macOS. See [Key files](keys.md).
 
