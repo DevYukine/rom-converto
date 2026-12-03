@@ -220,7 +220,7 @@ updates and its DLC can be separate files or one merged container.
 
 An update given without its base game yields only its ExeFS, because its RomFS only
 describes changes to the base. Sparse and compressed NCA sections are not supported and
-fail with an error. XCI update partitions (system firmware) are ignored.
+fail with an error. XCI update partitions (system firmware) are ignored, and `nx merge` leaves a cartridge XCI's update partition out of its output.
 
 ### NUP and NX
 

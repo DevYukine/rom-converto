@@ -371,7 +371,9 @@ fn select_content(inputs: &[PathBuf], keys: &KeySet) -> NxResult<Selection> {
         if kind.is_compressed() {
             return Err(NxError::CompressedInputUnsupported(path.clone()));
         }
-        let listing = list_container(path)?;
+        let mut listing = list_container(path)?;
+        // A cart's update partition holds the system update, not the game.
+        listing.entries.retain(|e| e.partition != Some("update"));
         let mut keys_local = keys.clone();
         merge_inline_tickets(path, &listing, &mut keys_local);
         let file = Arc::new(File::open(path)?);
@@ -1049,6 +1051,63 @@ mod tests {
         ];
         want.sort();
         assert_eq!(secure, want);
+    }
+
+    #[test]
+    fn xci_merge_ignores_the_update_partition() {
+        let secure = [
+            meta_file(
+                nca_id(0x01),
+                0x0100_7777_0000_0000,
+                0,
+                CNMT_TYPE_APPLICATION,
+                &[nca_id(0x11)],
+            ),
+            standard_nca(nca_id(0x11)),
+        ];
+        let update = [
+            meta_file(
+                nca_id(0x02),
+                0x0100_0000_0000_0816,
+                0,
+                CNMT_TYPE_APPLICATION,
+                &[nca_id(0x22)],
+            ),
+            standard_nca(nca_id(0x22)),
+        ];
+        let blob = crate::nintendo::nx::test_fixtures::build_test_xci_partitions(&[
+            ("update", &update),
+            ("secure", &secure),
+        ]);
+        let mut input = Builder::new().suffix(".xci").tempfile().unwrap();
+        input.write_all(&blob).unwrap();
+        input.flush().unwrap();
+
+        let out = Builder::new().suffix(".xci").tempfile().unwrap();
+        merge_containers(
+            &[input.path().to_path_buf()],
+            out.path(),
+            NxMergeFormat::Xci,
+            &synthetic_keyset(),
+            &WarnRecorder::default(),
+            &CancelToken::new(),
+        )
+        .unwrap();
+
+        let mut names: Vec<String> = list_container(out.path())
+            .unwrap()
+            .entries
+            .iter()
+            .filter(|e| e.partition == Some("secure"))
+            .map(|e| e.name.clone())
+            .collect();
+        names.sort();
+        let mut want = vec![
+            format!("{}.cnmt.nca", hex::encode(nca_id(0x01))),
+            format!("{}.nca", hex::encode(nca_id(0x11))),
+        ];
+        want.sort();
+        assert_eq!(names, want);
     }
 
     #[test]

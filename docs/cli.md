@@ -737,7 +737,8 @@ are read in place.
 Merge keeps the highest CNMT version for each title and content type, then deduplicates
 the selected NCAs. Updates often leave out the delta fragment NCAs their CNMT lists,
 since those only upgrade an older installed update. Merge skips a missing delta fragment
-and copies one that is present. Any other NCA the CNMT lists but the input lacks fails
+and copies one that is present. The update partition of a cartridge XCI (the firmware update
+it carries) is left out of the output. Any other NCA the CNMT lists but the input lacks fails
 the merge. NSP output includes tickets and certificates; XCI output includes
 NCAs only. Other sidecars are dropped. Split always writes NSPs, named from the input
 stem, title ID, version, and an update/DLC marker where applicable. It cannot restore
