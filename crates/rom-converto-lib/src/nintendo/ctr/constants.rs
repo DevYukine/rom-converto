@@ -1,6 +1,7 @@
 //! CTR (3DS) format constants. The console keys are only compiled in with
 //! the `embedded-keys` feature.
 
+use crate::keys::console::{self, ConsoleKey};
 use crate::util::embedded_keys::{EmbeddedKey, embedded_key};
 
 pub const CTR_COMMON_KEYS_HEX: EmbeddedKey<[[u8; 16]; 6]> = embedded_key!([
@@ -29,7 +30,76 @@ pub const CTR_FIXED_SYS: u128 = 109645209274529458878270608689136408907;
 
 pub const CTR_KEYS_0: EmbeddedKey<[u128; 4]> =
     embedded_key!([CTR_KEY_0X2C, CTR_KEY_0X25, CTR_KEY_0X18, CTR_KEY_0X1B]);
-pub const CTR_KEYS_1: EmbeddedKey<[u128; 2]> = embedded_key!([0, CTR_FIXED_SYS]);
+
+const CTR_COMMON_KEY_IDS: [ConsoleKey; 6] = [
+    ConsoleKey::CtrCommon0,
+    ConsoleKey::CtrCommon1,
+    ConsoleKey::CtrCommon2,
+    ConsoleKey::CtrCommon3,
+    ConsoleKey::CtrCommon4,
+    ConsoleKey::CtrCommon5,
+];
+
+const CTR_KEY_X_IDS: [ConsoleKey; 4] = [
+    ConsoleKey::CtrKeyX2C,
+    ConsoleKey::CtrKeyX25,
+    ConsoleKey::CtrKeyX18,
+    ConsoleKey::CtrKeyX1B,
+];
+
+/// Normal common key `index`, or `None` for an index no 3DS ticket uses.
+pub(crate) fn common_key(index: usize) -> Option<EmbeddedKey<[u8; 16]>> {
+    let id = *CTR_COMMON_KEY_IDS.get(index)?;
+    Some(console::key(
+        id,
+        CTR_COMMON_KEYS_HEX.map(|keys| keys[index]),
+    ))
+}
+
+/// KeyX `index` of [`CTR_KEYS_0`]: slots 0x2C, 0x25, 0x18, 0x1B.
+pub(crate) fn key_x(index: usize) -> EmbeddedKey<u128> {
+    console::key(
+        CTR_KEY_X_IDS[index],
+        CTR_KEYS_0.map(|keys| keys[index].to_be_bytes()),
+    )
+    .map(u128::from_be_bytes)
+}
+
+/// Fixed NCCH key `index`: 0 is the all-zero key, 1 the system key.
+pub(crate) fn fixed_ncch_key(index: usize) -> EmbeddedKey<u128> {
+    if index == 0 {
+        return Ok(0);
+    }
+    console::key(
+        ConsoleKey::CtrFixedSystemKey,
+        embedded_key!(CTR_FIXED_SYS.to_be_bytes()),
+    )
+    .map(u128::from_be_bytes)
+}
+
+/// Title key derivation secret, hex-decoded.
+pub(crate) fn title_key_secret() -> EmbeddedKey<[u8; 10]> {
+    console::key(
+        ConsoleKey::CtrTitleKeySecret,
+        CTR_TITLE_KEY_SECRET.map(|secret_hex| {
+            let mut secret = [0; 10];
+            hex::decode_to_slice(secret_hex, &mut secret)
+                .expect("the embedded secret is 10 hex bytes");
+            secret
+        }),
+    )
+}
+
+/// Default title key derivation password.
+pub(crate) fn default_title_key_password() -> EmbeddedKey<String> {
+    let password = console::key(
+        ConsoleKey::CtrTitleKeyPassword,
+        CTR_DEFAULT_TITLE_KEY_PASSWORD.map(|password| {
+            <[u8; 6]>::try_from(password.as_bytes()).expect("the embedded password is 6 bytes")
+        }),
+    )?;
+    Ok(String::from_utf8_lossy(&password).into_owned())
+}
 
 pub const CTR_NCSD_PARTITIONS: [&str; 8] = [
     "Main",
@@ -84,6 +154,15 @@ pub const TMD_CONTENT_RECORD_SIZE: u64 = 48;
 // Key scrambler constant used in 3DS key derivation
 pub const CTR_KEY_SCRAMBLE_C: EmbeddedKey<u128> =
     embedded_key!(42503689118608475533858958821215598218);
+
+/// Key scrambler constant.
+pub(crate) fn key_scramble_c() -> EmbeddedKey<u128> {
+    console::key(
+        ConsoleKey::CtrGenerator,
+        CTR_KEY_SCRAMBLE_C.map(u128::to_be_bytes),
+    )
+    .map(u128::from_be_bytes)
+}
 
 // CIA format
 pub const CIA_CONTENT_INDEX_SIZE: usize = 0x2000;

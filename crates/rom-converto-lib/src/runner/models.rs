@@ -645,6 +645,9 @@ pub struct RunContext {
     /// claim lives until the release decides whether the source went.
     pub(crate) output_claim:
         Option<std::sync::Arc<std::sync::Mutex<Option<super::release::OutputClaim>>>>,
+    /// The path keys and seeds are looked up beside when `input` is a temp
+    /// copy of it: the organize unit behind a staged member or patched ROM.
+    pub(crate) key_basis: Option<PathBuf>,
 }
 
 impl std::fmt::Debug for RunContext {
@@ -655,6 +658,7 @@ impl std::fmt::Debug for RunContext {
             .field("archive_selection", &self.archive_selection.is_some())
             .field("release", &self.release.is_some())
             .field("output_claim", &self.output_claim.is_some())
+            .field("key_basis", &self.key_basis)
             .finish()
     }
 }
@@ -700,6 +704,9 @@ pub struct RunOptions {
     pub keys: Option<PathBuf>,
     pub block_size_exp: Option<u32>,
     pub key: Option<PathBuf>,
+    /// 3DS seed database read instead of searching for `seeddb.bin`; a seed
+    /// it lacks is an error, with no CDN fetch.
+    pub seeddb: Option<PathBuf>,
     pub extensions: Option<String>,
     pub playlist_mode: Option<String>,
     pub api_base: Option<String>,

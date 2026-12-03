@@ -1,15 +1,19 @@
 use crate::commands::info_command::InfoCommand;
-use crate::commands::{BatchArgs, ConflictArgs, ConflictPolicyArg, OutputArgs, SourceArgs};
+use crate::commands::{
+    BatchArgs, ConflictArgs, ConflictPolicyArg, KeysArgs, OutputArgs, SourceArgs,
+};
 use clap::{Parser, Subcommand};
 use rom_converto_lib::util::CancelToken;
 use std::path::PathBuf;
 
 use crate::commands::support::{
-    ALL_IMAGE_EXTS, DispatchCtx, require_dir, require_info_input, require_input, save_wup_image,
+    ALL_IMAGE_EXTS, DispatchCtx, require_dir, require_input, save_wup_image,
 };
 use crate::util::{ensure_input_exists, resolve_policy};
 use crate::{batch, config, info_print};
 use anyhow::Result;
+use rom_converto_lib::keys::console::{Console, prepare};
+use rom_converto_lib::nintendo::wup::disc::DiscKeySource;
 use rom_converto_lib::nintendo::wup::verify_wup_async;
 use rom_converto_lib::runner::models::{RunOptions, WupTitleInputOption};
 use rom_converto_lib::util::ConflictPolicy;
@@ -30,11 +34,11 @@ pub enum WupCommands {
 #[command(
     long_about = "Verify Wii U content integrity by recomputing each content's SHA-1 against the TMD content hashes\n\n\
 For NUS directories and .wud / .wux discs, every raw-mode content is decrypted and its SHA-1 compared against the TMD hash. Hashed-mode content is reported as skipped (its TMD hash covers the hash tree, not the content). .wua and loadiine inputs are already decrypted and carry no TMD, so they get a structural readability check only.\n\n\
-Disc images resolve their 16-byte master key automatically: --key, a sibling <input>.key or game.key, the built-in key database matched by filename, then an automatic probe of the built-in database.",
-    after_long_help = "EXAMPLES:\n  NUS directory: rom-converto wup verify ./title_dir\n  Disc with key: rom-converto wup verify --key game.key game.wud\n  Whole folder:  rom-converto wup verify -R ./titles\n"
+Disc images resolve their 16-byte master key automatically. --key is the only source when given. Otherwise rom-converto tries <input>.key and game.key beside the input, then wiiu_disc.keys and Cemu keys.txt in the input folder, the executable folder, the current folder and the config folder, then the built-in key database, and uses the first key that decrypts the disc. See docs/keys.md.",
+    after_long_help = "EXAMPLES:\n  NUS directory: rom-converto wup verify ./title_dir\n  Disc with key: rom-converto wup verify --key game.key game.wud\n  Whole folder:  rom-converto wup verify -R ./titles\n  Key list:      rom-converto wup verify -R ./titles --key wiiu_disc.keys\n"
 )]
 pub struct VerifyWupCommand {
-    /// Disc master key file (.wud / .wux only). Resolved automatically if omitted: sibling `<input>.key` or `game.key`, then the built-in key database by filename, then a probe of the built-in database
+    /// Disc key file (.wud / .wux only): a raw 16-byte .key, a hex key, or a disc key list such as wiiu_disc.keys or Cemu keys.txt. Only this file is used, and each disc takes the key from it that decrypts the disc, so one list serves a whole --recursive run. Optional: when omitted, the key is searched beside the input, in wiiu_disc.keys and keys.txt files and in the built-in database
     #[arg(long = "key", value_name = "KEYFILE")]
     pub key: Option<PathBuf>,
 
@@ -49,6 +53,9 @@ pub struct VerifyWupCommand {
     /// Maximum directory depth when --recursive is set. 1 = top level only. Omit for unlimited
     #[arg(long = "max-depth", value_name = "N", requires = "recursive")]
     pub max_depth: Option<usize>,
+
+    #[command(flatten)]
+    pub keys: KeysArgs,
 }
 
 /// Decrypt a NUS-format Wii U title directory into a loadiine-style `meta/code/content` tree that Cemu can load directly
@@ -77,6 +84,9 @@ pub struct DecryptWupCommand {
         conflicts_with = "on_conflict"
     )]
     pub force: bool,
+
+    #[command(flatten)]
+    pub keys: KeysArgs,
 }
 
 /// Compress one or more Wii U titles into a Cemu-compatible .wua archive
@@ -87,12 +97,14 @@ pub struct DecryptWupCommand {
                   - loadiine directory: already-decrypted `meta/`, `code/`, `content/`\n  \
                   - NUS directory: `title.tmd`, `title.tik`, `*.app` (auto-decrypted)\n  \
                   - disc image: `.wud` or `.wux` file (requires per-disc key)\n\n\
-                  Disc images resolve their 16-byte master key automatically. Keys are\n  \
-                  resolved in order:\n  \
-                  1. `--key` flag, paired positionally with disc inputs\n  \
-                  2. sibling `<input>.key` file, or `game.key` in the same directory\n  \
-                  3. built-in key database, matched by filename\n  \
-                  4. built-in key database, probed against the disc\n\n\
+                  Disc images resolve their 16-byte master key automatically. A `--key`\n  \
+                  flag, paired positionally with disc inputs, is the only source for its\n  \
+                  disc. Otherwise keys are tried in order, and the first that decrypts\n  \
+                  the disc wins:\n  \
+                  1. `<input>.key`, then `game.key` beside the input\n  \
+                  2. `wiiu_disc.keys` and Cemu `keys.txt` in the input folder, the\n     \
+                  executable folder, the current folder and the config folder\n  \
+                  3. built-in key database, matched by filename, then probed\n\n\
                   Multiple titles (base + update + DLC) can be bundled into a single\n\
                   archive by passing each input as a separate positional argument.",
     after_long_help = "EXAMPLES:\n  Single title:    rom-converto wup compress -o game.wua ./title_base\n  Disc with key:   rom-converto wup compress -o game.wua --key game.key game.wud\n  Bundle titles:   rom-converto wup compress -o game.wua ./title_base ./title_update ./title_dlc\n"
@@ -111,7 +123,7 @@ pub struct CompressWupCommand {
     )]
     pub level: Option<i32>,
 
-    /// Disc master key file path(s). Applies only to disc image inputs. When supplied multiple times, keys are paired with disc inputs in the order they appear on the command line; the Nth `--key` applies to the Nth disc input. Non-disc inputs silently skip past their positional slot. Omit entirely to let the loader resolve automatically: sibling `<input>.key` or `game.key`, then the built-in key database by filename, then a probe of the built-in database
+    /// Disc key file(s): a raw 16-byte .key, a hex key, or a disc key list such as wiiu_disc.keys or Cemu keys.txt. Applies only to disc image inputs. When supplied multiple times, keys are paired with disc inputs in the order they appear on the command line; the Nth `--key` applies to the Nth disc input. Non-disc inputs silently skip past their positional slot. A disc with a `--key` uses only that file. Omit entirely to search automatically: `<input>.key` or `game.key` beside the input, then wiiu_disc.keys and keys.txt files, then the built-in key database
     #[arg(long = "key", value_name = "KEYFILE")]
     pub key: Vec<PathBuf>,
 
@@ -124,6 +136,9 @@ pub struct CompressWupCommand {
 
     #[command(flatten)]
     pub source: SourceArgs,
+
+    #[command(flatten)]
+    pub keys: KeysArgs,
 }
 
 /// Compress a .wud disc image to a WUX container
@@ -276,11 +291,12 @@ pub async fn run(command: WupCommands, ctx: DispatchCtx<'_>) -> Result<()> {
                 .cloned()
                 .unwrap_or_else(|| cmd.output.clone());
             cmd.source.apply(&mut options);
+            options.keys = cmd.keys.keys;
             batch::run(&run, "wup.compress", input, Some(cmd.output), options).await?;
         }
         WupCommands::Decrypt(cmd) => {
             ensure_input_exists(&cmd.input)?;
-            let options = RunOptions::from(batch::Common {
+            let mut options = RunOptions::from(batch::Common {
                 recursive: false,
                 output_dir: None,
                 output_template: None,
@@ -289,6 +305,7 @@ pub async fn run(command: WupCommands, ctx: DispatchCtx<'_>) -> Result<()> {
                 policy: resolve_policy(Some(cmd.on_conflict), cmd.force, ConflictPolicy::Error),
                 skip_space_check,
             });
+            options.keys = cmd.keys.keys;
             batch::run(&run, "wup.decrypt", cmd.input, Some(cmd.output), options).await?;
         }
         WupCommands::ToWux(cmd) => {
@@ -350,17 +367,25 @@ pub async fn run(command: WupCommands, ctx: DispatchCtx<'_>) -> Result<()> {
                     &progress,
                     &total_progress,
                     &cmd.input,
+                    cmd.key,
+                    cmd.keys.keys.as_deref(),
                     cmd.max_depth,
                     &cancel,
                 )
                 .await?
             } else {
                 ensure_input_exists(&cmd.input)?;
+                prepare(
+                    cmd.keys.keys.as_deref(),
+                    Some(&cmd.input),
+                    Some(Console::WiiU),
+                )?;
                 let resolved =
                     rom_converto_lib::util::resolve_input(&cmd.input, &["wud", "wux"], &cancel)?;
+                let key = DiscKeySource::new(&cmd.input, resolved.path(), cmd.key);
                 let result = verify_wup_async(
                     resolved.path().to_path_buf(),
-                    cmd.key,
+                    key,
                     &progress,
                     CancelToken::new(),
                 )
@@ -383,13 +408,10 @@ pub async fn run(command: WupCommands, ctx: DispatchCtx<'_>) -> Result<()> {
             }
         }
         WupCommands::Info(cmd) => {
-            let input = require_info_input(&cmd.input)?;
-            ensure_input_exists(input)?;
+            let input = cmd.prepared_input(Some(Console::WiiU))?;
             let resolved = rom_converto_lib::util::resolve_input(input, ALL_IMAGE_EXTS, &cancel)?;
-            let info = rom_converto_lib::nintendo::wup::info::read_info(
-                resolved.path(),
-                cmd.keys.as_deref(),
-            )?;
+            let key = DiscKeySource::new(input, resolved.path(), cmd.key.clone());
+            let info = rom_converto_lib::nintendo::wup::info::read_info(resolved.path(), &key)?;
             if let Some(dir) = &cmd.save_icon {
                 save_wup_image(&info, dir)?;
             }

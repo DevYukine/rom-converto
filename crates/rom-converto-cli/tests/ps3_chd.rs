@@ -341,7 +341,6 @@ fn clear_iso_with_3k3y_marker_without_decrypt_is_refused() {
     assert_refused_as_encrypted(&compress(&[], &iso, &chd), &chd);
 }
 
-#[cfg(feature = "embedded-keys")]
 #[test]
 fn encrypted_iso_with_decrypt_and_sibling_key_extracts_to_plain() {
     let dir = tempfile::tempdir().unwrap();
@@ -357,7 +356,6 @@ fn encrypted_iso_with_decrypt_and_sibling_key_extracts_to_plain() {
     assert_eq!(extract(&chd, &dir.path().join("out.iso")), plain);
 }
 
-#[cfg(feature = "embedded-keys")]
 #[test]
 fn encrypted_3k3y_iso_with_decrypt_extracts_with_watermark_zeroed() {
     let dir = tempfile::tempdir().unwrap();
@@ -373,7 +371,6 @@ fn encrypted_3k3y_iso_with_decrypt_extracts_with_watermark_zeroed() {
     assert_eq!(extract(&chd, &dir.path().join("out.iso")), plain);
 }
 
-#[cfg(feature = "embedded-keys")]
 #[test]
 fn wrong_key_with_decrypt_fails_and_leaves_no_chd() {
     let dir = tempfile::tempdir().unwrap();

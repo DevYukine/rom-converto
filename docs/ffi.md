@@ -82,7 +82,11 @@ options: `runner_schema.operations` lists every name and alias, and
 `runner_schema.common_options` the options shared across operations. Common
 options include `on_conflict`, `recursive`, `output_dir`, `output_template`,
 `max_depth`, `report`, `skip_space_check`, `verify_after`, `quick`,
-`skip_probe`, `media_patch`, and `title`. `output` and
+`skip_probe`, `media_patch`, and `title`. The key options are `keys` (`prod.keys`
+for `nx` operations, a console key file for the rest, either one for `info`, `organize`
+and `dat`), `key` (a disc key or disc key list), and
+`seeddb` (a 3DS `seeddb.bin`). Each names one file and replaces the search; see
+[Key files](keys.md). `output` and
 `options.output_template` cannot both be set. `dry_run: true` returns the plan
 without writing files.
 
@@ -138,7 +142,7 @@ the skip. An archive holding one is staged before the title count is read,
 and its dry run plans a write. A single-title XCI converts to one NSP.
 `nx.pack` and `nx2.pack` write one `.nup` or `.nx`. `options.format` (`nup` or `nx`) is
 required, and `level` is the zstd level 1 to 22 (default 3). `nx.pack` takes several
-Switch 1 files in `options.inputs` (the first names the record) and needs `options.keys`
+Switch 1 files in `options.inputs` (the first names the record) and needs `prod.keys`
 only for encrypted containers (DNSP, DXCI and RAW dumps need none); `nx2.pack` takes one input. Each refuses the other
 platform's content and writes nothing. `nx.unpack` and `nx2.unpack` write a RAW dump
 folder named after the input, next to it. `output` is that folder itself; `options.output_dir` is the parent that gets `<name>` under it, and an overwrite never touches its other files.

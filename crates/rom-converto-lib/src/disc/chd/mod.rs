@@ -62,9 +62,9 @@ pub struct ChdOptions {
     /// default level.
     pub level: Option<i32>,
     pub force: bool,
-    /// Naming basis for the sibling `.dkey` of a PS3 ISO to decrypt while
+    /// Where to look for the disc key of a PS3 ISO to decrypt while
     /// compressing. `None` refuses a PS3 ISO that is still encrypted.
-    pub decrypt: Option<PathBuf>,
+    pub decrypt: Option<crate::sony::ps3::Ps3KeySource>,
 }
 
 /// Validate the codec list and compression level in `opts` against

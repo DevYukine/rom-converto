@@ -97,12 +97,20 @@ stem.
 The page supports On conflict and Dry run. It never writes over the ROM or the patch.
 The CLI equivalent is `rom-converto patch apply`.
 
+### Key files
+
+The app uses the same key search as the CLI. The PS3 key picker accepts `.dkey`, `.key`,
+and `.keys` files. Inspect has one key picker: a `prod.keys` or console key file goes in as
+`keys`, and any other file, such as a `.dkey` or `wiiu_disc.keys`, as the disc key. Bundles
+send the Wii U disc key as `key`. Put key files beside the input or in the config folder. The app's own folder and working directory
+are not useful on macOS. See [Key files](keys.md).
+
 ### PS3 to CHD
 
 Compress to CHD takes a decrypted PS3 `.iso` and writes a DVD-mode CHD. RPCS3 opens it
 only in builds with CHD support (RPCS3 PR 19459, not in a release yet). The page refuses an
 encrypted PS3 ISO unless **Decrypt PS3** is on. That toggle decrypts while compressing and
-needs the disc key from the built-in database or a `.dkey` next to the ISO. It does nothing
+needs a disc key from the built-in database, or a `.dkey`, `.key`, or `ps3_disc.keys` in the search folders. It does nothing
 for other consoles. A 50 GB disc needs about 400 MB of memory for the CHD map while
 compressing. Inspect shows the PS3 title, title ID, region, version and icon of a PS3 CHD.
 

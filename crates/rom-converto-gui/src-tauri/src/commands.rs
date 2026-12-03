@@ -1,7 +1,9 @@
 use crate::info_cache::InfoCache;
 use crate::progress::TauriProgress;
 use rom_converto_lib::info::{DiscContent, InfoOptions, InfoResult, read_input_info};
-use rom_converto_lib::nintendo::nx::find_keys_file;
+use rom_converto_lib::keys::KeysError;
+use rom_converto_lib::keys::console::{is_disc_key_file, load_key_file};
+use rom_converto_lib::nintendo::nx::{find_keys_file, keys_dirs, switch_keys};
 use rom_converto_lib::runner::models::{ComparisonData, RunData, RunRequest, RunStatus};
 use rom_converto_lib::runner::{is_cancelled_error, run_request};
 use rom_converto_lib::util::HashCache;
@@ -316,7 +318,8 @@ pub fn cmd_file_size(path: PathBuf) -> u64 {
 /// status row. Home-relative results are shortened to `~` for display.
 #[tauri::command]
 pub fn cmd_nx_keys_resolve(keys: Option<PathBuf>) -> Option<String> {
-    find_keys_file(keys.as_deref()).map(|p| rom_converto_lib::util::contract_tilde(&p))
+    find_keys_file(keys.as_deref(), &keys_dirs(None))
+        .map(|p| rom_converto_lib::util::contract_tilde(&p))
 }
 
 #[tauri::command]
@@ -324,22 +327,30 @@ pub async fn cmd_read_info(
     cache: State<'_, Arc<InfoCache>>,
     input: PathBuf,
     keys: Option<PathBuf>,
+    key: Option<PathBuf>,
 ) -> Result<String, String> {
     let cache_inner = cache.inner().clone();
     let result = tokio::task::spawn_blocking(move || -> Result<Arc<InfoResult>, anyhow::Error> {
-        if let Some(key) = InfoCache::key_for(&input, keys.as_deref())
-            && let Some(hit) = cache_inner.get(&key)
+        // Inspect has one picker and sends it as `keys`: anything but a
+        // console or Switch key file there is a disc key.
+        let (keys, key) = match (keys, key) {
+            (Some(file), None) if !is_key_file(&file) => (None, Some(file)),
+            pair => pair,
+        };
+        if let Some(cache_key) = InfoCache::key_for(&input, keys.as_deref(), key.as_deref())
+            && let Some(hit) = cache_inner.get(&cache_key)
         {
             return Ok(hit);
         }
         let opts = InfoOptions {
             keys_path: keys.clone(),
-            parent_path: None,
+            key: key.clone(),
+            ..Default::default()
         };
         let info = read_input_info(&input, &opts, &CancelToken::new())?;
         let arc = Arc::new(info);
-        if let Some(key) = InfoCache::key_for(&input, keys.as_deref()) {
-            cache_inner.insert(key, arc.clone());
+        if let Some(cache_key) = InfoCache::key_for(&input, keys.as_deref(), key.as_deref()) {
+            cache_inner.insert(cache_key, arc.clone());
         }
         Ok(arc)
     })
@@ -347,6 +358,21 @@ pub async fn cmd_read_info(
     .map_err(err_to_string)?
     .map_err(err_to_string)?;
     serde_json::to_string(result.as_ref()).map_err(err_to_string)
+}
+
+/// True when `path` holds console or Switch keys, even wrong ones, or is a
+/// broken key file rather than a disc key file, so reading info with it
+/// reports why.
+fn is_key_file(path: &Path) -> bool {
+    switch_keys(Some(path)).is_some()
+        || match load_key_file(path) {
+            Ok(keys) => !keys.is_empty(),
+            Err(
+                KeysError::BadValue { .. } | KeysError::WrongKey { .. } | KeysError::Needs { .. },
+            ) => true,
+            Err(KeysError::Syntax { .. } | KeysError::Unrecognized(_)) => !is_disc_key_file(path),
+            Err(_) => false,
+        }
 }
 
 /// The frontend posts back the InfoResult JSON it already holds, so the
@@ -540,5 +566,41 @@ mod comparison_tests {
             ],
         );
         assert_eq!(v["status"], RunStatus::PartialFailure.as_i32());
+    }
+}
+
+#[cfg(test)]
+mod key_picker_tests {
+    use super::is_key_file;
+
+    #[test]
+    fn key_files_stay_keys_and_disc_keys_do_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let cases = [
+            ("prod.keys", "header_key = 0000\n", true),
+            ("wii.keys", "wii_common_key = 00\n", true),
+            (
+                "aes_keys.txt",
+                "slot0x3DKeyX = 00112233445566778899aabbccddeeff\nbroken\n",
+                true,
+            ),
+            (
+                "keys.txt",
+                "# Wii U\nstray\n00112233445566778899aabbccddeeff\n",
+                false,
+            ),
+            ("game.dkey", "00112233445566778899aabbccddeeff", false),
+            (
+                "ps3_disc.keys",
+                "Game = 00112233445566778899aabbccddeeff\n",
+                false,
+            ),
+        ];
+        for (name, contents, want) in cases {
+            let path = dir.path().join(name);
+            std::fs::write(&path, contents).unwrap();
+            assert_eq!(is_key_file(&path), want, "{name}");
+        }
+        assert!(is_key_file(&dir.path().join("missing.keys")));
     }
 }

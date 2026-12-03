@@ -158,12 +158,12 @@ pub fn is_nx_archive(input: &Path) -> bool {
 }
 
 /// Keys for verifying `input`: none for a `.nup` or `.nx`, else `prod.keys`
-/// from `explicit` or the default places.
-pub fn verify_keys(input: &Path, explicit: Option<&Path>) -> NxResult<KeySet> {
+/// from `explicit` or the first one in `dirs` (see [`load_keyset`]).
+pub fn verify_keys(input: &Path, explicit: Option<&Path>, dirs: &[PathBuf]) -> NxResult<KeySet> {
     if is_nx_archive(input) {
         return Ok(KeySet::default());
     }
-    load_keyset(explicit)
+    load_keyset(explicit, dirs)
 }
 
 /// Hashes every file of a `.nup`; a structure too damaged to open is one
@@ -675,5 +675,19 @@ mod tests {
         let result = verify_path(&nup);
         assert!(!result.ok);
         assert_eq!(result.ncas.len(), 1);
+    }
+
+    #[test]
+    fn verify_keys_reads_prod_keys_beside_the_input() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("prod.keys"),
+            format!("master_key_00 = {}\n", "11".repeat(16)),
+        )
+        .unwrap();
+        let input = dir.path().join("game.nsp");
+        let keys =
+            verify_keys(&input, None, &crate::nintendo::nx::keys_dirs(Some(&input))).unwrap();
+        assert_eq!(keys.master_key(0).unwrap(), &[0x11; 16]);
     }
 }

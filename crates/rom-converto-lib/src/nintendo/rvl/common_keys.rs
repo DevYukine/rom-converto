@@ -8,6 +8,7 @@
 //!
 //! The keys are only compiled in with the `embedded-keys` feature.
 
+use crate::keys::console::{self, ConsoleKey};
 use crate::util::embedded_keys::{EmbeddedKey, embedded_key};
 
 /// Standard retail Wii common key. Used to decrypt the partition title key
@@ -33,10 +34,11 @@ pub const VWII_COMMON_KEY: EmbeddedKey<[u8; 16]> =
 /// Returns [`crate::util::embedded_keys::NoEmbeddedKeys`] in a build
 /// without the `embedded-keys` feature.
 pub fn common_key(index: u8) -> EmbeddedKey<Option<[u8; 16]>> {
-    Ok(match index {
-        0 => Some(WII_COMMON_KEY?),
-        1 => Some(WII_KOREAN_COMMON_KEY?),
-        2 => Some(VWII_COMMON_KEY?),
-        _ => None,
-    })
+    let (id, embedded) = match index {
+        0 => (ConsoleKey::WiiCommonKey, WII_COMMON_KEY),
+        1 => (ConsoleKey::WiiKoreanCommonKey, WII_KOREAN_COMMON_KEY),
+        2 => (ConsoleKey::VwiiCommonKey, VWII_COMMON_KEY),
+        _ => return Ok(None),
+    };
+    console::key(id, embedded).map(Some)
 }

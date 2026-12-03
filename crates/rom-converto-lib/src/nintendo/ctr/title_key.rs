@@ -1,8 +1,7 @@
 pub(crate) mod error;
 
 use crate::nintendo::ctr::constants::{
-    CTR_COMMON_KEYS_HEX, CTR_DEFAULT_TITLE_KEY_PASSWORD, CTR_TITLE_KEY_PBKDF2_ITERATIONS,
-    CTR_TITLE_KEY_SECRET,
+    CTR_TITLE_KEY_PBKDF2_ITERATIONS, common_key, default_title_key_password, title_key_secret,
 };
 use crate::nintendo::ctr::title_key::error::{TitleKeyError, TitleKeyResult};
 use aes::Aes128;
@@ -28,7 +27,7 @@ pub fn generate_key(mut title_id: &str, password: &str) -> TitleKeyResult<String
     let tid = &title_id[2..];
 
     // secret || trimmed-title-id → bytes
-    let secret_hex = format!("{}{tid}", CTR_TITLE_KEY_SECRET?);
+    let secret_hex = format!("{}{tid}", encode(title_key_secret()?));
     let secret_bytes = decode(&secret_hex)?;
 
     let salt = md5::compute(&secret_bytes);
@@ -83,9 +82,9 @@ fn encrypt_title_key(
 pub fn generate_title_key(title_id: &str, password: Option<String>) -> TitleKeyResult<String> {
     let password = match password {
         Some(password) => password,
-        None => CTR_DEFAULT_TITLE_KEY_PASSWORD?.to_string(),
+        None => default_title_key_password()?,
     };
-    let common_key = hex::encode(CTR_COMMON_KEYS_HEX?[0]);
+    let common_key = encode(common_key(0).expect("3DS has common key 0")?);
 
     debug!("Using title id: {title_id}");
     debug!("Using common key: {common_key}");

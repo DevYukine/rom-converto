@@ -5,6 +5,7 @@ use super::disc::{DiscId, DiscImage};
 use super::error::{PsxPbpError, PsxPbpResult};
 use crate::disc::cd::{FRAMES_PER_SECOND, SECONDS_PER_MINUTE};
 use crate::disc::cue::models::Msf;
+use crate::keys::console::{self, ConsoleKey};
 use crate::util::embedded_keys::{EmbeddedKey, embedded_key};
 use crate::util::template::truncate_bytes;
 
@@ -31,6 +32,14 @@ pub(crate) static POPS_MULTIDISC_TABLE: EmbeddedKey<[u8; MULTIDISC_TABLE_LEN]> =
         "8C0EAE9D398CFE246521AD2D65A961DFD44A1303B4CD325FBDB0F4F98A70BE1E"
         "392C7DC0C1C66B81AA3C0653941BCEE54416CFDBB1E3897BA2D2E7D6C1266B58"
     ));
+/// The multi-disc table from a key file, else the embedded one. `None` when
+/// neither exists.
+pub(crate) fn pops_multidisc_table() -> Option<&'static [u8; MULTIDISC_TABLE_LEN]> {
+    match console::get(ConsoleKey::PspPopsMultidiscTable) {
+        Some(stored) => stored.try_into().ok(),
+        None => POPS_MULTIDISC_TABLE.as_ref().ok(),
+    }
+}
 /// Bytes of the PSTITLEIMG header; disc 1's PSISOIMG follows it.
 pub(crate) const PSTITLEIMG_LEN: u64 = DISC_ALIGN;
 

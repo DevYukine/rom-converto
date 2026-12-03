@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{nonpdrm, pfs};
 use crate::info::{ContentKind, Image};
+use crate::keys::console::{ConsoleKey, key};
 use crate::util::ProgressReporter;
 use crate::util::bytes::{u16_be, u32_be, u64_be};
 use crate::util::embedded_keys::{EmbeddedKey, embedded_key};
@@ -49,21 +50,25 @@ const MAX_ICON_BYTES: u64 = 4 << 20;
 /// with the file count, so they need far more headroom than an icon.
 const MAX_PFS_DB_BYTES: u64 = 64 << 20;
 
-const PKG_PS3_KEY: EmbeddedKey<[u8; 16]> = embedded_key!([
+pub(crate) const PKG_PS3_KEY: EmbeddedKey<[u8; 16]> = embedded_key!([
     0x2e, 0x7b, 0x71, 0xd7, 0xc9, 0xc9, 0xa1, 0x4e, 0xa3, 0x22, 0x1f, 0x18, 0x88, 0x28, 0xb8, 0xf8,
 ]);
-const PKG_PSP_KEY: EmbeddedKey<[u8; 16]> = embedded_key!([
+pub(crate) const PKG_PSP_KEY: EmbeddedKey<[u8; 16]> = embedded_key!([
     0x07, 0xf2, 0xc6, 0x82, 0x90, 0xb5, 0x0d, 0x2c, 0x33, 0x81, 0x8d, 0x70, 0x9b, 0x60, 0xe6, 0x2b,
 ]);
-const PKG_VITA_2: EmbeddedKey<[u8; 16]> = embedded_key!([
+pub(crate) const PKG_VITA_2: EmbeddedKey<[u8; 16]> = embedded_key!([
     0xe3, 0x1a, 0x70, 0xc9, 0xce, 0x1d, 0xd7, 0x2b, 0xf3, 0xc0, 0x62, 0x29, 0x63, 0xf2, 0xec, 0xcb,
 ]);
-const PKG_VITA_3: EmbeddedKey<[u8; 16]> = embedded_key!([
+pub(crate) const PKG_VITA_3: EmbeddedKey<[u8; 16]> = embedded_key!([
     0x42, 0x3a, 0xca, 0x3a, 0x2b, 0xd5, 0x64, 0x9f, 0x96, 0x86, 0xab, 0xad, 0x6f, 0xd8, 0x80, 0x1f,
 ]);
-const PKG_VITA_4: EmbeddedKey<[u8; 16]> = embedded_key!([
+pub(crate) const PKG_VITA_4: EmbeddedKey<[u8; 16]> = embedded_key!([
     0xaf, 0x07, 0xfd, 0x59, 0x65, 0x25, 0x27, 0xba, 0xf1, 0x33, 0x89, 0x66, 0x8b, 0x17, 0xd9, 0xea,
 ]);
+
+fn ps3_pkg_key() -> EmbeddedKey<[u8; 16]> {
+    key(ConsoleKey::Ps3PkgKey, PKG_PS3_KEY)
+}
 
 /// Console family a PSN `.pkg` targets.
 ///
@@ -751,7 +756,7 @@ fn read_items(
             }
 
             let key = if psp_style && psp_type != 0x90 {
-                PKG_PS3_KEY?
+                ps3_pkg_key()?
             } else {
                 *main_key
             };
@@ -883,13 +888,13 @@ fn ctr_at(key: &[u8; 16], iv: &[u8; 16], offset: u64) -> Result<Aes128Ctr> {
 /// PS3 packages always use the PS3 key, regardless of `key_type`.
 fn derive_key(key_type: u8, iv: &[u8; 16], platform: PkgPlatform) -> Result<[u8; 16]> {
     if platform == PkgPlatform::Ps3 {
-        return Ok(PKG_PS3_KEY?);
+        return Ok(ps3_pkg_key()?);
     }
     let vita_key = match key_type {
-        1 => return Ok(PKG_PSP_KEY?),
-        2 => PKG_VITA_2?,
-        3 => PKG_VITA_3?,
-        4 => PKG_VITA_4?,
+        1 => return Ok(key(ConsoleKey::PspPkgKey, PKG_PSP_KEY)?),
+        2 => key(ConsoleKey::VitaPkgKey2, PKG_VITA_2)?,
+        3 => key(ConsoleKey::VitaPkgKey3, PKG_VITA_3)?,
+        4 => key(ConsoleKey::VitaPkgKey4, PKG_VITA_4)?,
         other => bail!("vita pkg: unsupported key type {other}"),
     };
     let mut block = *iv;

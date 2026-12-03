@@ -1,4 +1,4 @@
-use crate::commands::{BatchArgs, ConflictPolicyArg};
+use crate::commands::{BatchArgs, ConflictPolicyArg, KeysArgs};
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
@@ -62,6 +62,9 @@ pub struct DatVerifyCommand {
     /// Trust a zip's own CRC32 for an eligible cartridge image instead of extracting and hashing it. Falls back automatically when the archive checksum alone does not verify
     #[arg(long, default_value_t = false)]
     pub quick: bool,
+
+    #[command(flatten)]
+    pub keys: KeysArgs,
 }
 
 #[cfg(test)]
@@ -189,6 +192,9 @@ pub struct DatScanCommand {
     /// Trust a zip's own CRC32 for an eligible cartridge image instead of extracting and hashing it. Falls back automatically when the archive checksum alone does not verify
     #[arg(long, default_value_t = false)]
     pub quick: bool,
+
+    #[command(flatten)]
+    pub keys: KeysArgs,
 }
 
 #[cfg(test)]
@@ -285,6 +291,9 @@ pub struct DatRenameCommand {
     /// Playmatch API base URL (defaults to the public instance)
     #[arg(long = "api-base", value_name = "URL")]
     pub api_base: Option<String>,
+
+    #[command(flatten)]
+    pub keys: KeysArgs,
 }
 
 #[cfg(test)]
@@ -370,6 +379,9 @@ pub struct DatIdentifyCommand {
     /// Maximum checksum tier escalation may reach when the floor tier alone does not verify: crc32, md5, sha1, sha256 (default: sha256)
     #[arg(long = "input-checksum-max", value_name = "ALGO")]
     pub input_checksum_max: Option<String>,
+
+    #[command(flatten)]
+    pub keys: KeysArgs,
 }
 
 #[cfg(test)]
@@ -493,6 +505,9 @@ pub struct DatFixdatCommand {
     /// Playmatch API base URL (defaults to the public instance)
     #[arg(long = "api-base", value_name = "URL")]
     pub api_base: Option<String>,
+
+    #[command(flatten)]
+    pub keys: KeysArgs,
 }
 
 #[cfg(test)]
@@ -646,6 +661,7 @@ pub async fn run(command: DatCommands, ctx: DispatchCtx<'_>) -> Result<()> {
             }
             recursive = cmd.recursive;
             req.operation = "dat.verify".to_string();
+            opts.keys = cmd.keys.keys;
             req.input = Some(cmd.input);
             opts.algo = Some(cmd.algo);
             opts.max_depth = cmd.batch.max_depth;
@@ -658,6 +674,7 @@ pub async fn run(command: DatCommands, ctx: DispatchCtx<'_>) -> Result<()> {
         DatCommands::Scan(cmd) => {
             require_dir(&cmd.input)?;
             req.operation = "dat.scan".to_string();
+            opts.keys = cmd.keys.keys;
             req.input = Some(cmd.input);
             opts.algo = Some(cmd.algo);
             opts.max_depth = cmd.max_depth;
@@ -672,6 +689,7 @@ pub async fn run(command: DatCommands, ctx: DispatchCtx<'_>) -> Result<()> {
                 ensure_input_exists(&cmd.input)?;
             }
             req.operation = "dat.rename".to_string();
+            opts.keys = cmd.keys.keys;
             req.input = Some(cmd.input);
             opts.max_depth = cmd.max_depth;
             opts.on_conflict = Some(
@@ -688,6 +706,7 @@ pub async fn run(command: DatCommands, ctx: DispatchCtx<'_>) -> Result<()> {
         DatCommands::Identify(cmd) => {
             ensure_input_exists(&cmd.input)?;
             req.operation = "dat.identify".to_string();
+            opts.keys = cmd.keys.keys;
             req.input = Some(cmd.input);
             opts.algo = Some(cmd.algo);
             fill(&mut opts.api_base, cmd.api_base);
@@ -697,6 +716,7 @@ pub async fn run(command: DatCommands, ctx: DispatchCtx<'_>) -> Result<()> {
         DatCommands::Fixdat(cmd) => {
             require_dir(&cmd.input)?;
             req.operation = "dat.fixdat".to_string();
+            opts.keys = cmd.keys.keys;
             req.input = Some(cmd.input);
             req.output = Some(cmd.output);
             opts.platform = cmd.platform;

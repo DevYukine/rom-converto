@@ -379,12 +379,18 @@ async fn plan_unit(
     // disk-heavy: it belongs on the blocking pool like every other read.
     let info_source = source.to_path_buf();
     let info_keys = req.options.keys.clone();
+    let info_key = req.options.key.clone();
+    let info_seeddb = req.options.seeddb.clone();
+    let info_basis = primary.clone();
     let info = tokio::task::spawn_blocking(move || {
         crate::info::read_info(
             &info_source,
             &InfoOptions {
                 keys_path: info_keys,
                 parent_path: None,
+                key: info_key,
+                basis: Some(info_basis),
+                seeddb: info_seeddb,
             },
         )
     })

@@ -1,3 +1,4 @@
+use crate::commands::KeysArgs;
 use crate::commands::info_command::InfoCommand;
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
@@ -33,6 +34,9 @@ pub struct ExtractCommand {
     /// Directory to extract into, created if missing
     #[arg(value_name = "OUTPUT_DIR")]
     pub output_dir: PathBuf,
+
+    #[command(flatten)]
+    pub keys: KeysArgs,
 }
 
 /// Runs one `vita` subcommand.
@@ -59,15 +63,16 @@ pub async fn run(command: VitaCommands, ctx: DispatchCtx<'_>) -> Result<()> {
     };
     match command {
         VitaCommands::Info(cmd) => {
-            if cmd.keys.is_some() {
-                anyhow::bail!("--keys is only supported by nx, wup, and ps3 info");
-            }
             let input = require_info_input(&cmd.input)?;
             ensure_input_exists(input)?;
             let resolved = rom_converto_lib::util::resolve_input(input, &["vpk", "pkg"], &cancel)?;
             let info = rom_converto_lib::info::read_info(
                 resolved.path(),
-                &rom_converto_lib::info::InfoOptions::default(),
+                &rom_converto_lib::info::InfoOptions {
+                    keys_path: cmd.keys.clone(),
+                    basis: Some(input.to_path_buf()),
+                    ..Default::default()
+                },
             )?;
             if let Some(dir) = &cmd.save_icon {
                 save_info_icon(&info, dir)?;
@@ -76,7 +81,7 @@ pub async fn run(command: VitaCommands, ctx: DispatchCtx<'_>) -> Result<()> {
         }
         VitaCommands::Extract(cmd) => {
             ensure_input_exists(&cmd.input)?;
-            let options = RunOptions::from(batch::Common {
+            let mut options = RunOptions::from(batch::Common {
                 recursive: false,
                 output_dir: None,
                 output_template: None,
@@ -85,6 +90,7 @@ pub async fn run(command: VitaCommands, ctx: DispatchCtx<'_>) -> Result<()> {
                 policy: ConflictPolicy::Error,
                 skip_space_check,
             });
+            options.keys = cmd.keys.keys;
             batch::run(
                 &run,
                 "vita.extract",

@@ -5,7 +5,7 @@
 //! and icon live in an XDBF resource inside the basefile, which has to be
 //! decrypted and decompressed first ([`basefile`]).
 
-mod basefile;
+pub(crate) mod basefile;
 mod xdbf;
 
 use serde::{Deserialize, Serialize};

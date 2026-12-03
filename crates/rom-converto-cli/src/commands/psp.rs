@@ -1,12 +1,13 @@
-use crate::commands::ConflictPolicyArg;
 use crate::commands::info_command::InfoCommand;
+use crate::commands::{ConflictPolicyArg, KeysArgs};
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
-use crate::commands::support::{DispatchCtx, require_info_input, save_pbp_icon};
+use crate::commands::support::{DispatchCtx, save_pbp_icon};
 use crate::util::{ensure_input_exists, resolve_policy};
 use crate::{batch, info_print};
 use anyhow::Result;
+use rom_converto_lib::keys::console::Console;
 use rom_converto_lib::runner::models::RunOptions;
 use rom_converto_lib::util::ConflictPolicy;
 
@@ -78,6 +79,9 @@ pub struct ToIsoCommand {
     /// Write a run report to FILE. Format inferred from the extension: .csv, .json, .html or .htm. Unknown extensions default to JSON. The file is overwritten directly
     #[arg(long = "report", value_name = "FILE")]
     pub report: Option<PathBuf>,
+
+    #[command(flatten)]
+    pub keys: KeysArgs,
 }
 
 /// Runs one `psp` subcommand.
@@ -104,11 +108,7 @@ pub async fn run(command: PspCommands, ctx: DispatchCtx<'_>) -> Result<()> {
     };
     match command {
         PspCommands::Info(cmd) => {
-            if cmd.keys.is_some() {
-                anyhow::bail!("--keys is only supported by nx, wup, and ps3 info");
-            }
-            let input = require_info_input(&cmd.input)?;
-            ensure_input_exists(input)?;
+            let input = cmd.prepared_input(Some(Console::Psp))?;
             let resolved = rom_converto_lib::util::resolve_input(input, &["pbp"], &cancel)?;
             let info = rom_converto_lib::sony::psp::read_info(resolved.path())?;
             if let Some(dir) = &cmd.save_icon {
@@ -138,7 +138,7 @@ pub async fn run(command: PspCommands, ctx: DispatchCtx<'_>) -> Result<()> {
         }
         PspCommands::ToIso(cmd) => {
             ensure_input_exists(&cmd.input)?;
-            let options = RunOptions::from(batch::Common {
+            let mut options = RunOptions::from(batch::Common {
                 recursive: false,
                 output_dir: None,
                 output_template: cmd.output_template,
@@ -147,6 +147,7 @@ pub async fn run(command: PspCommands, ctx: DispatchCtx<'_>) -> Result<()> {
                 policy: resolve_policy(Some(cmd.on_conflict), cmd.force, ConflictPolicy::Error),
                 skip_space_check,
             });
+            options.keys = cmd.keys.keys;
             batch::run(&run, "psp.to_iso", cmd.input, cmd.output, options).await?;
         }
     }

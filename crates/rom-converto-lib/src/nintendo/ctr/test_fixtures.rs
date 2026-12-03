@@ -299,6 +299,20 @@ pub fn make_ncch_header_bytes(title_id: u64) -> Vec<u8> {
     bytes
 }
 
+/// Build a `seeddb.bin`: a count, 12 padding bytes, then per entry the
+/// title id (little-endian), its seed and 8 padding bytes. Title ids are
+/// big-endian `u64` values.
+pub fn make_seeddb(entries: &[(u64, [u8; 16])]) -> Vec<u8> {
+    let mut bytes = (entries.len() as u32).to_le_bytes().to_vec();
+    bytes.resize(16, 0);
+    for (title_id, seed) in entries {
+        bytes.extend_from_slice(&title_id.to_le_bytes());
+        bytes.extend_from_slice(seed);
+        bytes.extend_from_slice(&[0; 8]);
+    }
+    bytes
+}
+
 /// Build the bytes of a minimal NCSD image: magic and image size at 0x100,
 /// a partition table at 0x120 with a single boot (index 0) NoCrypto NCCH
 /// partition, and every other slot left zeroed.

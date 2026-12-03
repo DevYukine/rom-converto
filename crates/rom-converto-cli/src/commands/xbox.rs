@@ -3,7 +3,7 @@ use crate::commands::info_command::InfoCommand;
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
-use crate::commands::support::{ALL_IMAGE_EXTS, DispatchCtx, require_info_input, save_xbox_icon};
+use crate::commands::support::{ALL_IMAGE_EXTS, DispatchCtx, save_xbox_icon};
 use crate::util::{ensure_input_exists, resolve_policy};
 use crate::{batch, info_print};
 use anyhow::Result;
@@ -143,11 +143,7 @@ pub async fn run(command: XboxCommands, ctx: DispatchCtx<'_>) -> Result<()> {
             .await?;
         }
         XboxCommands::Info(cmd) => {
-            if cmd.keys.is_some() {
-                anyhow::bail!("--keys is only supported by nx and wup info");
-            }
-            let input = require_info_input(&cmd.input)?;
-            ensure_input_exists(input)?;
+            let input = cmd.prepared_input(None)?;
             let resolved = rom_converto_lib::util::resolve_input(input, ALL_IMAGE_EXTS, &cancel)?;
             let info = rom_converto_lib::microsoft::xbox::read_info(resolved.path())?;
             if let Some(dir) = &cmd.save_icon {

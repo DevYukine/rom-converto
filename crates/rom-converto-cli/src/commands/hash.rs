@@ -1,4 +1,4 @@
-use crate::commands::BatchArgs;
+use crate::commands::{BatchArgs, KeysArgs};
 use clap::Parser;
 use std::path::PathBuf;
 
@@ -6,6 +6,7 @@ use crate::batch;
 use crate::commands::support::{DispatchCtx, hash_single, require_dir};
 use crate::util::ensure_input_exists;
 use anyhow::Result;
+use rom_converto_lib::keys::console::{Console, prepare};
 use rom_converto_lib::util::{HASH_MEMBER_EXTS, parse_algos, resolve_for_hash};
 
 /// Compute checksums for a file or, with --recursive, every file in a directory
@@ -31,6 +32,9 @@ pub struct HashCommand {
 
     #[command(flatten)]
     pub batch: BatchArgs,
+
+    #[command(flatten)]
+    pub keys: KeysArgs,
 }
 
 /// Runs one `hash` subcommand.
@@ -50,6 +54,7 @@ pub async fn run(cmd: crate::commands::hash::HashCommand, ctx: DispatchCtx<'_>) 
             &total_progress,
             &cmd.input,
             &algos,
+            cmd.keys.keys.as_deref(),
             cmd.batch.max_depth,
             cmd.batch.report.as_deref(),
             cache,
@@ -58,6 +63,12 @@ pub async fn run(cmd: crate::commands::hash::HashCommand, ctx: DispatchCtx<'_>) 
         .await?;
     } else {
         ensure_input_exists(&cmd.input)?;
+        // NKit Wii images decode with the Wii common key.
+        prepare(
+            cmd.keys.keys.as_deref(),
+            Some(&cmd.input),
+            Some(Console::Wii),
+        )?;
         let input = cmd.input.clone();
         let token = cancel.clone();
         let resolved = tokio::task::spawn_blocking(move || {

@@ -244,6 +244,15 @@ impl SourceArgs {
     }
 }
 
+/// The `--keys` console key file shared by every command whose operation
+/// uses console keys.
+#[derive(Args, Debug, Clone, Default, Eq, PartialEq)]
+pub struct KeysArgs {
+    /// Console key file to use instead of searching for one (prod.keys, aes_keys.txt, bios7.bin, wii.keys, ...). See docs/keys.md
+    #[arg(long = "keys", value_name = "FILE")]
+    pub keys: Option<PathBuf>,
+}
+
 /// The `--max-depth` / `--report` pair shared by the recursive commands.
 /// `--recursive` itself stays per-command since its help text names the
 /// extensions that command walks.
@@ -296,6 +305,32 @@ mod tests {
         assert!(cli.no_cache);
         let cli = Cli::try_parse_from(["bin", "hash", "game.iso", "--rebuild-cache"]).unwrap();
         assert!(cli.rebuild_cache);
+    }
+
+    #[test]
+    fn keys_flag_parses_on_every_console_key_family() {
+        for args in [
+            &["ctr", "decrypt", "game.cia"][..],
+            &["ctr", "info", "game.cia"],
+            &["ntr", "decrypt", "game.nds"],
+            &["rvl", "compress", "game.iso"],
+            &["dol", "verify", "game.iso"],
+            &["wup", "verify", "game.wud"],
+            &["psp", "to-iso", "game.pbp"],
+            &["psx", "to-pbp", "game.cue"],
+            &["vita", "extract", "game.pkg", "out"],
+            &["xenon", "convert", "game.iso"],
+            &["hash", "game.iso"],
+            &["dat", "verify", "game.iso"],
+        ] {
+            let argv: Vec<&str> = ["bin"]
+                .into_iter()
+                .chain(args.iter().copied())
+                .chain(["--keys", "aes_keys.txt"])
+                .collect();
+            let cli = Cli::try_parse_from(&argv);
+            assert!(cli.is_ok(), "{argv:?}: {cli:?}");
+        }
     }
 
     #[test]
@@ -517,6 +552,10 @@ mod tests {
                 // --max-depth is only accepted alongside --recursive.
                 if field == "max_depth" && recursive {
                     tokens.insert(0, "--recursive".to_string());
+                }
+                // chd compress takes --key only alongside --decrypt.
+                if field == "key" && cmd.get_arguments().any(|a| a.get_id() == "decrypt") {
+                    tokens.insert(0, "--decrypt".to_string());
                 }
                 // On conversion commands --verify-after gates --delete-source.
                 if field == "verify_after"

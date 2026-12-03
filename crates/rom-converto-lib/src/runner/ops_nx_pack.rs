@@ -4,15 +4,15 @@ use super::invalid_arg;
 use super::models::{RunData, RunOptions, RunRequest, RunResponse};
 use super::ops::{
     ConvertTarget, batch_dir_output, conflict_policy, convert_op, dir_conflict_write,
-    dir_op_record, planned, preflight_space, prepare_output_dir, required_input, skipped,
-    stage_input, staged_path,
+    dir_op_record, key_basis, planned, preflight_space, prepare_output_dir, required_input,
+    skipped, stage_input, staged_path,
 };
 use super::ops_misc::{extract_response, option_inputs, plans_response};
 use super::organize::location_under_root;
 use crate::nintendo::nx::pack::switch1;
 use crate::nintendo::nx::{
-    NxError, PackFormat, Platform, RebuildPlan, load_keyset, pack_async, plan_pack, plan_rebuild,
-    plan_unpack, rebuild_async, unpack_async,
+    NxError, PackFormat, Platform, RebuildPlan, keys_dirs, load_keyset, pack_async, plan_pack,
+    plan_rebuild, plan_unpack, rebuild_async, unpack_async,
 };
 use crate::util::fs::{file_len, has_ext};
 use crate::util::{
@@ -111,6 +111,7 @@ pub(crate) async fn nx_pack(
     };
     let default = derive_pack_path(&req.options, &basis);
     let keys_path = req.options.keys.clone();
+    let keys_dirs = keys_dirs(Some(key_basis(&req, &first)));
     let mut plan = tokio::task::spawn_blocking(move || -> Result<_> {
         // Only Switch 1 containers need keys, and Switch 2 has none. A
         // missing default key file is fine until an encrypted NCA needs it.
@@ -121,7 +122,7 @@ pub(crate) async fn nx_pack(
                 }
                 .into());
             }
-            match load_keyset(keys_path.as_deref()) {
+            match load_keyset(keys_path.as_deref(), &keys_dirs) {
                 Err(NxError::KeyfileMissing(_)) if keys_path.is_none() => None,
                 keys => Some(keys?),
             }

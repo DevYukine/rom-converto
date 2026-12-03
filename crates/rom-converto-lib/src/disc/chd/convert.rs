@@ -72,9 +72,9 @@ pub(crate) async fn convert_iso_to_chd_with_kind(
 
     let ps3 = if kind == DiscKind::Ps3 {
         let plan_path = iso_path.clone();
-        let key_basis = opts.decrypt.clone();
+        let key = opts.decrypt.clone();
         tokio::task::spawn_blocking(move || {
-            crate::sony::ps3::plan_chd_source(&plan_path, key_basis.as_deref())
+            crate::sony::ps3::plan_chd_source(&plan_path, key.as_ref())
         })
         .await??
     } else {

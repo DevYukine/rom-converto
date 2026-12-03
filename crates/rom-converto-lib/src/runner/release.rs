@@ -13,6 +13,8 @@ use super::organize::{
 };
 use crate::dat::units::{DatUnit, collect_units};
 use crate::disc::cue::CueParser;
+use crate::keys::disc_list::parse_disc_keys;
+use crate::keys::search::read_capped;
 use crate::nintendo::wup::disc::sector_stream::split_part_number;
 use crate::util::fs::{has_ext, is_os_junk_file};
 use crate::util::{CancelToken, Cancelled, FileStatus, ProgressReporter, is_archive_path};
@@ -1061,11 +1063,13 @@ async fn remove_dir_source(dir: &Path, outputs: &[PathBuf]) -> std::io::Result<b
 }
 
 /// The per-game key files the conversion read beside its images: a PS3
-/// disc's `<iso>.dkey` (named after the member for an archive), and for a
-/// Wii U disc compressed into a WUA, whose content is decrypted, the key
-/// its own lookup reads: `<disc>.key`, else the `game.key` beside a
-/// `game.wud` or `game_part1.wud`, unless another disc in the folder still
-/// falls back to it. A re-encode to WUX or WUD keeps every key, since its
+/// disc's `<iso>.dkey` and `<iso>.key` (named after the member for an
+/// archive, unless another disc beside it has that name), and for a Wii U
+/// disc compressed into a WUA, whose content is decrypted, the key its own
+/// lookup reads: `<disc>.key`, else the `game.key` beside a `game.wud` or
+/// `game_part1.wud`, unless another disc in the folder still falls back to
+/// it. Each goes only when it holds one disc key; a disc key list shared by
+/// many discs never goes. A re-encode to WUX or WUD keeps every key, since its
 /// output still needs one, and with a key passed by option the conversion
 /// read that one, so none goes. Returns the keys and notes on kept ones.
 async fn key_files(
@@ -1106,7 +1110,25 @@ async fn key_files(
                 } else {
                     source.to_path_buf()
                 };
-                keys.push(basis.with_extension("dkey"));
+                let found = ["dkey", "key"]
+                    .map(|ext| basis.with_extension(ext))
+                    .into_iter()
+                    .filter(|key| holds_one_disc_key(key));
+                // A member, which the archive names, may share its name with
+                // another disc in the folder, and that disc's key must stay.
+                match is_archive_path(source)
+                    .then(|| same_named_disc(&basis, source))
+                    .flatten()
+                {
+                    Some(other) => notes.extend(found.map(|key| {
+                        format!(
+                            "kept {}: {} shares its name",
+                            key.display(),
+                            other.display()
+                        )
+                    })),
+                    None => keys.extend(found),
+                }
             }
         }
         "wup.compress" => {
@@ -1123,6 +1145,9 @@ async fn key_files(
                 } else {
                     continue;
                 };
+                if !holds_one_disc_key(&key) {
+                    continue;
+                }
                 if key
                     .file_name()
                     .is_some_and(|name| name.eq_ignore_ascii_case("game.key"))
@@ -1143,6 +1168,38 @@ async fn key_files(
     let mut seen = HashSet::new();
     keys.retain(|key| key.is_file() && seen.insert(entry_location(key)));
     Ok((keys, notes))
+}
+
+/// Whether `path` holds exactly one disc key: 16 raw bytes or one key line.
+/// A list of many discs, or a `.key` of another kind such as a Keynote
+/// document, is not a per-game key.
+fn holds_one_disc_key(path: &Path) -> bool {
+    read_capped(path).is_ok_and(|bytes| {
+        let list = parse_disc_keys(&bytes);
+        list.entries.len() == 1 && list.skipped_lines.is_empty()
+    })
+}
+
+/// A file beside `basis` named like it, other than `source` and disc key
+/// files: another disc an archive member is named like. The filesystem
+/// resolves each name, so a member matches in case or Unicode form wherever
+/// the key lookup would. A name that resolves to `source` is the archive
+/// itself; a canonical path that differs only in spelling keeps the key.
+fn same_named_disc(basis: &Path, source: &Path) -> Option<PathBuf> {
+    let exts: BTreeSet<OsString> = std::fs::read_dir(basis.parent()?)
+        .ok()?
+        .flatten()
+        .filter_map(|entry| entry.path().extension().map(OsString::from))
+        .collect();
+    let source = source.canonicalize().ok();
+    exts.into_iter()
+        .map(|ext| basis.with_extension(ext))
+        .find(|path| {
+            !has_ext(path, "dkey")
+                && !has_ext(path, "key")
+                && path.is_file()
+                && path.canonicalize().ok() != source
+        })
 }
 
 /// A first-part disc image beside `disc`, other than this run's `sources`,
@@ -1284,8 +1341,12 @@ mod tests {
     }
 
     fn write(path: &Path) -> PathBuf {
+        write_with(path, b"x")
+    }
+
+    fn write_with(path: &Path, contents: &[u8]) -> PathBuf {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, b"x").unwrap();
+        std::fs::write(path, contents).unwrap();
         path.to_path_buf()
     }
 
@@ -1536,14 +1597,32 @@ mod tests {
         let output = write(&dir.path().join("out/Game.iso"));
 
         let iso = write(&dir.path().join("ps3/Game.iso"));
-        let dkey = write(&dir.path().join("ps3/Game.dkey"));
+        let dkey = write_with(
+            &dir.path().join("ps3/Game.dkey"),
+            "24".repeat(16).as_bytes(),
+        );
+        let key = write_with(&dir.path().join("ps3/Game.key"), &[0x24; 16]);
+        let list = write(&dir.path().join("ps3/ps3_disc.keys"));
         let (removed, failures, kept) =
             release(&request("ps3.decrypt", &iso, false), &single(&iso), &output).await;
-        assert_eq!(removed, [iso, dkey]);
+        assert_eq!(removed, [iso, dkey, key]);
+        assert!(list.exists());
         assert!(
             failures.is_empty() && kept.is_empty(),
             "{failures:?} {kept:?}"
         );
+
+        // A list of many discs, or a .key that holds no disc key, stays.
+        let iso = write(&dir.path().join("lists/Game.iso"));
+        let dkey = write_with(
+            &dir.path().join("lists/Game.dkey"),
+            format!("{}\n{}\n", "24".repeat(16), "25".repeat(16)).as_bytes(),
+        );
+        let key = write(&dir.path().join("lists/Game.key"));
+        let (removed, ..) =
+            release(&request("ps3.decrypt", &iso, false), &single(&iso), &output).await;
+        assert_eq!(removed, [iso]);
+        assert!(dkey.exists() && key.exists());
 
         // A sheet still reads the image, so it stays and so does its key.
         let iso = write(&dir.path().join("sheet/Game.iso"));
@@ -1578,7 +1657,7 @@ mod tests {
         let zip = dir.path().join("zip/Game (Disc).zip");
         std::fs::create_dir_all(zip.parent().unwrap()).unwrap();
         write_zip(&zip, &[("Game.iso", b"iso")]);
-        let dkey = write(&dir.path().join("zip/Game.dkey"));
+        let dkey = write_with(&dir.path().join("zip/Game.dkey"), &[0x24; 16]);
         let (removed, failures, kept) =
             release(&request("ps3.decrypt", &zip, false), &single(&zip), &output).await;
         assert_eq!(removed, [zip.clone(), dkey.clone()]);
@@ -1587,6 +1666,46 @@ mod tests {
             "{failures:?} {kept:?}"
         );
         assert!(!zip.exists() && !dkey.exists());
+
+        // A member named like another disc in the folder leaves its key.
+        let zip = dir.path().join("crafted/Other.zip");
+        std::fs::create_dir_all(zip.parent().unwrap()).unwrap();
+        write_zip(&zip, &[("Victim.iso", b"iso")]);
+        let victim = write(&dir.path().join("crafted/Victim.iso"));
+        let dkey = write_with(&dir.path().join("crafted/Victim.dkey"), &[0x24; 16]);
+        let (removed, _, kept) =
+            release(&request("ps3.decrypt", &zip, false), &single(&zip), &output).await;
+        assert_eq!(removed, [zip]);
+        assert!(kept[0].contains("Victim.iso shares its name"), "{kept:?}");
+        assert!(victim.exists() && dkey.exists());
+
+        // So does one that differs only in case. A case-insensitive
+        // filesystem resolves it to the victim's key; a case-sensitive one
+        // finds no key of that name.
+        let zip = dir.path().join("crafted/Other.zip");
+        write_zip(&zip, &[("VICTIM.iso", b"iso")]);
+        let case_insensitive = dir.path().join("crafted/VICTIM.dkey").is_file();
+        let (removed, _, kept) =
+            release(&request("ps3.decrypt", &zip, false), &single(&zip), &output).await;
+        assert_eq!(removed, [zip]);
+        assert!(victim.exists() && dkey.exists());
+        if case_insensitive {
+            assert!(kept[0].contains("shares its name"), "{kept:?}");
+        } else {
+            // There, a crafted Game.zip with member GAME.iso is not the
+            // victim's GAME.zip, whose GAME.dkey stays.
+            let folder = dir.path().join("cased");
+            let zip = folder.join("Game.zip");
+            std::fs::create_dir_all(&folder).unwrap();
+            write_zip(&zip, &[("GAME.iso", b"iso")]);
+            write_zip(&folder.join("GAME.zip"), &[("GAME.iso", b"iso")]);
+            let dkey = write_with(&folder.join("GAME.dkey"), &[0x24; 16]);
+            let (removed, _, kept) =
+                release(&request("ps3.decrypt", &zip, false), &single(&zip), &output).await;
+            assert_eq!(removed, [zip]);
+            assert!(kept[0].contains("GAME.zip shares its name"), "{kept:?}");
+            assert!(dkey.exists());
+        }
 
         // A WUX keeps its content encrypted and still needs the key.
         let wud = write(&dir.path().join("wiiu/Game.wud"));
@@ -1606,18 +1725,22 @@ mod tests {
         // Its own key, and game.key stays for the others.
         let folder = dir.path().join("own");
         let disc = write(&folder.join("Disc.wud"));
-        let own = write(&folder.join("Disc.key"));
-        let game_key = write(&folder.join("game.key"));
+        let own = write_with(&folder.join("Disc.key"), &[0x24; 16]);
+        let game_key = write_with(&folder.join("game.key"), &[0x25; 16]);
+        let lists = [
+            write(&folder.join("wiiu_disc.keys")),
+            write(&folder.join("keys.txt")),
+        ];
         let (removed, ..) = release(&compress(&disc), &single(&disc), &output).await;
         assert_eq!(removed, [disc, own]);
-        assert!(game_key.exists());
+        assert!(game_key.exists() && lists.iter().all(|list| list.exists()));
 
         // Another disc falls back to game.key, which only a game.wud or
         // game_part1.wud reads as its own.
         let folder = dir.path().join("shared");
         let disc = write(&folder.join("Disc.wud"));
         let game = write(&folder.join("game.wud"));
-        let game_key = write(&folder.join("game.key"));
+        let game_key = write_with(&folder.join("game.key"), &[0x25; 16]);
         let (removed, _, kept) = release(&compress(&game), &single(&game), &output).await;
         assert_eq!(removed, [game]);
         assert!(
@@ -1632,13 +1755,24 @@ mod tests {
         let folder = dir.path().join("split");
         let first = write(&folder.join("game_part1.wud"));
         let second = write(&folder.join("game_part2.wud"));
-        let game_key = write(&folder.join("game.key"));
+        let game_key = write_with(&folder.join("game.key"), &[0x25; 16]);
         let (removed, failures, kept) = release(&compress(&first), &single(&first), &output).await;
         assert_eq!(removed, [second, first, game_key]);
         assert!(
             failures.is_empty() && kept.is_empty(),
             "{failures:?} {kept:?}"
         );
+
+        // A list of many discs named after the disc stays.
+        let folder = dir.path().join("list");
+        let disc = write(&folder.join("Disc.wud"));
+        let list = write_with(
+            &folder.join("Disc.key"),
+            format!("{}\n{}\n", "24".repeat(16), "25".repeat(16)).as_bytes(),
+        );
+        let (removed, ..) = release(&compress(&disc), &single(&disc), &output).await;
+        assert_eq!(removed, [disc]);
+        assert!(list.exists());
 
         // A key passed with the input is the one the conversion read.
         let folder = dir.path().join("option");

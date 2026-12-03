@@ -10,6 +10,7 @@
 //! embedded here the way the package keys are, with the `embedded-keys`
 //! feature.
 
+use crate::keys::console::{ConsoleKey, key};
 use crate::util::bytes::u32_le;
 use crate::util::embedded_keys::{EmbeddedKey, embedded_key};
 use aes::Aes128;
@@ -30,13 +31,13 @@ const TABLE_SEED_LEN: usize = 0x14;
 const TABLE_HEADER_LEN: usize = TABLE_SEED_OFFSET + TABLE_SEED_LEN;
 
 /// HMAC-SHA1 key the tweak key is derived under.
-const HMAC_KEY0: EmbeddedKey<[u8; 20]> = embedded_key!(hex_literal::hex!(
+pub(crate) const HMAC_KEY0: EmbeddedKey<[u8; 20]> = embedded_key!(hex_literal::hex!(
     "E462258B1F3121560745DB62B1436723D2BF80FE"
 ));
 
 /// Key behind the console's F00D service for PFS key slot 0: the sector
 /// key is the klicensee ECB-decrypted under it.
-const CONTRACT_KEY0: EmbeddedKey<[u8; 16]> =
+pub(crate) const CONTRACT_KEY0: EmbeddedKey<[u8; 16]> =
     embedded_key!(hex_literal::hex!("E12213B48016B0E99AB81F8EC02AD4A2"));
 
 /// Decrypts `data`, the PFS ciphertext of the package file `path`, in place.
@@ -99,14 +100,15 @@ struct SectorKeys {
 
 impl SectorKeys {
     fn derive(klicensee: &[u8; 16], seed: &[u8]) -> EmbeddedKey<Self> {
-        let mut mac =
-            Hmac::<Sha1>::new_from_slice(&HMAC_KEY0?).expect("hmac-sha1 takes any key length");
+        let mut mac = Hmac::<Sha1>::new_from_slice(&key(ConsoleKey::VitaPfsHmacKey, HMAC_KEY0)?)
+            .expect("hmac-sha1 takes any key length");
         mac.update(seed);
         let mut tweak = [0u8; 16];
         tweak.copy_from_slice(&mac.finalize().into_bytes()[..16]);
 
         let mut sector = *klicensee;
-        Aes128::new(&CONTRACT_KEY0?.into()).decrypt_block((&mut sector).into());
+        Aes128::new(&key(ConsoleKey::VitaPfsContractKey, CONTRACT_KEY0)?.into())
+            .decrypt_block((&mut sector).into());
 
         Ok(Self { sector, tweak })
     }

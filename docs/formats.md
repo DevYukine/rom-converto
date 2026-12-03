@@ -161,7 +161,7 @@ WUX to WUD to WUX reproduces the original file. A split `.wud` set must be compl
 
 ### NSZ and XCZ
 
-`nx compress` maps NSP to NSZ and XCI to XCZ. The command needs `prod.keys` to process
+`nx compress` maps NSP to NSZ and XCI to XCZ. The command needs `prod.keys` (see [Key files](keys.md)) to process
 the NCAs. `solid` stores one zstd frame per NCA. `block` stores independent frames and
 uses `block_size_exp` to set the block size.
 
@@ -287,8 +287,7 @@ CHD (CHGD track metadata) and reads back in Flycast and other Dreamcast emulator
 load CHD. A decrypted PS3 `.iso` (`PS3_DISC.SFB` in the root) is written as a DVD-mode CHD
 with 2048-byte units and, by default, a 4096-byte hunk and the lzma, zlib, huff, flac codecs. RPCS3 opens it
 only in builds with CHD support (RPCS3 PR 19459, not in a release yet). An encrypted PS3 ISO is
-refused unless `--decrypt` is given, which needs a build with embedded keys and a disc key from
-the database or a `.dkey` beside the ISO. With `--decrypt` and a disc key, an ISO found to be partly decrypted is refused. The CHD map for a 50 GB disc takes about 400 MB of
+refused unless `--decrypt` is given, which needs a disc key (`--key`, a `.dkey` or `.key` beside the ISO, `ps3_disc.keys`, or the embedded database; see [Key files](keys.md)). With `--decrypt` and a disc key, an ISO found to be partly decrypted is refused. The CHD map for a 50 GB disc takes about 400 MB of
 memory while compressing (twice that at `--hunk-size 2048`). `--cd`, `--dvd`, and `--ld` override
 the automatic choice where the command permits it. LaserDisc input must use uncompressed
 YUY2, UYVY, or VYUY video and 8- or 16-bit PCM audio. LaserDisc CHDs can be written but

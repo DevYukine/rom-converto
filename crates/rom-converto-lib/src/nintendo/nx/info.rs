@@ -11,7 +11,7 @@ use crate::nintendo::nx::constants::NCA_HEADER_SIZE;
 use crate::nintendo::nx::container::{
     ContainerKind, ContainerListing, list_container, read_xci_hfs0_offset, xci_root_partitions,
 };
-use crate::nintendo::nx::keys::{KeySet, load_keyset};
+use crate::nintendo::nx::keys::{KeySet, load_keyset, switch_keys};
 use crate::nintendo::nx::meta;
 use crate::nintendo::nx::models::cnmt::{
     CNMT_TYPE_ADD_ON_CONTENT, CNMT_TYPE_APPLICATION, CNMT_TYPE_DELTA, CNMT_TYPE_PATCH,
@@ -28,7 +28,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// Switch-side payload for [`crate::info::InfoResult::Nx`].
@@ -332,10 +332,11 @@ pub struct RelatedTitleSummary {
     pub version: u32,
 }
 
-/// Read a Switch container and return its info. If `keys_path` (or the
-/// default `prod.keys` lookup) resolves, [`NxInfo::full`] carries the
-/// CNMT slice on top of the keyless container summary.
-pub fn read_info(path: &Path, keys_path: Option<&Path>) -> Result<NxInfo> {
+/// Read a Switch container and return its info. If `keys_path` (when
+/// [`switch_keys`] keeps it) or the first `prod.keys` in `dirs` loads,
+/// [`NxInfo::full`] carries the CNMT slice on top of the keyless container
+/// summary.
+pub fn read_info(path: &Path, keys_path: Option<&Path>, dirs: &[PathBuf]) -> Result<NxInfo> {
     let physical_bytes = std::fs::metadata(path)
         .with_context(|| format!("nx info: stat {}", path.display()))?
         .len();
@@ -379,7 +380,7 @@ pub fn read_info(path: &Path, keys_path: Option<&Path>) -> Result<NxInfo> {
         None
     };
 
-    let full = try_full_info(path, &listing, keys_path).unwrap_or_else(|e| {
+    let full = try_full_info(path, &listing, keys_path, dirs).unwrap_or_else(|e| {
         log::debug!("nx info: full extraction skipped ({})", e);
         None
     });
@@ -438,8 +439,10 @@ fn try_full_info(
     path: &Path,
     listing: &ContainerListing,
     keys_path: Option<&Path>,
+    dirs: &[PathBuf],
 ) -> Result<Option<NxFullInfo>> {
-    let mut keys = load_keyset(keys_path).with_context(|| "nx info: load prod.keys")?;
+    let mut keys =
+        load_keyset(switch_keys(keys_path), dirs).with_context(|| "nx info: load prod.keys")?;
     meta::merge_inline_tickets(path, listing, &mut keys);
 
     let file = Arc::new(File::open(path)?);

@@ -1,15 +1,15 @@
 use crate::commands::info_command::InfoCommand;
-use crate::commands::{ConflictArgs, ConflictPolicyArg, OutputArgs, SourceArgs};
+use crate::commands::{ConflictArgs, ConflictPolicyArg, KeysArgs, OutputArgs, SourceArgs};
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
-use crate::commands::support::{
-    ALL_IMAGE_EXTS, DispatchCtx, require_info_input, require_input, save_ctr_icon,
-};
+use crate::commands::support::{ALL_IMAGE_EXTS, DispatchCtx, require_input, save_ctr_icon};
 use crate::util::{WriteDecision, ensure_input_exists, resolve_policy};
 use crate::{batch, dry_run, info_print};
 use anyhow::Result;
+use rom_converto_lib::keys::console::{Console, prepare};
 use rom_converto_lib::nintendo::ctr::generate_ticket_from_cdn;
+use rom_converto_lib::nintendo::ctr::seed::SeedSource;
 use rom_converto_lib::nintendo::ctr::verify::{
     CtrVerifyOptions, CtrVerifyResult, VERIFY_EXTS, verify_ctr, verify_ctr_batch,
 };
@@ -82,6 +82,13 @@ pub struct CdnToCiaCommand {
 
     #[command(flatten)]
     pub conflict: ConflictArgs,
+
+    /// 3DS seed database (seeddb.bin) to use with --decrypt instead of searching for one
+    #[arg(long, value_name = "FILE")]
+    pub seeddb: Option<PathBuf>,
+
+    #[command(flatten)]
+    pub keys: KeysArgs,
 }
 
 /// Generate a Ticket file from CDN content
@@ -98,6 +105,9 @@ pub struct GenerateCdnTicketCommand {
     /// Output Ticket file path
     #[arg(value_name = "OUTPUT", default_value = "ticket.tik")]
     pub output: PathBuf,
+
+    #[command(flatten)]
+    pub keys: KeysArgs,
 }
 
 /// Decrypt an encrypted 3DS ROM file
@@ -137,6 +147,13 @@ pub struct DecryptCommand {
 
     #[command(flatten)]
     pub conflict: ConflictArgs,
+
+    /// 3DS seed database (seeddb.bin) to use instead of searching for one
+    #[arg(long, value_name = "FILE")]
+    pub seeddb: Option<PathBuf>,
+
+    #[command(flatten)]
+    pub keys: KeysArgs,
 }
 
 /// Encrypt a decrypted 3DS ROM file
@@ -176,6 +193,13 @@ pub struct EncryptCommand {
 
     #[command(flatten)]
     pub conflict: ConflictArgs,
+
+    /// 3DS seed database (seeddb.bin) to use instead of searching for one
+    #[arg(long, value_name = "FILE")]
+    pub seeddb: Option<PathBuf>,
+
+    #[command(flatten)]
+    pub keys: KeysArgs,
 }
 
 /// Compress a decrypted 3DS ROM to the Z3DS format
@@ -311,6 +335,9 @@ pub struct ConvertCommand {
 
     #[command(flatten)]
     pub conflict: ConflictArgs,
+
+    #[command(flatten)]
+    pub keys: KeysArgs,
 }
 
 /// Bundle 3DS ROM members into one Azahar bundle file
@@ -387,6 +414,9 @@ pub struct VerifyCommand {
     /// Maximum directory depth when --recursive is set. 1 = top level only. Omit for unlimited
     #[arg(long = "max-depth", value_name = "N", requires = "recursive")]
     pub max_depth: Option<usize>,
+
+    #[command(flatten)]
+    pub keys: KeysArgs,
 }
 
 /// Runs one `ctr` subcommand.
@@ -431,6 +461,8 @@ pub async fn run(command: CtrCommands, ctx: DispatchCtx<'_>) -> Result<()> {
             options.ensure_ticket_exists = Some(cmd.ensure_ticket_exists);
             options.decrypt = Some(cmd.decrypt);
             options.compress = Some(cmd.compress);
+            options.seeddb = cmd.seeddb;
+            options.keys = cmd.keys.keys;
             batch::run(
                 &run,
                 "ctr.cdn_to_cia",
@@ -442,6 +474,11 @@ pub async fn run(command: CtrCommands, ctx: DispatchCtx<'_>) -> Result<()> {
         }
         CtrCommands::GenerateCdnTicket(cmd) => {
             ensure_input_exists(&cmd.cdn_dir)?;
+            prepare(
+                cmd.keys.keys.as_deref(),
+                Some(&cmd.cdn_dir),
+                Some(Console::N3ds),
+            )?;
             if dry_run {
                 let decision = WriteDecision::Write(cmd.output.clone());
                 return dry_run::single(
@@ -458,7 +495,7 @@ pub async fn run(command: CtrCommands, ctx: DispatchCtx<'_>) -> Result<()> {
         }
         CtrCommands::Decrypt(cmd) => {
             require_input(&cmd.input, cmd.recursive)?;
-            let options = RunOptions::from(batch::Common {
+            let mut options = RunOptions::from(batch::Common {
                 recursive: cmd.recursive,
                 output_dir: cmd.out.output_dir,
                 output_template: cmd.out.output_template,
@@ -471,6 +508,8 @@ pub async fn run(command: CtrCommands, ctx: DispatchCtx<'_>) -> Result<()> {
                 ),
                 skip_space_check,
             });
+            options.seeddb = cmd.seeddb;
+            options.keys = cmd.keys.keys;
             batch::run(
                 &run,
                 "ctr.decrypt",
@@ -482,7 +521,7 @@ pub async fn run(command: CtrCommands, ctx: DispatchCtx<'_>) -> Result<()> {
         }
         CtrCommands::Encrypt(cmd) => {
             require_input(&cmd.input, cmd.recursive)?;
-            let options = RunOptions::from(batch::Common {
+            let mut options = RunOptions::from(batch::Common {
                 recursive: cmd.recursive,
                 output_dir: cmd.out.output_dir,
                 output_template: cmd.out.output_template,
@@ -495,6 +534,8 @@ pub async fn run(command: CtrCommands, ctx: DispatchCtx<'_>) -> Result<()> {
                 ),
                 skip_space_check,
             });
+            options.seeddb = cmd.seeddb;
+            options.keys = cmd.keys.keys;
             batch::run(
                 &run,
                 "ctr.encrypt",
@@ -572,6 +613,7 @@ pub async fn run(command: CtrCommands, ctx: DispatchCtx<'_>) -> Result<()> {
                 skip_space_check,
             });
             options.trim = Some(cmd.trim);
+            options.keys = cmd.keys.keys;
             batch::run(
                 &run,
                 "ctr.convert",
@@ -630,6 +672,12 @@ pub async fn run(command: CtrCommands, ctx: DispatchCtx<'_>) -> Result<()> {
             }
         }
         CtrCommands::Verify(cmd) => {
+            // A recursive run reads key files beside the folder, not beside each file.
+            prepare(
+                cmd.keys.keys.as_deref(),
+                Some(&cmd.input),
+                Some(Console::N3ds),
+            )?;
             let opts = CtrVerifyOptions {
                 verify_content_hashes: cmd.verify_content,
             };
@@ -707,13 +755,10 @@ pub async fn run(command: CtrCommands, ctx: DispatchCtx<'_>) -> Result<()> {
             }
         }
         CtrCommands::Info(cmd) => {
-            if cmd.keys.is_some() {
-                anyhow::bail!("--keys is only supported by nx, wup, and ps3 info");
-            }
-            let input = require_info_input(&cmd.input)?;
-            ensure_input_exists(input)?;
+            let input = cmd.prepared_input(Some(Console::N3ds))?;
             let resolved = rom_converto_lib::util::resolve_input(input, ALL_IMAGE_EXTS, &cancel)?;
-            let info = rom_converto_lib::nintendo::ctr::info::read_info(resolved.path())?;
+            let seeds = SeedSource::new(input, cmd.seeddb.clone())?;
+            let info = rom_converto_lib::nintendo::ctr::info::read_info(resolved.path(), &seeds)?;
             if let Some(dir) = &cmd.save_icon {
                 save_ctr_icon(&info, dir)?;
             }

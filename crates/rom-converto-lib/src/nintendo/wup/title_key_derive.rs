@@ -14,17 +14,41 @@ use hmac::Hmac;
 use pbkdf2::pbkdf2;
 use sha1::Sha1;
 
+use crate::keys::console::{self, ConsoleKey};
 use crate::util::embedded_keys::{EmbeddedKey, embedded_key};
 
-const SECRET_HEX: EmbeddedKey<&str> = embedded_key!("fd040105060b111c2d49");
-const PASSWORD: EmbeddedKey<&[u8]> = embedded_key!(b"mypass");
+pub(crate) const SECRET_HEX: EmbeddedKey<&str> = embedded_key!("fd040105060b111c2d49");
+pub(crate) const PASSWORD: EmbeddedKey<&[u8]> = embedded_key!(b"mypass");
 const PBKDF2_ITERATIONS: u32 = 20;
+
+/// The hex-decoded secret: the one a key file supplied, else the embedded one.
+fn secret() -> EmbeddedKey<[u8; 10]> {
+    console::key(
+        ConsoleKey::WiiUTitleKeySecret,
+        SECRET_HEX.map(|secret_hex| {
+            let mut secret = [0; 10];
+            hex::decode_to_slice(secret_hex, &mut secret)
+                .expect("the embedded secret is 10 hex bytes");
+            secret
+        }),
+    )
+}
+
+/// The PBKDF2 password: the one a key file supplied, else the embedded one.
+fn password() -> EmbeddedKey<[u8; 6]> {
+    console::key(
+        ConsoleKey::WiiUTitleKeyPassword,
+        PASSWORD.map(|password| {
+            <[u8; 6]>::try_from(password).expect("the embedded password is 6 bytes")
+        }),
+    )
+}
 
 /// Derive the plaintext title key for the given Wii U title id.
 ///
 /// Format the 64 bit title id as 16 lowercase hex digits, drop the
-/// first two, concatenate to `SECRET_HEX`, hex-decode, MD5 to form
-/// the salt, then run PBKDF2-HMAC-SHA1 with `PASSWORD` for
+/// first two, concatenate to the secret, hex-decode, MD5 to form
+/// the salt, then run PBKDF2-HMAC-SHA1 with the password for
 /// `PBKDF2_ITERATIONS` rounds to produce the 16 byte key.
 ///
 /// # Errors
@@ -32,42 +56,18 @@ const PBKDF2_ITERATIONS: u32 = 20;
 /// Returns [`crate::util::embedded_keys::NoEmbeddedKeys`] in a build
 /// without the `embedded-keys` feature.
 pub fn derive_title_key(title_id: u64) -> EmbeddedKey<[u8; 16]> {
-    let secret_hex = SECRET_HEX?;
-    let full_hex = format!("{title_id:016x}");
-    let stripped = &full_hex[2..];
-    let mut combined_hex = String::with_capacity(secret_hex.len() + stripped.len());
-    combined_hex.push_str(secret_hex);
-    combined_hex.push_str(stripped);
+    // The salt hashes the secret followed by the low seven bytes of the title id.
+    let mut salt_input = [0u8; 17];
+    salt_input[..10].copy_from_slice(&secret()?);
+    salt_input[10..].copy_from_slice(&title_id.to_be_bytes()[1..]);
 
-    // SECRET_HEX is fixed and stripped is 14 lowercase hex digits, so
-    // every byte below is valid hex.
-    let mut combined_bytes = Vec::with_capacity(combined_hex.len() / 2);
-    let hex_bytes = combined_hex.as_bytes();
-    let mut i = 0;
-    while i < hex_bytes.len() {
-        let hi = hex_nibble(hex_bytes[i]);
-        let lo = hex_nibble(hex_bytes[i + 1]);
-        combined_bytes.push((hi << 4) | lo);
-        i += 2;
-    }
-
-    let salt = md5::compute(&combined_bytes);
+    let salt = md5::compute(salt_input);
 
     let mut out = [0u8; 16];
     // pbkdf2 only fails when the output length is zero.
-    pbkdf2::<Hmac<Sha1>>(PASSWORD?, salt.0.as_ref(), PBKDF2_ITERATIONS, &mut out)
+    pbkdf2::<Hmac<Sha1>>(&password()?, salt.0.as_ref(), PBKDF2_ITERATIONS, &mut out)
         .expect("16 byte PBKDF2 output is never an invalid length");
     Ok(out)
-}
-
-#[inline]
-fn hex_nibble(byte: u8) -> u8 {
-    match byte {
-        b'0'..=b'9' => byte - b'0',
-        b'a'..=b'f' => byte - b'a' + 10,
-        b'A'..=b'F' => byte - b'A' + 10,
-        _ => unreachable!("derive_title_key only feeds valid hex bytes"),
-    }
 }
 
 #[cfg(all(test, feature = "embedded-keys"))]

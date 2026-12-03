@@ -47,7 +47,7 @@ rom-converto --version
 rom-converto --help
 ```
 
-Switch conversions need `prod.keys`. Wii U and PS3 disc operations resolve disc keys automatically where possible. See [key setup](docs/configuration.md).
+Some conversions need key files, and every one takes a flag to name its file. See [Key files](docs/keys.md).
 
 ## Quick start
 
@@ -122,7 +122,8 @@ Options vary by command. Check `rom-converto dol compress --help`, for example. 
 |---|---|
 | [CLI reference](docs/cli.md) | Every command and option, output paths, batch behavior, reports |
 | [Formats](docs/formats.md) | Supported inputs, outputs, verification, compatibility |
-| [Configuration](docs/configuration.md) | Config files, presets, key lookup |
+| [Configuration](docs/configuration.md) | Config files and presets |
+| [Key files](docs/keys.md) | Key file names, formats, search order, disc key lists |
 | [Desktop app](docs/gui.md) | Queues, inspection, settings, updates |
 | [Development](docs/development.md) | Build, test, workspace layout, benchmarks |
 | [C API](docs/ffi.md) | Embed the library in another application |

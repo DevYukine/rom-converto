@@ -53,6 +53,7 @@ async function load() {
 	info.value = null;
 	rawJson.value = "";
 	try {
+		// The backend tells a console or Switch key file from a disc key.
 		const json = await invoke<string>("cmd_read_info", { input: input.value, keys: keysPath.value || null });
 		if (seq !== loadSeq) return;
 		rawJson.value = json;
@@ -151,7 +152,7 @@ function runQuick(kind: "compress" | "verify") {
 		<div class="rc-inspect__keys">
 			<FieldLabel
 				label="Keys (optional)"
-				tooltip="prod.keys for Switch containers, an optional master key override for Wii U discs. Other consoles do not need it."
+				tooltip="prod.keys for Switch, a console key file such as aes_keys.txt or wii.keys, or a disc key (.dkey, .key, ps3_disc.keys, wiiu_disc.keys) for PS3 and Wii U discs. Leave it empty to search beside the input."
 			/>
 			<button
 				type="button"

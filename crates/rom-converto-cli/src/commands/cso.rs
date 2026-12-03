@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use crate::commands::support::{
     ALL_IMAGE_EXTS, DispatchCtx, disc_mode_name, maybe_log_dvd_codec_tip, require_dir,
-    require_info_input, require_input, resolve_chd_codecs, resolved_dvd_mode,
+    require_input, resolve_chd_codecs, resolved_dvd_mode,
 };
 use crate::util::{ensure_input_exists, resolve_policy};
 use crate::{batch, config, info_print};
@@ -358,16 +358,12 @@ pub async fn run(command: CsoCommands, ctx: DispatchCtx<'_>) -> Result<()> {
             .await?;
         }
         CsoCommands::Info(cmd) => {
-            if cmd.keys.is_some() {
-                anyhow::bail!("--keys is only supported by nx, wup, and ps3 info");
-            }
             if cmd.save_icon.is_some() {
                 anyhow::bail!(
                     "--save-icon is not supported for cso: the format has no embedded artwork"
                 );
             }
-            let input = require_info_input(&cmd.input)?;
-            ensure_input_exists(input)?;
+            let input = cmd.prepared_input(None)?;
             let resolved = rom_converto_lib::util::resolve_input(input, ALL_IMAGE_EXTS, &cancel)?;
             let info = rom_converto_lib::cso::info::read_info(resolved.path())?;
             info_print::print(&rom_converto_lib::info::InfoResult::Cso(info), cmd.json)?;

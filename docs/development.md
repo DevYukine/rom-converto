@@ -65,20 +65,21 @@ cargo build --release -p rom-converto-cli --no-default-features
 
 The FFI and the desktop app forward the same feature. `rom-converto capabilities`
 reports `"embedded_keys": false` for such a build. Operations that need an
-embedded key fail with "this build has no embedded console keys". Keys the user
-supplies still work where no embedded key is needed alongside them: Switch
-`prod.keys` and PS3 `.dkey` files. Wii U titles also need the embedded common key,
-so a Wii U `--key` alone is not enough.
+embedded key fail with "this build has no embedded console keys" when no key file supplies it. Keyless builds read
+console keys, disc keys, `prod.keys` and `seeddb.bin` from files; see [Key files](keys.md)
+for names, the search order and formats.
+
+The table lists what fails when no key file supplies the key.
 
 | Area | Without embedded keys |
 |---|---|
 | 3DS | `decrypt`, `encrypt`, and `generate-cdn-ticket` fail, and so does `cdn-to-cia` with `--decrypt` or `--compress`, or with `--ensure-ticket-exists` when no ticket is on disk. `convert` works for decrypted content and fails for encrypted content. `info` fails for a CIA with encrypted content and leaves out the SMDH title and icon of an encrypted NCCH. `verify --full` fails for a CIA with encrypted content. `cdn-to-cia` cannot check whether a ticket Nintendo did not sign is a forged one with a wrong key, so it warns and packs it as is |
 | Wii | Every operation that reads an NKit Wii image fails: `info`, `verify`, conversion, migration, decompression, and hashing. For other images, compress and migrate to RVZ, conversion to WIA or RVZ, and `verify --full` fail, and `info` leaves out the TMD and banner. ISO to WBFS keeps every cluster instead of scrubbing. RVZ and WIA decompression, GCZ, and WBFS to ISO work |
-| Wii U | NUS and disc input fail for compress, decrypt, info, and verify. Loadiine input compresses. A disc without a key file reports the missing disc key first |
+| Wii U | NUS and disc input fail for compress, decrypt, info, and verify unless `wiiu.keys` or `common.key` supplies the common key. Loadiine input compresses. Disc input also needs a disc key file (`.key`, `game.key`, `wiiu_disc.keys` or `keys.txt`); a disc without one reports the missing disc key first |
 | DS | Secure-area encrypt and decrypt fail |
 | Xbox 360 | `info` and GoD conversion leave out the title and icon of a retail-encrypted XEX. Unencrypted and devkit XEX keep them as in the default build |
 | PSP, Vita, PSN | `psp to-iso` and `vita extract` fail. `info` leaves out PKG items and Vita artwork |
-| PS3 | Decrypt needs a `.dkey` or `--key`, since the built-in database is empty. Without one, `info` cannot tell whether the disc is encrypted. `chd compress --decrypt` fails even with a `.dkey`, so run `ps3 decrypt` first |
+| PS3 | Decrypt needs a disc key file (`.dkey`, `.key`, `ps3_disc.keys` or `--key`), since the built-in database is empty. Without one, `info` cannot tell whether the disc is encrypted. `chd compress --decrypt` fails without a disc key file |
 | PS1 | A multi-disc set becomes one EBOOT per disc, sharing one memory card, without **Switch Discs** |
 | DAT, hash, organize | Hashing NKit Wii images fails. `organize` loses the naming tokens `info` cannot read, and its conversions that need a key fail |
 

@@ -14,6 +14,7 @@ use crate::nintendo::ctr::error::NintendoCTRError;
 use crate::nintendo::ctr::models::cia::CIA_HEADER_SIZE;
 use crate::nintendo::ctr::models::ticket::Ticket;
 use crate::nintendo::ctr::models::title_metadata::TitleMetadata;
+use crate::nintendo::ctr::seed::SeedSource;
 use crate::nintendo::ctr::title_key::error::TitleKeyError;
 use crate::nintendo::ctr::title_key::generate_title_key;
 use crate::nintendo::ctr::util::fs::{find_title_file, find_tmd_file};
@@ -38,7 +39,7 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt, BufWriter};
 /// Azahar bundle ROMs (`.bcia`/`.bcci`/`.bcxi`): plain tar files of CTR members.
 pub mod bundle;
 mod cia;
-mod constants;
+pub(crate) mod constants;
 pub mod convert;
 mod decrypt;
 mod encrypt;
@@ -71,6 +72,8 @@ pub struct CdnToCiaOptions {
     pub compress: bool,
     pub output_dir: Option<PathBuf>,
     pub on_conflict: ConflictPolicy,
+    /// Seeds for `decrypt`.
+    pub seeds: SeedSource,
 }
 
 /// Derives the output path for a decrypted ROM by inserting `.decrypted`
@@ -87,6 +90,7 @@ const FORGED_KEY_VERIFY_BUF: usize = 4 * 1024 * 1024;
 pub async fn decrypt_cia(
     input: &Path,
     output: &Path,
+    seeds: &SeedSource,
     progress: &dyn ProgressReporter,
     cancel: CancelToken,
 ) -> Result<()> {
@@ -94,7 +98,7 @@ pub async fn decrypt_cia(
     let out = File::from_std(file);
     let mut out = BufWriter::new(out);
 
-    decrypt_from_encrypted_cia(input, &mut out, progress, &cancel).await?;
+    decrypt_from_encrypted_cia(input, &mut out, seeds, progress, &cancel).await?;
     out.flush().await?;
     drop(out);
     crate::util::publish_temp(tmp, output, true)?;
@@ -108,6 +112,7 @@ pub async fn decrypt_cia(
 pub async fn decrypt_rom(
     input: &Path,
     output: &Path,
+    seeds: &SeedSource,
     progress: &dyn ProgressReporter,
     cancel: CancelToken,
 ) -> Result<()> {
@@ -124,10 +129,10 @@ pub async fn decrypt_rom(
 
     if magic_buf == underlying_magic::NCSD {
         info!("Detected NCSD format (.3ds/.cci)");
-        decrypt_ncsd(input, output, progress, &cancel).await?;
+        decrypt_ncsd(input, output, seeds, progress, &cancel).await?;
     } else if magic_buf == underlying_magic::NCCH {
         info!("Detected standalone NCCH format (.cxi)");
-        decrypt_ncch(input, output, progress, &cancel).await?;
+        decrypt_ncch(input, output, seeds, progress, &cancel).await?;
     } else {
         // Try CIA: check if the u32 at offset 0 matches CIA_HEADER_SIZE
         let mut file = File::open(input).await?;
@@ -138,7 +143,7 @@ pub async fn decrypt_rom(
         let header_size = u32::from_le_bytes(header_check);
         if header_size == CIA_HEADER_SIZE {
             info!("Detected CIA format");
-            decrypt_cia(input, output, progress, cancel).await?;
+            decrypt_cia(input, output, seeds, progress, cancel).await?;
         } else {
             return Err(anyhow::anyhow!(
                 "unrecognized format: no NCSD/NCCH magic at 0x100 and not a CIA file"
@@ -154,6 +159,7 @@ pub async fn decrypt_rom(
 async fn decrypt_ncsd(
     input: &Path,
     output: &Path,
+    seeds: &SeedSource,
     progress: &dyn ProgressReporter,
     cancel: &CancelToken,
 ) -> Result<()> {
@@ -166,7 +172,7 @@ async fn decrypt_ncsd(
         tokio::task::spawn_blocking(move || copy_to_private_scratch(&input_path, &output_path))
             .await??;
     let mut out = File::from_std(out);
-    parse_and_decrypt_ncsd(input, &mut out, None, progress, cancel).await?;
+    parse_and_decrypt_ncsd(input, &mut out, None, seeds, progress, cancel).await?;
     out.flush().await?;
     drop(out);
     crate::util::publish_temp(tmp, output, true)?;
@@ -178,12 +184,13 @@ async fn decrypt_ncsd(
 async fn decrypt_ncch(
     input: &Path,
     output: &Path,
+    seeds: &SeedSource,
     progress: &dyn ProgressReporter,
     cancel: &CancelToken,
 ) -> Result<()> {
     let (file, tmp) = scratch_output_file(output)?.into_parts();
     let mut out = File::from_std(file);
-    parse_and_decrypt_ncch(input, &mut out, progress, cancel).await?;
+    parse_and_decrypt_ncch(input, &mut out, seeds, progress, cancel).await?;
     out.flush().await?;
     drop(out);
     crate::util::publish_temp(tmp, output, true)?;
@@ -475,7 +482,7 @@ async fn convert_cdn_to_cia_single(
     let decrypted = if opts.decrypt {
         let (file, decrypted) = private_temp_file(staging.path(), ".cia")?.into_parts();
         let mut out = BufWriter::new(File::from_std(file));
-        decrypt_from_encrypted_cia(&encrypted, &mut out, progress, &cancel).await?;
+        decrypt_from_encrypted_cia(&encrypted, &mut out, &opts.seeds, progress, &cancel).await?;
         out.flush().await?;
         drop(out);
         Some(decrypted)
@@ -682,6 +689,7 @@ fn path_is_within(path: &Path, directory: &Path) -> std::io::Result<bool> {
 pub async fn decrypt_rom_batch(
     input_dir: &Path,
     output_dir: Option<&Path>,
+    seeds: &SeedSource,
     progress: &dyn ProgressReporter,
     total_progress: &dyn ProgressReporter,
     max_depth: Option<usize>,
@@ -699,7 +707,7 @@ pub async fn decrypt_rom_batch(
             let output =
                 mirrored_output(&derive_decrypted_path(path), input_dir, output_dir).await?;
             debug!("Decrypting {} -> {}", path.display(), output.display());
-            decrypt_rom(path, &output, progress, cancel.clone()).await
+            decrypt_rom(path, &output, seeds, progress, cancel.clone()).await
         },
     )
     .await
@@ -750,6 +758,7 @@ mod tests {
             compress: false,
             output_dir: None,
             on_conflict,
+            seeds: SeedSource::default(),
         }
     }
 
@@ -764,6 +773,7 @@ mod tests {
             compress: false,
             output_dir: None,
             on_conflict: ConflictPolicy::Error,
+            seeds: SeedSource::default(),
         }
     }
 
@@ -1375,7 +1385,7 @@ mod tests {
 
         let token = CancelToken::new();
         token.cancel();
-        let result = decrypt_rom(&input, &output, &NoProgress, token).await;
+        let result = decrypt_rom(&input, &output, &SeedSource::default(), &NoProgress, token).await;
 
         let err = result.expect_err("a pre-cancelled token must abort the decrypt");
         assert!(
@@ -1406,9 +1416,15 @@ mod tests {
         drop(src_tmp);
 
         let output = dir.path().join("game.decrypted.cia");
-        decrypt_rom(&input2, &output, &NoProgress, CancelToken::new())
-            .await
-            .unwrap();
+        decrypt_rom(
+            &input2,
+            &output,
+            &SeedSource::default(),
+            &NoProgress,
+            CancelToken::new(),
+        )
+        .await
+        .unwrap();
 
         assert!(output.exists(), "final output must exist");
         assert!(parses_as_cia(&output), "final output is a valid CIA");
@@ -1444,9 +1460,15 @@ mod tests {
         let output = tmp.path().join("decrypted.cia");
 
         let token = CancelToken::new();
-        decrypt_rom(&input, &output, &NoProgress, token.clone())
-            .await
-            .expect("decrypt must succeed with an uncancelled token");
+        decrypt_rom(
+            &input,
+            &output,
+            &SeedSource::default(),
+            &NoProgress,
+            token.clone(),
+        )
+        .await
+        .expect("decrypt must succeed with an uncancelled token");
         token.cancel();
 
         assert!(output.exists(), "output survives a post-completion cancel");
@@ -1473,7 +1495,7 @@ mod tests {
 
         let token = CancelToken::new();
         token.cancel();
-        let result = decrypt_rom(&input, &output, &NoProgress, token).await;
+        let result = decrypt_rom(&input, &output, &SeedSource::default(), &NoProgress, token).await;
 
         let err = result.expect_err("a pre-cancelled token must abort the decrypt");
         assert!(Cancelled::in_chain(&err));
@@ -1498,8 +1520,16 @@ mod tests {
 
         let token = CancelToken::new();
         token.cancel();
-        let result =
-            decrypt_rom_batch(dir.path(), None, &NoProgress, &NoProgress, None, token).await;
+        let result = decrypt_rom_batch(
+            dir.path(),
+            None,
+            &SeedSource::default(),
+            &NoProgress,
+            &NoProgress,
+            None,
+            token,
+        )
+        .await;
 
         let err = result.expect_err("a pre-cancelled token must abort the batch");
         assert!(
@@ -1528,6 +1558,7 @@ mod tests {
         let result = decrypt_rom_batch(
             dir.path(),
             None,
+            &SeedSource::default(),
             &NoProgress,
             &cancel_after_first,
             None,

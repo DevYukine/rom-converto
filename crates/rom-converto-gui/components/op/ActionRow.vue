@@ -16,7 +16,6 @@ import {
 	withSourceRoot,
 } from "~/lib/opdefs/types";
 import type { OpDef, OpStore, StagedItem } from "~/lib/opdefs/types";
-import { useToast } from "~/composables/useToast";
 import type { OrganizeData, RunOutcome } from "~/types";
 import { organizeDryRunLines } from "~/lib/organize-actions";
 
@@ -29,7 +28,6 @@ const props = defineProps<{
 const emit = defineEmits<{ enqueued: [] }>();
 
 const queue = useQueueStore();
-const { show: showToast } = useToast();
 
 const count = computed(() => props.items.length);
 const blocked = computed(() => !!props.def.runBlocked?.(props.store));
@@ -46,17 +44,8 @@ function progressKeyFor(): string | undefined {
 	return opProgressKey(props.def, props.store);
 }
 
-// An explicit PS3 key file only applies to a single queued ISO; multiple
-// staged ISOs need per-disc .dkey files instead.
-function blockedByExplicitKey(): boolean {
-	if (props.def.storeId !== "ps3-decrypt" || !props.store.key || count.value <= 1) return false;
-	showToast("Explicit key needs a single ISO. Use per-disc .dkey files beside the inputs instead.", 3000);
-	return true;
-}
-
 function enqueue() {
 	if (!count.value || blocked.value) return;
-	if (blockedByExplicitKey()) return;
 	const taskId = taskIdFor();
 	const args = combinedArgs(props.def, props.store, props.items, taskId);
 	if (args) {
@@ -111,7 +100,6 @@ function isOrganizeData(data: unknown): data is OrganizeData {
 // above the plan keeps the runner's message and conflict state.
 async function dryRun() {
 	if (!count.value || blocked.value) return;
-	if (blockedByExplicitKey()) return;
 	const lines: DryRunLine[] = [];
 	let cmd = "";
 	const args = combinedArgs(props.def, props.store, props.items, taskIdFor());

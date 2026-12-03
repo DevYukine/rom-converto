@@ -4,13 +4,14 @@ use clap::{Parser, Subcommand};
 use std::path::{Path, PathBuf};
 
 use crate::commands::support::{
-    ALL_IMAGE_EXTS, DispatchCtx, require_dir, require_info_input, require_input, save_info_icon,
+    ALL_IMAGE_EXTS, DispatchCtx, require_dir, require_input, save_info_icon,
 };
 use crate::util::{ensure_input_exists, resolve_policy};
 use crate::{batch, config, info_print};
 use anyhow::Result;
 use rom_converto_lib::info::{InfoOptions, InfoResult};
-use rom_converto_lib::nintendo::nx::verify_container_async;
+use rom_converto_lib::keys::console::prepare_any;
+use rom_converto_lib::nintendo::nx::{keys_dirs, verify_container_async};
 use rom_converto_lib::runner::models::{RunOptions, WupTitleInputOption};
 use rom_converto_lib::util::fs::has_ext;
 use rom_converto_lib::util::{CancelToken, ConflictPolicy, FileStatus, ProgressReporter};
@@ -39,7 +40,7 @@ pub enum NxCommands {
     after_long_help = "EXAMPLES:\n  Single file:     rom-converto nx compress game.nsp\n  Explicit output: rom-converto nx compress game.xci game.xcz\n  Whole folder:    rom-converto nx compress -R ./roms --output-dir ./nsz\n"
 )]
 pub struct NxCompressCommand {
-    /// Path to `prod.keys`. Defaults to `$HOME/.switch/prod.keys` on Linux/macOS or `%USERPROFILE%/.switch/prod.keys` on Windows, then the binary's own directory
+    /// Path to `prod.keys`. Without it, `prod.keys` is searched beside the input, the executable, the current directory, the config folder, then `~/.switch`. See docs/keys.md
     #[arg(long = "keys", value_name = "PRODKEYS")]
     pub keys: Option<PathBuf>,
 
@@ -100,7 +101,7 @@ pub struct NxCompressCommand {
     after_long_help = "EXAMPLES:\n  Single file:     rom-converto nx decompress game.nsz\n  Explicit output: rom-converto nx decompress game.xcz game.xci\n  Whole folder:    rom-converto nx decompress -R ./nsz --output-dir ./roms\n"
 )]
 pub struct NxDecompressCommand {
-    /// Path to `prod.keys`. Defaults to `$HOME/.switch/prod.keys` on Linux/macOS or `%USERPROFILE%/.switch/prod.keys` on Windows, then the binary's own directory
+    /// Path to `prod.keys`. Without it, `prod.keys` is searched beside the input, the executable, the current directory, the config folder, then `~/.switch`. See docs/keys.md
     #[arg(long = "keys", value_name = "PRODKEYS")]
     pub keys: Option<PathBuf>,
 
@@ -145,7 +146,7 @@ pub struct NxDecompressCommand {
     after_long_help = "EXAMPLES:\n  Single file:     rom-converto nx decrypt game.nsp\n  Explicit output: rom-converto nx decrypt game.xci game.dxci\n  Whole folder:    rom-converto nx decrypt -R ./roms --output-dir ./nxemu\n"
 )]
 pub struct NxDecryptCommand {
-    /// Path to `prod.keys`. Defaults to `$HOME/.switch/prod.keys` on Linux/macOS or `%USERPROFILE%/.switch/prod.keys` on Windows, then the binary's own directory
+    /// Path to `prod.keys`. Without it, `prod.keys` is searched beside the input, the executable, the current directory, the config folder, then `~/.switch`. See docs/keys.md
     #[arg(long = "keys", value_name = "PRODKEYS")]
     pub keys: Option<PathBuf>,
 
@@ -187,7 +188,7 @@ pub struct NxDecryptCommand {
     after_long_help = "EXAMPLES:\n  Firmware zip:    rom-converto nx decrypt-firmware \"Firmware 23.0.1.zip\"\n  Firmware folder: rom-converto nx decrypt-firmware ./Firmware ./firmware.dnsp\n"
 )]
 pub struct NxDecryptFirmwareCommand {
-    /// Path to `prod.keys`. Defaults to `$HOME/.switch/prod.keys` on Linux/macOS or `%USERPROFILE%/.switch/prod.keys` on Windows, then the binary's own directory
+    /// Path to `prod.keys`. Without it, `prod.keys` is searched beside the input, the executable, the current directory, the config folder, then `~/.switch`. See docs/keys.md
     #[arg(long = "keys", value_name = "PRODKEYS")]
     pub keys: Option<PathBuf>,
 
@@ -222,7 +223,7 @@ pub struct NxDecryptFirmwareCommand {
     after_long_help = "EXAMPLES:\n  Single file:  rom-converto nx verify game.nsp\n  Whole folder: rom-converto nx verify -R ./roms\n"
 )]
 pub struct NxVerifyCommand {
-    /// Path to `prod.keys`. Defaults to `$HOME/.switch/prod.keys` on Linux/macOS or `%USERPROFILE%/.switch/prod.keys` on Windows, then the binary's own directory
+    /// Path to `prod.keys`. Without it, `prod.keys` is searched beside the input, the executable, the current directory, the config folder, then `~/.switch`. See docs/keys.md
     #[arg(long = "keys", value_name = "PRODKEYS")]
     pub keys: Option<PathBuf>,
 
@@ -246,7 +247,7 @@ pub struct NxVerifyCommand {
     after_long_help = "EXAMPLES:\n  Super NSP: rom-converto nx merge base.nsp update.nsp dlc.nsp -o super.nsp\n  Super XCI: rom-converto nx merge base.xci update.nsp dlc.nsp --format xci -o super.xci\n  One game folder: rom-converto nx merge ./games/Game\n  Every game folder: rom-converto nx merge ./games -R --output-dir ./merged\n"
 )]
 pub struct NxMergeCommand {
-    /// Path to `prod.keys`. Defaults to `$HOME/.switch/prod.keys` on Linux/macOS or `%USERPROFILE%/.switch/prod.keys` on Windows, then the binary's own directory
+    /// Path to `prod.keys`. Without it, `prod.keys` is searched beside the input, the executable, the current directory, the config folder, then `~/.switch`. See docs/keys.md
     #[arg(long = "keys", value_name = "PRODKEYS")]
     pub keys: Option<PathBuf>,
 
@@ -288,7 +289,7 @@ pub struct NxMergeCommand {
     after_long_help = "EXAMPLES:\n  rom-converto nx split super.nsp\n  rom-converto nx split super.xci --output-dir ./split\n  rom-converto nx split ./merged -R --output-dir ./titles\n"
 )]
 pub struct NxSplitCommand {
-    /// Path to `prod.keys`. Defaults to `$HOME/.switch/prod.keys` on Linux/macOS or `%USERPROFILE%/.switch/prod.keys` on Windows, then the binary's own directory
+    /// Path to `prod.keys`. Without it, `prod.keys` is searched beside the input, the executable, the current directory, the config folder, then `~/.switch`. See docs/keys.md
     #[arg(long = "keys", value_name = "PRODKEYS")]
     pub keys: Option<PathBuf>,
 
@@ -328,7 +329,7 @@ pub struct NxSplitCommand {
     after_long_help = "EXAMPLES:\n  rom-converto nx extract game.nsp\n  rom-converto nx extract base.nsp update.nsp dlc.nsp --output-dir ./out\n  rom-converto nx extract game.xci --romfs\n"
 )]
 pub struct NxExtractCommand {
-    /// Path to `prod.keys`. Defaults to `$HOME/.switch/prod.keys` on Linux/macOS or `%USERPROFILE%/.switch/prod.keys` on Windows, then the binary's own directory
+    /// Path to `prod.keys`. Without it, `prod.keys` is searched beside the input, the executable, the current directory, the config folder, then `~/.switch`. See docs/keys.md
     #[arg(long = "keys", value_name = "PRODKEYS")]
     pub keys: Option<PathBuf>,
 
@@ -369,7 +370,7 @@ pub struct NxExtractCommand {
     after_long_help = "EXAMPLES:\n  Containers: rom-converto nx pack base.nsp update.nsp dlc.nsp --format nx --keys prod.keys\n  Game folder: rom-converto nx pack ./Game --format nup\n  Decrypted:  rom-converto nx pack game.dnsp --format nx\n  RAW dump:   rom-converto nx pack ./dump --format nup\n  NUP to NX:  rom-converto nx pack game.nup --format nx -o game.nx\n"
 )]
 pub struct NxPackCommand {
-    /// Path to `prod.keys`, needed only for encrypted containers (.nsp, .nsz, .xci, .xcz). Defaults to `$HOME/.switch/prod.keys` on Linux/macOS or `%USERPROFILE%/.switch/prod.keys` on Windows, then the binary's own directory
+    /// Path to `prod.keys`, needed only for encrypted containers (.nsp, .nsz, .xci, .xcz). Without it, `prod.keys` is searched beside the input, the executable, the current directory, the config folder, then `~/.switch`. See docs/keys.md
     #[arg(long = "keys", value_name = "PRODKEYS")]
     pub keys: Option<PathBuf>,
 
@@ -474,7 +475,11 @@ pub(crate) async fn verify_file(
 ) -> Result<()> {
     ensure_input_exists(input)?;
     let resolved = rom_converto_lib::util::resolve_input(input, exts, cancel)?;
-    let keys = rom_converto_lib::nintendo::nx::verify::verify_keys(resolved.path(), keys)?;
+    let keys = rom_converto_lib::nintendo::nx::verify::verify_keys(
+        resolved.path(),
+        keys,
+        &keys_dirs(Some(input)),
+    )?;
     let result = verify_container_async(
         resolved.path().to_path_buf(),
         keys,
@@ -505,20 +510,24 @@ pub(crate) async fn verify_file(
 /// Prints `nx info` and `nx2 info`: a `.nup` or `.nx` through the shared
 /// info reader, anything else as a Switch container.
 pub(crate) fn print_info(cmd: &InfoCommand, cancel: &CancelToken) -> Result<()> {
-    let input = require_info_input(&cmd.input)?;
-    ensure_input_exists(input)?;
+    let input = cmd.checked_input()?;
+    // `--keys` is the Switch keyset: info reads a title without it, so a
+    // missing or broken file fails here.
+    prepare_any(cmd.keys.as_deref(), Some(input))?;
     let resolved = rom_converto_lib::util::resolve_input(input, ALL_IMAGE_EXTS, cancel)?;
     let path = resolved.path();
     let info = if has_ext(path, "nup") || has_ext(path, "nx") {
         let opts = InfoOptions {
             keys_path: cmd.keys.clone(),
-            parent_path: None,
+            basis: Some(input.to_path_buf()),
+            ..InfoOptions::default()
         };
         rom_converto_lib::info::read_info(path, &opts)?
     } else {
         InfoResult::Nx(rom_converto_lib::nintendo::nx::info::read_info(
             path,
             cmd.keys.as_deref(),
+            &keys_dirs(Some(input)),
         )?)
     };
     if let Some(dir) = &cmd.save_icon {

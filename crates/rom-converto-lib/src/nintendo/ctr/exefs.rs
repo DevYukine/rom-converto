@@ -23,9 +23,9 @@ use byteorder::{BigEndian, ByteOrder, LittleEndian};
 use std::io::{Cursor, Read, Seek, SeekFrom};
 
 use crate::nintendo::ctr::constants::{
-    CTR_KEYS_0, CTR_KEYS_1, CTR_MEDIA_UNIT_SIZE, EXEFS_ENTRY_SIZE, EXEFS_HEADER_SIZE,
-    EXEFS_MAX_FILE_ENTRIES, EXEFS_SECTION_ICON, NCCH_FLAGS7_FIXED_KEY, NCCH_FLAGS7_NOCRYPTO,
-    NCCH_FLAGS7_SEED_CRYPTO,
+    CTR_MEDIA_UNIT_SIZE, EXEFS_ENTRY_SIZE, EXEFS_HEADER_SIZE, EXEFS_MAX_FILE_ENTRIES,
+    EXEFS_SECTION_ICON, NCCH_FLAGS7_FIXED_KEY, NCCH_FLAGS7_NOCRYPTO, NCCH_FLAGS7_SEED_CRYPTO,
+    fixed_ncch_key, key_x,
 };
 use crate::nintendo::ctr::decrypt::cia::{derive_ctr_key, get_ncch_aes_counter};
 use crate::nintendo::ctr::decrypt::model::NcchSection;
@@ -40,9 +40,9 @@ fn fixed_key(fixed_crypto: u8) -> EmbeddedKey<Option<[u8; 16]>> {
     if fixed_crypto == 0 {
         return Ok(None);
     }
-    Ok(Some(u128::to_be_bytes(
-        CTR_KEYS_1?[(fixed_crypto as usize) - 1],
-    )))
+    Ok(Some(u128::to_be_bytes(fixed_ncch_key(
+        (fixed_crypto as usize) - 1,
+    )?)))
 }
 
 /// Builds an AES-128-CTR stream positioned at `at` bytes into the
@@ -96,7 +96,7 @@ pub fn read_exefs_section<R: Read + Seek>(
     } else {
         Some(match fixed_key(fixed_crypto)? {
             Some(fk) => fk,
-            None => derive_ctr_key(CTR_KEYS_0?[0], key_y)?,
+            None => derive_ctr_key(key_x(0)?, key_y)?,
         })
     };
 
@@ -263,7 +263,7 @@ mod tests {
         // symmetric, so applying the keystream from offset 0 flips it
         // back to plaintext on read.
         let key_y = BigEndian::read_u128(header.signature[0..16].try_into().unwrap());
-        let working_key = derive_ctr_key(CTR_KEYS_0.unwrap()[0], key_y).unwrap();
+        let working_key = derive_ctr_key(key_x(0).unwrap(), key_y).unwrap();
         let ctr = get_ncch_aes_counter(&header, NcchSection::ExeFS);
         Aes128Ctr::new_from_slices(&working_key, &ctr)
             .unwrap()

@@ -33,7 +33,7 @@ use super::models::{
     RunResponse, RunRow, RunStatus, VERIFIED_VALID, VerifyVerdict,
 };
 use super::ops::{
-    batch_message, conflict_policy, elapsed_ms, required_input, run_single_request,
+    batch_message, conflict_policy, console_of, elapsed_ms, required_input, run_single_request,
     totals_for_records,
 };
 use super::{RUN_SCHEMA, invalid_arg, is_cancelled_error, planned_verb};
@@ -1282,7 +1282,10 @@ async fn run_conversion(
         RefusalCause::Source(_) => "kept: it is another unit's source file",
         RefusalCause::Realized => unreachable!("realized keeps return above"),
     });
-    let child = child_request(req, operation, source, desired, format);
+    let mut child = child_request(req, operation, source, desired, format);
+    // The source may be a staged member or a patched temp copy: keys and
+    // seeds sit beside the unit itself.
+    child.ctx.key_basis = Some(primary.clone());
     let dispatched = match apply_config_defaults(child) {
         Ok(mut child) => {
             child.options.report = None;
@@ -2388,7 +2391,17 @@ fn child_request(
             config: req.options.config.clone(),
             preset: req.options.preset.clone(),
             on_conflict: req.options.on_conflict.clone(),
-            keys: req.options.keys.clone(),
+            // Organize takes `prod.keys` and any console's key file in
+            // `--keys`; a child gets it only when it holds keys for that
+            // child, and searches for its keys past it otherwise.
+            keys: if operation.starts_with("nx.") {
+                crate::nintendo::nx::switch_keys(req.options.keys.as_deref())
+            } else {
+                crate::keys::console::keys_for(req.options.keys.as_deref(), console_of(operation))
+            }
+            .map(Path::to_path_buf),
+            key: req.options.key.clone(),
+            seeddb: req.options.seeddb.clone(),
             allow_encrypted: req.options.allow_encrypted,
             skip_space_check: req.options.skip_space_check,
             verify_after: req.options.verify_after,
@@ -3184,6 +3197,81 @@ mod tests {
         data[0xB2] = 0x96;
         data[0xA0..0xA8].copy_from_slice(b"TESTGAME");
         data
+    }
+
+    #[test]
+    fn child_request_gives_each_child_only_keys_it_can_use() {
+        let dir = TempDir::new().unwrap();
+        let console = dir.path().join("aes_keys.txt");
+        std::fs::write(&console, ":AES\nslot0x2CKeyX = 00\n").unwrap();
+        let prod = dir.path().join("prod.keys");
+        std::fs::write(&prod, "header_key = 0000\n").unwrap();
+        let (input, output) = (dir.path().join("game.nsp"), dir.path().join("game.nsz"));
+        let mut req = organize_request(&input, None, false);
+        req.options.keys = Some(console.clone());
+        req.options.key = Some(dir.path().join("ps3_disc.keys"));
+        req.options.seeddb = Some(dir.path().join("seeddb.bin"));
+
+        let nx = child_request(&req, "nx.compress", &input, &output, None);
+        assert_eq!(nx.options.keys, None);
+        assert_eq!(nx.options.key, req.options.key);
+        assert_eq!(nx.options.seeddb, req.options.seeddb);
+        let ctr = child_request(&req, "ctr.compress", &input, &output, None);
+        assert_eq!(ctr.options.keys, Some(console));
+        let chd = child_request(&req, "chd.compress", &input, &output, None);
+        assert_eq!(chd.options.keys, None);
+        req.options.keys = Some(prod.clone());
+        let nx = child_request(&req, "nx.compress", &input, &output, None);
+        assert_eq!(nx.options.keys, Some(prod));
+        let ctr = child_request(&req, "ctr.compress", &input, &output, None);
+        assert_eq!(ctr.options.keys, None);
+    }
+
+    /// A child converts a staged archive member, but finds its disc key
+    /// beside the archive.
+    #[tokio::test]
+    async fn a_child_finds_the_disc_key_beside_its_archive() {
+        use crate::sony::ps3::crypto::encrypt_sector;
+        use crate::sony::ps3::fs::tests::{EBOOT_LBA, LIC_LBA, build_ps3_game_iso};
+        const KEY: [u8; 16] = [0x3A; 16];
+        const SECTOR: usize = 2048;
+        // Zeroed past the magic, the encrypted files decrypt to plaintext
+        // the key probe tells from ciphertext.
+        let mut plain = build_ps3_game_iso(None);
+        let encrypted_files = LIC_LBA as usize * SECTOR..(EBOOT_LBA as usize + 1) * SECTOR;
+        for sector in plain[encrypted_files.clone()].chunks_mut(SECTOR) {
+            sector[8..].fill(0);
+        }
+        let mut image = plain.clone();
+        for (lba, sector) in (LIC_LBA..).zip(image[encrypted_files].chunks_mut(SECTOR)) {
+            encrypt_sector(&KEY, lba, sector);
+        }
+        let lib = TempDir::new().unwrap();
+        let out = TempDir::new().unwrap();
+        let mut zip =
+            zip::ZipWriter::new(std::fs::File::create(lib.path().join("Game.zip")).unwrap());
+        let opts: zip::write::SimpleFileOptions =
+            zip::write::FileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        zip.start_file("Game.iso", opts).unwrap();
+        zip.write_all(&image).unwrap();
+        zip.finish().unwrap();
+        std::fs::write(lib.path().join("Game.dkey"), hex::encode(KEY)).unwrap();
+
+        let response = organize(
+            organize_request(lib.path(), Some(out.path()), false),
+            &RecordingProgress::default(),
+            CancelToken::new(),
+        )
+        .await
+        .unwrap();
+        let Some(RunData::Organize(data)) = response.data else {
+            panic!("expected organize data");
+        };
+        let row = row_for(&data, "Game.zip");
+        assert_eq!(row.status, FileStatus::Ok, "{:?}", row.detail);
+        assert_eq!(row.action, "ps3.decrypt");
+        let output = row.output.as_ref().unwrap();
+        assert!(std::fs::read(output).unwrap() == plain);
     }
 
     fn organize_request(input: &Path, output_dir: Option<&Path>, dry_run: bool) -> RunRequest {

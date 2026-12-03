@@ -6,6 +6,7 @@ use sha1::{Digest, Sha1};
 use std::io::{Read, Seek, SeekFrom};
 
 use super::{Compression, FileFormatInfo, SecurityInfo, read_u32};
+use crate::keys::console::{ConsoleKey, key};
 use crate::microsoft::read_extent_at;
 use crate::util::aes::aes128_cbc_decrypt_nopad;
 use crate::util::embedded_keys::{EmbeddedKey, embedded_key};
@@ -14,9 +15,12 @@ use crate::util::embedded_keys::{EmbeddedKey, embedded_key};
 /// without the user supplying anything. Only compiled in with the
 /// `embedded-keys` feature; without it, unencrypted and devkit files still
 /// read and retail-encrypted ones yield no title or icon.
-pub(super) const RETAIL_KEY: EmbeddedKey<[u8; 16]> = embedded_key!([
+pub(crate) const RETAIL_KEY: EmbeddedKey<[u8; 16]> = embedded_key!([
     0x20, 0xB1, 0x85, 0xA5, 0x9D, 0x28, 0xFD, 0xC3, 0x40, 0x58, 0x3F, 0xBB, 0x08, 0x96, 0xBF, 0x91,
 ]);
+fn retail_key() -> EmbeddedKey<[u8; 16]> {
+    key(ConsoleKey::Xbox360XexRetailKey, RETAIL_KEY)
+}
 const DEVKIT_KEY: [u8; 16] = [0u8; 16];
 
 const ENCRYPTION_NONE: u16 = 0;
@@ -81,7 +85,7 @@ impl ResourceSource {
             base,
             stored_len,
             image_size: security.image_size,
-            key: RETAIL_KEY
+            key: retail_key()
                 .ok()
                 .and_then(|k| session_key(&k, &security.aes_key)),
             encrypted,
@@ -378,7 +382,7 @@ impl NormalResourceReader {
         let devkit_key = session_key(&DEVKIT_KEY, &security.aes_key)?;
         // Without the retail key a devkit file still reads; a retail file
         // fails its block hash and yields no resources.
-        let retail_key = match RETAIL_KEY {
+        let retail_key = match retail_key() {
             Ok(k) => session_key(&k, &security.aes_key)?,
             Err(_) => devkit_key,
         };
