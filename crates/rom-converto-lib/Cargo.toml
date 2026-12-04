@@ -32,7 +32,7 @@ hmac = "^0.13"
 sha1 = "^0.11"
 sha2 = "^0.11"
 md_5 = { version = "^0.11", package = "md-5" }
-rsa = { version = "^0.9", features = ["sha2"] }
+rsa = { version = "^0.10", features = ["pkcs1v15"] }
 
 base64 = "^0.23"
 hex = "^0.4"
@@ -55,7 +55,7 @@ image = { version = "^0.25", default-features = false, features = ["jpeg", "png"
 # Compression
 flate2 = { version = "^1.1", features = ["zlib"], default-features = false }
 lzma-sdk-sys = "^0.1"
-lzma-rust2 = { version = "^0.25", default-features = false, features = ["std", "encoder", "optimization"] }
+lzma-rust2 = { version = "^0.26", default-features = false, features = ["std", "encoder", "optimization"] }
 flacenc = "^0.5"
 claxon = "^0.4"
 zstd = { version = "^0.14", features = ["zstdmt"] }
@@ -71,7 +71,7 @@ fs4 = "^1.1"
 
 # Transparent archive input (zip/7z/rar/tar/tar.gz); gzip via flate2 above
 zip = { version = "^9", default-features = false, features = ["deflate", "deflate64", "bzip2", "lzma", "zstd", "xz"] }
-sevenz-rust2 = { version = "^0.24", features = ["deflate", "lz4", "zstd"] }
+sevenz-rust2 = { version = "^0.27", features = ["deflate", "lz4", "zstd"] }
 tar = "^0.4"
 unrar = { package = "unrar-ng", version = "^0.7" }
 ts-rs = { workspace = true, optional = true }

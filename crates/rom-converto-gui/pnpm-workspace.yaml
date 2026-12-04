@@ -3,3 +3,7 @@ allowBuilds:
   esbuild: true
 
 minimumReleaseAge: 1440
+
+overrides:
+  '@mapbox/node-pre-gyp>tar': ^8.1.0
+  readdir-glob>minimatch: ^11.0.10

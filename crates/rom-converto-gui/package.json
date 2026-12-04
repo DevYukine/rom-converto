@@ -14,21 +14,21 @@
   },
   "dependencies": {
     "@pinia/nuxt": "^1.0.3",
-    "@tauri-apps/api": "^2.12.4",
-    "@tauri-apps/plugin-dialog": "^2.8.4",
-    "@tauri-apps/plugin-notification": "^2.8.0",
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/plugin-dialog": "^2.9.0",
+    "@tauri-apps/plugin-notification": "^2.8.1",
     "@tauri-apps/plugin-shell": "^2.6.0",
     "pinia": "^4.1.0",
-    "vue": "^3.5.44"
+    "vue": "^3.5.46"
   },
   "devDependencies": {
-    "@tailwindcss/postcss": "^4.3.4",
-    "@tauri-apps/cli": "^2.12.4",
-    "@types/node": "^26.6.6",
-    "nuxt": "^4.6.4",
-    "tailwindcss": "^4.3.4",
+    "@tailwindcss/postcss": "^4.3.5",
+    "@tauri-apps/cli": "^2.13.0",
+    "@types/node": "^26.6.11",
+    "nuxt": "^4.7.1",
+    "tailwindcss": "^4.3.5",
     "typescript": "^6.0.3",
-    "vitest": "^5.1.0",
+    "vitest": "^5.1.2",
     "vue-tsc": "^3.3.14"
   }
 }

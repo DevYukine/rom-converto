@@ -15,9 +15,9 @@ use crate::nintendo::ctr::z3ds::models::Z3dsHeader;
 use crate::util::{CancelToken, Cancelled, ProgressReporter};
 use anyhow::{Context, Result};
 use binrw::{BinRead, BinResult, BinWrite, Endian};
+use rsa::BoxedUint;
 use rsa::pkcs1v15::VerifyingKey;
 use rsa::signature::Verifier;
-use rsa::{BigUint, RsaPublicKey};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::io::{Cursor, Read, SeekFrom};
@@ -799,10 +799,10 @@ fn extract_rsa_key(key: &PublicKey) -> Option<(&[u8], u32)> {
 }
 
 fn verify_rsa_signature(modulus: &[u8], exponent: u32, signature: &[u8], data: &[u8]) -> bool {
-    let n = BigUint::from_bytes_be(modulus);
-    let e = BigUint::from(exponent);
+    let n = BoxedUint::from_be_slice_vartime(modulus);
+    let e = BoxedUint::from(exponent);
 
-    let public_key = match RsaPublicKey::new(n, e) {
+    let public_key = match rsa::PublicKey::new(n, e) {
         Ok(k) => k,
         Err(_) => return false,
     };
@@ -1253,23 +1253,103 @@ mod tests {
     }
 
     #[test]
+    fn verify_rsa_signature_accepts_the_retail_chain_and_rejects_a_tampered_body() {
+        let chain = retail_cert_chain();
+        let ca = find_cert_by_name_prefix(&chain, "CA").unwrap();
+        let ca_body = serialize_cert_body(ca).unwrap();
+        assert!(verify_rsa_signature(
+            &ROOT_CA_MODULUS,
+            ROOT_CA_EXPONENT,
+            &ca.signature,
+            &ca_body
+        ));
+
+        let (modulus, exponent) = extract_rsa_key(&ca.public_key).unwrap();
+        for prefix in ["XS", "CP"] {
+            let cert = find_cert_by_name_prefix(&chain, prefix).unwrap();
+            let mut body = serialize_cert_body(cert).unwrap();
+            assert!(verify_rsa_signature(
+                modulus,
+                exponent,
+                &cert.signature,
+                &body
+            ));
+            body[0] ^= 1;
+            assert!(!verify_rsa_signature(
+                modulus,
+                exponent,
+                &cert.signature,
+                &body
+            ));
+        }
+    }
+
+    #[test]
+    fn verify_rsa_signature_rejects_malformed_keys_and_signatures() {
+        let chain = retail_cert_chain();
+        let ca = find_cert_by_name_prefix(&chain, "CA").unwrap();
+        let xs = find_cert_by_name_prefix(&chain, "XS").unwrap();
+        let (modulus, exponent) = extract_rsa_key(&ca.public_key).unwrap();
+        let body = serialize_cert_body(xs).unwrap();
+        let sig = xs.signature.as_slice();
+        assert!(verify_rsa_signature(modulus, exponent, sig, &body));
+
+        let long_sig = [sig, sig].concat();
+        let all_ff_sig = vec![0xFF; sig.len()];
+        let mut top_byte_zero = modulus.to_vec();
+        top_byte_zero[0] = 0;
+        let zero_modulus = vec![0; modulus.len()];
+        let mut even_modulus = modulus.to_vec();
+        *even_modulus.last_mut().unwrap() &= !1;
+
+        let cases: [(&str, &[u8], u32, &[u8]); 10] = [
+            ("empty signature", modulus, exponent, &[]),
+            ("short signature", modulus, exponent, &sig[..0x3C]),
+            ("long signature", modulus, exponent, &long_sig),
+            (
+                "signature above the modulus",
+                modulus,
+                exponent,
+                &all_ff_sig,
+            ),
+            ("signature equal to the modulus", modulus, exponent, modulus),
+            (
+                "modulus with a zero top byte",
+                &top_byte_zero,
+                exponent,
+                sig,
+            ),
+            ("all-zero modulus", &zero_modulus, exponent, sig),
+            ("even modulus", &even_modulus, exponent, sig),
+            ("exponent 0", modulus, 0, sig),
+            ("exponent 1", modulus, 1, sig),
+        ];
+        for (case, modulus, exponent, signature) in cases {
+            assert!(
+                !verify_rsa_signature(modulus, exponent, signature, &body),
+                "{case}"
+            );
+        }
+    }
+
+    #[test]
     fn verify_rsa_signature_accepts_a_valid_pkcs1v15_sha256_signature() {
         use rsa::signature::{SignatureEncoding, Signer};
         use rsa::traits::PublicKeyParts;
 
         // Synthetic 1024-bit test key.
-        let p = BigUint::parse_bytes(
-            b"e9965a8402739f8b422b135dc03f3027871c38917a53ab54a2a67196148be4124ed4cd17ecb9ad026ce0c3fb1ceb751c945b06ca8f9a9e747911724c1d447e29",
+        let p = BoxedUint::from_str_radix_vartime(
+            "e9965a8402739f8b422b135dc03f3027871c38917a53ab54a2a67196148be4124ed4cd17ecb9ad026ce0c3fb1ceb751c945b06ca8f9a9e747911724c1d447e29",
             16,
         )
         .unwrap();
-        let q = BigUint::parse_bytes(
-            b"c62f10b10cf96233d81ee949d1ff16bfea8aece3dbcc549418999087f9e0933e713b7d025cd225bc61dca8730dfa07d9bf7ae8eef3b277646e65fe120311db95",
+        let q = BoxedUint::from_str_radix_vartime(
+            "c62f10b10cf96233d81ee949d1ff16bfea8aece3dbcc549418999087f9e0933e713b7d025cd225bc61dca8730dfa07d9bf7ae8eef3b277646e65fe120311db95",
             16,
         )
         .unwrap();
-        let key = rsa::RsaPrivateKey::from_p_q(p, q, BigUint::from(65537u32)).unwrap();
-        let modulus = key.n().to_bytes_be();
+        let key = rsa::PrivateKey::from_p_q(p, q, BoxedUint::from(65537u32)).unwrap();
+        let modulus = key.n_bytes();
         let data = b"signed certificate body";
         let signature = rsa::pkcs1v15::SigningKey::<rsa::sha2::Sha256>::new(key)
             .sign(data)
