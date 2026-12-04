@@ -40,8 +40,18 @@ jobs:
         run: |
           set -euo pipefail
           base="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
-          # The GUI updater shows only what follows the changelog marker.
-          sed "s|{base}|${base}|g" > notes.md <<'EOF'
+          # Credit PR authors: "(#36)" becomes "(#36 by @DevYukine)".
+          while read -r pr; do
+            login=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pr" --jq .user.login) || { echo "::warning::no PR author for #$pr"; continue; }
+            CHANGELOG=$(sed -E "s|\(\[#$pr\]\(([^)]*)\)\) \(\[([0-9a-f]{7})\]|([#$pr](\1) by @$login) ([\2]|" <<<"$CHANGELOG")
+          done < <(sed -nE 's/.*\(\[#([0-9]+)\]\([^)]*\)\) \(\[[0-9a-f]{7}\].*/\1/p' <<<"$CHANGELOG" | sort -u)
+          # Link previews show the start of the notes, so the changelog leads
+          # and the download table follows. The GUI updater shows only what
+          # comes before the downloads marker.
+          printf '%s\n' "$CHANGELOG" > notes.md
+          sed "s|{base}|${base}|g" >> notes.md <<'EOF'
+
+          <!-- downloads -->
           ## Download
 
           | | Desktop app | Command line |
@@ -52,15 +62,7 @@ jobs:
           | FreeBSD | | [x64]({base}/rom-converto-cli-freebsd-x64) |
 
           After this first download, the desktop app updates itself and the CLI updates with `rom-converto self-update`. `SHA256SUMS` lists the checksum of every file. The FFI library (`rom-converto-ffi-*`) and the Linux CLI builds without embedded keys (`rom-converto-cli-keyless-*`) are in the assets below.
-
-          <!-- changelog -->
           EOF
-          # Credit PR authors: "(#36)" becomes "(#36 by @DevYukine)".
-          while read -r pr; do
-            login=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pr" --jq .user.login) || { echo "::warning::no PR author for #$pr"; continue; }
-            CHANGELOG=$(sed -E "s|\(\[#$pr\]\(([^)]*)\)\) \(\[([0-9a-f]{7})\]|([#$pr](\1) by @$login) ([\2]|" <<<"$CHANGELOG")
-          done < <(sed -nE 's/.*\(\[#([0-9]+)\]\([^)]*\)\) \(\[[0-9a-f]{7}\].*/\1/p' <<<"$CHANGELOG" | sort -u)
-          printf '%s\n' "$CHANGELOG" >> notes.md
 
       - name: Create Release
         if: ${{ steps.changelog.outputs.skipped == 'false' }}

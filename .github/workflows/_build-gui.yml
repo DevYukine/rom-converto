@@ -326,9 +326,9 @@ jobs:
           # running copy was bundled as and falls back to "<os>-<arch>", so only
           # packages that differ from the fallback need their own key. The
           # portable Windows exe asks for its own key.
-          # The release body leads with a download table; the update dialog
-          # shows only the changelog after the marker.
-          notes="$(jq -r '.body | split("<!-- changelog -->") | last | sub("^\\s+"; "")' <<<"$release")"
+          # The release body ends with a download table after the marker; the
+          # update dialog shows only the changelog before it.
+          notes="$(jq -r '.body | split("<!-- downloads -->") | first | sub("^\\s+"; "") | sub("\\s+$"; "")' <<<"$release")"
           jq -n \
             --arg version "${RELEASE_TAG#v}" \
             --arg notes "$notes" \
