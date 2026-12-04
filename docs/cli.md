@@ -1917,4 +1917,5 @@ Check GitHub for a newer release and replace the current binary in place. The do
 checked against the release's `SHA256SUMS`, or the `.sha256` file next to it for releases without
 one. The update is refused when the checksum file is missing, does not list the download, or the
 hash differs. The release binaries have embedded keys, so on a build without them this installs
-one that has them.
+one that has them. Releases after 0.26.0 publish only `SHA256SUMS`, so a CLI older than 0.25.0
+cannot update itself to them. Download the new build by hand.

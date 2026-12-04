@@ -135,8 +135,8 @@ jobs:
           gh release upload "$RELEASE_TAG" keyless/* --repo "$GITHUB_REPOSITORY" --clobber
           gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir assets
           cd assets
-          # The .sha256 and .sig files are checks themselves, and a rerun
-          # downloads the SHA256SUMS it replaces.
+          # The .sig files are checks themselves, and a rerun downloads the
+          # SHA256SUMS it replaces.
           shopt -s extglob
-          sha256sum !(*.sha256|*.sig|SHA256SUMS) > ../SHA256SUMS
+          sha256sum !(*.sig|SHA256SUMS) > ../SHA256SUMS
           gh release upload "$RELEASE_TAG" ../SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber
