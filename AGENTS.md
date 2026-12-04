@@ -17,7 +17,7 @@ else contains conversion logic.
 | `crates/rom-converto-ffi` | C ABI (`cdylib`). Header `include/rom_converto.h` is hand-maintained. |
 | `crates/rom-converto-benchmark` | Reference-tool comparison harness. CI compiles and lints it but never runs a benchmark. |
 | `docs/` | User docs: `cli.md`, `gui.md`, `formats.md`, `configuration.md`, `ffi.md`, `development.md`. |
-| `resources/` | Embedded key tables and cert chains. `docs/development.md` explains how `nds_blowfish.bin` is regenerated. |
+| `resources/` | Embedded key tables and cert chains. Key files keep the names and formats the key search reads. `docs/development.md` explains how `nds_blowfish.bin` is regenerated. |
 | `benchmark/` | Published benchmark results. |
 
 Inside the library:

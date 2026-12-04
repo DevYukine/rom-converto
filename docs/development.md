@@ -89,6 +89,10 @@ built this way for Linux as `rom-converto-cli-keyless-linux-x64-musl` and
 updater install the regular build, which has embedded keys, so update a keyless
 build by downloading or building it again.
 
+The key files in `resources/` carry the names and formats the key search reads:
+`nds_blowfish.bin`, `ps3_disc.keys` and `wiiu_disc.keys`. A keyless build reads a
+copy placed in one of the search folders.
+
 ## Checks
 
 The GitHub workflow runs these Rust checks:
