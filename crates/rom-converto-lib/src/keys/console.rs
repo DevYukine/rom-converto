@@ -444,7 +444,13 @@ pub const TEXT_FILES: &[&str] = &[
 ];
 
 /// Binary key dumps that a search reads.
-pub const BINARY_FILES: &[&str] = &["bios7.bin", "biosnds7.rom", "common-key.bin", "common.key"];
+pub const BINARY_FILES: &[&str] = &[
+    "bios7.bin",
+    "biosnds7.rom",
+    "nds_blowfish.bin",
+    "common-key.bin",
+    "common.key",
+];
 
 const BIOS7_LEN: usize = 0x4000;
 const BIOS7_BLOWFISH_TABLE: Range<usize> = 0x30..0x1078;
@@ -458,8 +464,9 @@ type Entry = Result<(ConsoleKey, Vec<u8>), KeysError>;
 /// Reads the console keys from a key file and checks each against the key
 /// rom-converto expects.
 ///
-/// A 16 KiB file is an ARM7 BIOS holding the DS Blowfish table, a 16-byte
-/// file is one raw key, and anything else is a `name = hex` key file whose
+/// A 16 KiB file is an ARM7 BIOS holding the DS Blowfish table, a file that
+/// is the retail table itself loads as that table, a 16-byte file is one raw
+/// key, and anything else is a `name = hex` key file whose
 /// unknown names are ignored. The 3DS `common0`..`common5` entries are KeyY
 /// values; the normal key is derived from them with `slot0x3DKeyX` and the
 /// key scrambler constant.
@@ -716,6 +723,12 @@ fn entries(path: &Path, bytes: &[u8]) -> Result<Vec<Entry>, KeysError> {
             check(path, ConsoleKey::NdsBlowfishTable, table)
                 .map(|()| (ConsoleKey::NdsBlowfishTable, table.to_vec())),
         ]);
+    }
+    // Only the retail table counts, so a text key file of its size still parses.
+    if bytes.len() == ConsoleKey::NdsBlowfishTable.len()
+        && check(path, ConsoleKey::NdsBlowfishTable, bytes).is_ok()
+    {
+        return Ok(vec![Ok((ConsoleKey::NdsBlowfishTable, bytes.to_vec()))]);
     }
     if bytes.len() == 16 {
         let digest = Sha256::digest(bytes);
@@ -1366,6 +1379,34 @@ mod tests {
 
             assert_eq!(load_key_file(&path).unwrap(), vec![(key, embedded(key))]);
         }
+    }
+
+    #[test]
+    fn the_raw_blowfish_table_resource_loads_as_the_ds_table() {
+        let dir = tempdir().unwrap();
+        let table = include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../resources/nds_blowfish.bin"
+        ));
+        let path = write(dir.path(), "nds_blowfish.bin", table);
+
+        assert_eq!(
+            load_key_file(&path).unwrap(),
+            vec![(ConsoleKey::NdsBlowfishTable, table.to_vec())]
+        );
+
+        let mut other = table.to_vec();
+        other[0] ^= 1;
+        let path = write(dir.path(), "nds_blowfish.bin", &other);
+        assert!(matches!(
+            load_key_file(&path),
+            Err(KeysError::Unrecognized(_))
+        ));
+
+        let mut text = b"unknown_name = 00\n".to_vec();
+        text.resize(table.len(), b'#');
+        let path = write(dir.path(), "wii.keys", &text);
+        assert_eq!(load_key_file(&path).unwrap(), vec![]);
     }
 
     #[cfg(feature = "embedded-keys")]

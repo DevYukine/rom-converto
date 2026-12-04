@@ -51,7 +51,7 @@ below.
 | Switch | `prod.keys` | Community (Switch `prod.keys`) | `--keys` |
 | 3DS | `aes_keys.txt` | Community (Citra, GodMode9, Azahar) | `--keys` |
 | 3DS seeds | `seeddb.bin` | Community (GodMode9 layout) | `--seeddb` |
-| DS | `bios7.bin`, `biosnds7.rom` | Community (raw ARM7 BIOS dump) | `--keys` |
+| DS | `bios7.bin`, `biosnds7.rom`, `nds_blowfish.bin` | Community (raw ARM7 BIOS dump), raw Blowfish table | `--keys` |
 | Wii | `wii.keys`, `common-key.bin` | rom-converto key file, raw 16 bytes | `--keys` |
 | Wii U | `wiiu.keys`, `common.key` | rom-converto key file, raw 16 bytes | `--keys` |
 | Wii U disc keys | `<disc>.key`, `game.key`, `wiiu_disc.keys`, `keys.txt` | Raw 16 bytes (wudump), disc key list (Cemu `keys.txt`) | `--key` |
@@ -139,6 +139,7 @@ this. If `generator` is missing from the file, the stored or embedded one is use
 | File | Content |
 |---|---|
 | `bios7.bin`, `biosnds7.rom` | The 16 KiB (16384 bytes) DS ARM7 BIOS. rom-converto reads the Blowfish table at 0x30 to 0x1078 and checks it |
+| `nds_blowfish.bin` | The DS Blowfish table alone: the 4168 bytes at 0x30 to 0x1078 of the ARM7 BIOS. It is checked the same way |
 | `common-key.bin`, `common.key` | The Wii or Wii U common key as 16 raw bytes |
 
 A 16-byte file is matched against every known 16-byte key, so a renamed file still works.

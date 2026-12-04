@@ -22,7 +22,7 @@ pub enum NtrCommands {
 /// Encrypt an NDS ROM's secure area
 #[derive(Parser, Debug, Clone, Eq, PartialEq)]
 #[command(
-    long_about = "Encrypt an NDS ROM's secure area\n\nThe KEY1-covered 2 KiB block at 0x4000 is encrypted with the key derived from the header id code; the rest of the ROM is copied unchanged. A build without embedded keys reads the key table from bios7.bin or biosnds7.rom, given with --keys or found in the input folder, the executable folder, the current folder or the config folder. See docs/keys.md.",
+    long_about = "Encrypt an NDS ROM's secure area\n\nThe KEY1-covered 2 KiB block at 0x4000 is encrypted with the key derived from the header id code; the rest of the ROM is copied unchanged. A build without embedded keys reads the key table from bios7.bin, biosnds7.rom or nds_blowfish.bin, given with --keys or found in the input folder, the executable folder, the current folder or the config folder. See docs/keys.md.",
     after_long_help = "EXAMPLES:\n  Single file:     rom-converto ntr encrypt game.nds\n  Whole folder:    rom-converto ntr encrypt -R ./roms --output-dir ./encrypted\n"
 )]
 pub struct EncryptNtrCommand {
@@ -63,7 +63,7 @@ pub struct EncryptNtrCommand {
 /// Decrypt an NDS ROM's secure area
 #[derive(Parser, Debug, Clone, Eq, PartialEq)]
 #[command(
-    long_about = "Decrypt an NDS ROM's secure area\n\nThe KEY1-covered 2 KiB block at 0x4000 is decrypted with the key derived from the header id code; the rest of the ROM is copied unchanged. A build without embedded keys reads the key table from bios7.bin or biosnds7.rom, given with --keys or found in the input folder, the executable folder, the current folder or the config folder. See docs/keys.md.",
+    long_about = "Decrypt an NDS ROM's secure area\n\nThe KEY1-covered 2 KiB block at 0x4000 is decrypted with the key derived from the header id code; the rest of the ROM is copied unchanged. A build without embedded keys reads the key table from bios7.bin, biosnds7.rom or nds_blowfish.bin, given with --keys or found in the input folder, the executable folder, the current folder or the config folder. See docs/keys.md.",
     after_long_help = "EXAMPLES:\n  Single file:     rom-converto ntr decrypt game.nds\n  Whole folder:    rom-converto ntr decrypt -R ./roms --output-dir ./decrypted\n"
 )]
 pub struct DecryptNtrCommand {

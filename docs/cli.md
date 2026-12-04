@@ -953,8 +953,8 @@ rom-converto ntr <SUBCOMMAND> <INPUT> [OUTPUT]
 | `--max-depth <N>` | `encrypt`, `decrypt` | Maximum directory depth under `--recursive`. 1 = top level only |
 | `--report <FILE>` | `encrypt`, `decrypt` | Write a run report. See [Run reports](#run-reports) |
 
-Both commands take `--keys <FILE>`: `bios7.bin`, `biosnds7.rom`, or another console key file
-that holds the Blowfish table. See [Key files](keys.md).
+Both commands take `--keys <FILE>`: `bios7.bin`, `biosnds7.rom`, `nds_blowfish.bin`, or another
+console key file that holds the Blowfish table. See [Key files](keys.md).
 
 Both commands auto-detect whether the ROM's secure area is already in the requested state
 and rewrite only the first 0x800 bytes of the KEY1 secure area at offset 0x4000. A homebrew
