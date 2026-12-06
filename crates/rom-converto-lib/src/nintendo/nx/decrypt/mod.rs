@@ -564,7 +564,7 @@ fn xci_segments(
     let mut root_header = read_at(&**src, hfs0_off, layout.root.data_section_offset - hfs0_off)?;
 
     let mut segments = Vec::new();
-    for (index, (partition, part_abs, sub)) in layout.partitions.iter().enumerate() {
+    for (partition, part_abs, sub) in &layout.partitions {
         let mut sub_header = read_at(&**src, *part_abs, sub.data_section_offset - part_abs)?;
 
         for (i, entry) in sub.files.iter().enumerate() {
@@ -603,18 +603,6 @@ fn xci_segments(
                 },
             });
         }
-
-        // The root entry hashes the partition header; a region that
-        // ran into file data would need the rewritten bytes too.
-        let hashed = partition.hashed_region_size as usize;
-        if hashed > sub_header.len() {
-            return Err(NxError::InvalidXci);
-        }
-        set_entry_hash(
-            &mut root_header,
-            index,
-            &Sha256::digest(&sub_header[..hashed]).into(),
-        );
         segments.push(Segment {
             abs: *part_abs,
             len: sub_header.len() as u64,
@@ -622,28 +610,57 @@ fn xci_segments(
         });
     }
 
-    let mut prefix = read_at(&**src, 0, hfs0_off)?;
-    prefix[XCI_HEAD_MAGIC_OFFSET as usize..XCI_HEAD_MAGIC_OFFSET as usize + 4]
-        .copy_from_slice(&DXCI_MAGIC);
-    let hashed = u64_le(&prefix, XCI_ROOT_HEADER_SIZE_OFFSET) as usize;
-    if hashed > root_header.len() {
-        return Err(NxError::InvalidXci);
+    // Retail hash regions often run past the header they start with (an
+    // empty partition's 0x10-byte header under a 0x200 region), into
+    // whatever follows: the next partition's header or an NCA. So both
+    // hashes are taken over the output once everything they may cover
+    // is planned, the gamecard one including the patched root header.
+    let view = DecryptPlan::assemble(src.clone(), total, segments, None, Vec::new())?;
+    for (index, (partition, part_abs, _)) in layout.partitions.iter().enumerate() {
+        let digest = output_digest(&view, *part_abs, u64::from(partition.hashed_region_size))?;
+        set_entry_hash(&mut root_header, index, &digest);
     }
-    let root_hash = Sha256::digest(&root_header[..hashed]);
-    prefix[XCI_ROOT_HEADER_HASH_OFFSET..XCI_ROOT_HEADER_HASH_OFFSET + 32]
-        .copy_from_slice(&root_hash);
-
+    let mut segments = view.segments;
     segments.push(Segment {
         abs: hfs0_off,
         len: root_header.len() as u64,
         kind: SegmentKind::Bytes(root_header),
     });
+    let view = DecryptPlan::assemble(src.clone(), total, segments, None, Vec::new())?;
+
+    // Only the gamecard header changes; the rest of the prefix, whose
+    // length comes from the file, is copied through.
+    let mut prefix = read_at(&**src, 0, XCI_HEADER_SIZE)?;
+    prefix[XCI_HEAD_MAGIC_OFFSET as usize..XCI_HEAD_MAGIC_OFFSET as usize + 4]
+        .copy_from_slice(&DXCI_MAGIC);
+    let hashed = u64_le(&prefix, XCI_ROOT_HEADER_SIZE_OFFSET);
+    let root_hash = output_digest(&view, hfs0_off, hashed)?;
+    prefix[XCI_ROOT_HEADER_HASH_OFFSET..XCI_ROOT_HEADER_HASH_OFFSET + 32]
+        .copy_from_slice(&root_hash);
+
+    let mut segments = view.segments;
     segments.push(Segment {
         abs: 0,
-        len: hfs0_off,
+        len: XCI_HEADER_SIZE,
         kind: SegmentKind::Bytes(prefix),
     });
     Ok(segments)
+}
+
+/// The SHA-256 of the `len` output bytes at `abs`. Streams in
+/// fixed-size chunks because `len` comes from the untrusted XCI headers.
+fn output_digest(view: &DecryptPlan, abs: u64, len: u64) -> NxResult<[u8; 32]> {
+    let end = extent_end(abs, len, view.total).ok_or(NxError::InvalidXci)?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; (CHUNK as u64).min(len) as usize];
+    let mut pos = abs;
+    while pos < end {
+        let take = (CHUNK as u64).min(end - pos) as usize;
+        view.read_exact_at(&mut buf[..take], pos)?;
+        hasher.update(&buf[..take]);
+        pos += take as u64;
+    }
+    Ok(hasher.finalize().into())
 }
 
 fn read_at(src: &dyn NcaInput, abs: u64, len: u64) -> NxResult<Vec<u8>> {
@@ -843,6 +860,186 @@ mod tests {
         // Everything outside the patched headers and the NCA is untouched.
         assert_eq!(&out[0x160..hfs0_off], &xci[0x160..hfs0_off]);
         assert_eq!(&out[nca_abs + plain.len()..], &xci[nca_abs + plain.len()..]);
+    }
+
+    /// Parses the HFS0 at absolute offset `at` of an XCI image.
+    fn hfs0_at(xci: &[u8], at: u64) -> Hfs0 {
+        let mut reader = std::io::Cursor::new(xci);
+        reader.seek(SeekFrom::Start(at)).unwrap();
+        Hfs0::read(&mut reader).unwrap()
+    }
+
+    /// Applies `patch` to a `build_test_xci_partitions` image, then
+    /// recomputes its root-entry hashes and gamecard root-header hash over
+    /// the patched bytes, so the input stays self-consistent.
+    fn patch_xci(mut xci: Vec<u8>, patch: impl FnOnce(&mut [u8], &Hfs0)) -> Vec<u8> {
+        let hfs0_off = u64_le(&xci, 0x130) as usize;
+        let root = hfs0_at(&xci, hfs0_off as u64);
+        patch(&mut xci, &root);
+
+        let root = hfs0_at(&xci, hfs0_off as u64);
+        for (i, entry) in root.files.iter().enumerate() {
+            let part_abs = (root.data_section_offset + entry.data_offset) as usize;
+            let hashed_end = part_abs + entry.hashed_region_size as usize;
+            let digest: [u8; 32] = Sha256::digest(&xci[part_abs..hashed_end]).into();
+            set_entry_hash(
+                &mut xci[hfs0_off..root.data_section_offset as usize],
+                i,
+                &digest,
+            );
+        }
+        let root_len = u64_le(&xci, 0x138) as usize;
+        let root_hash: [u8; 32] = Sha256::digest(&xci[hfs0_off..hfs0_off + root_len]).into();
+        xci[0x140..0x160].copy_from_slice(&root_hash);
+        xci
+    }
+
+    /// Checks a decrypted XCI against its input: same size, `DXCI` magic,
+    /// plaintext NCAs, and every gamecard, root and file hash equal to the
+    /// SHA-256 of the output bytes it covers.
+    fn assert_decrypted_xci(xci: &[u8], out: &[u8]) {
+        assert_eq!(out.len(), xci.len());
+        assert_eq!(&out[0x100..0x104], b"DXCI");
+
+        let hfs0_off = u64_le(out, 0x130) as usize;
+        let root_len = u64_le(out, 0x138) as usize;
+        let root_hash: [u8; 32] = Sha256::digest(&out[hfs0_off..hfs0_off + root_len]).into();
+        assert_eq!(&out[0x140..0x160], &root_hash);
+
+        let root = hfs0_at(out, hfs0_off as u64);
+        for entry in &root.files {
+            let part_abs = (root.data_section_offset + entry.data_offset) as usize;
+            let hashed_end = part_abs + entry.hashed_region_size as usize;
+            let digest: [u8; 32] = Sha256::digest(&out[part_abs..hashed_end]).into();
+            assert_eq!(entry.sha256, digest, "root entry {}", entry.name);
+
+            let sub = hfs0_at(out, part_abs as u64);
+            for file in &sub.files {
+                let abs = (sub.data_section_offset + file.data_offset) as usize;
+                let plain = &out[abs..abs + file.size as usize];
+                assert_eq!(
+                    file.sha256,
+                    hash_first_chunk(plain, file.hashed_region_size),
+                    "file {}",
+                    file.name
+                );
+                if is_nca(&file.name) {
+                    assert_eq!(&plain[0x200..0x204], b"DNCA");
+                }
+            }
+        }
+    }
+
+    /// The empty `normal` partition gets a 0x10-byte HFS0 header while its
+    /// root entry still hashes the 0x200 bytes after it, and the gamecard
+    /// root-header size runs past the root HFS0 header through the
+    /// rewritten secure partition header.
+    #[test]
+    fn xci_with_short_empty_partition_header_decrypts() {
+        let nca = build_meta_nca(
+            0x0100_0000_0000_6000,
+            1,
+            CNMT_CONTENT_TYPE_PROGRAM,
+            &[[0xC1; 16]],
+        );
+        let xci = build_test_xci_partitions(&[(
+            "secure",
+            &[("0000000000000000000000000000000f.cnmt.nca".into(), nca)],
+        )]);
+        let xci = patch_xci(xci, |xci, root| {
+            let normal = root.files.iter().find(|f| f.name == "normal").unwrap();
+            let normal_abs = (root.data_section_offset + normal.data_offset) as usize;
+            xci[normal_abs + 8..normal_abs + 12].copy_from_slice(&0u32.to_le_bytes());
+            let secure = root.files.iter().find(|f| f.name == "secure").unwrap();
+            let sec_abs = root.data_section_offset + secure.data_offset;
+            let sec_end = hfs0_at(xci, sec_abs).data_section_offset;
+            let hashed = sec_end - u64_le(xci, 0x130);
+            xci[0x138..0x140].copy_from_slice(&hashed.to_le_bytes());
+        });
+        let dir = TempDir::new().unwrap();
+        let input = write_temp(&dir, "game.xci", &xci);
+        let output = dir.path().join("game.dxci");
+
+        decrypt_container(&input, &output, &synthetic_keyset(), &NoProgress, None).unwrap();
+
+        assert_decrypted_xci(&xci, &std::fs::read(&output).unwrap());
+    }
+
+    /// Root entry hash regions running into bytes decryption rewrites:
+    /// the empty `normal` partition's region runs on through the secure
+    /// partition header, and the secure one into the plaintext NCA.
+    #[test]
+    fn xci_hash_regions_running_into_rewritten_bytes_cover_the_output() {
+        let nca = build_meta_nca(
+            0x0100_0000_0000_7000,
+            1,
+            CNMT_CONTENT_TYPE_PROGRAM,
+            &[[0xC2; 16]],
+        );
+        let xci = build_test_xci_partitions(&[(
+            "secure",
+            &[("0000000000000000000000000000000f.cnmt.nca".into(), nca)],
+        )]);
+        let xci = patch_xci(xci, |xci, root| {
+            let part = |name: &str| {
+                let i = root.files.iter().position(|f| f.name == name).unwrap();
+                (i, root.data_section_offset + root.files[i].data_offset)
+            };
+            let set_hashed = |xci: &mut [u8], i: usize, len: u64| {
+                let at =
+                    u64_le(xci, 0x130) as usize + HFS0_HEADER_SIZE + i * HFS0_ENTRY_SIZE + 0x14;
+                xci[at..at + 4].copy_from_slice(&(len as u32).to_le_bytes());
+            };
+            let (normal, normal_abs) = part("normal");
+            let (secure, sec_abs) = part("secure");
+            let sec_end = hfs0_at(xci, sec_abs).data_section_offset;
+            set_hashed(xci, normal, sec_end - normal_abs);
+            set_hashed(xci, secure, sec_end - sec_abs + 0x400);
+        });
+        let dir = TempDir::new().unwrap();
+        let input = write_temp(&dir, "game.xci", &xci);
+        let output = dir.path().join("game.dxci");
+
+        decrypt_container(&input, &output, &synthetic_keyset(), &NoProgress, None).unwrap();
+
+        assert_decrypted_xci(&xci, &std::fs::read(&output).unwrap());
+    }
+
+    #[test]
+    fn xci_hash_region_past_end_of_file_is_rejected() {
+        let nca = build_meta_nca(
+            0x0100_0000_0000_8000,
+            1,
+            CNMT_CONTENT_TYPE_PROGRAM,
+            &[[0xC3; 16]],
+        );
+        let xci = build_test_xci_partitions(&[(
+            "secure",
+            &[("0000000000000000000000000000000f.cnmt.nca".into(), nca)],
+        )]);
+        let past_eof = xci.len() as u64 + 1;
+        let hfs0_off = u64_le(&xci, 0x130);
+        let root = hfs0_at(&xci, hfs0_off);
+        let i = root.files.iter().position(|f| f.name == "secure").unwrap();
+        let sec_abs = root.data_section_offset + root.files[i].data_offset;
+
+        // The gamecard root-header region, then the secure root entry's
+        // region, ends one byte past the end of the file.
+        let mut gamecard = xci.clone();
+        gamecard[0x138..0x140].copy_from_slice(&(past_eof - hfs0_off).to_le_bytes());
+        let mut entry = xci;
+        let at = hfs0_off as usize + HFS0_HEADER_SIZE + i * HFS0_ENTRY_SIZE + 0x14;
+        entry[at..at + 4].copy_from_slice(&((past_eof - sec_abs) as u32).to_le_bytes());
+
+        let dir = TempDir::new().unwrap();
+        for (name, image) in [("gamecard.xci", gamecard), ("entry.xci", entry)] {
+            let input = write_temp(&dir, name, &image);
+            let err = match plan_decrypt(&input, &synthetic_keyset()) {
+                Err(err) => err,
+                Ok(_) => panic!("{name}: planning must reject a hash region past the end"),
+            };
+            assert!(matches!(err, NxError::InvalidXci), "{name}: {err}");
+        }
     }
 
     /// XCI whose update partition holds a rights-protected NCA with no
