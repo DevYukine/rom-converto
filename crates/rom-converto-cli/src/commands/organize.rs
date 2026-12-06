@@ -203,7 +203,7 @@ pub struct OrganizeCommand {
     #[arg(long, require_equals = true, default_missing_value = "true", num_args = 0..=1)]
     pub trim_add_padding: Option<bool>,
 
-    /// Apply a patch (.aps, .bps, .ebp, .ips, .ips32, .ppf, .rup, .ups, or .vcdiff/.xdelta (VCDIFF)) from this file or directory, matched to inputs by CRC32. BPS and UPS carry the source CRC32; every other format pairs through the CRC32 in the patch file name: [XXXXXXXX], (XXXXXXXX), 0xXXXXXXXX, or a bare 8-hex run containing a letter A-F. The APS declared size and the .rup source and target MD5 are checked when the patch is applied. Repeatable
+    /// Apply a patch (.aps, .bps, .ebp, .ips, .ips32, .ppf, .rup, .ups, or .vcdiff/.xdelta/.xdelta3/.xd3 (VCDIFF)) from this file or directory, matched to inputs by CRC32. BPS and UPS carry the source CRC32; every other format pairs through the CRC32 in the patch file name: [XXXXXXXX], (XXXXXXXX), 0xXXXXXXXX, or a bare 8-hex run containing a letter A-F. The APS declared size and the .rup source and target MD5 are checked when the patch is applied. Repeatable
     #[arg(long, value_name = "PATH", action = clap::ArgAction::Append)]
     pub patch: Option<Vec<PathBuf>>,
 

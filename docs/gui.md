@@ -84,8 +84,10 @@ omitted data rather than preserving the original container's bytes.
 
 Under Tools, **Apply patch** takes one ROM. Drop the ROM and use the Patch file picker
 to choose one patch:
-`.aps`, `.bps`, `.ebp`, `.ips`, `.ips32`, `.ppf`, `.rup`, `.ups`, `.vcdiff`, or `.xdelta`
-(VCDIFF). Archives are not accepted; extract the ROM first.
+`.aps`, `.bps`, `.ebp`, `.ips`, `.ips32`, `.ppf`, `.rup`, `.ups`, `.vcdiff`, `.xd3`, `.xdelta`, or `.xdelta3`
+(VCDIFF). Archives are not accepted; extract the ROM first. xdelta3 patches with LZMA or
+DJW secondary compression apply; FGK is not supported. BLAKE3 digests in an xdelta3 patch
+are checked as in the CLI: a wrong source or output fails and writes nothing.
 
 The Directory and Template rows choose the output location and name. Template tokens
 describe the ROM, not the patch, so pair a template with a different Directory. The default

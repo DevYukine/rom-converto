@@ -208,6 +208,13 @@ describe("patch apply page", () => {
 		expect(payload.request.options.output_template).toBe("{basename}.{ext}");
 		expect(payload.request.options.output_dir).toBe("/out");
 	});
+
+	it("offers xdelta3 and xd3 patches in the picker", () => {
+		const def = defByStoreId["patch-apply"]!;
+		const field = def.fields.find((f) => f.key === "patchFile")!;
+		if (field.kind !== "file") throw new Error("Expected a file field");
+		expect(field.filters?.[0]?.extensions).toEqual(expect.arrayContaining(["xdelta3", "xd3"]));
+	});
 });
 
 describe("ctr bundle pages", () => {

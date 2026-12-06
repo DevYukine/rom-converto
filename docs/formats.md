@@ -24,7 +24,7 @@ and `info` extensions in the installed build.
 | PSP (`psp`) | `EBOOT.PBP` or PSN `.pkg` | extracted files or `.iso` | extract, to-iso |
 | PS1 to PSP (`psx`) | `.cue` with raw 2352-byte sectors, CD-mode `.chd`, or an `.m3u` of either | `EBOOT.PBP` game folders, or one `.pbp` | to-pbp |
 | PS Vita (`vita`) | `.pkg` | extracted files | extract |
-| ROM patches (`patch`) | A plain ROM file plus a `.aps`, `.bps`, `.ebp`, `.ips`, `.ips32`, `.ppf`, `.rup`, `.ups`, `.vcdiff`, or `.xdelta` patch | Patched copy of the ROM | apply; also `organize --patch` |
+| ROM patches (`patch`) | A plain ROM file plus a `.aps`, `.bps`, `.ebp`, `.ips`, `.ips32`, `.ppf`, `.rup`, `.ups`, `.vcdiff`, `.xd3`, `.xdelta`, or `.xdelta3` patch | Patched copy of the ROM | apply; also `organize --patch` |
 
 `.dax` is a legacy, decode-only input for CSO commands. It cannot be created.
 CHD extraction recreates a `.cue` plus one `.bin` per track for CD media and an `.iso`

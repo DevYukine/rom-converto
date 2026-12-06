@@ -18,8 +18,8 @@ pub enum PatchCommands {
 #[derive(Parser, Debug, Clone, Eq, PartialEq)]
 #[command(
     long_about = "Apply one patch file to one ROM and write a patched copy\n\n\
-Supports .aps, .bps, .ebp, .ips, .ips32, .ppf, .rup, .ups, .vcdiff and .xdelta patches, \
-detected by extension and magic. BPS, UPS and RUP verify the source checksum before writing; APS and PPF 2.0 check the source size.\n\n\
+Supports .aps, .bps, .ebp, .ips, .ips32, .ppf, .rup, .ups, .vcdiff, .xd3, .xdelta and .xdelta3 patches, \
+detected by extension and magic. BPS, UPS and RUP verify the source checksum before writing; APS and PPF 2.0 check the source size. xdelta3 patches that carry BLAKE3 digests verify the source before patching and the output after.\n\n\
 Output defaults to the patch file's name with the ROM's extension, beside the ROM. \
 When that name equals the ROM's file name (ignoring case), output defaults to <patch> (patched).<ext> instead. Archives are not opened.",
     after_long_help = "EXAMPLES:\n  rom-converto patch apply game.sfc hack.ips\n  rom-converto patch apply game.gba hack.ups --output-dir ./patched\n  rom-converto patch apply game.sfc hack.bps -f\n"

@@ -10,6 +10,7 @@
 
 mod aps;
 mod bps;
+mod djw;
 mod io;
 mod ips;
 mod ninja;
@@ -26,7 +27,7 @@ use std::path::{Path, PathBuf};
 
 /// Extensions recognized as patch files during the organize scan.
 pub const PATCH_EXTENSIONS: &[&str] = &[
-    "aps", "bps", "ebp", "ips", "ips32", "ppf", "rup", "ups", "vcdiff", "xdelta",
+    "aps", "bps", "ebp", "ips", "ips32", "ppf", "rup", "ups", "vcdiff", "xd3", "xdelta", "xdelta3",
 ];
 
 /// Derives a patched ROM path beside `source`, preserving the patch stem
@@ -193,7 +194,7 @@ impl Patch {
                     );
                 }
             }
-            "vcdiff" | "xdelta" => {
+            "vcdiff" | "xd3" | "xdelta" | "xdelta3" => {
                 if head.len() >= 4 && head[..4] != [0xD6, 0xC3, 0xC4, 0x00] {
                     bail!("not a VCDIFF patch: bad magic");
                 }
@@ -554,14 +555,17 @@ mod tests {
             "vcdiff"
         );
 
-        // The same magic under the `.xdelta` extension of the VCDIFF
-        // format detects as vcdiff too.
-        let path = dir.path().join("delta.xdelta");
-        std::fs::write(&path, [0xD6, 0xC3, 0xC4, 0x00, 0x00]).unwrap();
-        assert_eq!(
-            Patch::open(&path, &CancelToken::new()).unwrap().format(),
-            "vcdiff"
-        );
+        // The same magic under the `.xdelta`, `.xdelta3` and `.xd3`
+        // extensions of the VCDIFF format detects as vcdiff too.
+        for name in ["delta.xdelta", "delta.xdelta3", "delta.xd3", "DELTA.XD3"] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, [0xD6, 0xC3, 0xC4, 0x00, 0x00]).unwrap();
+            assert_eq!(
+                Patch::open(&path, &CancelToken::new()).unwrap().format(),
+                "vcdiff",
+                "{name}"
+            );
+        }
 
         let path = dir.path().join("wrong.vcdiff");
         std::fs::write(&path, b"JUNKJUNK").unwrap();

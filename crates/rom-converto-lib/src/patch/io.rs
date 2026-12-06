@@ -1,10 +1,14 @@
 //! Shared streaming primitives for the patch appliers: bounded positional
-//! reads out of a patch file, chunked copies between files, checksum helpers,
-//! and the two variable-length integer encodings (the biased BPS/UPS encoding
-//! and the RFC 3284 base-128 encoding).
+//! reads out of a patch file (or a section decoded in memory), chunked
+//! copies between files, checksum helpers, and the two variable-length
+//! integer encodings (the biased BPS/UPS encoding and the RFC 3284 base-128
+//! encoding).
 //!
 //! Every applier works through fixed-size windows of [`COPY_CHUNK_BYTES`] and
-//! positional (`pread`) IO; no applier ever allocates a patch-declared size.
+//! positional (`pread`) IO, and none allocates a patch-declared size up
+//! front. The one in-memory exception is VCDIFF's compressed sections, which
+//! decode into buffers capped per window and grown with
+//! [`reserve_within`] as bytes decode (see the `vcdiff` module).
 
 use crate::util::{CancelToken, Cancelled};
 use anyhow::{Context, Result, bail};
@@ -30,11 +34,11 @@ pub(super) fn write_at(file: &File, buf: &[u8], offset: u64) -> Result<()> {
     crate::util::pread::file_write_all_at(file, buf, offset).context("writing the patched output")
 }
 
-/// A buffered sequential reader over a fixed byte range of one file. Reads
-/// are bounds-checked against the range, so a malformed stream cannot read
-/// past the region it belongs to.
+/// A buffered sequential reader over a fixed byte range of one file, or over
+/// bytes already in memory. Reads are bounds-checked against the range, so a
+/// malformed stream cannot read past the region it belongs to.
 pub(super) struct Range<'a> {
-    file: &'a File,
+    src: Source<'a>,
     pos: u64,
     end: u64,
     buf: [u8; RANGE_BUFFER],
@@ -42,10 +46,44 @@ pub(super) struct Range<'a> {
     filled: usize,
 }
 
+/// Where a [`Range`] reads from; positions index the file or the slice.
+#[derive(Clone, Copy)]
+enum Source<'a> {
+    File(&'a File),
+    Bytes(&'a [u8]),
+}
+
+impl Source<'_> {
+    fn read_exact_at(self, out: &mut [u8], at: u64) -> Result<()> {
+        match self {
+            Source::File(file) => {
+                crate::util::pread::file_read_exact_at(file, out, at).context("reading the patch")
+            }
+            Source::Bytes(bytes) => {
+                let from = usize::try_from(at)
+                    .ok()
+                    .and_then(|from| bytes.get(from..from.checked_add(out.len())?))
+                    .context("unexpected end of patch data")?;
+                out.copy_from_slice(from);
+                Ok(())
+            }
+        }
+    }
+}
+
 impl<'a> Range<'a> {
     pub(super) fn new(file: &'a File, start: u64, end: u64) -> Self {
+        Self::over(Source::File(file), start, end)
+    }
+
+    /// A range over every byte of `bytes`.
+    pub(super) fn from_bytes(bytes: &'a [u8]) -> Self {
+        Self::over(Source::Bytes(bytes), 0, bytes.len() as u64)
+    }
+
+    fn over(src: Source<'a>, start: u64, end: u64) -> Self {
         Self {
-            file,
+            src,
             pos: start,
             end,
             buf: [0; RANGE_BUFFER],
@@ -76,8 +114,7 @@ impl<'a> Range<'a> {
         if want == 0 {
             bail!("unexpected end of patch data");
         }
-        crate::util::pread::file_read_exact_at(self.file, &mut self.buf[..want], self.pos)
-            .context("reading the patch")?;
+        self.src.read_exact_at(&mut self.buf[..want], self.pos)?;
         self.pos += want as u64;
         self.filled = want;
         Ok(())
@@ -110,8 +147,7 @@ impl<'a> Range<'a> {
         self.start += buffered;
         let rest = &mut out[buffered..];
         if !rest.is_empty() {
-            crate::util::pread::file_read_exact_at(self.file, rest, self.pos)
-                .context("reading the patch")?;
+            self.src.read_exact_at(rest, self.pos)?;
             self.pos += rest.len() as u64;
         }
         Ok(())
@@ -133,7 +169,7 @@ impl<'a> Range<'a> {
     pub(super) fn split(&mut self, len: u64) -> Result<Range<'a>> {
         let start = self.position();
         self.skip(len)?;
-        Ok(Range::new(self.file, start, start + len))
+        Ok(Range::over(self.src, start, start + len))
     }
 
     /// Peeks at the next `N` bytes without consuming them; `None` when fewer
@@ -146,12 +182,10 @@ impl<'a> Range<'a> {
         let from_buffer = self.buffered().min(N);
         out[..from_buffer].copy_from_slice(&self.buf[self.start..self.start + from_buffer]);
         if from_buffer < N {
-            crate::util::pread::file_read_exact_at(
-                self.file,
+            self.src.read_exact_at(
                 &mut out[from_buffer..],
                 self.position() + from_buffer as u64,
-            )
-            .context("reading the patch")?;
+            )?;
         }
         Ok(Some(out))
     }
@@ -169,20 +203,15 @@ impl<'a> Range<'a> {
         // Fewer than 8 bytes remain: the buffered peek cannot help, so read
         // the marker directly at the cursor.
         let mut tail = [0u8; 8];
-        crate::util::pread::file_read_exact_at(
-            self.file,
-            &mut tail[..marker.len()],
-            self.position(),
-        )
-        .context("reading the patch")?;
+        self.src
+            .read_exact_at(&mut tail[..marker.len()], self.position())?;
         Ok(&tail[..marker.len()] == marker)
     }
 
     /// Reads the bytes `skip` bytes ahead of the cursor without consuming
     /// anything.
     pub(super) fn peek_at(&self, skip: u64, out: &mut [u8]) -> Result<()> {
-        crate::util::pread::file_read_exact_at(self.file, out, self.position() + skip)
-            .context("reading the patch")
+        self.src.read_exact_at(out, self.position() + skip)
     }
 
     /// Reads exactly `N` bytes into a fixed array.
@@ -231,6 +260,16 @@ impl<'a> Range<'a> {
             }
         }
         bail!(overflow());
+    }
+}
+
+/// Feeds a range to readers such as decompressors; the end of the range
+/// reads as end of file.
+impl std::io::Read for Range<'_> {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.remaining().min(out.len() as u64) as usize;
+        self.take(&mut out[..n]).map_err(std::io::Error::other)?;
+        Ok(n)
     }
 }
 
@@ -453,6 +492,20 @@ pub(super) fn md5_of_range(
     let mut hasher = md_5::Md5::new();
     for_chunks(file, offset, len, buf, cancel, |chunk| hasher.update(chunk))?;
     Ok(hasher.finalize().into())
+}
+
+/// Makes room for `more` bytes in `buf`, growing its capacity geometrically
+/// like `Vec::reserve` but never past `limit` unless `more` itself needs
+/// it, so a buffer filled toward a declared size never holds more than that.
+pub(super) fn reserve_within(buf: &mut Vec<u8>, more: usize, limit: usize) {
+    let needed = buf.len() + more;
+    if needed > buf.capacity() {
+        let target = (buf.capacity() * 2)
+            .max(COPY_CHUNK_BYTES)
+            .min(limit)
+            .max(needed);
+        buf.reserve_exact(target - buf.len());
+    }
 }
 
 /// Upper bound on how far a patch may grow (or declare) its target above

@@ -323,7 +323,7 @@ const patchApply: OpDef = {
 			kind: "file",
 			key: "patchFile",
 			label: "Patch file",
-			filters: [{ name: "Patch files", extensions: ["aps", "bps", "ebp", "ips", "ips32", "ppf", "rup", "ups", "vcdiff", "xdelta"] }],
+			filters: [{ name: "Patch files", extensions: ["aps", "bps", "ebp", "ips", "ips32", "ppf", "rup", "ups", "vcdiff", "xd3", "xdelta", "xdelta3"] }],
 			placeholder: "Choose a patch file",
 			display: (store) => store.patchFile ? basename(store.patchFile) : "",
 			tooltip: "The patch to apply. BPS, UPS and RUP patches carry a source checksum and refuse a ROM that does not match; APS and PPF 2.0 check the source size; IPS has no source check.",

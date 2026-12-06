@@ -1453,7 +1453,11 @@ rom-converto patch apply <ROM> <PATCH> [OUTPUT]
 [Common output and batch flags](#common-output-and-batch-flags)). It has no `-R`.
 
 Supported patches are `.aps`, `.bps`, `.ebp`, `.ips`, `.ips32`, `.ppf`, `.rup`, `.ups`,
-and `.vcdiff` / `.xdelta` (VCDIFF). Format detection uses the extension and magic.
+and `.vcdiff` / `.xdelta` / `.xdelta3` / `.xd3` (VCDIFF). Format detection uses the extension and magic.
+xdelta3 patches with LZMA (its default) or DJW secondary compression apply; FGK is not
+supported. When an xdelta3 patch carries BLAKE3 digests of its source and output, the
+source is checked before patching and the output after, and a mismatch fails and writes
+nothing.
 
 The default output is `<patch stem>.<ROM extension>` beside the ROM. Dots in the patch
 stem stay unchanged, so `Hack v1.2.bps` applied to `Game.sfc` produces `Hack v1.2.sfc`.
@@ -1671,7 +1675,7 @@ patches always rewrite. Rar can be read but not written.
 |---|---|
 | `--remove-headers[=EXTS]` | Strip known ROM headers so the archived file hashes like its No-Intro/Redump dump: `nes`, `fds`, `a78`, `lnx` (becomes `.lyx`), `smc`/`sfc` (become `.sfc`). Given bare, or `--remove-headers=all`, every detected header is stripped; `--remove-headers=nes,fds` limits which; `--remove-headers=none` strips nothing, overriding the config; an empty value (`--remove-headers=`) is rejected. With `--dat`, a file that matches the DAT only once its header is removed is written headerless whatever this flag says, including `--remove-headers=none`; a match in a `(Headered)` DAT keeps the header |
 | `--trim-add-padding` | Re-pad trimmed GBA and NDS dumps to their full size, so the output matches the untrimmed checksum. The default fill is `0xFF` for unused retail GBA/NDS space; with `--dat`, a verified padded match uses the fill byte it verified (`0x00` or `0xFF`) |
-| `--patch <PATH>` | Apply patches from files or folders (`.aps`, `.bps`, `.ebp`, `.ips`, `.ips32`, `.ppf`, `.rup`, `.ups`, or `.vcdiff`/`.xdelta` (VCDIFF)), matched to inputs by CRC32. BPS and UPS carry the source CRC32; every other format pairs through the CRC32 in the patch file name: `[XXXXXXXX]`, `(XXXXXXXX)`, `0xXXXXXXXX`, or a bare 8-hex run containing a letter A-F. The APS declared size and the `.rup` source and target MD5 are checked when the patch is applied. APS per-block checksums are not checked, and APS patches pair to their source by the CRC32 in the patch file name. A patched copy is written alongside the untouched original. Repeatable |
+| `--patch <PATH>` | Apply patches from files or folders (`.aps`, `.bps`, `.ebp`, `.ips`, `.ips32`, `.ppf`, `.rup`, `.ups`, or `.vcdiff`/`.xdelta`/`.xdelta3`/`.xd3` (VCDIFF)), matched to inputs by CRC32. BPS and UPS carry the source CRC32; every other format pairs through the CRC32 in the patch file name: `[XXXXXXXX]`, `(XXXXXXXX)`, `0xXXXXXXXX`, or a bare 8-hex run containing a letter A-F. The APS declared size and the `.rup` source and target MD5 are checked when the patch is applied. APS per-block checksums are not checked, and APS patches pair to their source by the CRC32 in the patch file name. A patched copy is written alongside the untouched original. Repeatable |
 | `--patch-only` | Write only patched copies; inputs without a matching patch are skipped. The unpatched original always stays, even with `--move`. Requires `--patch` |
 
 ### Cleaning up
