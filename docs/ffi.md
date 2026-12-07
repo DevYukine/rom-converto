@@ -12,6 +12,13 @@ The crate builds a `cdylib`: `rom_converto_ffi.dll` on Windows,
 `include/rom_converto.h`, and `LICENSE`. Windows also includes
 `rom_converto_ffi.dll.lib` for link time.
 
+Archives are named `rom-converto-ffi-<target>`, as `.zip` on Windows and
+`.tar.gz` elsewhere. The targets are `linux-x64`, `linux-arm7`, `linux-arm64`,
+`freebsd-x64`, `windows-x64`, `macos-x64`, and `macos-arm64`. Each archive holds
+one folder of the same name, with the header in `include/`. Add
+`--no-default-features` to build without embedded keys; see
+[Builds without embedded keys](development.md#builds-without-embedded-keys).
+
 Include `rom_converto.h` and bind only its seven declared functions. ABI version
 1 is reported by `rom_converto_version_json`; it also reports the library version,
 the `rom-converto.run.v1` runner manifest, supported operations, and status codes.
@@ -31,7 +38,8 @@ rom_converto_string_free(response);
 rom_converto_context_free(ctx);
 ```
 
-`request_json` is borrowed, NUL-terminated UTF-8. A non-null response is owned
+`request_json` is borrowed, NUL-terminated UTF-8. `response_json_out` may be
+null when the response is not needed. A non-null response is owned
 by the caller and must be released exactly once with `rom_converto_string_free`.
 The string returned by `rom_converto_version_json` follows the same rule. Both
 free functions accept null.
@@ -58,7 +66,7 @@ across the C boundary or call `rom_converto_context_set_progress` or
 `rom_converto_context_free` for the same context.
 
 Progress events currently use `start`, `advance`, `phase`, `warn`, and `finish`
-kinds. `advance` also carries a fractional total where available.
+kinds. `advance` also carries a cumulative `fraction` (0.0 to 1.0) when the total is known.
 
 ## JSON runner
 
@@ -82,7 +90,8 @@ options: `runner_schema.operations` lists every name and alias, and
 `runner_schema.common_options` the options shared across operations. Common
 options include `on_conflict`, `recursive`, `output_dir`, `output_template`,
 `max_depth`, `report`, `skip_space_check`, `verify_after`, `quick`,
-`skip_probe`, `media_patch`, and `title`. The key options are `keys` (`prod.keys`
+`skip_probe`, `media_patch`, `title`, `dat`, `move_source`, `delete_source`,
+`source_root`, and `playlists`. The key options are `keys` (`prod.keys`
 for `nx` operations, a console key file for the rest, either one for `info`, `organize`
 and `dat`), `key` (a disc key or disc key list), and
 `seeddb` (a 3DS `seeddb.bin`). Each names one file and replaces the search; see
