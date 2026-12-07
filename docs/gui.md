@@ -11,12 +11,13 @@ Choose a format page, add files or folders, set its options, then run the queue.
 Each page shows the equivalent CLI command with the selected options. The
 Inspect page reads supported files through the same path as `rom-converto info`.
 
-Batch pages keep running work in Running, pending work in Up next, and finished
-or failed items in Finished this session. Failed items stay inside Finished
-this session, with a Retry failed button to run them again. You can reorder
-pending work, remove items with the per-row Remove button, and choose 1 to 8
-concurrent jobs. Wii U compression is one bundle operation, so it does not
-expose those per-file queue controls.
+Every page adds its jobs to one global queue. Open it from the queue bar under
+the page, or from the Queue page. It keeps running work in Running, pending work
+in Up next, and finished or failed items in Finished this session. Failed items
+stay inside Finished this session, with a per-row Retry button and a Retry failed
+button to run them all again. You can drag pending work to reorder it, remove
+items with the per-row Remove button, cancel one job or all of them, and choose 1
+to 8 concurrent jobs (default 2). Each Wii U bundle is one job.
 
 Dropping a folder queues matching input files. Recursive scanning and its maximum
 depth use the same library walker as the CLI. Pages with archive support accept
@@ -55,7 +56,7 @@ folder hashes every file in it.
 
 ### GameCube and Wii conversion
 
-Choose **GameCube** or **Wii** under Convert. The target format picker offers ISO
+Choose **GameCube** or **Wii** under Convert. The **Format** picker offers ISO
 (default), GCZ, and RVZ for GameCube, and ISO, WBFS, GCZ, WIA, and RVZ for Wii.
 The GameCube page accepts `.iso`, `.gcm`, `.rvz`, and `.gcz`; Wii accepts `.iso`,
 `.wbfs`, `.rvz`, `.gcz`, and `.wia`. NKit ISO and GCZ inputs are restored to full
@@ -66,8 +67,8 @@ filename or compression settings are given. Both pages also accept supported arc
 |---|---|---|
 | Compression | WIA | Choose None, bzip2, LZMA, or LZMA2 (default LZMA2) |
 | Level | RVZ, WIA | Send a value only when typed. Changing the target clears it. RVZ uses the configured Zstandard level or 22; WIA uses 0 through 9 for LZMA/LZMA2 or 1 through 9 for bzip2 (default 6). None ignores level |
-| Chunk size | RVZ | Choose a power of two from 32 KiB through 2 MiB (default 128 KiB) |
-| Block size | GCZ | Choose a power of two from 32 KiB through 2 MiB (default 128 KiB) |
+| Chunk size | RVZ | Enter a power of two in bytes from 32768 (32 KiB) through 2097152 (2 MiB) (default 131072, 128 KiB) |
+| Block size | GCZ | Enter a power of two in bytes from 32768 (32 KiB) through 2097152 (2 MiB) (default 131072, 128 KiB) |
 | Skip verify | GCZ, WIA, NKit input | Skip the integrity pass before conversion |
 
 Both pages support output directory and filename, output templates, On conflict,
@@ -137,7 +138,7 @@ Under Tools, **Merge Switch NSP/XCI** has an **Input** choice.
 | Files (default) | Stage files; all of them make one job |
 | Game folders | Drop or browse a base folder; each game subfolder is its own job |
 
-Choose NSP output (default) or XCI. XCI accepts NSP inputs: title-key NCAs are converted
+Set **Output format** to NSP (default) or XCI. XCI accepts NSP inputs: title-key NCAs are converted
 to standard crypto from the common tickets in the NSPs, and an NCA with a missing or
 personalized ticket fails the job. See [Formats](formats.md). The page supports
 `prod.keys`, output directory and filename, conflicts, and a dry run. It displays a
@@ -203,8 +204,8 @@ RAW dump folder, or one `.nup` or `.nx` to convert to the other format.
 |---|---|
 | Format | Choose NUP (default) or NX |
 | Zstd level | Set the level, default 3 |
-| Keys | Pick `prod.keys` (Switch only). Needed only for encrypted containers |
-| Output file | Set the archive path. Default: `<name>.nup` or `.nx` next to the first input |
+| prod.keys | Pick the key file (Switch only). Needed only for encrypted containers |
+| Directory, File | Set the archive folder and name. Default: `<name>.nup` or `.nx` next to the first input |
 | On conflict | Handle an existing output |
 
 **Switch 2** with the hint `→ NUP/NX` opens the same page without keys. It takes one RAW
@@ -278,7 +279,7 @@ decrypted ISO, and cartridge ROMs including DS to ZIP (or 7z, tar, or tar.gz wit
 Archive format). Files already in their target
 format are copied unchanged; unrecognized files are skipped.
 
-`Rename with DAT` hashes every file and queries the Playmatch API, including
+**Rename with DAT (online)** hashes every file and queries the Playmatch API, including
 during a dry run. `.m3u` playlists for multi-disc sets are written on real
 runs only, never during a dry run. Move files deletes each source only after
 its organized copy was written successfully.
@@ -346,8 +347,8 @@ Most write pages provide Dry run. It uses the same planning logic as CLI
 `--dry-run`, writes no conversion output, and lists every planned row in a
 scrollable modal. An archive dry run may extract a file into a temporary
 directory, which is cleaned up afterward. The app also checks available space before a
-write, using the input size plus 256 MiB as a conservative floor. A page option
-can skip that check. Organize's Move files option deletes source files only
+write, using the input size plus 256 MiB as a conservative floor. The
+**Skip free-space check** toggle skips it. Organize's Move files option deletes source files only
 after their organized copies were written successfully; skipped or failed files keep
 their sources, except with On conflict set to Overwrite if invalid: an existing
 archive, copy, or hardlink (never a symlink) that verifies valid, meaning it holds this source's data,
@@ -359,6 +360,20 @@ use the same folder spelling for input and output there.
 Cancel stops current work and removes its partial output. Completed files remain
 completed. Batch completion can send an OS notification and update the taskbar or
 dock where the desktop supports it.
+
+## Settings
+
+The Settings page keeps these in the app, not in `rom-converto.toml`:
+
+| Setting | Use it to |
+|---|---|
+| Theme | Choose Follow OS, Light, or Dark |
+| Interface scale | Choose 90% to 200%. Steps too large for the display are disabled |
+| Concurrent jobs | Run 1 to 8 jobs at once (default 2) |
+| Start jobs immediately | Start jobs when added (default on). Off, they wait for Start in the queue |
+| Taskbar / dock progress | Mirror queue progress on the app icon (default on) |
+| Completion sound | Play a sound when the queue finishes (default off) |
+| Default on-conflict policy | Set the starting On conflict for new jobs (default Overwrite). Organize always starts at Error |
 
 ## Shared configuration
 
@@ -373,8 +388,9 @@ that table are lost.
 The desktop build uses Tauri's signed updater. It checks five seconds after
 launch and every four hours while automatic checks are enabled. The update toast
 offers installation and restart, Later, or Skip this version. Later hides the
-notice until the next launch; Skip persists for that release. Settings can
-disable automatic checks or request a check immediately.
+notice until the next launch; Skip persists for that release. In Settings,
+**Check for updates automatically** turns the checks off, **Check now** requests
+one, and **Install update** appears once one is found.
 
 Installing is disabled while conversions are running because installation
 relaunches the app. Update download progress and installation errors remain in
