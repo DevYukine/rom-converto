@@ -39,16 +39,27 @@ Inside the library:
 
 ### Commit messages
 
-Conventional Commits, one line, no body:
+Conventional Commits, one short line, no body:
 
 ```
 fix(chd): extract CD images to one bin per track
-feat(nx): decrypt nsp and xci into nxemu dnsp and dxci across lib, cli and gui
-perf(wup): decrypt by range and stream titles into wua
+feat(nx): decrypt nsp and xci to dnsp and dxci
+perf(wup): stream titles into wua
 docs(cli): align organize help with sibling commands
+deps: bump rsa v0.11 -> v0.12
 ```
 
-- Use these types: `feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `chore`, `ci`.
+- Hard limit: 72 characters for the whole subject, type and scope included. Aim for 50. This applies to PR titles too, since they become the squash commit subject.
+- Say what changed and stop. Leave out why, how, and follow-on effects. Those go in the PR description or the docs.
+- Avoid version numbers, except in a dependency bump that still fits the limit: `deps: bump rsa v0.11 -> v0.12`.
+- Many older subjects in `git log` are too long. Do not copy their length.
+
+  ```
+  Bad:  fix(ctr): stop warning that .bcxi bundles may not load now that azahar 2127.0 boots cxi mains
+  Good: fix(ctr): drop the stale .bcxi load warning
+  ```
+
+- Use these types: `feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `deps`, `chore`, `ci`.
 - Scope is the console or feature area: `ctr`, `dol`, `rvl`, `wup`, `nx`, `nds`, `chd`, `cso`, `cue`, `psp`, `psx`, `ps3`, `vita`, `xbox`, `xenon`, `dat`, `hash`, `organize`, `patch`, `archive`, `info`. Crate scopes are `lib`, `cli`, `gui`, `ffi`, `runner`, `release`. Join several with commas: `fix(dol,rvl): ...`. Cross-cutting commits may omit it.
 - Start with a lowercase verb. Describe the fix or feature itself. Never name another tool as the reference in the subject ("like Dolphin", "match nsz", "per Atmosphere"). The changelog is generated from these lines and must read cleanly on its own.
 - Never edit `CHANGELOG.md` or the workspace version in `Cargo.toml`. Release automation on `main` bumps both and commits `chore(release): vX.Y.Z [skip ci]`.
