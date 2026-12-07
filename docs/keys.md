@@ -2,8 +2,9 @@
 
 Switch, 3DS, DS, Wii, Wii U, PSP, PS1-on-PSP, Vita, PS3 and Xbox 360 operations need
 keys, and 3DS decryption also needs seeds. Normal builds embed the console keys, so those
-operations work without files. Keyless builds read the same keys from files. Disc keys,
-`prod.keys` and `seeddb.bin` always come from files or the embedded databases. Every
+operations work without files. Keyless builds read the same keys from files. `prod.keys`
+always comes from a file. Disc keys come from files, then the embedded databases (files
+only in a keyless build). Seeds come from `seeddb.bin` files, then the CDN when decrypting (never with `--seeddb`). Every
 operation that uses a key or seed takes a flag that names the file: `--keys` for console
 key files, `--key` for a disc key or disc key list, and `--seeddb` for 3DS seeds.
 
@@ -28,8 +29,9 @@ runs.
 
 `prod.keys` and the `nx` and `nx2` commands use only `prod.keys`, never the console key files. For
 console key files, the build decides. A normal build without `--keys` uses its embedded keys
-and does not search, since a key file must hold the same values anyway. A keyless build searches the folders above and warns when it finds
-nothing. For disc keys and seeds, found files come first and the embedded database is the
+and does not search, since a key file must hold the same values anyway. A keyless build searches the folders above. It skips, with a warning, a file it cannot read
+and any single key whose value is wrong; the file's other keys still load. An operation fails
+when no file holds a key it needs. For disc keys and seeds, found files come first and the embedded database is the
 fallback (the CDN for seeds).
 
 | Platform | Config folder |
@@ -181,7 +183,9 @@ A file that matches none is an error.
 `KEY` is exactly 32 hex digits, any case, with an optional `0x` prefix. After `KEY` only
 whitespace or a comment starting with `#` or `;` is allowed. The label is the text before
 the first `=`. It can hold spaces, parentheses and commas. A line that fits neither shape
-is skipped, and one warning per file names the file and the line numbers.
+is skipped, and one warning per file names the file, the count and the first five line
+numbers. Only the first 65,536 keys of a file are tried, and a warning says when keys are
+cut. For PS3, the searched files of one disc share the same cap.
 
 The label is a TITLE_ID or the game name. It is only a hint. rom-converto matches it to the
 disc's TITLE_ID (PS3), the input's file name without its extension, and the archive's name
