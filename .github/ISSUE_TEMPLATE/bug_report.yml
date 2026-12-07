@@ -29,7 +29,7 @@ body:
     attributes:
       label: Version
       description: Output of `rom-converto --version`, or the version in the app title bar.
-      placeholder: 0.23.2
+      placeholder: 0.27.0
     validations:
       required: true
   - type: dropdown
