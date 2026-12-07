@@ -20,8 +20,10 @@ The CLI uses the first existing path in this order:
 | Windows | `%APPDATA%\rom-converto\config.toml` |
 
 Malformed TOML and unknown keys are errors. Relative `output_dir`, `report`, and `clean_backup` paths
-resolve from the selected config file's directory. The GUI reads and writes presets in
-the same file, while preserving relative paths when it saves them.
+resolve from the selected config file's directory, and a leading `~` expands to the home
+directory. The GUI reads and writes presets in the same file, while preserving relative
+paths when it saves them. When no config file exists, the GUI creates the user config
+file on the first saved preset.
 `ROM_CONVERTO_CONFIG` is not a supported environment variable. Use `--config`.
 
 ## Precedence
