@@ -2,7 +2,7 @@
 //!
 //! Wii U loadiine titles store a small `app.xml` describing the
 //! title, of which only two fields matter: `<title_id>` (64-bit hex)
-//! and `<title_version>` (unsigned decimal). Rather than pull in a
+//! and `<title_version>` (16-bit hex). Rather than pull in a
 //! full XML crate, this module does a targeted tag extraction that matches the
 //! machine-generated shape every Wii U toolchain produces,
 //! such as `<title_id type="hexBinary" length="8">0005000E10102000</title_id>`.
@@ -49,9 +49,8 @@ fn parse(text: &str, source: &std::path::Path) -> WupResult<AppXml> {
 
     let title_id = u64::from_str_radix(title_id_str.trim(), 16)
         .map_err(|_| WupError::InvalidAppXml(source.to_path_buf()))?;
-    let title_version = title_version_str
-        .trim()
-        .parse::<u32>()
+    let title_version = u16::from_str_radix(title_version_str.trim(), 16)
+        .map(u32::from)
         .map_err(|_| WupError::InvalidAppXml(source.to_path_buf()))?;
 
     let os_version =
@@ -111,7 +110,7 @@ mod tests {
   <version type="unsignedInt" length="4">16</version>
   <os_version type="hexBinary" length="8">000500101000400A</os_version>
   <title_id type="hexBinary" length="8">0005000E10102000</title_id>
-  <title_version type="unsignedInt" length="4">32</title_version>
+  <title_version type="hexBinary" length="2">0020</title_version>
   <sdk_version type="unsignedInt" length="4">21201</sdk_version>
 </app>
 "#;
@@ -124,7 +123,7 @@ mod tests {
     fn parses_lowercase_hex() {
         let xml = r#"<app>
   <title_id type="hexBinary" length="8">000500001010a200</title_id>
-  <title_version type="unsignedInt" length="4">0</title_version>
+  <title_version type="hexBinary" length="2">0000</title_version>
 </app>
 "#;
         let parsed = AppXml::from_bytes(xml.as_bytes(), &fake_path()).unwrap();
@@ -146,10 +145,32 @@ mod tests {
 
     #[test]
     fn trims_whitespace_around_values() {
-        let xml = "<app><title_id>  0005000012345678  </title_id><title_version> 42 </title_version></app>";
+        let xml = "<app><title_id>  0005000012345678  </title_id><title_version> 002A </title_version></app>";
         let parsed = AppXml::from_bytes(xml.as_bytes(), &fake_path()).unwrap();
         assert_eq!(parsed.title_id, 0x0005_0000_1234_5678);
         assert_eq!(parsed.title_version, 42);
+    }
+
+    #[test]
+    fn parses_hex_title_version_with_letters() {
+        let xml = r#"<app>
+  <title_id type="hexBinary" length="8">0005000E101C9500</title_id>
+  <title_version type="hexBinary" length="2">00D0</title_version>
+</app>
+"#;
+        let parsed = AppXml::from_bytes(xml.as_bytes(), &fake_path()).unwrap();
+        assert_eq!(parsed.title_version, 208);
+    }
+
+    #[test]
+    fn parses_hex_title_version_with_only_digits() {
+        let xml = r#"<app>
+  <title_id type="hexBinary" length="8">0005000E101C9500</title_id>
+  <title_version type="hexBinary" length="2">0050</title_version>
+</app>
+"#;
+        let parsed = AppXml::from_bytes(xml.as_bytes(), &fake_path()).unwrap();
+        assert_eq!(parsed.title_version, 80);
     }
 
     #[test]
@@ -177,6 +198,13 @@ mod tests {
     fn rejects_non_numeric_title_version() {
         let xml =
             r#"<app><title_id>0005000012345678</title_id><title_version>one</title_version></app>"#;
+        let err = AppXml::from_bytes(xml.as_bytes(), &fake_path());
+        assert!(matches!(err, Err(WupError::InvalidAppXml(_))));
+    }
+
+    #[test]
+    fn rejects_title_version_wider_than_16_bits() {
+        let xml = r#"<app><title_id>0005000012345678</title_id><title_version>10000</title_version></app>"#;
         let err = AppXml::from_bytes(xml.as_bytes(), &fake_path());
         assert!(matches!(err, Err(WupError::InvalidAppXml(_))));
     }

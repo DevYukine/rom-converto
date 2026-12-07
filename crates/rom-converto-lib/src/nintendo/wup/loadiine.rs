@@ -188,7 +188,7 @@ mod tests {
     use std::fs;
 
     const MINIMAL_APP_XML: &[u8] =
-        b"<app><title_id>0005000E10102000</title_id><title_version>32</title_version></app>";
+        b"<app><title_id>0005000E10102000</title_id><title_version type=\"hexBinary\" length=\"2\">0020</title_version></app>";
 
     /// Build the bare minimum of a loadiine title: the three required
     /// XML files. Caller adds any other files they want on top.

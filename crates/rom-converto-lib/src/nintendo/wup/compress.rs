@@ -565,7 +565,7 @@ mod tests {
         std::fs::create_dir_all(root.join("content")).unwrap();
         std::fs::write(root.join("meta").join("meta.xml"), b"<menu/>").unwrap();
         let app_xml = format!(
-            "<app><title_id>{title_id_hex}</title_id><title_version>{title_version}</title_version></app>"
+            "<app><title_id>{title_id_hex}</title_id><title_version type=\"hexBinary\" length=\"2\">{title_version:04X}</title_version></app>"
         );
         std::fs::write(root.join("code").join("app.xml"), app_xml.as_bytes()).unwrap();
         std::fs::write(root.join("code").join("cos.xml"), b"<cos/>").unwrap();
