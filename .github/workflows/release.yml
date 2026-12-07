@@ -35,33 +35,24 @@ jobs:
         if: ${{ steps.changelog.outputs.skipped == 'false' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ steps.changelog.outputs.tag }}
           CHANGELOG: ${{ steps.changelog.outputs.clean_changelog }}
         run: |
           set -euo pipefail
-          base="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
           # Credit PR authors: "(#36)" becomes "(#36 by @DevYukine)".
           while read -r pr; do
             login=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pr" --jq .user.login) || { echo "::warning::no PR author for #$pr"; continue; }
             CHANGELOG=$(sed -E "s|\(\[#$pr\]\(([^)]*)\)\) \(\[([0-9a-f]{7})\]|([#$pr](\1) by @$login) ([\2]|" <<<"$CHANGELOG")
           done < <(sed -nE 's/.*\(\[#([0-9]+)\]\([^)]*\)\) \(\[[0-9a-f]{7}\].*/\1/p' <<<"$CHANGELOG" | sort -u)
           # Link previews show the start of the notes, so the changelog leads
-          # and the download table follows. The GUI updater shows only what
+          # and the download pointer follows. The GUI updater shows only what
           # comes before the downloads marker.
           printf '%s\n' "$CHANGELOG" > notes.md
-          sed "s|{base}|${base}|g" >> notes.md <<'EOF'
+          sed "s|{repo}|${GITHUB_REPOSITORY}|g" >> notes.md <<'EOF'
 
           <!-- downloads -->
           ## Download
 
-          | | Desktop app | Command line |
-          |---|---|---|
-          | Windows | [Installer]({base}/rom-converto-gui-windows-x64-setup.exe) · [Portable]({base}/rom-converto-gui-windows-x64.exe) | [x64]({base}/rom-converto-cli-windows-x64.exe) |
-          | macOS | [Apple Silicon]({base}/rom-converto-gui-macos-arm64.dmg) · [Intel]({base}/rom-converto-gui-macos-x64.dmg) | [Apple Silicon]({base}/rom-converto-cli-macos-arm64) · [Intel]({base}/rom-converto-cli-macos-x64) |
-          | Linux | AppImage [x64]({base}/rom-converto-gui-linux-x64.AppImage) · [arm64]({base}/rom-converto-gui-linux-arm64.AppImage)<br>deb [x64]({base}/rom-converto-gui-linux-x64.deb) · [arm64]({base}/rom-converto-gui-linux-arm64.deb) | [x64]({base}/rom-converto-cli-linux-x64) · [arm64]({base}/rom-converto-cli-linux-arm64) · [ARMv7]({base}/rom-converto-cli-linux-arm7)<br>musl [x64]({base}/rom-converto-cli-linux-x64-musl) · [arm64]({base}/rom-converto-cli-linux-arm64-musl) |
-          | FreeBSD | | [x64]({base}/rom-converto-cli-freebsd-x64) |
-
-          After this first download, the desktop app updates itself and the CLI updates with `rom-converto self-update`. `SHA256SUMS` lists the checksum of every file. The FFI library (`rom-converto-ffi-*`) and the Linux CLI builds without embedded keys (`rom-converto-cli-keyless-*`) are in the assets below.
+          Pick the desktop app or CLI for your system from the [download table](https://github.com/{repo}#download), or take a file from the assets below. After this first download, the desktop app updates itself and the CLI updates with `rom-converto self-update`. `SHA256SUMS` lists the checksum of every file. The FFI library (`rom-converto-ffi-*`) and the Linux CLI builds without embedded keys (`rom-converto-cli-keyless-*`) are in the assets below.
           EOF
 
       - name: Create Release
