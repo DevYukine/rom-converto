@@ -52,6 +52,17 @@ const SECURE_AREA_ID: &[u8; 8] = b"encryObj";
 /// "already decrypted" marker.
 const DECRYPTED_MARKER: &[u8; 8] = &[0xFF, 0xDE, 0xFF, 0xE7, 0xFF, 0xDE, 0xFF, 0xE7];
 
+/// Decrypted first blocks of the retail carts mastered with a nonstandard
+/// secure-area id instead of `encryObj`, as the two little-endian words
+/// [`load_block`] reads. The DS library is closed, so this list is too.
+const NONSTANDARD_IDS: [[u32; 2]; 5] = [
+    [0xD0D4_8B67, 0x3939_2F23], // Dragon Quest V (Europe)
+    [0x014A_191A, 0xA5C4_70B9], // Dragon Quest V (USA)
+    [0x7829_BC8D, 0x9968_EF44], // Dragon Quest V (Japan)
+    [0xC4A1_5AB8, 0xD2E6_67C8], // Prince of Persia (Europe)
+    [0xD5E9_7D20, 0x21B2_A159], // Prince of Persia (USA)
+];
+
 /// Whether a ROM's secure area holds plaintext or KEY1 ciphertext.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SecureAreaState {
@@ -63,6 +74,8 @@ pub enum SecureAreaState {
 
 /// Classifies a ROM's secure area from its header and the first 0x800
 /// bytes of the secure-area window.
+///
+/// Known nonstandard ids from [`NONSTANDARD_IDS`] count like `encryObj`.
 ///
 /// # Errors
 ///
@@ -81,8 +94,7 @@ pub fn detect_state(
         return Err(NtrError::NoSecureArea);
     }
 
-    let head = &secure[..8];
-    if head == DECRYPTED_MARKER || head == SECURE_AREA_ID {
+    if is_decrypted_head(&secure[..8]) {
         return Ok(SecureAreaState::Decrypted);
     }
 
@@ -94,20 +106,32 @@ pub fn detect_state(
     let mut block = load_block(secure, 0);
     Key1::new(idcode, 2, KEYCODE_MODULO)?.decrypt_block(&mut block);
     Key1::new(idcode, 3, KEYCODE_MODULO)?.decrypt_block(&mut block);
-    if block[0].to_le_bytes() == SECURE_AREA_ID[..4]
-        && block[1].to_le_bytes() == SECURE_AREA_ID[4..]
+    if (block[0].to_le_bytes() == SECURE_AREA_ID[..4]
+        && block[1].to_le_bytes() == SECURE_AREA_ID[4..])
+        || NONSTANDARD_IDS.contains(&block)
     {
         return Ok(SecureAreaState::Encrypted);
     }
     Err(NtrError::SecureAreaCorrupt)
 }
 
+/// Whether the first 8 bytes of the secure area are plaintext: the
+/// decrypted marker, a plain `encryObj`, or a known nonstandard id.
+fn is_decrypted_head(head: &[u8]) -> bool {
+    head == DECRYPTED_MARKER
+        || head == SECURE_AREA_ID
+        || NONSTANDARD_IDS.contains(&[u32_le(head, 0), u32_le(head, 4)])
+}
+
 /// Encrypts or decrypts the KEY1-covered secure-area block in place.
 ///
 /// The first 64-bit block is crypted twice, at level 2 over level 3, and
 /// carries [`SECURE_AREA_ID`] as the check value while encrypted; the
-/// remaining 0x7F8 bytes use level 3 only. Decryption leaves
-/// [`DECRYPTED_MARKER`] in the first block, as in the reference implementation.
+/// remaining 0x7F8 bytes use level 3 only. Decryption swaps a decrypted
+/// [`SECURE_AREA_ID`] for [`DECRYPTED_MARKER`], and encryption swaps
+/// [`DECRYPTED_MARKER`] back, as in the reference implementation. Any other
+/// first block, such as a nonstandard id, passes through both directions
+/// unchanged so the round trip stays lossless.
 ///
 /// # Errors
 ///
@@ -127,7 +151,9 @@ pub fn crypt_secure_area(
             key3.encrypt_block(&mut block);
             store_block(buf, offset, block);
         }
-        buf[..8].copy_from_slice(SECURE_AREA_ID);
+        if buf[..8] == *DECRYPTED_MARKER {
+            buf[..8].copy_from_slice(SECURE_AREA_ID);
+        }
         let mut block = load_block(buf, 0);
         key3.encrypt_block(&mut block);
         key2.encrypt_block(&mut block);
@@ -137,7 +163,9 @@ pub fn crypt_secure_area(
         key2.decrypt_block(&mut block);
         key3.decrypt_block(&mut block);
         store_block(buf, 0, block);
-        buf[..8].copy_from_slice(DECRYPTED_MARKER);
+        if buf[..8] == *SECURE_AREA_ID {
+            buf[..8].copy_from_slice(DECRYPTED_MARKER);
+        }
         for offset in (8..SECURE_BLOCK_LEN).step_by(8) {
             let mut block = load_block(buf, offset);
             key3.decrypt_block(&mut block);
@@ -276,8 +304,12 @@ fn store_block(buf: &mut [u8; SECURE_BLOCK_LEN], offset: usize, block: [u32; 2])
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "embedded-keys")]
+    use super::test_fixtures::{DQ5_USA_ID, nonstandard_ntr};
     use super::test_fixtures::{SYNTH_IDCODE, synth_ntr};
     use super::*;
+    #[cfg(feature = "embedded-keys")]
+    use crate::nintendo::ntr::info::crc16;
     use crate::util::NoProgress;
 
     fn parts(rom: &[u8]) -> ([u8; HEADER_SIZE], [u8; SECURE_BLOCK_LEN]) {
@@ -311,6 +343,16 @@ mod tests {
         assert_eq!(state(&rom).expect("detects"), SecureAreaState::Decrypted);
     }
 
+    #[test]
+    fn known_ids_match_their_stored_bytes() {
+        assert!(is_decrypted_head(&[
+            0x67, 0x8B, 0xD4, 0xD0, 0x23, 0x2F, 0x39, 0x39
+        ]));
+        assert!(!is_decrypted_head(&[
+            0xD0, 0xD4, 0x8B, 0x67, 0x39, 0x39, 0x2F, 0x23
+        ]));
+    }
+
     #[cfg(feature = "embedded-keys")]
     #[test]
     fn secure_area_round_trips() {
@@ -331,6 +373,20 @@ mod tests {
 
         crypt_secure_area(&mut block, idcode(), false).unwrap();
         assert_eq!(block, plain);
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[test]
+    fn plain_encryobj_head_encrypts_like_the_marker() {
+        let marked = synth_ntr(SYNTH_IDCODE, SECURE_AREA_OFFSET as u32);
+        let mut encryobj = marked.clone();
+        encryobj[SECURE_AREA_OFFSET..SECURE_AREA_OFFSET + 8].copy_from_slice(SECURE_AREA_ID);
+
+        let (_, mut from_marker) = parts(&marked);
+        let (_, mut from_encryobj) = parts(&encryobj);
+        crypt_secure_area(&mut from_marker, idcode(), true).unwrap();
+        crypt_secure_area(&mut from_encryobj, idcode(), true).unwrap();
+        assert_eq!(from_marker, from_encryobj);
     }
 
     #[test]
@@ -358,6 +414,45 @@ mod tests {
     fn garbage_secure_area_is_corrupt() {
         let mut rom = synth_ntr(SYNTH_IDCODE, SECURE_AREA_OFFSET as u32);
         rom[SECURE_AREA_OFFSET..SECURE_AREA_OFFSET + 8].copy_from_slice(b"garbage!");
+        assert!(matches!(state(&rom), Err(NtrError::SecureAreaCorrupt)));
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[test]
+    fn known_nonstandard_id_is_classified_in_both_states() {
+        let (enc, dec) = nonstandard_ntr(DQ5_USA_ID);
+        let head = &dec[SECURE_AREA_OFFSET..SECURE_AREA_OFFSET + 8];
+        assert_ne!(head, DECRYPTED_MARKER);
+        assert_ne!(head, SECURE_AREA_ID);
+        assert_eq!(state(&enc).expect("detects"), SecureAreaState::Encrypted);
+        assert_eq!(state(&dec).expect("detects"), SecureAreaState::Decrypted);
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[test]
+    fn every_known_nonstandard_id_round_trips() {
+        for id in NONSTANDARD_IDS {
+            let (enc, dec) = nonstandard_ntr(id);
+            assert_eq!(state(&enc).expect("detects"), SecureAreaState::Encrypted);
+            assert_eq!(state(&dec).expect("detects"), SecureAreaState::Decrypted);
+
+            let (_, enc_secure) = parts(&enc);
+            let (_, dec_secure) = parts(&dec);
+            let mut block = enc_secure;
+            crypt_secure_area(&mut block, idcode(), false).unwrap();
+            assert_eq!(block, dec_secure);
+            crypt_secure_area(&mut block, idcode(), true).unwrap();
+            assert_eq!(block, enc_secure);
+        }
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[test]
+    fn plaintext_window_with_matching_crc_is_corrupt() {
+        let mut rom = synth_ntr(SYNTH_IDCODE, SECURE_AREA_OFFSET as u32);
+        rom[SECURE_AREA_OFFSET..SECURE_AREA_OFFSET + 8].copy_from_slice(b"garbage!");
+        let crc = crc16(&rom[SECURE_AREA_OFFSET..SECURE_AREA_END]);
+        rom[0x6C..0x6E].copy_from_slice(&crc.to_le_bytes());
         assert!(matches!(state(&rom), Err(NtrError::SecureAreaCorrupt)));
     }
 
@@ -423,6 +518,60 @@ mod tests {
         .expect("decrypts");
 
         assert_eq!(tokio::fs::read(&decrypted).await.expect("reads"), rom);
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn nonstandard_file_round_trip_restores_every_byte() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (enc, dec) = nonstandard_ntr(DQ5_USA_ID);
+        let encrypted = write_rom(dir.path(), "game.nds", &enc).await;
+
+        let err = encrypt_ntr_rom(
+            &NoProgress,
+            encrypted.clone(),
+            dir.path().join("out.nds"),
+            false,
+            CancelToken::new(),
+        )
+        .await
+        .expect_err("rejects");
+        assert!(matches!(err, NtrError::AlreadyEncrypted));
+
+        let decrypted = derive_decrypted_path(&encrypted);
+        decrypt_ntr_rom(
+            &NoProgress,
+            encrypted.clone(),
+            decrypted.clone(),
+            false,
+            CancelToken::new(),
+        )
+        .await
+        .expect("decrypts");
+        assert_eq!(tokio::fs::read(&decrypted).await.expect("reads"), dec);
+
+        let err = decrypt_ntr_rom(
+            &NoProgress,
+            decrypted.clone(),
+            dir.path().join("twice.nds"),
+            false,
+            CancelToken::new(),
+        )
+        .await
+        .expect_err("rejects");
+        assert!(matches!(err, NtrError::AlreadyDecrypted));
+
+        let reencrypted = derive_encrypted_path(&decrypted);
+        encrypt_ntr_rom(
+            &NoProgress,
+            decrypted.clone(),
+            reencrypted.clone(),
+            false,
+            CancelToken::new(),
+        )
+        .await
+        .expect("encrypts");
+        assert_eq!(tokio::fs::read(&reencrypted).await.expect("reads"), enc);
     }
 
     #[cfg(feature = "embedded-keys")]

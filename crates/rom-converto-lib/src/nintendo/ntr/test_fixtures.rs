@@ -140,3 +140,34 @@ pub fn synth_ntr(idcode: [u8; 4], arm9_rom_offset: u32) -> Vec<u8> {
     }
     rom
 }
+
+/// The decrypted first block of Dragon Quest V (USA).
+#[cfg(feature = "embedded-keys")]
+pub const DQ5_USA_ID: [u32; 2] = [0x014A_191A, 0xA5C4_70B9];
+
+/// Encrypted and decrypted images of a title whose secure area starts with the
+/// decrypted first block `id`.
+#[cfg(feature = "embedded-keys")]
+pub fn nonstandard_ntr(id: [u32; 2]) -> (Vec<u8>, Vec<u8>) {
+    use super::SECURE_BLOCK_LEN;
+
+    let plain = synth_ntr(SYNTH_IDCODE, SECURE_AREA_OFFSET as u32);
+    let idcode = u32::from_le_bytes(SYNTH_IDCODE);
+    let key2 = super::Key1::new(idcode, 2, super::KEYCODE_MODULO).expect("embedded keys");
+    let key3 = super::Key1::new(idcode, 3, super::KEYCODE_MODULO).expect("embedded keys");
+
+    let mut encrypted = plain.clone();
+    let mut block = [0u8; SECURE_BLOCK_LEN];
+    block.copy_from_slice(&plain[SECURE_AREA_OFFSET..SECURE_AREA_OFFSET + SECURE_BLOCK_LEN]);
+    super::crypt_secure_area(&mut block, idcode, true).expect("embedded keys");
+    let mut words = id;
+    key3.encrypt_block(&mut words);
+    key2.encrypt_block(&mut words);
+    super::store_block(&mut block, 0, words);
+    encrypted[SECURE_AREA_OFFSET..SECURE_AREA_OFFSET + SECURE_BLOCK_LEN].copy_from_slice(&block);
+
+    let mut decrypted = plain;
+    decrypted[SECURE_AREA_OFFSET..SECURE_AREA_OFFSET + 4].copy_from_slice(&id[0].to_le_bytes());
+    decrypted[SECURE_AREA_OFFSET + 4..SECURE_AREA_OFFSET + 8].copy_from_slice(&id[1].to_le_bytes());
+    (encrypted, decrypted)
+}

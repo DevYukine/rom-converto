@@ -959,8 +959,10 @@ console key file that holds the Blowfish table. See [Key files](keys.md).
 Both commands auto-detect whether the ROM's secure area is already in the requested state
 and rewrite only the first 0x800 bytes of the KEY1 secure area at offset 0x4000. A homebrew
 ROM with no secure area, and a ROM already in the requested state, are skipped rather than
-treated as an error. DSi-enhanced carts get their KEY1 secure area processed the same way;
-the DSi modcrypt region is left untouched.
+treated as an error. The few retail carts mastered with a nonstandard secure-area id, such as
+Dragon Quest V, are recognized and keep that id through a decrypt and encrypt round trip.
+DSi-enhanced carts get their KEY1 secure area processed the same way; the DSi modcrypt region
+is left untouched.
 
 ## chd (CD / DVD / LaserDisc)
 

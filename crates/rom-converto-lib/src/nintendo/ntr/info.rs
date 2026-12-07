@@ -2,9 +2,7 @@
 //! encryption state, and the decoded banner (titles + icon), for `ntr info`.
 
 use crate::info::{Image, LanguageCode, MultilingualString};
-use crate::nintendo::ntr::{
-    DECRYPTED_MARKER, HEADER_SIZE, SECURE_AREA_END, SECURE_AREA_ID, SECURE_AREA_OFFSET,
-};
+use crate::nintendo::ntr::{HEADER_SIZE, SECURE_AREA_END, SECURE_AREA_OFFSET};
 use crate::util::bytes::{cstr_ascii, u32_le};
 use crate::util::pixel::encode_png;
 use anyhow::{Context, Result};
@@ -178,8 +176,8 @@ fn unit_code_name(code: u8) -> &'static str {
 
 /// Classifies the secure area from the ARM9 rom_offset and, when the offset
 /// falls inside the `0x4000..0x8000` window, the first 8 bytes of the
-/// window itself. Reuses [`DECRYPTED_MARKER`] and [`SECURE_AREA_ID`] from
-/// the crypto module rather than re-deriving what "decrypted" looks like.
+/// window itself. Reuses [`super::is_decrypted_head`] from the crypto module
+/// rather than re-deriving what "decrypted" looks like.
 fn detect_secure_area(file: &mut File, arm9_rom_offset: u32) -> Result<NtrSecureAreaState> {
     if !(SECURE_AREA_OFFSET..SECURE_AREA_END).contains(&(arm9_rom_offset as usize)) {
         return Ok(NtrSecureAreaState::NotPresent);
@@ -189,7 +187,7 @@ fn detect_secure_area(file: &mut File, arm9_rom_offset: u32) -> Result<NtrSecure
     let mut head = [0u8; 8];
     file.read_exact(&mut head)?;
 
-    if head == *DECRYPTED_MARKER || head == *SECURE_AREA_ID {
+    if super::is_decrypted_head(&head) {
         Ok(NtrSecureAreaState::Decrypted)
     } else {
         Ok(NtrSecureAreaState::Encrypted)
@@ -318,6 +316,8 @@ pub(crate) fn crc16(data: &[u8]) -> u16 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "embedded-keys")]
+    use crate::nintendo::ntr::test_fixtures::{DQ5_USA_ID, nonstandard_ntr};
     use crate::nintendo::ntr::test_fixtures::{
         SYNTH_TITLE, make_ntr_info_fixture, make_ntr_info_fixture_no_banner,
     };
@@ -432,5 +432,40 @@ mod tests {
 
         let info = read_info(&path).unwrap();
         assert_eq!(info.secure_area, NtrSecureAreaState::Decrypted);
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[test]
+    fn secure_area_detected_for_nonstandard_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let (enc, dec) = nonstandard_ntr(DQ5_USA_ID);
+        let enc_path = dir.path().join("encrypted.nds");
+        let dec_path = dir.path().join("decrypted.nds");
+        std::fs::write(&enc_path, &enc).unwrap();
+        std::fs::write(&dec_path, &dec).unwrap();
+
+        assert_eq!(
+            read_info(&dec_path).unwrap().secure_area,
+            NtrSecureAreaState::Decrypted
+        );
+        assert_eq!(
+            read_info(&enc_path).unwrap().secure_area,
+            NtrSecureAreaState::Encrypted
+        );
+    }
+
+    #[test]
+    fn known_nonstandard_id_reads_as_decrypted_without_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("game.nds");
+        let mut rom = make_ntr_info_fixture(NtrSecureAreaState::Encrypted);
+        rom[SECURE_AREA_OFFSET..SECURE_AREA_OFFSET + 8]
+            .copy_from_slice(&[0x1A, 0x19, 0x4A, 0x01, 0xB9, 0x70, 0xC4, 0xA5]);
+        std::fs::write(&path, rom).unwrap();
+
+        assert_eq!(
+            read_info(&path).unwrap().secure_area,
+            NtrSecureAreaState::Decrypted
+        );
     }
 }
