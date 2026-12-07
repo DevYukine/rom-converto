@@ -335,25 +335,25 @@ with a root `default.xex`, plain or inside an archive, not an extracted game fol
 ## Recommended formats
 
 Choose a format for the emulator or loader you use. These recommendations cover
-rom-converto's compression and disc-conversion targets. Sources checked October 9, 2026; the 3DS and Switch rows December 7, 2026.
+rom-converto's compression and disc-conversion targets. Every row and link was checked again on December 7, 2026.
 
 | Console / media | Recommended format | Target and limits |
 |---|---|---|
-| Nintendo 3DS | `.bcci` bundle of Z3DS members | [Azahar 2127.0+](https://github.com/azahar-emu/azahar/releases/tag/2127.0), using decrypted ROMs. Bundle the `.zcci` with its `.zcia` update and DLC: one compressed file that loads with everything in place, also in the libretro core. A plain `.zcci` ([Azahar 2123+](https://github.com/azahar-emu/azahar/releases/tag/2123)) covers a game with no extra titles. Emulator only: a real 3DS cannot load bundles or Z3DS, so keep the CIA or `.3ds` for hardware. |
-| GameCube / Wii | RVZ | [Dolphin](https://github.com/dolphin-emu/dolphin/blob/master/Readme.md). For a real Wii with [USB Loader GX](https://github.com/wiidev/usbloadergx/blob/enhanced/source/usbloader/wbfs/wbfs_fat.cpp), decompress to WBFS or ISO. |
-| Wii U | WUA | [Cemu](https://github.com/cemu-project/Cemu/blob/main/src/Cafe/TitleList/TitleList.cpp). Can bundle the base game, updates, and DLC. |
+| Nintendo 3DS | `.bcci` bundle of Z3DS members | [Azahar 2127.0+](https://github.com/azahar-emu/azahar/releases/tag/2127.0) loads the game, update, and DLC from one compressed file, also in its libretro core. A plain `.zcci` ([Azahar 2123+](https://github.com/azahar-emu/azahar/releases/tag/2123)) suits a game without extra titles. Decrypted ROMs only; a real 3DS needs the CIA or `.3ds`. |
+| GameCube / Wii | RVZ | [Dolphin](https://github.com/dolphin-emu/dolphin/blob/master/Readme.md) loads RVZ. On a real Wii, [Nintendont](https://github.com/FIX94/Nintendont/blob/master/README.md) needs ISO for GameCube and [USB Loader GX](https://github.com/wiidev/usbloadergx/blob/enhanced/source/usbloader/wbfs/wbfs_fat.cpp) needs WBFS or ISO for Wii. |
+| Wii U | WUA | [Cemu](https://github.com/cemu-project/Cemu/blob/main/src/Cafe/TitleList/TitleList.cpp) loads WUA with the base game, updates, and DLC in one file. |
 | Switch | NSP / XCI; `.nx` or `.nup` for Lichii and Orchid | [Eden](https://github.com/eden-emulator/mirror/blob/master/src/core/loader/loader.cpp) loads NSP/XCI, and NSZ/XCZ in current builds. [NxEmu](https://www.nxemu.com/) loads the DNSP/DXCI from `nx decrypt` or `nx rebuild`. [Lichii](https://github.com/zortos293/Lichii/blob/nx2/src/core/loader/loader.cpp) and [Orchid](https://github.com/MythosOfs/Orchid/blob/main/src/core/loader/loader.cpp) load `.nx` and `.nup`; [Eglantine](https://github.com/Eglantine-Community/Eglantine/blob/nx2/src/core/loader/loader.cpp) loads `.nup`. |
 | Switch 2 | `.nx` or `.nup` | [Lichii](https://github.com/zortos293/Lichii/blob/nx2/src/core/loader/loader.cpp) and [Orchid](https://github.com/MythosOfs/Orchid/blob/main/src/core/loader/loader.cpp) load `.nx` and `.nup`; [Eglantine](https://github.com/Eglantine-Community/Eglantine/blob/nx2/src/core/loader/loader.cpp) loads `.nup`. Decrypted dumps only. |
-| PlayStation | CHD | [DuckStation](https://github.com/stenzek/duckstation/blob/master/README.md). Convert from CUE/BIN and retain any required SBI file for LibCrypt games. |
-| PlayStation 2 | CHD for emulation; ZSO for hardware | [PCSX2](https://github.com/PCSX2/pcsx2/blob/master/pcsx2/VMManager.cpp) reads CHD. Use ZSO with [Open PS2 Loader](https://github.com/ps2homebrew/Open-PS2-Loader/blob/master/README.md) on a real PS2. |
-| PSP | CSO | [PPSSPP and real PSPs with custom firmware](https://www.ppsspp.org/docs/getting-started/dumping-games/). PPSSPP also reads DVD-mode CHD, but CSO works across both targets. |
-| Saturn | CHD | [Beetle Saturn](https://docs.libretro.com/library/beetle_saturn/). Convert from the CUE sheet to retain the track layout. |
-| Dreamcast | CHD | [Flycast](https://github.com/flyinghead/flycast/blob/master/core/imgread/chd.cpp) reads GD-ROM CHDs. Convert from the `.gdi` set; see the CHD notes for what extracting gives back. |
-| Xbox | XISO (`.iso`) | [xemu](https://github.com/xemu-project/xemu-website/blob/master/docs/docs/disc-images.md) requires the game-partition image, not a full Redump ISO. XISO trims data; it does not compress it. |
-| Xbox 360 | ZAR | Loads directly in [Xenia Canary](https://github.com/xenia-canary/xenia-canary/blob/canary_experimental/src/xenia/emulator.cc). Upstream Xenia does not support ZAR. |
-| LaserDisc | CHD | [MAME](https://docs.mamedev.org/tools/chdman.html), using LaserDisc mode with AVHUFF and a supported AVI input. |
+| PlayStation | CHD | [DuckStation](https://github.com/stenzek/duckstation/blob/master/README.md) loads CHD. For LibCrypt games, keep the `.sbi` file next to the CHD ([details](https://github.com/stenzek/duckstation/blob/master/README.md#libcrypt-protection-and-sbi-files)). |
+| PlayStation 2 | CHD for emulation; ZSO for hardware | [PCSX2](https://github.com/PCSX2/pcsx2/blob/master/pcsx2/VMManager.cpp) loads CHD and ZSO. [Open PS2 Loader](https://github.com/ps2homebrew/Open-PS2-Loader/blob/master/README.md) loads ZSO in its `latest` build; its v1.1.0 stable release needs ISO. |
+| PSP | CSO | [PPSSPP](https://www.ppsspp.org/docs/getting-started/dumping-games/) and custom firmware on a real PSP load CSO. PPSSPP 1.17+ also loads DVD-mode CHD. |
+| Saturn | CHD | [Beetle Saturn](https://docs.libretro.com/library/beetle_saturn/) loads CHD. Convert from the CUE sheet to keep the track layout. |
+| Dreamcast | CHD | [Flycast](https://github.com/flyinghead/flycast/blob/master/core/imgread/chd.cpp) loads GD-ROM CHDs. Convert from the `.gdi` set and keep it; extracting gives back a CUE sheet, not a GDI. |
+| Xbox | XISO (`.iso`) | [xemu](https://github.com/xemu-project/xemu-website/blob/master/docs/docs/disc-images.md) needs the game partition, not a full Redump ISO. XISO trims the image but does not compress it. |
+| Xbox 360 | ZAR | [Xenia Canary](https://github.com/xenia-canary/xenia-canary/blob/canary_experimental/src/xenia/emulator.cc) loads ZAR; upstream Xenia does not. |
+| LaserDisc | CHD | [MAME](https://docs.mamedev.org/tools/chdman.html) loads LaserDisc CHDs made from a supported AVI. |
 
-PS3 ISOs compress to CHD, but DS and Vita operations do not produce compressed formats. `organize` and the GUI best-format conversion still leave PS3 ISOs as decrypted ISOs.
+PS3 ISOs compress to CHD, but no RPCS3 release loads CHD yet ([PR 19459](https://github.com/RPCS3/rpcs3/pull/19459)), so `organize` and the GUI best-format conversion keep PS3 games as decrypted ISOs. DS and Vita operations do not produce compressed formats.
 
 ## Organize targets
 
