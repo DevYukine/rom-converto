@@ -16,15 +16,15 @@ else contains conversion logic.
 | `crates/rom-converto-gui` | Nuxt 4 + Vue + Pinia frontend. `src-tauri/` is the Tauri 2 shell and the Cargo member. |
 | `crates/rom-converto-ffi` | C ABI (`cdylib`). Header `include/rom_converto.h` is hand-maintained. |
 | `crates/rom-converto-benchmark` | Reference-tool comparison harness. CI compiles and lints it but never runs a benchmark. |
-| `docs/` | User docs: `cli.md`, `gui.md`, `formats.md`, `configuration.md`, `ffi.md`, `development.md`. |
+| `docs/` | User docs: `cli.md`, `gui.md`, `formats.md`, `configuration.md`, `keys.md`, `ffi.md`, `development.md`. |
 | `resources/` | Embedded key tables and cert chains. Key files keep the names and formats the key search reads. `docs/development.md` explains how `nds_blowfish.bin` is regenerated. |
 | `benchmark/` | Published benchmark results. |
 
 Inside the library:
 
-- One module per platform or format, for example `nintendo/{ctr,dol,rvl,wup,nx,ntr,disc}`, `sony/`, `microsoft/`, `sega/`, `disc/{chd,cue,...}`, `cso/`, `zar/`, `dat/`, `patch/`, plus `info/`, `config/`, `playlist/`.
+- One module per platform or format, for example `nintendo/{ctr,dol,rvl,wup,nx,nup,nxar,ntr,disc}`, `sony/`, `microsoft/`, `sega/`, `atari/`, `bandai/`, `snk/`, `disc/{chd,cue,...}`, `cso/`, `zar/`, `dat/`, `patch/`, plus `info/`, `config/`, `keys/`, `playlist/`.
 - A format module has `error.rs` (a `thiserror` enum), `info.rs`, `verify.rs`, and `test_fixtures.rs` where applicable. Follow that layout for new formats.
-- `runner/` is the single operation registry: `ops.rs` (`OpSpec` rows in `OPS`, handlers), `ops_misc.rs`, `ops_ms.rs`, `ops_sony.rs`, `models.rs` (`RunRequest`, `RunOptions`, `RunResponse`), `cli_echo.rs` (the tables that map runner options to CLI flags), `organize/`.
+- `runner/` is the single operation registry: `ops.rs` (`OpSpec` rows in `OPS`, handlers), `ops_misc.rs`, `ops_ms.rs`, `ops_sony.rs`, `ops_nx_pack.rs`, `models.rs` (`RunRequest`, `RunOptions`, `RunResponse`), `cli_echo.rs` (the tables that map runner options to CLI flags), `organize/`.
 - `util/` holds shared pieces: `ProgressReporter`, `CancelToken`, archive staging, conflict handling, atomic writes, reports, the hash cache, worker pools.
 
 ## Workflow
@@ -60,7 +60,7 @@ deps: bump rsa v0.11 -> v0.12
   ```
 
 - Use these types: `feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `deps`, `chore`, `ci`.
-- Scope is the console or feature area: `ctr`, `dol`, `rvl`, `wup`, `nx`, `nds`, `chd`, `cso`, `cue`, `psp`, `psx`, `ps3`, `vita`, `xbox`, `xenon`, `dat`, `hash`, `organize`, `patch`, `archive`, `info`. Crate scopes are `lib`, `cli`, `gui`, `ffi`, `runner`, `release`. Join several with commas: `fix(dol,rvl): ...`. Cross-cutting commits may omit it.
+- Scope is the console or feature area: `ctr`, `dol`, `rvl`, `wup`, `nx`, `nx2`, `nds`, `ntr`, `chd`, `cso`, `cue`, `psp`, `psx`, `ps3`, `vita`, `xbox`, `xenon`, `dat`, `hash`, `keys`, `organize`, `playlist`, `patch`, `archive`, `info`. Crate scopes are `lib`, `cli`, `gui`, `ffi`, `runner`, `release`. Join several with commas: `fix(dol,rvl): ...`. Cross-cutting commits may omit it.
 - Start with a lowercase verb. Describe the fix or feature itself. Never name another tool as the reference in the subject ("like Dolphin", "match nsz", "per Atmosphere"). The changelog is generated from these lines and must read cleanly on its own.
 - Never edit `CHANGELOG.md` or the workspace version in `Cargo.toml`. Release automation on `main` bumps both and commits `chore(release): vX.Y.Z [skip ci]`.
 
