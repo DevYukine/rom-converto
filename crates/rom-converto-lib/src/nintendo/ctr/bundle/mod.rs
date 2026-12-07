@@ -290,11 +290,6 @@ pub async fn bundle_async(
     if cancel.is_cancelled() {
         return Err(Cancelled.into());
     }
-    if plan.kind == BundleKind::Cxi {
-        progress.warn(
-            "the Azahar bundle draft boots only CCI/3DS mains; a .bcxi follows the PR text and may not load until upstream lands CXI support",
-        );
-    }
 
     progress.start(total, "Bundling 3DS ROMs");
     run_scratch_write(
