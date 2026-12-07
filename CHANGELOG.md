@@ -1,3 +1,20 @@
+# [0.27.0](https://github.com/DevYukine/rom-converto/compare/v0.26.0...v0.27.0) (2026-12-07)
+
+
+### Bug Fixes
+
+* **ctr:** stop warning that .bcxi bundles may not load now that azahar 2127.0 boots cxi mains ([8f7a6e9](https://github.com/DevYukine/rom-converto/commit/8f7a6e9f843e4447074b29dc7a477448e95bfdeb))
+* **ntr:** decrypt and encrypt the Dragon Quest V and Prince of Persia carts mastered with a nonstandard secure-area id ([880e458](https://github.com/DevYukine/rom-converto/commit/880e4580a8ff6cb156eb53150f78c6a75c651393))
+* **nx:** decrypt xci images whose hfs0 hash regions run past their headers ([fe2975c](https://github.com/DevYukine/rom-converto/commit/fe2975cbb934afa32a9db285f0c4259cd2f6c0e6))
+* **wup:** read the app.xml title_version of loadiine titles as hex so wua folders and info carry the real version ([7b79ee4](https://github.com/DevYukine/rom-converto/commit/7b79ee48f789289728d225190f033e1788f2ef66))
+
+
+### Features
+
+* **patch:** apply xdelta3 patches with LZMA or DJW secondary compression, accept .xdelta3 and .xd3, and check their BLAKE3 digests ([117d923](https://github.com/DevYukine/rom-converto/commit/117d9232f42a44f5158c43ca9cce90a62e6fd8e4))
+
+
+
 # [0.26.0](https://github.com/DevYukine/rom-converto/compare/v0.25.0...v0.26.0) (2026-12-04)
 
 
@@ -138,17 +155,6 @@
 ### Bug Fixes
 
 * **chd:** extract CD images to one bin per track ([97b8ae3](https://github.com/DevYukine/rom-converto/commit/97b8ae3d01c6b63c0d9d032221524a286f7b3dd9))
-
-
-
-## [0.23.1](https://github.com/DevYukine/rom-converto/compare/v0.23.0...v0.23.1) (2026-10-02)
-
-
-### Bug Fixes
-
-* **chd:** extract CD-mode CHDs to .cue and .bin instead of a .iso ([49bc51a](https://github.com/DevYukine/rom-converto/commit/49bc51a37541c7cec90d64529698c3f42bed9b50))
-* **cue:** refuse cue and gdi file names outside the sheet's folder ([c8369d9](https://github.com/DevYukine/rom-converto/commit/c8369d917c3c7a7e21412fa7441d294849d1b0b5))
-* **release:** pin actions and cross, attest releases, verify self-update downloads ([43e3414](https://github.com/DevYukine/rom-converto/commit/43e3414cd2168c09e5678e2a61bd61915e493bb4))
 
 
 
