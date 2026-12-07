@@ -65,7 +65,7 @@ Pull requests are squash-merged into `develop`. The squash commit takes its subj
 
 ```
 fix(chd): extract CD images to one bin per track
-feat(nx): decrypt nsp and xci for nxemu
+feat(nx): decrypt nsp and xci to dnsp and dxci
 docs(cli): align organize help with sibling commands
 ```
 
