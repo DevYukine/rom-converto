@@ -1,6 +1,7 @@
 //! Azahar bundle ROMs (`.bcia`/`.bcci`/`.bcxi`): plain uncompressed tar
-//! archives of CTR ROM members, per Azahar PR #2369. Bundling requires
-//! decrypted members because Azahar plays decrypted ROMs only.
+//! archives of CTR ROM members, as Azahar 2127.0 loads them (PR #2369).
+//! Bundling requires decrypted members because Azahar plays decrypted ROMs
+//! only.
 
 pub mod error;
 pub(crate) mod tar;
