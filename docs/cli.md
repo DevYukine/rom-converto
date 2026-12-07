@@ -463,17 +463,19 @@ but not installable on stock hardware.
 ### Bundles
 
 `ctr bundle` packs ROM members into a single uncompressed tar archive for
-[Azahar](https://github.com/azahar-emu/azahar/pull/2369): `.bcci` for a CCI/3DS main,
-`.bcxi` for a CXI main, `.bcia` when there is no main. The spec is still a draft PR, so
-the layout may change before it ships; the draft boots only CCI/3DS mains, so `.bcxi`
-follows the PR text and may not load yet. A bundle holds at most 50 members: one
-CCI/3DS or CXI ROM (or the Z3DS variants `.zcci`/`.zcxi`) as the bootable main, plus
-CIA/ZCIA files such as updates, DLC, or system titles (49 CIAs plus a main, or 50 in a
-`.bcia`).
+[Azahar 2127.0](https://github.com/azahar-emu/azahar/releases/tag/2127.0) or later:
+`.bcci` for a CCI/3DS main, `.bcxi` for a CXI main, `.bcia` when there is no main. A
+bundle holds at most 50 members: one CCI/3DS or CXI ROM (or the Z3DS variants
+`.zcci`/`.zcxi`) as the bootable main, plus CIA/ZCIA files such as updates, DLC, or
+system titles (49 CIAs plus a main, or 50 in a `.bcia`).
 
 Azahar boots the main ROM and simulates the bundled CIAs as installed, so a game and its
-update and DLC load from one file. Every member must be decrypted; an encrypted member is
-refused, so run `ctr decrypt` first.
+update and DLC load from one file with nothing to install, also in Azahar's libretro core.
+A `.bcia` has no main; Azahar installs its CIAs in one step. A `.bcci` of Z3DS members
+(`.zcci` plus `.zcia`) is the recommended way to keep a 3DS game for emulation: one
+compressed file with everything in it. A real 3DS cannot load bundles, so keep the CIA or
+`.3ds` for hardware. Every member must be decrypted; an encrypted member is refused, so
+run `ctr decrypt` first.
 
 Default outputs:
 

@@ -226,7 +226,9 @@ plus CIA/ZCIA titles such as updates and DLC, 50 members in total (49 CIAs plus 
 main, or 50 in a `.bcia`). Members must be decrypted; encrypted members are refused. The bundle is written to the chosen directory, or next
 to the main ROM as `<main ROM name>.bcci` (`.bcxi` with a CXI main, `.bcia` with
 none) when no directory is set. A filename chosen in the File row must end in the
-bundle extension the members produce.
+bundle extension the members produce. Bundles load in Azahar 2127.0 or later, not on a
+real 3DS. Bundling Z3DS members gives one compressed file with the game, update, and DLC,
+which is the recommended way to keep a 3DS game for emulation.
 
 **Unbundle 3DS ROM** extracts every member of a `.bcia`/`.bcci`/`.bcxi` file into a
 directory, defaulting to `<stem>_unbundled` beside the input. It also reads a bundle

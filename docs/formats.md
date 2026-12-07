@@ -104,11 +104,14 @@ Z3DS variants `.zcci`/`.zcxi`) plus CIA/ZCIA titles such as updates, DLC, or
 system content, 50 members in total (49 CIAs plus a main, or 50 in a `.bcia`). The
 extension follows the main ROM and is `.bcia` when there is none. Azahar boots the
 main ROM and simulates the bundled CIAs as installed, so a game and its extra titles
-load from one file. The format is specified by
-[Azahar PR #2369](https://github.com/azahar-emu/azahar/pull/2369), which is still a
-draft. The draft boots only a CCI/3DS main; `.bcxi` follows the PR text and may not
-load until upstream adds CXI mains. `ctr bundle` packs members into a bundle and
-`ctr unbundle` extracts them.
+load from one file without installing anything. A `.bcia` has no main; Azahar installs
+its CIAs in one step. Bundles load in
+[Azahar 2127.0](https://github.com/azahar-emu/azahar/releases/tag/2127.0) or later; the
+layout is described in [Azahar PR #2369](https://github.com/azahar-emu/azahar/pull/2369).
+A bundle of Z3DS members is the recommended way to keep a 3DS game for emulation (see
+[Recommended formats](#recommended-formats)). Bundles are emulator-only: a real 3DS
+cannot load them. `ctr bundle` packs members into a bundle and `ctr unbundle` extracts
+them.
 
 ### RVZ and legacy Nintendo disc containers
 
@@ -332,11 +335,11 @@ with a root `default.xex`, plain or inside an archive, not an extracted game fol
 ## Recommended formats
 
 Choose a format for the emulator or loader you use. These recommendations cover
-rom-converto's compression and disc-conversion targets. Sources checked October 9, 2026.
+rom-converto's compression and disc-conversion targets. Sources checked October 9, 2026; the 3DS row December 7, 2026.
 
 | Console / media | Recommended format | Target and limits |
 |---|---|---|
-| Nintendo 3DS | Z3DS (`.zcci`) | [Azahar 2123+](https://github.com/azahar-emu/azahar/releases/tag/2123), using decrypted ROMs. Compressed CIA packages (`.zcia`) are installed instead. A `.bcci` bundle packs a game with its update and DLC for Azahar. |
+| Nintendo 3DS | `.bcci` bundle of Z3DS members | [Azahar 2127.0+](https://github.com/azahar-emu/azahar/releases/tag/2127.0), using decrypted ROMs. Bundle the `.zcci` with its `.zcia` update and DLC: one compressed file that loads with everything in place, also in the libretro core. A plain `.zcci` ([Azahar 2123+](https://github.com/azahar-emu/azahar/releases/tag/2123)) covers a game with no extra titles. Emulator only: a real 3DS cannot load bundles or Z3DS, so keep the CIA or `.3ds` for hardware. |
 | GameCube / Wii | RVZ | [Dolphin](https://github.com/dolphin-emu/dolphin/blob/master/Readme.md). For a real Wii with [USB Loader GX](https://github.com/wiidev/usbloadergx/blob/enhanced/source/usbloader/wbfs/wbfs_fat.cpp), decompress to WBFS or ISO. |
 | Wii U | WUA | [Cemu](https://github.com/cemu-project/Cemu/blob/main/src/Cafe/TitleList/TitleList.cpp). Can bundle the base game, updates, and DLC. |
 | Switch | NSP / XCI for playback; `.nx` or `.nup` for Lichii | [Eden](https://github.com/eden-emulator/mirror/blob/master/src/core/loader/loader.cpp) loads NSP/XCI. [NxEmu](https://www.nxemu.com/) loads the DNSP/DXCI that `nx decrypt` or `nx rebuild` produces and installs the firmware DNSP from `nx decrypt-firmware`. Lichii loads `.nx` (tree and native snapshots) and `.nup`. Eglantine and Orchid load `.nup`. [NSZ / XCZ](https://github.com/nicoboss/nsz/blob/master/docs/usage.md) are compressed storage formats; use `nx decompress` first. |
