@@ -46,7 +46,7 @@ such as ARK.
 | Disc ID | Read from `SYSTEM.CNF`. Discs whose boot file is not named like a serial (homebrew `PSX.EXE`) need `--disc-id`. The PSP names the save folder after it |
 | Encoding | Deflate (default) or stored. Both are deflate-framed: a block stored raw never boots. A block deflate cannot shrink is written stored |
 | Audio tracks | Kept as raw CD audio in the image. Custom firmware such as ARK re-enables it; without that patch, the PSP's emulator plays silence in its place in homemade EBOOTs. The lead-out sits at the true end of the disc, so the last track plays to its end |
-| Multi-disc | Up to 5 discs in one EBOOT with **Switch Discs** in the HOME menu, when they fit in 4 GiB; saves stay on disc 1's memory card across a switch. Otherwise one EBOOT per disc, sharing one memory card. A build without embedded keys always writes one EBOOT per disc |
+| Multi-disc | Up to 5 discs in one EBOOT with **Switch Discs** in the HOME menu, when they fit in 4 GiB; saves stay on disc 1's memory card across a switch. Otherwise one EBOOT per disc, sharing one memory card. A build without embedded keys writes one EBOOT per disc unless a `psp.keys` file holds `psp_pops_multidisc_table` (see [Key files](keys.md)) |
 | Limits | 32,256 blocks (1.13 GiB) per disc; 4 GiB per EBOOT, the FAT32 file limit |
 | Not written | Sony's boot logo, encrypted footer, `KEYS.BIN`, and the per-block SHA-1. None is needed on custom firmware |
 
@@ -165,8 +165,9 @@ WUX to WUD to WUX reproduces the original file. A split `.wud` set must be compl
 ### NSZ and XCZ
 
 `nx compress` maps NSP to NSZ and XCI to XCZ. The command needs `prod.keys` (see [Key files](keys.md)) to process
-the NCAs. `solid` stores one zstd frame per NCA. `block` stores independent frames and
-uses `block_size_exp` to set the block size.
+the NCAs. `--mode solid` stores one zstd frame per NCA (default for NSP). `--mode block`
+stores independent frames (default for XCI) and uses `--block-size-exp` to set the block
+size as a power of two, from 14 to 32 (default 20, 1 MiB). The zstd level defaults to 18.
 
 `nx merge` combines uncompressed NSP/XCI containers; `nx split` writes per-title NSPs
 and skips an NSP that holds a single title, while a single-title XCI converts to one
@@ -323,7 +324,8 @@ ISO storage; use the target software's documentation to choose a format it suppo
 ### XISO, ZAR, and GoD
 
 XISO contains an original Xbox XDVDFS game partition. Converting a full disc image
-trims it to that content. ZAR is the Xbox 360 ZArchive written by `xenon compress`.
+trims it to that content. Every `.xbe` gets its XDK media-type check patched unless you
+pass `--no-media-patch`. ZAR is the Xbox 360 ZArchive written by `xenon compress`.
 Both commands also accept an extracted game directory.
 
 `xenon convert` writes an Xbox 360 disc ISO as Games on Demand (GoD): a header at
