@@ -76,7 +76,7 @@ exact set it accepts.
 | `-f, --force` | Overwrite an existing output. Conflicts with `--on-conflict` |
 | `--report <FILE>` | Write a CSV, HTML, or JSON run report |
 
-The `chd`, `cso`, `ctr`, `dol`, `rvl`, `nx`, and `wup` verify commands also accept `-R`
+The `chd`, `cso`, `ctr`, `dol`, `rvl`, `nx`, `nx2`, and `wup` verify commands also accept `-R`
 to check supported files under the input directory.
 An unreadable archive counts as a failed file.
 
@@ -89,7 +89,7 @@ full rules are in [Key files](keys.md).
 
 | Flag | Takes | Commands |
 |---|---|---|
-| `--keys <FILE>` | `prod.keys` for `nx` and Switch inputs, a console key file for the rest | All `nx` commands; `ctr` `cdn-to-cia`, `generate-cdn-ticket`, `decrypt`, `encrypt`, `verify`, `convert`; `ntr encrypt`, `ntr decrypt`; `dol` and `rvl` `compress`, `convert`, `migrate`, `decompress`, `verify`; `wup compress`, `decrypt`, `verify`; `psp to-iso`; `psx to-pbp`; `vita extract`; `xenon convert`; every `dat` command; `hash`; `organize`; every `info` |
+| `--keys <FILE>` | `prod.keys` for `nx` and Switch inputs, a console key file for the rest | All `nx` commands except `unpack` and `rebuild`; `ctr` `cdn-to-cia`, `generate-cdn-ticket`, `decrypt`, `encrypt`, `verify`, `convert`; `ntr encrypt`, `ntr decrypt`; `dol` and `rvl` `compress`, `convert`, `migrate`, `decompress`, `verify`; `wup compress`, `decrypt`, `verify`; `psp to-iso`; `psx to-pbp`; `vita extract`; `xenon convert`; every `dat` command; `hash`; `organize`; every `info` |
 | `--key <FILE>` | A disc key or a disc key list | `ps3 decrypt`, `chd compress` (PS3 `--decrypt`), `wup compress`, `wup verify`, `organize`, every `info` |
 | `--seeddb <FILE>` | A 3DS `seeddb.bin` | `ctr cdn-to-cia`, `ctr decrypt`, `ctr encrypt`, `organize`, every `info` |
 
@@ -239,11 +239,11 @@ size or modification time changes. DAT commands still query the remote database.
 
 Every command that takes one input file can read `.zip`, `.7z`, `.rar`, `.tar`, `.tar.gz`,
 and `.tgz` archives: conversion, extraction, verification, and info under `ctr`, `dol`,
-`rvl`, `nx`, `chd`, `cso`, `wup`, `ntr`, `cue`, `ps3`, `psp`, `psx`, `vita`, `xbox`, and `xenon`,
+`rvl`, `nx`, `nx2`, `chd`, `cso`, `wup`, `ntr`, `cue`, `ps3`, `psp`, `psx`, `vita`, `xbox`, and `xenon`,
 including `nx merge`, `nx split`, `nx extract`, and `xenon convert`, plus `hash`, `info`, `dat verify`,
 and `dat identify`. Commands that take a directory, such as `wup decrypt` and
-`ctr cdn-to-cia`, cannot. `ctr bundle` and `patch apply` require plain files and do not
-open archives.
+`ctr cdn-to-cia`, cannot. `ctr bundle`, `patch apply`, `nx pack`, and `nx2 pack` require
+plain files or folders and do not open archives.
 
 The first matching member in name order is extracted to a temporary directory, with a cue
 or gdi sheet first and a `.md` member last. Cue and GDI track files are extracted with
@@ -344,7 +344,7 @@ literally, so `/` in the template creates a subdirectory. The resolved path is j
 | `{title}` | 3DS SMDH short title, GameCube banner or header name, Wii IMET or header name, Wii U meta.xml long name, Switch NACP title. Prefers the English entry |
 | `{titleId}` | 3DS title id, GameCube/Wii game id, Wii TMD title id (hex), Wii U title id (hex), Switch application id (hex) |
 | `{region}` | 3DS SMDH region, GameCube/Wii region, Wii U region list. Empty for Switch and CHD/CSO |
-| `{console}` | `3DS`, `GameCube`, `Wii`, `WiiU`, `Switch`, `CHD`, or `CSO` |
+| `{console}` | The console name, for example `3DS`, `GameCube`, `Wii`, `WiiU`, `Switch`, `NDS`, `Xbox`, `Xbox 360`, `PS1`, `PS2`, `PS3`, `PSP`, `Vita`, `CHD`, `CSO`, or a retro system name |
 | `{serial}` | 3DS product code, GameCube/Wii game id, Wii U product code. Falls back to the basename otherwise |
 | `{ext}` | The output extension for the operation, for example `rvz`, `iso`, `chd`, `nsz` |
 | `{basename}` | The input filename without its extension |
@@ -359,10 +359,12 @@ rejected.
 
 `--output-template` conflicts with an explicit `OUTPUT` positional or `-o`/`--output`, and
 is command-line only (not read from the config file), except `organize`, which
-reads `[organize] output_template`. `wup compress` does not accept it,
-because it packs many inputs into one `.wua`. CTR supports it for single-file runs; its
-recursive runs use the mirrored layout. `ps3 decrypt` and `ntr encrypt`/`decrypt` also
-support it, single-file runs only.
+reads `[organize] output_template`. These commands accept it: `chd compress`, `migrate`,
+`extract`, and `to-cso`; `cso compress`, `decompress`, and `to-chd`; `ctr decrypt`,
+`encrypt`, `compress`, `decompress`, and `convert`; `dol` and `rvl` `compress`, `convert`,
+and `decompress`; `nx compress`, `decompress`, and `decrypt`; `ntr encrypt` and `decrypt`;
+`ps3 decrypt`; `psp to-iso`; `wup to-wux` and `to-wud`; `patch apply`; and `organize`.
+Recursive runs apply it to each file.
 
 ### Cancellation
 
@@ -433,7 +435,7 @@ in [Shared behaviors](#shared-behaviors)):
 | `-C, --cleanup` | `cdn-to-cia` | Remove original CDN files after conversion |
 | `-T, --ensure-ticket-exists` | `cdn-to-cia` | Generate a ticket file if one is not found. The generated key is checked against the content, and the conversion fails with a clear error when it cannot decrypt instead of writing a broken CIA |
 | `-D, --decrypt` | `cdn-to-cia` | Also decrypt the CIA after creation |
-| `-Z, --compress` | `cdn-to-cia` | Also compress the CIA after creation (implies decrypt) |
+| `-Z, --compress` | `cdn-to-cia` | Also compress the CIA to `.zcia` after creation. Needs `--decrypt`, because an encrypted CIA is refused |
 | `-l, --level <LEVEL>` | `compress` | Zstd compression level 0..=22 (0 = library default, 22 = maximum ratio) |
 | `--allow-encrypted` | `compress` | Compress even if the input ROM appears encrypted. By default an encrypted ROM is refused; decrypt first with `ctr decrypt` |
 | `--trim` | `convert` | End the `.3ds`/`.cci` output after the last partition instead of padding it with `0xFF` to the next cartridge size. The header keeps the full card size, so emulators and loaders still accept the file. Ignored for CIA output |
@@ -522,7 +524,7 @@ rom-converto dol <SUBCOMMAND> <INPUT> [OUTPUT]
 |---|---|---|
 | `-o, --output <PATH>` | `convert`, `compress`, `decompress`, `migrate` | Set the output path instead of positional `OUTPUT` |
 | `--format <FORMAT>` | `convert` | Target format: `iso`, `gcz`, or `rvz` (defaults to `iso`) |
-| `-l, --level <LEVEL>` | `convert`, `compress`, `migrate` | RVZ Zstandard compression level (defaults to 22, Dolphin's max non-extreme) |
+| `-l, --level <LEVEL>` | `convert`, `compress`, `migrate` | RVZ Zstandard compression level, -22 through 22 (defaults to 22, Dolphin's max non-extreme) |
 | `--chunk-size <BYTES>` | `convert`, `compress`, `migrate` | RVZ chunk size in bytes, power of two between 32 KiB and 2 MiB (defaults to 128 KiB) |
 | `--block-size <BYTES>` | `convert` | GCZ block size in bytes, power of two between 32 KiB and 2 MiB (defaults to 128 KiB) |
 | `--output-dir <DIR>` | `convert`, `compress`, `decompress` | Write derived outputs under this directory instead of beside each input |
@@ -590,7 +592,7 @@ Flags match the `dol` commands, with these Wii additions:
 |---|---|---|
 | `--format <FORMAT>` | `convert` | Target format: `iso`, `wbfs`, `gcz`, `wia`, or `rvz` (defaults to `iso`) |
 | `--compression <CODEC>` | `convert` | WIA codec: `none`, `bzip2`, `lzma`, or `lzma2` (defaults to `lzma2`) |
-| `-l, --level <LEVEL>` | `convert` | RVZ Zstandard level, or WIA level 0 through 9 for LZMA/LZMA2 and 1 through 9 for bzip2 (WIA defaults to 6; `none` ignores level) |
+| `-l, --level <LEVEL>` | `convert` | RVZ Zstandard level (-22 through 22, default 22), or WIA level 0 through 9 for LZMA/LZMA2 and 1 through 9 for bzip2 (WIA defaults to 6; `none` ignores level) |
 | `--skip-verify` | `convert`, `decompress`, `migrate` | Skip the integrity pass on GCZ, WIA, and NKit inputs |
 | `--deep` | `migrate` | Decode every WIA group during verification instead of only the SHA-1 header chain |
 | `--delete-source` | `compress`, `decompress` | Delete the input after its output was written. See [Delete sources after conversion](#delete-sources-after-conversion) |
@@ -632,12 +634,16 @@ rom-converto wup <SUBCOMMAND> ...
 | `-l, --level <LEVEL>` | `compress` | Zstd compression level 0..=22 (0 = Cemu default of 6) |
 | `--key <KEYFILE>` | `compress`, `verify` | Disc key file or disc key list for `.wud`/`.wux` inputs (optional). Pass once per disc input in positional order on `compress`. See key resolution below |
 | `--keys <FILE>` | `compress`, `decrypt`, `verify`, `info` | `wiiu.keys`, `common.key`, or another console key file for the Wii U common key. See [Key files](keys.md) |
+| `-R, --recursive` | `verify` | Verify every `.wud`/`.wux` disc under `INPUT`. NUS title directories are found among its immediate children only |
+| `--max-depth <N>` | `verify` | Limit directory depth under `--recursive`. `1` = top level only |
 | `--delete-source` | `compress`, `to-wux`, `to-wud` | Delete the input after its output was written. See [Delete sources after conversion](#delete-sources-after-conversion) |
 | `--verify-after` | `compress`, `to-wux`, `to-wud` | Delete a source only after its output passed its check. Needs `--delete-source`. See [Delete sources after conversion](#delete-sources-after-conversion) |
 
 `to-wux` and `to-wud` also take the common output and batch flags (`--output-dir`,
 `--output-template`, `-R`, `--max-depth`, `--on-conflict`/`-f`, `--report`). They read
-`[wup] on_conflict` as the fallback conflict policy.
+`[wup] on_conflict` as the fallback conflict policy. `compress` and `decrypt` take
+`--on-conflict`/`-f` only. `verify` reads `.wua` and loadiine inputs too, with a structural
+readability check instead of a hash check.
 
 `wup compress` and `wup decrypt` do not take `--output-dir` or `--output-template`,
 because `compress` packs many inputs into a single archive and `decrypt` writes a
@@ -685,6 +691,7 @@ rom-converto nx <SUBCOMMAND> <INPUT>
 | `--mode <MODE>` | `compress` | `solid` (one zstd frame per NCA, default for NSP) or `block` (default for XCI) |
 | `--block-size-exp <EXP>` | `compress` | Block size is `1 << exp` bytes; range 14..=32, default 20 (1 MiB) |
 | `--output-dir <DIR>` | `compress`, `decompress`, `decrypt`, `decrypt-firmware`, `merge`, `split`, `extract`, `unpack`, `rebuild` | Choose the output directory. On `merge` it conflicts with `-o`, on `decrypt-firmware` with any output path. For one `unpack` input it is the dump folder itself, so `-f` replaces it, unless it holds a `.nup`, `.nx`, or archive (zip, 7z, tar, tgz, gz, rar) outside its `exefs/`, `romfs/`, and `program<N>/` trees, which is refused; with `-R` each input gets `<name>/` under it. `unpack` defaults to `<input stem>/` next to the input; `rebuild` to the input's folder |
+| `--output-template <TEMPLATE>` | `compress`, `decompress`, `decrypt` | Build output paths from metadata tokens. See [Output-path templates](#output-path-templates) |
 | `--romfs`, `--exefs` | `extract` | Extract only the RomFS or only the ExeFS. With neither flag, or both, extract both |
 | `--format <nsp\|xci>` | `merge` | Default NSP. XCI output accepts NSP and XCI inputs. See [Merge and split](#merge-and-split) |
 | `--on-conflict <POLICY>`, `-f, --force` | `compress`, `decompress`, `decrypt`, `decrypt-firmware`, `merge`, `split`, `extract`, `pack`, `unpack`, `rebuild` | Default `error` (`compress`, `decompress`, `decrypt`, and `decrypt-firmware` take the config's `on_conflict` first); `-f` means overwrite. The flags conflict |
@@ -950,7 +957,7 @@ rom-converto ntr <SUBCOMMAND> <INPUT> [OUTPUT]
 | Flag | Applies to | Description |
 |---|---|---|
 | `--output-dir <DIR>` | `encrypt`, `decrypt` | Write outputs under this directory instead of beside each input |
-| `--output-template <TEMPLATE>` | `encrypt`, `decrypt` | Output path template for single-file runs. See [Output-path templates](#output-path-templates) |
+| `--output-template <TEMPLATE>` | `encrypt`, `decrypt` | Output path template applied per file. See [Output-path templates](#output-path-templates) |
 | `-R, --recursive` | `encrypt`, `decrypt` | Process every `.nds` found in `INPUT` and its subdirectories |
 | `--max-depth <N>` | `encrypt`, `decrypt` | Maximum directory depth under `--recursive`. 1 = top level only |
 | `--report <FILE>` | `encrypt`, `decrypt` | Write a run report. See [Run reports](#run-reports) |
@@ -1157,7 +1164,7 @@ rom-converto ps3 <SUBCOMMAND> <INPUT> [OUTPUT]
 | `--key <FILE>` | `decrypt` | Disc key file (`.dkey`, `.key`) or disc key list. Optional, see key resolution below. Works with `--recursive` |
 | `--skip-probe` | `decrypt` | Skip the encryption and key verification probe (use if a correct key is rejected). Not allowed with `--delete-source`, or with `--recursive` and `--key`. With a `--key` file, the one unlabeled key in it is used for the disc |
 | `--output-dir <DIR>` | `decrypt` | Write outputs under this directory instead of beside each input |
-| `--output-template <TEMPLATE>` | `decrypt` | Output path template for single-file runs. See [Output-path templates](#output-path-templates) |
+| `--output-template <TEMPLATE>` | `decrypt` | Output path template applied per file. See [Output-path templates](#output-path-templates) |
 | `-R, --recursive` | `decrypt` | Decrypt every `.iso` found in `INPUT` and its subdirectories |
 | `--max-depth <N>` | `decrypt` | Maximum directory depth under `--recursive`. 1 = top level only |
 | `--report <FILE>` | `decrypt` | Write a run report. See [Run reports](#run-reports) |
@@ -1198,8 +1205,8 @@ rom-converto xbox <SUBCOMMAND> <INPUT> [OUTPUT]
 | `--verify-after` | `convert` | Delete a source only after its output passed its check. Needs `--delete-source`. See [Delete sources after conversion](#delete-sources-after-conversion) |
 
 `convert` accepts a full disc image (`.iso`) or an extracted game directory, and rebuilds the
-disc layout so video-partition padding is removed. Takes `-f`/`--force` and the shared conflict
-policy. Output works in xemu and on modded consoles.
+disc layout so video-partition padding is removed. Takes `-f`/`--force` to overwrite an existing
+output. There is no `--on-conflict`. Output works in xemu and on modded consoles.
 
 `info` prints layout details: XGD1, XGD2, XGD3, or trimmed, plus file counts and sizes. When
 a root `default.xbe` is present, it also prints the XBE title metadata (title ID, name,
@@ -1903,10 +1910,10 @@ where operations that need one fail; see
 ## shell-completions
 
 ```
-rom-converto shell-completions <SHELL> [--out-dir DIR]
+rom-converto shell-completions <SHELL> [-o, --out-dir DIR]
 ```
 
-Generate a tab-completion script. Writes to stdout by default. Pass `--out-dir DIR` to write
+Generate a tab-completion script. Writes to stdout by default. Pass `--out-dir DIR` (or `-o DIR`) to write
 the canonical per-shell filename inside `DIR` and print the resulting path. Supported shells
 are bash, zsh, fish, powershell, and elvish, for example:
 
