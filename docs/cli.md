@@ -1874,8 +1874,8 @@ returns the same data as structured JSON. Encrypted 3DS CIA headers are read in 
 | `--seeddb <FILE>` | 3DS `seeddb.bin`. `info` stays offline and never fetches a seed |
 
 Supported inputs include every console and format listed in [Formats](formats.md), plus
-common cartridge ROMs: NES, SNES, Nintendo 64, Game Boy, Game Boy Color, Game Boy Advance,
-Mega Drive, Master System, Game Gear, Virtual Boy, WonderSwan, Neo Geo Pocket, Atari Lynx,
+common cartridge ROMs: NES, FDS, SNES, Nintendo 64, Game Boy, Game Boy Color, Game Boy Advance,
+Mega Drive, 32X, Master System, Game Gear, Virtual Boy, WonderSwan, Neo Geo Pocket, Atari Lynx,
 and Atari 7800. It also reads PS1, PS2, and PSP discs; PSP, PS3, Vita, PS4, and PS5 PKG files;
 `.3dsx` and `.z3dsx`; and LaserDisc AVI files. NFS and TGC are unsupported.
 

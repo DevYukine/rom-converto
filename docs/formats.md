@@ -364,12 +364,18 @@ for its console. The per-console targets and behavior are described under
 
 ## Inspection support
 
-`info` reads metadata from all conversion formats plus PS1/PS2/PSP disc images,
-Dreamcast GDI, and cartridge images for NES, SNES, Nintendo 64, Game Boy and Game Boy
-Color, Game Boy Advance, Mega Drive/Genesis, 32X, Master System, Game Gear, Virtual Boy,
-WonderSwan, Neo Geo Pocket, Lynx, Atari 7800, and FDS. It identifies shared `.iso`,
-`.rvz`, `.gcz`, `.wia`, `.cue`, and `.ngc` extensions from file content where needed.
-An extension alone is not proof that a file is a valid image.
+`info` reads metadata from every conversion format above, plus:
+
+- PS1, PS2, PSP, and PS3 discs, also inside CHD and CSO
+- PKG files for PSP, PS3, PS Vita, PS4, and PS5; Vita VPK; PSP EBOOT.PBP
+- Switch firmware folders, firmware `.zip`, and firmware `.dnsp`
+- Cartridge ROMs for NES, FDS, SNES, Nintendo 64, Game Boy, Game Boy Color, Game Boy
+  Advance, Virtual Boy, Mega Drive/Genesis, 32X, Master System, Game Gear, WonderSwan,
+  Neo Geo Pocket, Lynx, and Atari 7800
+
+PS4 and PS5 packages are inspect-only (see [PS4 and PS5 PKG files](#ps4-and-ps5-pkg-files)).
+Shared extensions (`.iso`, `.rvz`, `.gcz`, `.wia`, `.cue`, `.ngc`) are told apart by file
+content. An extension alone is not proof that a file is a valid image.
 
 ## Examples
 
