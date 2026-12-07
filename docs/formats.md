@@ -335,15 +335,15 @@ with a root `default.xex`, plain or inside an archive, not an extracted game fol
 ## Recommended formats
 
 Choose a format for the emulator or loader you use. These recommendations cover
-rom-converto's compression and disc-conversion targets. Sources checked October 9, 2026; the 3DS row December 7, 2026.
+rom-converto's compression and disc-conversion targets. Sources checked October 9, 2026; the 3DS and Switch rows December 7, 2026.
 
 | Console / media | Recommended format | Target and limits |
 |---|---|---|
 | Nintendo 3DS | `.bcci` bundle of Z3DS members | [Azahar 2127.0+](https://github.com/azahar-emu/azahar/releases/tag/2127.0), using decrypted ROMs. Bundle the `.zcci` with its `.zcia` update and DLC: one compressed file that loads with everything in place, also in the libretro core. A plain `.zcci` ([Azahar 2123+](https://github.com/azahar-emu/azahar/releases/tag/2123)) covers a game with no extra titles. Emulator only: a real 3DS cannot load bundles or Z3DS, so keep the CIA or `.3ds` for hardware. |
 | GameCube / Wii | RVZ | [Dolphin](https://github.com/dolphin-emu/dolphin/blob/master/Readme.md). For a real Wii with [USB Loader GX](https://github.com/wiidev/usbloadergx/blob/enhanced/source/usbloader/wbfs/wbfs_fat.cpp), decompress to WBFS or ISO. |
 | Wii U | WUA | [Cemu](https://github.com/cemu-project/Cemu/blob/main/src/Cafe/TitleList/TitleList.cpp). Can bundle the base game, updates, and DLC. |
-| Switch | NSP / XCI for playback; `.nx` or `.nup` for Lichii | [Eden](https://github.com/eden-emulator/mirror/blob/master/src/core/loader/loader.cpp) loads NSP/XCI. [NxEmu](https://www.nxemu.com/) loads the DNSP/DXCI that `nx decrypt` or `nx rebuild` produces and installs the firmware DNSP from `nx decrypt-firmware`. Lichii loads `.nx` (tree and native snapshots) and `.nup`. Eglantine and Orchid load `.nup`. [NSZ / XCZ](https://github.com/nicoboss/nsz/blob/master/docs/usage.md) are compressed storage formats; use `nx decompress` first. |
-| Switch 2 | `.nx` or `.nup` | Lichii loads `.nx` and `.nup`. Eglantine and Orchid load `.nup`. Decrypted dumps only; there is no NSP or XCI for Switch 2. |
+| Switch | NSP / XCI; `.nx` or `.nup` for Lichii and Orchid | [Eden](https://github.com/eden-emulator/mirror/blob/master/src/core/loader/loader.cpp) loads NSP/XCI, and NSZ/XCZ in current builds. [NxEmu](https://www.nxemu.com/) loads the DNSP/DXCI from `nx decrypt` or `nx rebuild`. [Lichii](https://github.com/zortos293/Lichii/blob/nx2/src/core/loader/loader.cpp) and [Orchid](https://github.com/MythosOfs/Orchid/blob/main/src/core/loader/loader.cpp) load `.nx` and `.nup`; [Eglantine](https://github.com/Eglantine-Community/Eglantine/blob/nx2/src/core/loader/loader.cpp) loads `.nup`. |
+| Switch 2 | `.nx` or `.nup` | [Lichii](https://github.com/zortos293/Lichii/blob/nx2/src/core/loader/loader.cpp) and [Orchid](https://github.com/MythosOfs/Orchid/blob/main/src/core/loader/loader.cpp) load `.nx` and `.nup`; [Eglantine](https://github.com/Eglantine-Community/Eglantine/blob/nx2/src/core/loader/loader.cpp) loads `.nup`. Decrypted dumps only. |
 | PlayStation | CHD | [DuckStation](https://github.com/stenzek/duckstation/blob/master/README.md). Convert from CUE/BIN and retain any required SBI file for LibCrypt games. |
 | PlayStation 2 | CHD for emulation; ZSO for hardware | [PCSX2](https://github.com/PCSX2/pcsx2/blob/master/pcsx2/VMManager.cpp) reads CHD. Use ZSO with [Open PS2 Loader](https://github.com/ps2homebrew/Open-PS2-Loader/blob/master/README.md) on a real PS2. |
 | PSP | CSO | [PPSSPP and real PSPs with custom firmware](https://www.ppsspp.org/docs/getting-started/dumping-games/). PPSSPP also reads DVD-mode CHD, but CSO works across both targets. |
