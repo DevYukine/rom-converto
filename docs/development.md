@@ -50,8 +50,8 @@ pnpm tauri build
 
 The CLI is `target/release/rom-converto`. The FFI build produces a `cdylib` in
 `target/release`; see [FFI](ffi.md). Development builds display `dev-<git short
-hash>`. Set `ROM_CONVERTO_RELEASE=1` to display the semantic version, as release
-automation does.
+hash>` in the CLI and the desktop app. Set `ROM_CONVERTO_RELEASE=1` to display the
+semantic version, as release automation does.
 
 ### Builds without embedded keys
 
@@ -130,7 +130,10 @@ Optional parity tests need the reference program:
 ```sh
 ROMCONVERTO_CHDMAN=$(which chdman) cargo test -p rom-converto-lib chdman
 ROMCONVERTO_MAXCSO=$(which maxcso) cargo test -p rom-converto-lib maxcso
+ROM_CONVERTO_DOLPHIN_TOOL=$(which DolphinTool) ROM_CONVERTO_DOLPHIN_PARITY_ISO=game.iso cargo test -p rom-converto-lib dolphin_parity
 ```
+
+`ROM_CONVERTO_DOLPHIN_PARITY_WII_ISO` adds a Wii image. Each test returns early when its variable is unset.
 
 Run a benchmark after a release CLI build:
 
