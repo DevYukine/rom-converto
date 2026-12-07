@@ -62,7 +62,12 @@ pub struct MigrateDiscCommand {
 
     /// Zstandard compression level (signed, negative levels allowed).
     /// Defaults to 22 (archive quality)
-    #[arg(long, short = 'l')]
+    #[arg(
+        long,
+        short = 'l',
+        allow_hyphen_values = true,
+        value_parser = clap::value_parser!(i32).range(-22..=22)
+    )]
     pub level: Option<i32>,
 
     /// RVZ chunk size in bytes. Must be a power of two between 32 KiB
@@ -145,7 +150,12 @@ pub struct CompressDiscCommand {
     pub out: OutputArgs,
 
     /// Zstandard compression level (signed, negative levels allowed). Defaults to 22 (archive quality). Lower values trade ratio for speed; Dolphin's documented suggestion is 5
-    #[arg(long, short = 'l', value_parser = clap::value_parser!(i32).range(-22..=22))]
+    #[arg(
+        long,
+        short = 'l',
+        allow_hyphen_values = true,
+        value_parser = clap::value_parser!(i32).range(-22..=22)
+    )]
     pub level: Option<i32>,
 
     /// Chunk size in bytes. Must be a power of two between 32 KiB and 2 MiB. Defaults to 128 KiB (matches Dolphin's RVZ default)
@@ -563,6 +573,40 @@ mod tests {
     fn migrate_rejects_deep_flag() {
         let result = Harness::try_parse_from(["bin", "migrate", "game.gcz", "--deep"]);
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn compress_and_migrate_accept_levels_in_range() {
+        let cases: [(&[&str], i32); 5] = [
+            (&["-l", "-5"], -5),
+            (&["--level", "-5"], -5),
+            (&["-l=-5"], -5),
+            (&["-l=-22"], -22),
+            (&["-l", "22"], 22),
+        ];
+        for (level, expected) in cases {
+            let h = Harness::parse_from([&["bin", "compress", "game.iso"][..], level].concat());
+            let DolCommands::Compress(c) = h.cmd else {
+                panic!("expected Compress");
+            };
+            assert_eq!(c.level, Some(expected));
+            let h = Harness::parse_from([&["bin", "migrate", "game.gcz"][..], level].concat());
+            let DolCommands::Migrate(c) = h.cmd else {
+                panic!("expected Migrate");
+            };
+            assert_eq!(c.level, Some(expected));
+        }
+    }
+
+    #[test]
+    fn compress_and_migrate_reject_level_out_of_range() {
+        for sub in ["compress", "migrate"] {
+            for level in ["-23", "23"] {
+                let err =
+                    Harness::try_parse_from(["bin", sub, "game.iso", "-l", level]).unwrap_err();
+                assert_eq!(err.kind(), clap::error::ErrorKind::ValueValidation);
+            }
+        }
     }
 
     #[test]
