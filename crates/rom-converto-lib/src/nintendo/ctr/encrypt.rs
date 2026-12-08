@@ -96,10 +96,12 @@ async fn encrypt_ncsd(
     let input_size = fs::metadata(input).await?.len();
     progress.start(input_size, "Encrypting NCSD");
 
-    let (input_path, output_path) = (input.to_path_buf(), output.to_path_buf());
-    let (_staging, tmp, out) =
-        tokio::task::spawn_blocking(move || copy_to_private_scratch(&input_path, &output_path))
-            .await??;
+    let (input_path, output_path, token) =
+        (input.to_path_buf(), output.to_path_buf(), cancel.clone());
+    let (_staging, tmp, out) = tokio::task::spawn_blocking(move || {
+        copy_to_private_scratch(&input_path, &output_path, &token)
+    })
+    .await??;
     let mut out = File::from_std(out);
     encrypt_ncsd_partitions(input, &mut out, seeds, progress, cancel).await?;
     drop(out);
@@ -119,10 +121,12 @@ async fn encrypt_ncch(
     let input_size = fs::metadata(input).await?.len();
     progress.start(input_size, "Encrypting NCCH");
 
-    let (input_path, output_path) = (input.to_path_buf(), output.to_path_buf());
-    let (_staging, tmp, out) =
-        tokio::task::spawn_blocking(move || copy_to_private_scratch(&input_path, &output_path))
-            .await??;
+    let (input_path, output_path, token) =
+        (input.to_path_buf(), output.to_path_buf(), cancel.clone());
+    let (_staging, tmp, out) = tokio::task::spawn_blocking(move || {
+        copy_to_private_scratch(&input_path, &output_path, &token)
+    })
+    .await??;
     let mut out = File::from_std(out);
     encrypt_ncch_at(&mut out, 0, [0u8; 8], seeds, progress, cancel).await?;
     drop(out);

@@ -202,11 +202,11 @@ pub struct EncryptCommand {
     pub keys: KeysArgs,
 }
 
-/// Compress a decrypted 3DS ROM to the Z3DS format
+/// Compress a 3DS ROM to the Z3DS format
 #[derive(Parser, Debug, Clone, Eq, PartialEq)]
 #[command(
-    long_about = "Compress a decrypted 3DS ROM to the Z3DS format\n\nSupported input formats: .cia, .cci, .3ds, .cxi, .3dsx\nOutput extensions: .zcia, .zcci, .zcxi, .z3dsx\n\nNote: only decrypted ROMs can be compressed, since encrypted ROMs have near-zero compression ratios.\n\nUse --recursive/-R to point INPUT at a directory and compress every matching file in it and its subdirectories; pass --max-depth N to limit the descent depth (1 = top level only). In batch mode OUTPUT is ignored and each output is written next to its source.",
-    after_long_help = "EXAMPLES:\n  Single file:     rom-converto ctr compress game.cia\n  Explicit output: rom-converto ctr compress game.3ds game.z3ds\n  Whole folder:    rom-converto ctr compress -R ./roms --output-dir ./z3ds\n"
+    long_about = "Compress a 3DS ROM to the Z3DS format\n\nSupported input formats: .cia, .cci, .3ds, .cxi, .3dsx\nOutput extensions: .zcia, .zcci, .zcxi, .z3dsx\n\nNote: encrypted ROMs are refused since they barely compress. Pass --decrypt to decrypt them first through a temp file next to the output.\n\nUse --recursive/-R to point INPUT at a directory and compress every matching file in it and its subdirectories; pass --max-depth N to limit the descent depth (1 = top level only). In batch mode OUTPUT is ignored and each output is written next to its source.",
+    after_long_help = "EXAMPLES:\n  Single file:     rom-converto ctr compress game.cia\n  Explicit output: rom-converto ctr compress game.3ds game.z3ds\n  Encrypted ROM:   rom-converto ctr compress --decrypt game.cia\n  Whole folder:    rom-converto ctr compress -R ./roms --output-dir ./z3ds\n"
 )]
 pub struct CompressRomCommand {
     /// Input ROM file path, or a directory when --recursive is set (.cia, .cci, .3ds, .cxi, or .3dsx)
@@ -244,9 +244,20 @@ pub struct CompressRomCommand {
     #[command(flatten)]
     pub conflict: ConflictArgs,
 
-    /// Compress an encrypted ROM anyway, even though it barely compresses. Decrypt first with: rom-converto ctr decrypt <INPUT>
+    /// Compress an encrypted ROM anyway, even though it barely compresses. Use --decrypt to decrypt it first instead
     #[arg(long = "allow-encrypted", default_value_t = false)]
     pub allow_encrypted: bool,
+
+    /// Decrypt an encrypted ROM first (into a temp file next to the output, which needs free space for one more copy of the ROM), then compress it. An already decrypted ROM is compressed directly
+    #[arg(long, default_value_t = false)]
+    pub decrypt: bool,
+
+    /// 3DS seed database (seeddb.bin) to use instead of searching for one. Used with --decrypt
+    #[arg(long, value_name = "FILE", requires = "decrypt")]
+    pub seeddb: Option<PathBuf>,
+
+    #[command(flatten)]
+    pub keys: KeysArgs,
 
     #[command(flatten)]
     pub source: SourceArgs,
@@ -562,6 +573,9 @@ pub async fn run(command: CtrCommands, ctx: DispatchCtx<'_>) -> Result<()> {
             });
             options.level = cmd.level;
             options.allow_encrypted = Some(cmd.allow_encrypted);
+            options.decrypt = Some(cmd.decrypt);
+            options.seeddb = cmd.seeddb;
+            options.keys = cmd.keys.keys;
             cmd.source.apply(&mut options);
             batch::run(
                 &run,
@@ -886,6 +900,65 @@ mod tests {
             panic!("expected Compress");
         };
         assert!(!c.allow_encrypted);
+    }
+
+    #[test]
+    fn parses_compress_decrypt() {
+        let h = Harness::parse_from(["bin", "compress", "game.cia", "--decrypt"]);
+        let CtrCommands::Compress(c) = h.cmd else {
+            panic!("expected Compress");
+        };
+        assert!(c.decrypt);
+    }
+
+    #[test]
+    fn compress_decrypt_defaults_false() {
+        let h = Harness::parse_from(["bin", "compress", "game.cia"]);
+        let CtrCommands::Compress(c) = h.cmd else {
+            panic!("expected Compress");
+        };
+        assert!(!c.decrypt);
+    }
+
+    #[test]
+    fn compress_seeddb_requires_decrypt() {
+        // is_err() alone would also pass while --seeddb is unknown, so pin the kind.
+        let err =
+            Harness::try_parse_from(["bin", "compress", "game.cia", "--seeddb", "seeddb.bin"])
+                .expect_err("--seeddb must be refused without --decrypt");
+        assert_eq!(err.kind(), clap::error::ErrorKind::MissingRequiredArgument);
+    }
+
+    #[test]
+    fn parses_compress_seeddb_with_decrypt() {
+        let h = Harness::parse_from([
+            "bin",
+            "compress",
+            "game.cia",
+            "--decrypt",
+            "--seeddb",
+            "seeddb.bin",
+        ]);
+        let CtrCommands::Compress(c) = h.cmd else {
+            panic!("expected Compress");
+        };
+        assert_eq!(c.seeddb, Some(PathBuf::from("seeddb.bin")));
+    }
+
+    #[test]
+    fn compress_decrypt_with_allow_encrypted() {
+        let h = Harness::parse_from([
+            "bin",
+            "compress",
+            "game.cia",
+            "--decrypt",
+            "--allow-encrypted",
+        ]);
+        let CtrCommands::Compress(c) = h.cmd else {
+            panic!("expected Compress");
+        };
+        assert!(c.decrypt);
+        assert!(c.allow_encrypted);
     }
 
     #[test]

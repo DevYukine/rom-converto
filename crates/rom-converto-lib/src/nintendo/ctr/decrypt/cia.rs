@@ -685,7 +685,13 @@ pub async fn parse_ncch(
     let mut key_y = ncch_key_y;
 
     if use_seed_crypto {
-        key_y = get_new_key(ncch_key_y, &header, title_id, seeds).await?;
+        // The CDN seed fetch has no timeout, so a stalled request must still
+        // stop on cancel.
+        key_y = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return Err(Cancelled.into()),
+            key = get_new_key(ncch_key_y, &header, title_id, seeds) => key?,
+        };
         debug!("Uses 9.6 NCCH Seed crypto with KeyY: {key_y:032X}");
     }
 
@@ -2035,5 +2041,31 @@ mod tests {
     fn derive_ctr_key_returns_16_bytes() {
         let key = derive_ctr_key(12345, 67890).unwrap();
         assert_eq!(key.len(), 16);
+    }
+
+    #[tokio::test]
+    async fn seed_ncch_with_cancelled_token_stops_before_cdn_fetch() {
+        use crate::nintendo::ctr::test_fixtures::{SYNTH_CIA_TITLE_ID, make_ncch_header_bytes};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let mut ncch = make_ncch_header_bytes(SYNTH_CIA_TITLE_ID);
+        ncch[NCCH_FLAGS_OFFSET + 7] = NCCH_FLAGS7_SEED_CRYPTO;
+        let input = tmp.path().join("game.cxi");
+        std::fs::write(&input, &ncch).unwrap();
+        let empty_dir = tmp.path().join("empty");
+        std::fs::create_dir(&empty_dir).unwrap();
+        let seeds = SeedSource::new(&empty_dir, None).unwrap();
+        let mut out = File::create(tmp.path().join("out.cxi")).await.unwrap();
+        let cancel = CancelToken::new();
+        cancel.cancel();
+
+        let err = parse_and_decrypt_ncch(&input, &mut out, &seeds, &NoProgress, &cancel)
+            .await
+            .expect_err("a pre-cancelled token must stop the seed path");
+
+        assert!(
+            Cancelled::in_chain(&err),
+            "error chain must carry the cancelled variant"
+        );
     }
 }

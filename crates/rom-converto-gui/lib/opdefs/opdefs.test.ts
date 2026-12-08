@@ -221,6 +221,18 @@ describe("archive outputs on runner-derived pages", () => {
 	});
 });
 
+describe("ctr compress page args", () => {
+	beforeEach(() => setActivePinia(createPinia()));
+
+	it("sends the Decrypt toggle with the compress payload", () => {
+		const def = defs.find((def) => def.storeId === "ctr-compress")!;
+		const store = def.useStore();
+		expect(def.buildArgs(store, ITEM, "task-1").request.options.decrypt).toBe(false);
+		store.decrypt = true;
+		expect(def.buildArgs(store, ITEM, "task-1").request.options.decrypt).toBe(true);
+	});
+});
+
 describe("templated jobs carry the output directory", () => {
 	beforeEach(() => setActivePinia(createPinia()));
 

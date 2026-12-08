@@ -62,6 +62,8 @@ pub fn is_os_junk_dir(name: &str) -> bool {
         || name.eq_ignore_ascii_case("RECYCLER")
         // Windows reserves this name on case-insensitive volumes.
         || name.eq_ignore_ascii_case("System Volume Information")
+        // Our private staging; a leftover after a kill can hold a full decrypted ROM.
+        || name.starts_with(".rom-converto-")
 }
 
 /// Every file under `dir` whose extension case-insensitively matches one
@@ -408,6 +410,7 @@ mod tests {
             ".AppleDouble",
             "#recycle",
             "lost+found",
+            ".rom-converto-AbC123",
         ] {
             assert!(is_os_junk_dir(name), "{name} should be junk");
         }

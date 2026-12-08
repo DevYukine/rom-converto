@@ -8,6 +8,7 @@ export const useCtrCompressStore = makeOpStore("ctr-compress", () => ({
   // Sent straight to the backend; the lib treats 0 as "use default".
   level: 0,
   allowEncrypted: false,
+  decrypt: false,
   onConflict: useUiStore().defaultOnConflict,
   skipSpaceCheck: false,
   outputTemplate: "",

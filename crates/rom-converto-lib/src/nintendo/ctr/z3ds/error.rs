@@ -16,7 +16,7 @@ pub enum Z3dsError {
     UnsupportedVersion(u8),
 
     #[error(
-        "input ROM appears to be encrypted. Compressing an encrypted 3DS ROM gives almost no size reduction. Decrypt it first with: rom-converto ctr decrypt <INPUT>, or pass --allow-encrypted to compress it anyway"
+        "input ROM appears to be encrypted. Compressing an encrypted 3DS ROM gives almost no size reduction. Decrypt and compress it in one go with: rom-converto ctr compress --decrypt <INPUT>, decrypt it first with: rom-converto ctr decrypt <INPUT>, or pass --allow-encrypted to compress it anyway"
     )]
     InputNotDecrypted,
 

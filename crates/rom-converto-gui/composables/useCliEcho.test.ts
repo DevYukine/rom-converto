@@ -1,6 +1,9 @@
 import { describe, expect, it, beforeEach } from "vitest";
+import { createPinia, setActivePinia } from "pinia";
 import { buildCliCommand, setWindowsQuoting } from "./useCliEcho";
-import { runArgs } from "../lib/opdefs/types";
+import { compressOps } from "../lib/opdefs/compress";
+import { runArgs, type StagedItem } from "../lib/opdefs/types";
+import { useCtrCompressStore } from "../stores/ctr-compress";
 
 // The POSIX-quote expectations below must not depend on the host OS.
 beforeEach(() => setWindowsQuoting(false));
@@ -81,6 +84,16 @@ describe("buildCliCommand", () => {
     const off = runArgs("chd.compress", "a.iso", "a.chd", { decrypt: false }, false, "t7e");
     expect(buildCliCommand(on)).toBe("rom-converto chd compress a.iso a.chd --decrypt");
     expect(buildCliCommand(off)).toBe("rom-converto chd compress a.iso a.chd");
+  });
+
+  it("echoes the Decrypt toggle of ctr compress from its store", () => {
+    setActivePinia(createPinia());
+    const def = compressOps.find((d) => d.storeId === "ctr-compress")!;
+    const store = useCtrCompressStore();
+    const item: StagedItem = { id: "t7f", path: "/roms/game.cia", name: "game.cia", size: 1024, outExt: "zcia" };
+    expect(buildCliCommand(def.buildArgs(store, item, "t7f"))).not.toContain("--decrypt");
+    store.decrypt = true;
+    expect(buildCliCommand(def.buildArgs(store, item, "t7f"))).toContain("--decrypt");
   });
 
   it("emits a bool-kind flag only when true", () => {

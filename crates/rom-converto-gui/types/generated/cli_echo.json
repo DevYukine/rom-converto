@@ -1090,13 +1090,16 @@
     ],
     "ctr.compress": [
       "allow_encrypted",
+      "decrypt",
       "delete_source",
+      "keys",
       "level",
       "max_depth",
       "on_conflict",
       "output_dir",
       "output_template",
       "recursive",
+      "seeddb",
       "verify_after"
     ],
     "ctr.convert": [

@@ -89,11 +89,11 @@ full rules are in [Key files](keys.md).
 
 | Flag | Takes | Commands |
 |---|---|---|
-| `--keys <FILE>` | `prod.keys` for `nx` and Switch inputs, a console key file for the rest | All `nx` commands except `unpack` and `rebuild`; `ctr` `cdn-to-cia`, `generate-cdn-ticket`, `decrypt`, `encrypt`, `verify`, `convert`; `ntr encrypt`, `ntr decrypt`; `dol` and `rvl` `compress`, `convert`, `migrate`, `decompress`, `verify`; `wup compress`, `decrypt`, `verify`; `psp to-iso`; `psx to-pbp`; `vita extract`; `xenon convert`; every `dat` command; `hash`; `organize`; every `info` |
+| `--keys <FILE>` | `prod.keys` for `nx` and Switch inputs, a console key file for the rest | All `nx` commands except `unpack` and `rebuild`; `ctr` `cdn-to-cia`, `generate-cdn-ticket`, `compress`, `decrypt`, `encrypt`, `verify`, `convert`; `ntr encrypt`, `ntr decrypt`; `dol` and `rvl` `compress`, `convert`, `migrate`, `decompress`, `verify`; `wup compress`, `decrypt`, `verify`; `psp to-iso`; `psx to-pbp`; `vita extract`; `xenon convert`; every `dat` command; `hash`; `organize`; every `info` |
 | `--key <FILE>` | A disc key or a disc key list | `ps3 decrypt`, `chd compress` (PS3 `--decrypt`), `wup compress`, `wup verify`, `organize`, every `info` |
-| `--seeddb <FILE>` | A 3DS `seeddb.bin` | `ctr cdn-to-cia`, `ctr decrypt`, `ctr encrypt`, `organize`, every `info` |
+| `--seeddb <FILE>` | A 3DS `seeddb.bin` | `ctr cdn-to-cia`, `ctr compress` (with `--decrypt`), `ctr decrypt`, `ctr encrypt`, `organize`, every `info` |
 
-`--help` on a command shows which of the three it accepts. Other commands take none, for example `ctr compress`, `wup to-wux`, `chd extract`, `xbox extract`, and `xenon extract`. `organize` passes `--keys` to a conversion only when the file holds keys for that console, and passes `--key` and `--seeddb` to every conversion it runs. Outside `nx` and `nx2`, a readable `--keys` file that holds no keys for the command's console is ignored with a warning (once per run), and the search goes on as if no file was given. A missing, unreadable, too large, or malformed file still fails. Commands that load `prod.keys` log which file they use.
+`--help` on a command shows which of the three it accepts. Other commands take none, for example `ctr bundle`, `wup to-wux`, `chd extract`, `xbox extract`, and `xenon extract`. `organize` passes `--keys` to a conversion only when the file holds keys for that console, and passes `--key` and `--seeddb` to every conversion it runs. Outside `nx` and `nx2`, a readable `--keys` file that holds no keys for the command's console is ignored with a warning (once per run), and the search goes on as if no file was given. A missing, unreadable, too large, or malformed file still fails. Commands that load `prod.keys` log which file they use.
 
 ### Conflict policy
 
@@ -416,7 +416,7 @@ rom-converto ctr <SUBCOMMAND> <INPUT> [OUTPUT]
 | `generate-cdn-ticket <CDN_DIR> [OUTPUT]` | Generate a `.tik` ticket from CDN content |
 | `decrypt <INPUT> [OUTPUT]` | Decrypt an encrypted ROM for emulator use |
 | `encrypt <INPUT> [OUTPUT]` | Encrypt a decrypted `.cia`, `.3ds`, `.cci`, or `.cxi` |
-| `compress <INPUT> [OUTPUT]` | Compress a decrypted ROM to Z3DS |
+| `compress <INPUT> [OUTPUT]` | Compress a ROM to Z3DS; with `--decrypt`, an encrypted ROM too |
 | `decompress <INPUT> [OUTPUT]` | Decompress a Z3DS file back to the original ROM |
 | `convert <INPUT> [OUTPUT]` | Convert between `.cia` and `.cci`/`.3ds`, direction auto-detected |
 | `bundle <INPUT>... [-o OUTPUT]` | Pack ROM members into one Azahar `.bcia`/`.bcci`/`.bcxi` bundle |
@@ -437,13 +437,14 @@ in [Shared behaviors](#shared-behaviors)):
 | `-D, --decrypt` | `cdn-to-cia` | Also decrypt the CIA after creation |
 | `-Z, --compress` | `cdn-to-cia` | Also compress the CIA to `.zcia` after creation. Needs `--decrypt`, because an encrypted CIA is refused |
 | `-l, --level <LEVEL>` | `compress` | Zstd compression level 0..=22 (0 = library default, 22 = maximum ratio) |
-| `--allow-encrypted` | `compress` | Compress even if the input ROM appears encrypted. By default an encrypted ROM is refused; decrypt first with `ctr decrypt` |
+| `--decrypt` | `compress` | Decrypt an encrypted ROM, then compress it. Same output as `ctr decrypt` then `ctr compress`. The decrypted copy goes into a private `.rom-converto-*` folder next to the output, so it needs free space for about one more copy of the ROM, which the free-space check counts. The folder is removed on success, error, and cancel. A ROM that is already decrypted, and `.3dsx`, compress directly with no temp file |
+| `--allow-encrypted` | `compress` | Compress even if the input ROM appears encrypted. By default an encrypted ROM is refused; pass `--decrypt` or run `ctr decrypt` first. A DSiWare CIA has no NCCH, so its encryption state cannot be detected and it needs this flag, together with `--decrypt` when it is still encrypted |
 | `--trim` | `convert` | End the `.3ds`/`.cci` output after the last partition instead of padding it with `0xFF` to the next cartridge size. The header keeps the full card size, so emulators and loaders still accept the file. Ignored for CIA output |
 | `--delete-source` | `compress`, `decompress` | Delete the input after its output was written. See [Delete sources after conversion](#delete-sources-after-conversion) |
 | `--verify-after` | `compress`, `decompress` | Delete a source only after its output passed its check. Needs `--delete-source`. See [Delete sources after conversion](#delete-sources-after-conversion) |
 | `--full` | `verify` | Also verify content hashes against the TMD (CIA only, slower). `--verify-content` is an alias |
-| `--keys <FILE>` | `cdn-to-cia`, `generate-cdn-ticket`, `decrypt`, `encrypt`, `verify`, `convert`, `info` | `aes_keys.txt` or another console key file. See [Key files](keys.md) |
-| `--seeddb <FILE>` | `cdn-to-cia`, `decrypt`, `encrypt`, `info` | Use only this `seeddb.bin` for seeds, with no CDN fetch. See [Key files](keys.md#3ds-seeds) |
+| `--keys <FILE>` | `cdn-to-cia`, `generate-cdn-ticket`, `compress` (with `--decrypt`), `decrypt`, `encrypt`, `verify`, `convert`, `info` | `aes_keys.txt` or another console key file. See [Key files](keys.md) |
+| `--seeddb <FILE>` | `cdn-to-cia`, `compress`, `decrypt`, `encrypt`, `info` | Use only this `seeddb.bin` for seeds, with no CDN fetch. Needs `--decrypt` on `compress`. See [Key files](keys.md#3ds-seeds) |
 
 Generated tickets from `generate-cdn-ticket` use placeholder values and only work on modded
 consoles and emulators. `cdn-to-cia` checks a generated ticket's key against the content and
@@ -458,7 +459,9 @@ fixed-key and seed flags, keeping every other NCCH flag such as ManualDisclosure
 `.cci` decrypted by this version therefore encrypts back byte for byte unless it uses seed or
 fixed-key crypto. A `.cxi` does too, except for bytes past its last section, which decrypt drops.
 `compress` inspects the crypto flags and refuses an input that still looks encrypted, pointing
-you to `ctr decrypt`, unless you pass `--allow-encrypted`.
+you to `--decrypt` or `ctr decrypt`, unless you pass `--allow-encrypted`. With `--decrypt`,
+cancel stops both the decrypt and the compress stage, including the initial copy of a `.3ds`
+or `.cci`.
 `convert` produces an unsigned CIA with a zero title key, compatible with CFW and emulators
 but not installable on stock hardware.
 

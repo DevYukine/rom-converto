@@ -351,13 +351,16 @@ const PATH_FLAGS: &[(&str, &[&str])] = &[
         "ctr compress",
         &[
             "allow_encrypted",
+            "decrypt",
             "delete_source",
+            "keys",
             "level",
             "max_depth",
             "on_conflict",
             "output_dir",
             "output_template",
             "recursive",
+            "seeddb",
             "verify_after",
         ],
     ),
@@ -1064,5 +1067,19 @@ mod tests {
         assert_eq!(manifest.ops.len(), operation_names().len());
         assert_eq!(manifest.op_flags.len(), manifest.ops.len());
         assert!(manifest.flags.contains_key("recursive"));
+    }
+
+    #[test]
+    fn ctr_compress_echo_carries_decrypt_seeddb_and_keys() {
+        let manifest = manifest();
+        let flags = &manifest.op_flags["ctr.compress"];
+        for field in ["decrypt", "seeddb", "keys"] {
+            assert!(
+                flags.iter().any(|f| f == field),
+                "{field} missing from {flags:?}"
+            );
+        }
+        assert_eq!(manifest.flags["decrypt"].flag, "--decrypt");
+        assert_eq!(manifest.flags["seeddb"].flag, "--seeddb");
     }
 }

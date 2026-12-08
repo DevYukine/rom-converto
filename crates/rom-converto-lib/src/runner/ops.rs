@@ -464,7 +464,15 @@ pub(crate) static OPS: &[OpSpec] = &[
         input_exts: None,
         batch_output_dir: None,
         writes_output: true,
-        required_bytes: None,
+        // A decrypt stages the decrypted ROM (about 1x input) beside the
+        // compressed scratch.
+        required_bytes: Some(|req, source| {
+            if req.options.decrypt == Some(true) {
+                2 * file_len(source)
+            } else {
+                file_len(source)
+            }
+        }),
         derive_output: Some(|_, p| crate::nintendo::ctr::z3ds::derive_compressed_path(p)),
         run: |req, progress, cancel| Box::pin(ctr_compress(req, progress, cancel)),
     },
@@ -2624,6 +2632,16 @@ pub(crate) async fn ctr_compress(
     cancel: CancelToken,
 ) -> Result<RunResponse> {
     let input = required_input(&req)?;
+    // Built only for a decrypt: a bad --seeddb path must not fail a plain compress.
+    let seeds = (req.options.decrypt == Some(true))
+        .then(|| {
+            crate::nintendo::ctr::seed::SeedSource::new(
+                key_basis(&req, &input),
+                req.options.seeddb.clone(),
+            )
+        })
+        .transpose()?;
+    let seeds = seeds.as_ref();
     convert_op(
         progress,
         &req,
@@ -2636,16 +2654,32 @@ pub(crate) async fn ctr_compress(
         },
         cancel,
         |input, output, cancel| async move {
-            crate::nintendo::ctr::z3ds::compress_rom(
-                &input,
-                &output,
-                req.options.level,
-                req.options.allow_encrypted.unwrap_or(false),
-                progress,
-                cancel,
-            )
-            .await
-            .map_err(anyhow::Error::from)
+            let level = req.options.level;
+            let allow_encrypted = req.options.allow_encrypted.unwrap_or(false);
+            match seeds {
+                Some(seeds) => {
+                    crate::nintendo::ctr::decrypt_and_compress_rom(
+                        &input,
+                        &output,
+                        level,
+                        allow_encrypted,
+                        seeds,
+                        progress,
+                        cancel,
+                    )
+                    .await
+                }
+                None => crate::nintendo::ctr::z3ds::compress_rom(
+                    &input,
+                    &output,
+                    level,
+                    allow_encrypted,
+                    progress,
+                    cancel,
+                )
+                .await
+                .map_err(anyhow::Error::from),
+            }
         },
     )
     .await
@@ -4921,6 +4955,103 @@ mod tests {
         };
         let bytes = required_bytes(op, &req, &gdi).await;
         assert_eq!(bytes, (300 * 2352 + 200 * 2352 + 100 * 2048) as u64);
+    }
+
+    /// An encrypted CIA named `game.cia` in `dir`, built by encrypting a
+    /// decrypted synthetic CIA through the encrypt path.
+    #[cfg(feature = "embedded-keys")]
+    async fn write_encrypted_cia(dir: &Path) -> PathBuf {
+        use crate::nintendo::ctr::test_fixtures::{
+            SYNTH_CIA_TITLE_ID, make_ncch_header_bytes, synth_cia_with_content,
+        };
+        use sha2::{Digest, Sha256};
+
+        let content = make_ncch_header_bytes(SYNTH_CIA_TITLE_ID);
+        let mut hash = [0u8; 32];
+        hash.copy_from_slice(&Sha256::digest(&content));
+        let (_plain_tmp, plain) = synth_cia_with_content(
+            SYNTH_CIA_TITLE_ID,
+            vec![(0, 0, content.clone(), hash)],
+            content,
+            false,
+        );
+        let encrypted = dir.join("game.cia");
+        crate::nintendo::ctr::encrypt_rom(
+            &plain,
+            &encrypted,
+            &crate::nintendo::ctr::seed::SeedSource::default(),
+            &crate::util::NoProgress,
+            CancelToken::new(),
+        )
+        .await
+        .unwrap();
+        encrypted
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn ctr_compress_decrypt_matches_the_ctr_decrypt_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = write_encrypted_cia(dir.path()).await;
+        let decrypt = json!({ "operation": "ctr.decrypt", "input": input });
+        let res = run_json(&decrypt.to_string(), CancelToken::new()).await;
+        assert!(res.ok, "{res:?}");
+        let compress = json!({
+            "operation": "ctr.compress",
+            "input": input,
+            "options": { "decrypt": true }
+        });
+        let res = run_json(&compress.to_string(), CancelToken::new()).await;
+        assert!(res.ok, "{res:?}");
+
+        let restored = dir.path().join("restored.cia");
+        crate::nintendo::ctr::z3ds::decompress_rom(
+            &dir.path().join("game.zcia"),
+            &restored,
+            &crate::util::NoProgress,
+            CancelToken::new(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            std::fs::read(&restored).unwrap(),
+            std::fs::read(dir.path().join("game.decrypted.cia")).unwrap()
+        );
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn ctr_compress_without_decrypt_still_refuses_an_encrypted_cia() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = write_encrypted_cia(dir.path()).await;
+        let req = json!({ "operation": "ctr.compress", "input": input });
+
+        let res = run_json(&req.to_string(), CancelToken::new()).await;
+
+        assert!(
+            !res.ok && res.message.contains("appears to be encrypted"),
+            "{res:?}"
+        );
+        assert!(!dir.path().join("game.zcia").exists());
+    }
+
+    #[tokio::test]
+    async fn ctr_compress_required_bytes_doubles_only_with_decrypt() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("game.cia");
+        std::fs::write(&input, vec![0u8; 4096]).unwrap();
+        let op = find_op("ctr.compress").expect("ctr.compress op");
+        let mut req: RunRequest = serde_json::from_value(json!({
+            "operation": "ctr.compress",
+            "input": input,
+        }))
+        .unwrap();
+
+        assert_eq!(required_bytes(op, &req, &input).await, file_len(&input));
+        req.options.decrypt = Some(false);
+        assert_eq!(required_bytes(op, &req, &input).await, file_len(&input));
+        req.options.decrypt = Some(true);
+        assert_eq!(required_bytes(op, &req, &input).await, 2 * file_len(&input));
     }
 
     /// A flipped hunk byte is a verified integrity failure: the CHD's payload

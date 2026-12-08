@@ -312,6 +312,7 @@ mod tests {
         for args in [
             &["ctr", "decrypt", "game.cia"][..],
             &["ctr", "info", "game.cia"],
+            &["ctr", "compress", "game.cia"],
             &["ntr", "decrypt", "game.nds"],
             &["rvl", "compress", "game.iso"],
             &["dol", "verify", "game.iso"],
@@ -553,8 +554,11 @@ mod tests {
                 if field == "max_depth" && recursive {
                     tokens.insert(0, "--recursive".to_string());
                 }
-                // chd compress takes --key only alongside --decrypt.
-                if field == "key" && cmd.get_arguments().any(|a| a.get_id() == "decrypt") {
+                // chd compress takes --key and ctr compress takes --seeddb only
+                // alongside --decrypt.
+                if matches!(field.as_str(), "key" | "seeddb")
+                    && cmd.get_arguments().any(|a| a.get_id() == "decrypt")
+                {
                     tokens.insert(0, "--decrypt".to_string());
                 }
                 // On conversion commands --verify-after gates --delete-source.

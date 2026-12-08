@@ -112,7 +112,13 @@ pub async fn decrypt_cia(
     let out = File::from_std(file);
     let mut out = BufWriter::new(out);
 
-    decrypt_from_encrypted_cia(input, &mut out, seeds, progress, &cancel).await?;
+    if let Err(err) = decrypt_from_encrypted_cia(input, &mut out, seeds, progress, &cancel).await {
+        // A dropped tokio File keeps its handle open in the blocking task until
+        // the in-flight write ends, and exFAT/FAT32 cannot delete an open file,
+        // so wait for that write before the temp file is removed.
+        let _ = out.get_mut().flush().await;
+        return Err(err);
+    }
     out.flush().await?;
     drop(out);
     crate::util::publish_temp(tmp, output, true)?;
@@ -181,12 +187,17 @@ async fn decrypt_ncsd(
     // plain partitions; parse_and_decrypt_ncsd overwrites each NCCH partition
     // region in place, so the decrypt streams straight into the final temp
     // without per-partition scratch files.
-    let (input_path, output_path) = (input.to_path_buf(), output.to_path_buf());
-    let (_staging, tmp, out) =
-        tokio::task::spawn_blocking(move || copy_to_private_scratch(&input_path, &output_path))
-            .await??;
+    let (input_path, output_path, token) =
+        (input.to_path_buf(), output.to_path_buf(), cancel.clone());
+    let (_staging, tmp, out) = tokio::task::spawn_blocking(move || {
+        copy_to_private_scratch(&input_path, &output_path, &token)
+    })
+    .await??;
     let mut out = File::from_std(out);
-    parse_and_decrypt_ncsd(input, &mut out, None, seeds, progress, cancel).await?;
+    if let Err(err) = parse_and_decrypt_ncsd(input, &mut out, None, seeds, progress, cancel).await {
+        let _ = out.flush().await;
+        return Err(err);
+    }
     out.flush().await?;
     drop(out);
     crate::util::publish_temp(tmp, output, true)?;
@@ -204,7 +215,10 @@ async fn decrypt_ncch(
 ) -> Result<()> {
     let (file, tmp) = scratch_output_file(output)?.into_parts();
     let mut out = File::from_std(file);
-    parse_and_decrypt_ncch(input, &mut out, seeds, progress, cancel).await?;
+    if let Err(err) = parse_and_decrypt_ncch(input, &mut out, seeds, progress, cancel).await {
+        let _ = out.flush().await;
+        return Err(err);
+    }
     out.flush().await?;
     drop(out);
     crate::util::publish_temp(tmp, output, true)?;
@@ -614,18 +628,75 @@ async fn verify_forged_title_key(
     Ok(())
 }
 
+/// Decrypts the ROM at `input` and compresses it to the Z3DS file `output`.
+/// Only an input whose probe reads as encrypted is decrypted; anything else
+/// goes straight to `compress_rom`, which refuses or warns on its own (a
+/// decrypted DSiWare CIA has no NCCH to probe, so it is not decrypted again).
+/// The decrypted ROM goes through a temp file in a private
+/// staging dir next to `output`, because CIA decrypt rewrites its header from
+/// hashes of all decrypted content and NCSD decrypt overwrites partitions in
+/// place, so its output cannot be streamed into the compressor's first frame.
+pub async fn decrypt_and_compress_rom(
+    input: &Path,
+    output: &Path,
+    level: Option<i32>,
+    allow_encrypted: bool,
+    seeds: &SeedSource,
+    progress: &dyn ProgressReporter,
+    cancel: CancelToken,
+) -> Result<()> {
+    let ext = input
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+    let encrypted = DECRYPT_EXTS.contains(&ext.as_str()) && {
+        let mut probe = Vec::new();
+        let read = async {
+            File::open(input)
+                .await?
+                .take(z3ds::ENCRYPTION_PROBE_SIZE as u64)
+                .read_to_end(&mut probe)
+                .await
+        }
+        .await;
+        read.is_ok()
+            && matches!(
+                z3ds::check_not_encrypted(&probe, &ext),
+                Err(z3ds::error::Z3dsError::InputNotDecrypted)
+            )
+    };
+    if !encrypted {
+        return Ok(compress_rom(input, output, level, allow_encrypted, progress, cancel).await?);
+    }
+
+    let staging = private_temp_dir(output)?;
+    // The input's own name keeps "Compressing <file>" in progress meaningful.
+    let decrypted = staging.path().join(input.file_name().unwrap_or_default());
+    decrypt_rom(input, &decrypted, seeds, progress, cancel.clone()).await?;
+    check_cancel(&cancel)?;
+    compress_rom(&decrypted, output, level, allow_encrypted, progress, cancel).await?;
+    Ok(())
+}
+
 // Intermediates re-opened by path are staged in a private directory in the
 // output's parent (same filesystem, so publishing stays a rename): 0700 on
-// unix keeps other local users out (Windows grants no equivalent), and the
+// unix keeps other local users out where the volume enforces ownership (macOS
+// mounts user volumes `noowners`, and Windows grants no equivalent), and the
 // directory is removed when the guard drops, including on error.
 pub(crate) fn private_temp_dir(output: &Path) -> std::io::Result<tempfile::TempDir> {
     let parent = output
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    tempfile::Builder::new()
-        .prefix(".rom-converto-")
-        .tempdir_in(parent)
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(".rom-converto-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    builder.tempdir_in(parent)
 }
 
 fn private_temp_file(dir: &Path, suffix: &str) -> std::io::Result<tempfile::NamedTempFile> {
@@ -642,39 +713,92 @@ fn private_temp_file(dir: &Path, suffix: &str) -> std::io::Result<tempfile::Name
 }
 
 /// Copies `input` into a private scratch next to `output` and opens it for
-/// in-place rewriting. Going through `fs::copy` keeps the filesystem clone
-/// fast path (APFS clonefile, `copy_file_range`); opening by path is safe
-/// because the directory was just created 0700. The staged copy keeps a
-/// `.tmp` name, since a leftover named like the ROM would be picked up by
-/// later recursive walks, organize, dat scan and hash as a real ROM. The
-/// clone keeps the input's mode, so it is normalized: owner read and write
-/// for the rewrite open (a read-only input works), group and world at most
-/// read, no exec or set-id bits. The guard removes the directory on drop,
-/// so publish the returned path first.
+/// in-place rewriting. A reflink (APFS clonefile, Btrfs/XFS FICLONE, ReFS)
+/// makes the copy instant where the filesystem supports it; anywhere else a
+/// chunked copy observes `cancel` every 4 MiB, since a whole-ROM `fs::copy`
+/// cannot be interrupted. The scratch is opened and chmodded without following
+/// a symlink, so a link planted at the scratch name cannot redirect the
+/// rewrite. The mode is derived from the input's, so
+/// both copy paths end the same: owner read and write for the rewrite open
+/// (a read-only input works), group and world at most read, no exec or
+/// set-id bits. The guard removes the directory on drop, so publish the
+/// returned path first.
 pub(super) fn copy_to_private_scratch(
     input: &Path,
     output: &Path,
+    cancel: &CancelToken,
 ) -> std::io::Result<(tempfile::TempDir, TempPath, std::fs::File)> {
+    if cancel.is_cancelled() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::Interrupted,
+            Cancelled,
+        ));
+    }
     let dir = private_temp_dir(output)?;
     let path = dir.path().join("rom.tmp");
-    std::fs::copy(input, &path)?;
-    let mut permissions = std::fs::metadata(&path)?.permissions();
+    if reflink_copy::reflink(input, &path).is_err() {
+        copy_cancellable(input, &path, cancel)?;
+    }
+    let mut permissions = std::fs::metadata(input)?.permissions();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         permissions.set_mode((permissions.mode() & 0o644) | 0o600);
+        // fchmod through a read-only fd: a read-only input's copy cannot be
+        // opened for writing until its mode allows it.
+        no_follow(std::fs::OpenOptions::new().read(true))
+            .open(&path)?
+            .set_permissions(permissions)?;
     }
     // Off unix this only clears the read-only attribute; the lint's concern
     // (a world-writable mode) is unix-only and handled above.
     #[cfg(not(unix))]
-    #[allow(clippy::permissions_set_readonly_false)]
-    permissions.set_readonly(false);
-    std::fs::set_permissions(&path, permissions)?;
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(&path)?;
+    {
+        #[allow(clippy::permissions_set_readonly_false)]
+        permissions.set_readonly(false);
+        std::fs::set_permissions(&path, permissions)?;
+    }
+    let file = no_follow(std::fs::OpenOptions::new().read(true).write(true)).open(&path)?;
     Ok((dir, TempPath::try_from_path(path)?, file))
+}
+
+fn no_follow(options: &mut std::fs::OpenOptions) -> &mut std::fs::OpenOptions {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32);
+    }
+    options
+}
+
+// `std::io::copy` takes copy_file_range on Linux (in-kernel, server-side on
+// NFS) and goes through the BufWriter's buffer elsewhere, so memory stays at
+// one chunk while cancel is checked between chunks.
+fn copy_cancellable(input: &Path, dest: &Path, cancel: &CancelToken) -> std::io::Result<()> {
+    const CHUNK: u64 = 4 * 1024 * 1024;
+    let input = std::fs::File::open(input)?;
+    let mut options = std::fs::OpenOptions::new();
+    // Truncate, not create_new: a failed reflink's cleanup of `dest` is
+    // best-effort. no_follow keeps a planted symlink from redirecting the write.
+    no_follow(options.write(true).create(true).truncate(true));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut dest = std::io::BufWriter::with_capacity(CHUNK as usize, options.open(dest)?);
+    loop {
+        if cancel.is_cancelled() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Interrupted,
+                Cancelled,
+            ));
+        }
+        if std::io::copy(&mut std::io::Read::take(&input, CHUNK), &mut dest)? == 0 {
+            break;
+        }
+    }
+    dest.flush()
 }
 
 fn publish_temp_path(path: TempPath, output: &Path, policy: ConflictPolicy) -> std::io::Result<()> {
@@ -765,6 +889,7 @@ mod tests {
     use crate::util::NoProgress;
     use binrw::Endian;
     use sha2::{Digest, Sha256};
+    use std::sync::Mutex;
 
     fn recursive_opts(root: PathBuf, on_conflict: ConflictPolicy) -> CdnToCiaOptions {
         CdnToCiaOptions {
@@ -1464,7 +1589,6 @@ mod tests {
             .any(|e| e.path().extension().and_then(|s| s.to_str()) == Some("ncch"))
     }
 
-    #[cfg(feature = "embedded-keys")]
     fn rom_converto_staging_present(dir: &Path) -> bool {
         std::fs::read_dir(dir)
             .unwrap()
@@ -1722,6 +1846,455 @@ mod tests {
         assert_eq!(
             derive_decrypted_path(Path::new("game")),
             PathBuf::from("game.decrypted"),
+        );
+    }
+
+    #[test]
+    fn copy_to_private_scratch_cancelled_leaves_no_staging() {
+        let tmp = tempfile::tempdir().unwrap();
+        let input = tmp.path().join("game.3ds");
+        std::fs::write(&input, b"rom").unwrap();
+        let output = tmp.path().join("game.zcci");
+        let cancel = CancelToken::new();
+        cancel.cancel();
+
+        let Err(err) = copy_to_private_scratch(&input, &output, &cancel) else {
+            panic!("a pre-cancelled token must abort the staging copy");
+        };
+        assert!(
+            Cancelled::in_chain(&anyhow::Error::from(err)),
+            "error chain must carry the cancelled variant"
+        );
+        assert!(
+            !rom_converto_staging_present(tmp.path()),
+            "no .rom-converto-* staging left behind"
+        );
+    }
+
+    #[test]
+    fn copy_cancellable_cancelled_is_a_cancellation() {
+        let tmp = tempfile::tempdir().unwrap();
+        let input = tmp.path().join("game.3ds");
+        std::fs::write(&input, b"rom").unwrap();
+        let cancel = CancelToken::new();
+        cancel.cancel();
+
+        let err = copy_cancellable(&input, &tmp.path().join("copy.3ds"), &cancel).unwrap_err();
+
+        assert!(Cancelled::in_chain(&anyhow::Error::from(err)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn copy_cancellable_refuses_a_planted_symlink() {
+        let tmp = tempfile::tempdir().unwrap();
+        let input = tmp.path().join("game.3ds");
+        let victim = tmp.path().join("victim");
+        let dest = tmp.path().join("rom.tmp");
+        std::fs::write(&input, b"rom").unwrap();
+        std::fs::write(&victim, b"keep").unwrap();
+        std::os::unix::fs::symlink(&victim, &dest).unwrap();
+
+        copy_cancellable(&input, &dest, &CancelToken::new())
+            .expect_err("a symlink at the scratch name must not be written through");
+
+        assert_eq!(std::fs::read(&victim).unwrap(), b"keep");
+    }
+
+    #[test]
+    fn copy_cancellable_overwrites_a_longer_dest_with_exact_bytes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let input = tmp.path().join("game.3ds");
+        let dest = tmp.path().join("copy.3ds");
+        // Spans more than one 4 MiB chunk, so the copy crosses a chunk boundary.
+        let original: Vec<u8> = (0..(5 << 20) + 7).map(|i| i as u8).collect();
+        std::fs::write(&input, &original).unwrap();
+        std::fs::write(&dest, vec![0xEE; original.len() * 2]).unwrap();
+
+        copy_cancellable(&input, &dest, &CancelToken::new()).unwrap();
+
+        assert!(
+            std::fs::read(&dest).unwrap() == original,
+            "copy must match the input byte for byte"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn private_temp_dir_is_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let staging = private_temp_dir(&tmp.path().join("game.zcia")).unwrap();
+
+        let mode = staging.path().metadata().unwrap().permissions().mode();
+        assert_eq!(
+            mode & 0o077,
+            0,
+            "staging dir must grant no group or other access"
+        );
+    }
+
+    /// Encrypts a decrypted synthetic CIA through the encrypt path, so the TMD
+    /// marks its one NCCH content encrypted.
+    #[cfg(feature = "embedded-keys")]
+    async fn encrypted_cia_fixture() -> (tempfile::TempDir, PathBuf) {
+        use crate::nintendo::ctr::test_fixtures::{
+            SYNTH_CIA_TITLE_ID, make_ncch_header_bytes, synth_cia_with_content,
+        };
+
+        let content = make_ncch_header_bytes(SYNTH_CIA_TITLE_ID);
+        let mut hash = [0u8; 32];
+        hash.copy_from_slice(&Sha256::digest(&content));
+        let (_plain_tmp, plain) = synth_cia_with_content(
+            SYNTH_CIA_TITLE_ID,
+            vec![(0, 0, content.clone(), hash)],
+            content,
+            false,
+        );
+
+        let tmp = tempfile::tempdir().unwrap();
+        let encrypted = tmp.path().join("game.cia");
+        encrypt_rom(
+            &plain,
+            &encrypted,
+            &SeedSource::default(),
+            &NoProgress,
+            CancelToken::new(),
+        )
+        .await
+        .unwrap();
+        (tmp, encrypted)
+    }
+
+    /// Encrypts a synthetic NCSD (.3ds) through the encrypt path, so its boot
+    /// partition NCCH is encrypted.
+    #[cfg(feature = "embedded-keys")]
+    async fn encrypted_ncsd_fixture() -> (tempfile::TempDir, PathBuf) {
+        use crate::nintendo::ctr::test_fixtures::{SYNTH_CIA_TITLE_ID, make_fake_ncsd};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let plain = tmp.path().join("plain.3ds");
+        std::fs::write(&plain, make_fake_ncsd(SYNTH_CIA_TITLE_ID)).unwrap();
+        let input = tmp.path().join("game.3ds");
+        encrypt_rom(
+            &plain,
+            &input,
+            &SeedSource::default(),
+            &NoProgress,
+            CancelToken::new(),
+        )
+        .await
+        .unwrap();
+        (tmp, input)
+    }
+
+    /// Runs `decrypt_and_compress_rom` on `input`, then checks that the Z3DS
+    /// output decompresses to exactly the bytes `decrypt_rom` writes for `input`.
+    #[cfg(feature = "embedded-keys")]
+    async fn assert_decrypt_and_compress_matches_decrypt(input: &Path, output: &Path) {
+        use crate::nintendo::ctr::z3ds::decompress_rom;
+
+        let dir = input.parent().unwrap();
+        let seeds = SeedSource::new(dir, None).unwrap();
+        decrypt_and_compress_rom(
+            input,
+            output,
+            None,
+            false,
+            &seeds,
+            &NoProgress,
+            CancelToken::new(),
+        )
+        .await
+        .unwrap();
+
+        let reference = dir.join("reference.decrypted");
+        decrypt_rom(input, &reference, &seeds, &NoProgress, CancelToken::new())
+            .await
+            .unwrap();
+        let restored = dir.join("restored.decrypted");
+        decompress_rom(output, &restored, &NoProgress, CancelToken::new())
+            .await
+            .unwrap();
+
+        assert_eq!(
+            std::fs::read(&restored).unwrap(),
+            std::fs::read(&reference).unwrap()
+        );
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn decrypt_and_compress_encrypted_cia_matches_decrypt() {
+        let (tmp, input) = encrypted_cia_fixture().await;
+
+        assert_decrypt_and_compress_matches_decrypt(&input, &tmp.path().join("game.zcia")).await;
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn decrypt_and_compress_encrypted_ncsd_matches_decrypt() {
+        let (tmp, input) = encrypted_ncsd_fixture().await;
+
+        assert_decrypt_and_compress_matches_decrypt(&input, &tmp.path().join("game.zcci")).await;
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn decrypt_and_compress_encrypted_cxi_matches_decrypt() {
+        use crate::nintendo::ctr::test_fixtures::{SYNTH_CIA_TITLE_ID, make_ncch_header_bytes};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let plain = tmp.path().join("plain.cxi");
+        std::fs::write(&plain, make_ncch_header_bytes(SYNTH_CIA_TITLE_ID)).unwrap();
+        let input = tmp.path().join("game.cxi");
+        encrypt_rom(
+            &plain,
+            &input,
+            &SeedSource::default(),
+            &NoProgress,
+            CancelToken::new(),
+        )
+        .await
+        .unwrap();
+
+        assert_decrypt_and_compress_matches_decrypt(&input, &tmp.path().join("game.zcxi")).await;
+    }
+
+    #[tokio::test]
+    async fn decrypt_and_compress_decrypted_input_leaves_no_staging() {
+        use crate::nintendo::ctr::test_fixtures::{
+            SYNTH_CIA_TITLE_ID, make_ncch_header_bytes, synth_cia_with_content,
+        };
+        use crate::nintendo::ctr::z3ds::decompress_rom;
+
+        let content = make_ncch_header_bytes(SYNTH_CIA_TITLE_ID);
+        let mut hash = [0u8; 32];
+        hash.copy_from_slice(&Sha256::digest(&content));
+        let (tmp, input) = synth_cia_with_content(
+            SYNTH_CIA_TITLE_ID,
+            vec![(0, 0, content.clone(), hash)],
+            content,
+            false,
+        );
+        let output = tmp.path().join("game.zcia");
+        let seeds = SeedSource::new(tmp.path(), None).unwrap();
+
+        let progress = StartRecorder::default();
+        decrypt_and_compress_rom(
+            &input,
+            &output,
+            None,
+            false,
+            &seeds,
+            &progress,
+            CancelToken::new(),
+        )
+        .await
+        .unwrap();
+        assert!(
+            !progress.started("Decrypting"),
+            "a decrypted input must skip the decrypt stage"
+        );
+
+        let restored = tmp.path().join("restored.cia");
+        decompress_rom(&output, &restored, &NoProgress, CancelToken::new())
+            .await
+            .unwrap();
+        assert_eq!(
+            std::fs::read(&restored).unwrap(),
+            std::fs::read(&input).unwrap()
+        );
+        assert!(
+            !rom_converto_staging_present(tmp.path()),
+            "no .rom-converto-* staging left behind"
+        );
+    }
+
+    #[tokio::test]
+    async fn decrypt_and_compress_3dsx_is_compressed_without_decrypt() {
+        use crate::nintendo::ctr::z3ds::decompress_rom;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let input = tmp.path().join("game.3dsx");
+        let mut original = b"3DSX".to_vec();
+        original.resize(16 * 1024, 0xA5);
+        std::fs::write(&input, &original).unwrap();
+        let output = tmp.path().join("game.z3dsx");
+        let seeds = SeedSource::new(tmp.path(), None).unwrap();
+        let progress = StartRecorder::default();
+
+        decrypt_and_compress_rom(
+            &input,
+            &output,
+            None,
+            false,
+            &seeds,
+            &progress,
+            CancelToken::new(),
+        )
+        .await
+        .unwrap();
+
+        assert!(
+            !progress.started("Decrypting"),
+            "a .3dsx input must skip the decrypt stage"
+        );
+        let restored = tmp.path().join("restored.3dsx");
+        decompress_rom(&output, &restored, &NoProgress, CancelToken::new())
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read(&restored).unwrap(), original);
+    }
+
+    /// Records every `start` message and counts `finish` calls. `cancelling`
+    /// also cancels the token when a message begins with the given prefix, so a
+    /// test can cancel inside one stage.
+    #[derive(Default)]
+    struct StartRecorder {
+        starts: Mutex<Vec<String>>,
+        finishes: std::sync::atomic::AtomicUsize,
+        cancel_on: Option<(&'static str, CancelToken)>,
+    }
+
+    impl StartRecorder {
+        #[cfg(feature = "embedded-keys")]
+        fn cancelling(prefix: &'static str, token: CancelToken) -> Self {
+            Self {
+                cancel_on: Some((prefix, token)),
+                ..Self::default()
+            }
+        }
+
+        fn started(&self, prefix: &str) -> bool {
+            self.starts
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|msg| msg.starts_with(prefix))
+        }
+
+        fn finished(&self) -> usize {
+            self.finishes.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    impl ProgressReporter for StartRecorder {
+        fn start(&self, _: u64, message: &str) {
+            self.starts.lock().unwrap().push(message.to_owned());
+            if let Some((prefix, token)) = &self.cancel_on
+                && message.starts_with(*prefix)
+            {
+                token.cancel();
+            }
+        }
+        fn inc(&self, _: u64) {}
+        fn finish(&self) {
+            self.finishes
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    /// Runs `decrypt_and_compress_rom` with the cancel armed on the start of
+    /// `stage`. Checks the run aborts as cancelled and leaves no output, staging,
+    /// or scratch file behind. Returns the recorder to check which stages ran.
+    #[cfg(feature = "embedded-keys")]
+    async fn assert_cancelled_at_stage(
+        input: &Path,
+        output: &Path,
+        stage: &'static str,
+    ) -> StartRecorder {
+        let dir = input.parent().unwrap();
+        let token = CancelToken::new();
+        let progress = StartRecorder::cancelling(stage, token.clone());
+        let seeds = SeedSource::new(dir, None).unwrap();
+
+        let err = decrypt_and_compress_rom(input, output, None, false, &seeds, &progress, token)
+            .await
+            .expect_err("a cancel during a stage must abort the run");
+
+        assert!(
+            Cancelled::in_chain(&err),
+            "error chain must carry the cancelled variant"
+        );
+        assert!(!output.exists(), "no partial output");
+        assert!(
+            !rom_converto_staging_present(dir),
+            "no .rom-converto-* staging left behind"
+        );
+        assert!(
+            !crate::util::scratch_output_exists(output).unwrap(),
+            "no scratch output left behind"
+        );
+        progress
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn decrypt_and_compress_cancel_in_decrypt_leaves_no_output() {
+        let (tmp, input) = encrypted_cia_fixture().await;
+        let output = tmp.path().join("game.zcia");
+
+        let progress = assert_cancelled_at_stage(&input, &output, "Decrypting").await;
+
+        // decrypt_rom reports finish only after a full decrypt, so this proves
+        // decrypt itself stopped, not just the check between the stages.
+        assert_eq!(progress.finished(), 0, "decrypt must stop on the cancel");
+        assert!(
+            !progress.started("Compressing"),
+            "compress must not start after a cancel during decrypt"
+        );
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn decrypt_and_compress_cancel_in_compress_leaves_no_output() {
+        let (tmp, input) = encrypted_cia_fixture().await;
+        let output = tmp.path().join("game.zcia");
+
+        let progress = assert_cancelled_at_stage(&input, &output, "Compressing").await;
+
+        assert!(
+            progress.started("Decrypting"),
+            "decrypt must run before compress"
+        );
+        assert!(
+            progress.started("Compressing"),
+            "compress must start before the cancel"
+        );
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn decrypt_and_compress_ncsd_cancel_in_decrypt_leaves_no_output() {
+        let (tmp, input) = encrypted_ncsd_fixture().await;
+        let output = tmp.path().join("game.zcci");
+
+        let progress = assert_cancelled_at_stage(&input, &output, "Decrypting").await;
+
+        assert_eq!(progress.finished(), 0, "decrypt must stop on the cancel");
+        assert!(
+            !progress.started("Compressing"),
+            "compress must not start after a cancel during decrypt"
+        );
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn decrypt_and_compress_ncsd_cancel_in_compress_leaves_no_output() {
+        let (tmp, input) = encrypted_ncsd_fixture().await;
+        let output = tmp.path().join("game.zcci");
+
+        let progress = assert_cancelled_at_stage(&input, &output, "Compressing").await;
+
+        assert!(
+            progress.started("Decrypting"),
+            "decrypt must run before compress"
+        );
+        assert!(
+            progress.started("Compressing"),
+            "compress must start before the cancel"
         );
     }
 }

@@ -349,13 +349,21 @@ export const compressOps: OpDef[] = [
 			},
 			{
 				kind: "toggle",
+				key: "decrypt",
+				label: "Decrypt encrypted ROMs",
+				tooltip:
+					"Decrypts an encrypted ROM into a temporary file next to the output, then compresses it. Needs free space for one more copy of the ROM while it runs. Already decrypted ROMs are compressed directly. Seeds resolve locally from seeddb.bin, falling back to Nintendo's API.",
+			},
+			{
+				kind: "toggle",
 				key: "allowEncrypted",
 				label: "Allow encrypted input",
 				tooltip:
-					"Lets you compress a ROM that still looks encrypted, even though encrypted data barely compresses. Decrypt it first for real savings.",
+					"Lets you compress a ROM that still looks encrypted, even though encrypted data barely compresses. Turn on Decrypt encrypted ROMs for real savings.",
 				note: (s) =>
 					s.allowEncrypted &&
-					"Compresses even if the ROM looks encrypted. Encrypted 3DS ROMs barely compress; ctr decrypt first for real savings.",
+					!s.decrypt &&
+					"Compresses even if the ROM looks encrypted. Encrypted 3DS ROMs barely compress; turn on Decrypt encrypted ROMs for real savings.",
 			},
 			...recursiveFields(),
 			deleteSourceField(),
@@ -373,6 +381,7 @@ export const compressOps: OpDef[] = [
 				{
 					level: store.level,
 					allow_encrypted: store.allowEncrypted,
+					decrypt: store.decrypt,
 					...derived.options,
 					...commonOptions(store),
 				},
@@ -380,7 +389,8 @@ export const compressOps: OpDef[] = [
 				taskId,
 			);
 		},
-		chips: (s) => `level ${s.level}${s.allowEncrypted ? " · allow-encrypted" : ""}`,
+		chips: (s) =>
+			`level ${s.level}${s.decrypt ? " · decrypt" : ""}${s.allowEncrypted ? " · allow-encrypted" : ""}`,
 	},
 
 	{

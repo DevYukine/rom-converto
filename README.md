@@ -53,7 +53,7 @@ rom-converto chd verify -R ./chd
 | Turn an RVZ back into an ISO | `rom-converto dol decompress game.rvz` |
 | Compress a Switch NSP to NSZ | `rom-converto nx compress game.nsp --keys prod.keys` |
 | Decrypt a 3DS CIA or .3ds ROM | `rom-converto ctr decrypt game.cia` |
-| Compress a decrypted 3DS ROM to Z3DS | `rom-converto ctr compress game.3ds` |
+| Compress a 3DS ROM to Z3DS, decrypting it first if needed | `rom-converto ctr compress --decrypt game.3ds` |
 | Bundle a 3DS game with its update and DLC | `rom-converto ctr bundle game.zcci update.zcia dlc.zcia` |
 | Pack a Wii U game and its update into WUA | `rom-converto wup compress ./game ./update -o game.wua` |
 | Compress a PSP ISO to CSO | `rom-converto cso compress game.iso` |
