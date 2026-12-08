@@ -818,8 +818,8 @@ pub(super) fn classify(
             "cia" | "cci" | "3ds" | "cxi" | "3dsx" => {
                 // AM6: the compressed extension comes from the z3ds map
                 // (cia -> zcia, cci/3ds -> zcci, cxi -> zcxi, 3dsx -> z3dsx).
-                // An encrypted CIA or cartridge image is decrypted into
-                // scratch first and compressed from there (`run_conversion`).
+                // An encrypted CIA or cartridge image goes to a compress child
+                // with decrypt on (`run_conversion`).
                 let encrypted = matches!(
                     info,
                     Some(InfoResult::Ctr(ctr))

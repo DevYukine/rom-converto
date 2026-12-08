@@ -1700,59 +1700,23 @@ async fn run_conversion(
         RefusalCause::Source(_) => "kept: it is another unit's source file",
         RefusalCause::Realized => unreachable!("realized keeps return above"),
     });
-    // A plan-time encrypted 3DS image is decrypted into scratch and
-    // compressed from there. The compress child settles the conflict before
-    // it reads its input, so nothing is decrypted for an output it keeps.
-    // Under overwrite-invalid only the child's verify tells whether it
-    // rewrites, so the image is decrypted for a rewrite it may skip.
+    // A plan-time encrypted 3DS image goes to one compress child with decrypt
+    // on: it settles the conflict before it decrypts, and under
+    // `allow_encrypted` compresses an image it cannot decrypt as it is.
     let decrypting = operation == "ctr.decrypt";
-    let scratch = if decrypting
-        && !dry_run
-        && convert_keep_reason.is_none()
-        && (!desired.exists()
-            || matches!(
-                conflict_policy(req)?,
-                ConflictPolicy::Overwrite
-                    | ConflictPolicy::Rename
-                    | ConflictPolicy::OverwriteInvalid
-            )) {
-        match decrypt_to_scratch(req, source, desired, &primary, file_progress, cancel).await {
-            Ok(scratch) => Some(scratch),
-            Err(err) if is_cancelled_error(&err) => return Err(err),
-            // Without 3DS keys the compress child decides as it always did:
-            // it refuses the encrypted file, or compresses it as it is under
-            // `allow_encrypted`.
-            Err(err) if lacks_ctr_keys(&err) => None,
-            Err(err) if req.options.allow_encrypted == Some(true) => {
-                progress.warn(&format!(
-                    "{}: not decrypted, compressing it as it is: {}",
-                    primary.display(),
-                    plan::error_detail(&err)
-                ));
-                None
-            }
-            Err(err) => {
-                return Ok(failed_row(
-                    &primary,
-                    console,
-                    operation.to_string(),
-                    plan::error_detail(&err),
-                    input_bytes,
-                    unit_started,
-                    dry_run,
-                ));
-            }
-        }
-    } else {
-        None
-    };
-    let source = scratch
-        .as_ref()
-        .map_or(source, |(_, decrypted)| decrypted.as_path());
     let child_op = if decrypting {
         "ctr.compress"
     } else {
         operation
+    };
+    let warn_on_run = WarnOnRun {
+        file: file_progress,
+        run: progress,
+    };
+    let child_progress: &dyn ProgressReporter = if decrypting {
+        &warn_on_run
+    } else {
+        file_progress
     };
     let cdn_title = operation == cdn::CDN_OP;
     // `ctr.cdn_to_cia` derives the `.zcia` from the `.cia` it is given.
@@ -1776,12 +1740,15 @@ async fn run_conversion(
                 child.options.ensure_ticket_exists = Some(true);
                 child.options.cleanup = Some(false);
             }
+            if decrypting {
+                child.options.decrypt = Some(true);
+            }
             // A guarded conversion keeps the existing output instead of
             // failing: the child skips, and the row says why.
             if convert_keep_reason.is_some() {
                 child.options.on_conflict = Some("skip".to_string());
             }
-            run_single_request(child, file_progress, cancel.clone()).await
+            run_single_request(child, child_progress, cancel.clone()).await
         }
         Err(err) => Err(err),
     };
@@ -1866,61 +1833,41 @@ async fn run_conversion(
     }
 }
 
-/// Decrypts `source` through a `ctr.decrypt` child into a private scratch
-/// directory beside `desired` (same volume, so the compress child reads it
-/// without a cross-device copy), returned with the decrypted file. Dropping
-/// the directory removes it.
-async fn decrypt_to_scratch(
-    req: &RunRequest,
-    source: &Path,
-    desired: &Path,
-    primary: &Path,
-    progress: &dyn ProgressReporter,
-    cancel: &CancelToken,
-) -> Result<(tempfile::TempDir, PathBuf)> {
-    // The compress child reads the format from the extension, so the
-    // decrypted copy keeps the source's name.
-    let name = source
-        .file_name()
-        .ok_or_else(|| anyhow::anyhow!("{} names no file", source.display()))?;
-    // The folders made for the scratch go again when the decrypt fails, so
-    // a unit refused for want of keys leaves no empty folder behind.
-    let parent = desired.parent().unwrap_or_else(|| Path::new("."));
-    let made = parent.ancestors().take_while(|dir| !dir.exists()).last();
-    tokio::fs::create_dir_all(parent).await?;
-    let scratch = crate::nintendo::ctr::private_temp_dir(desired)?;
-    let decrypted = scratch.path().join(name);
-    let mut child =
-        apply_config_defaults(child_request(req, "ctr.decrypt", source, &decrypted, None))?;
-    child.ctx.key_basis = Some(primary.to_path_buf());
-    child.options.report = None;
-    child.options.recursive = None;
-    child.options.verify_after = None;
-    if let Err(err) = run_single_request(child, progress, cancel.clone()).await {
-        drop(scratch);
-        if let Some(made) = made {
-            for dir in parent.ancestors() {
-                if tokio::fs::remove_dir(dir).await.is_err() || dir == made {
-                    break;
-                }
-            }
-        }
-        return Err(err);
-    }
-    Ok((scratch, decrypted))
+/// Sends a child's warnings to the run's reporter, the only one organize's
+/// GUI and JSON output show them from, and the rest to the per-file one.
+struct WarnOnRun<'a> {
+    file: &'a dyn ProgressReporter,
+    run: &'a dyn ProgressReporter,
 }
 
-/// True when `err` failed for want of 3DS keys: none are embedded and no
-/// key file supplied them.
-fn lacks_ctr_keys(err: &anyhow::Error) -> bool {
-    use crate::nintendo::ctr::error::NintendoCTRError;
-    err.chain().any(|cause| {
-        cause.is::<crate::util::embedded_keys::NoEmbeddedKeys>()
-            || matches!(
-                cause.downcast_ref::<NintendoCTRError>(),
-                Some(NintendoCTRError::NoEmbeddedKeys(_))
-            )
-    })
+impl ProgressReporter for WarnOnRun<'_> {
+    fn start(&self, total: u64, msg: &str) {
+        self.file.start(total, msg);
+    }
+    fn inc(&self, delta: u64) {
+        self.file.inc(delta);
+    }
+    fn finish(&self) {
+        self.file.finish();
+    }
+    fn set_phase(&self, label: &str) {
+        self.file.set_phase(label);
+    }
+    fn warn(&self, message: &str) {
+        self.run.warn(message);
+    }
+    fn row(&self, row: &RunRow) {
+        self.file.row(row);
+    }
+    fn batch_start(&self, total_files: u64, total_bytes: u64) {
+        self.file.batch_start(total_files, total_bytes);
+    }
+    fn batch_advance(&self, bytes: u64) {
+        self.file.batch_advance(bytes);
+    }
+    fn child(&self, suffix: &str) -> Box<dyn ProgressReporter + Send + Sync> {
+        self.file.child(suffix)
+    }
 }
 
 /// Folds a dispatched child conversion response into the row's outcome
@@ -10119,7 +10066,7 @@ mod tests {
 
     /// Without 3DS keys an encrypted cartridge image the plan meant to
     /// decrypt keeps today's outcome: refused, or compressed as it is under
-    /// `allow_encrypted`, with no scratch left behind.
+    /// `allow_encrypted`, with no `.rom-converto-*` staging left behind.
     #[cfg(not(feature = "embedded-keys"))]
     #[tokio::test]
     async fn an_encrypted_cci_without_keys_is_compressed_as_it_is_only_when_allowed() {

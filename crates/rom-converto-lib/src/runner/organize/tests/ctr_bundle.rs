@@ -424,6 +424,34 @@ async fn an_encrypted_cia_becomes_a_decrypted_zcia() {
     assert_decrypted_cia(&decompressed(&out.path().join("3DS/Game.zcia")).await);
 }
 
+#[cfg(feature = "embedded-keys")]
+#[tokio::test]
+async fn an_undecryptable_cia_fails_unless_allow_encrypted() {
+    let lib = TempDir::new().unwrap();
+    let out = TempDir::new().unwrap();
+    let bytes = std::fs::read(write_undecryptable_cia(lib.path(), "Game.cia", BASE_TID)).unwrap();
+
+    let data = run_organize(organize_request(lib.path(), Some(out.path()), false)).await;
+
+    let row = row_for(&data, "Game.cia");
+    assert_eq!(row.action, "ctr.decrypt");
+    assert_eq!(row.status, FileStatus::Failed, "{:?}", row.detail);
+    assert!(files_under(out.path()).is_empty());
+
+    let mut req = organize_request(lib.path(), Some(out.path()), false);
+    req.options.allow_encrypted = Some(true);
+    let progress = RecordingProgress::default();
+    let response = organize(req, &progress, CancelToken::new()).await.unwrap();
+    let Some(RunData::Organize(data)) = response.data else {
+        panic!("expected organize data");
+    };
+    assert_eq!(row_for(&data, "Game.cia").status, FileStatus::Ok);
+    assert_eq!(decompressed(&out.path().join("3DS/Game.zcia")).await, bytes);
+    let warned = warnings(&progress);
+    assert_eq!(warned.len(), 1, "{warned:?}");
+    assert!(warned[0].contains("Game.cia"), "{warned:?}");
+}
+
 /// Without the embedded keys nothing can decrypt, so an encrypted CIA is
 /// refused until `allow_encrypted` compresses it as it is.
 #[cfg(not(feature = "embedded-keys"))]

@@ -2642,6 +2642,7 @@ pub(crate) async fn ctr_compress(
         })
         .transpose()?;
     let seeds = seeds.as_ref();
+    let unit = key_basis(&req, &input);
     convert_op(
         progress,
         &req,
@@ -2660,6 +2661,7 @@ pub(crate) async fn ctr_compress(
                 Some(seeds) => {
                     crate::nintendo::ctr::decrypt_and_compress_rom(
                         &input,
+                        unit,
                         &output,
                         level,
                         allow_encrypted,
@@ -5017,6 +5019,98 @@ mod tests {
             std::fs::read(&restored).unwrap(),
             std::fs::read(dir.path().join("game.decrypted.cia")).unwrap()
         );
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn ctr_compress_decrypt_allow_encrypted_compresses_an_undecryptable_rom_as_is() {
+        use crate::nintendo::ctr::test_fixtures::{SYNTH_CIA_TITLE_ID, write_undecryptable_cia};
+        let dir = tempfile::tempdir().unwrap();
+        let input = write_undecryptable_cia(dir.path(), "game.cia", SYNTH_CIA_TITLE_ID);
+        let refused = json!({
+            "operation": "ctr.compress",
+            "input": input,
+            "options": { "decrypt": true }
+        });
+        let res = run_json(&refused.to_string(), CancelToken::new()).await;
+        assert!(!res.ok, "{res:?}");
+        assert!(!dir.path().join("game.zcia").exists());
+
+        let compress = json!({
+            "operation": "ctr.compress",
+            "input": input,
+            "options": { "decrypt": true, "allow_encrypted": true }
+        });
+        let res = run_json(&compress.to_string(), CancelToken::new()).await;
+        assert!(res.ok, "{res:?}");
+        let warned = warnings(&res);
+        assert_eq!(warned.len(), 1, "{warned:?}");
+        assert!(warned[0].contains("game.cia"), "{warned:?}");
+
+        let restored = dir.path().join("restored.cia");
+        crate::nintendo::ctr::z3ds::decompress_rom(
+            &dir.path().join("game.zcia"),
+            &restored,
+            &crate::util::NoProgress,
+            CancelToken::new(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            std::fs::read(&restored).unwrap(),
+            std::fs::read(&input).unwrap()
+        );
+    }
+
+    #[cfg(not(feature = "embedded-keys"))]
+    #[tokio::test]
+    async fn ctr_compress_decrypt_without_keys_compresses_as_is_only_when_allowed() {
+        use crate::nintendo::ctr::test_fixtures::{
+            SYNTH_CIA_TITLE_ID, make_ncch_header_bytes, synth_cia_with_content,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let content = make_ncch_header_bytes(SYNTH_CIA_TITLE_ID);
+        let hash = <sha2::Sha256 as sha2::Digest>::digest(&content).into();
+        let (_tmp, built) = synth_cia_with_content(
+            SYNTH_CIA_TITLE_ID,
+            vec![(0, 0, content.clone(), hash)],
+            content,
+            true,
+        );
+        let bytes = std::fs::read(built).unwrap();
+        let input = dir.path().join("game.cia");
+        std::fs::write(&input, &bytes).unwrap();
+
+        let refused = json!({
+            "operation": "ctr.compress",
+            "input": input,
+            "options": { "decrypt": true }
+        });
+        let res = run_json(&refused.to_string(), CancelToken::new()).await;
+        assert!(!res.ok, "{res:?}");
+        assert!(!dir.path().join("game.zcia").exists());
+
+        let compress = json!({
+            "operation": "ctr.compress",
+            "input": input,
+            "options": { "decrypt": true, "allow_encrypted": true }
+        });
+        let res = run_json(&compress.to_string(), CancelToken::new()).await;
+        assert!(res.ok, "{res:?}");
+        let warned = warnings(&res);
+        assert_eq!(warned.len(), 1, "{warned:?}");
+        assert!(warned[0].contains("game.cia"), "{warned:?}");
+
+        let restored = dir.path().join("restored.cia");
+        crate::nintendo::ctr::z3ds::decompress_rom(
+            &dir.path().join("game.zcia"),
+            &restored,
+            &crate::util::NoProgress,
+            CancelToken::new(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(std::fs::read(&restored).unwrap(), bytes);
     }
 
     #[cfg(feature = "embedded-keys")]

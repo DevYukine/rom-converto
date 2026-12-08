@@ -438,7 +438,7 @@ in [Shared behaviors](#shared-behaviors)):
 | `-Z, --compress` | `cdn-to-cia` | Also compress the CIA to `.zcia` after creation. Needs `--decrypt`, because an encrypted CIA is refused |
 | `-l, --level <LEVEL>` | `compress` | Zstd compression level 0..=22 (0 = library default, 22 = maximum ratio) |
 | `--decrypt` | `compress` | Decrypt an encrypted ROM, then compress it. Same output as `ctr decrypt` then `ctr compress`. The decrypted copy goes into a private `.rom-converto-*` folder next to the output, so it needs free space for about one more copy of the ROM, which the free-space check counts. The folder is removed on success, error, and cancel. A ROM that is already decrypted, and `.3dsx`, compress directly with no temp file |
-| `--allow-encrypted` | `compress` | Compress even if the input ROM appears encrypted. By default an encrypted ROM is refused; pass `--decrypt` or run `ctr decrypt` first. A DSiWare CIA has no NCCH, so its encryption state cannot be detected and it needs this flag, together with `--decrypt` when it is still encrypted |
+| `--allow-encrypted` | `compress` | Compress even if the input ROM appears encrypted. By default an encrypted ROM is refused; pass `--decrypt` or run `ctr decrypt` first. A DSiWare CIA has no NCCH, so its encryption state cannot be detected and it needs this flag, together with `--decrypt` when it is still encrypted. With `--decrypt`, a ROM that cannot be decrypted (no 3DS keys, or the decrypt fails) is compressed as is, with a warning, instead of failing |
 | `--trim` | `convert` | End the `.3ds`/`.cci` output after the last partition instead of padding it with `0xFF` to the next cartridge size. The header keeps the full card size, so emulators and loaders still accept the file. Ignored for CIA output |
 | `--delete-source` | `compress`, `decompress` | Delete the input after its output was written. See [Delete sources after conversion](#delete-sources-after-conversion) |
 | `--verify-after` | `compress`, `decompress` | Delete a source only after its output passed its check. Needs `--delete-source`. See [Delete sources after conversion](#delete-sources-after-conversion) |
@@ -459,9 +459,10 @@ fixed-key and seed flags, keeping every other NCCH flag such as ManualDisclosure
 `.cci` decrypted by this version therefore encrypts back byte for byte unless it uses seed or
 fixed-key crypto. A `.cxi` does too, except for bytes past its last section, which decrypt drops.
 `compress` inspects the crypto flags and refuses an input that still looks encrypted, pointing
-you to `--decrypt` or `ctr decrypt`, unless you pass `--allow-encrypted`. With `--decrypt`,
-cancel stops both the decrypt and the compress stage, including the initial copy of a `.3ds`
-or `.cci`.
+you to `--decrypt` or `ctr decrypt`, unless you pass `--allow-encrypted`. With both
+`--decrypt` and `--allow-encrypted`, a ROM that cannot be decrypted is compressed as is
+with a warning. With `--decrypt`, cancel stops both the decrypt and the compress stage,
+including the initial copy of a `.3ds` or `.cci`.
 `convert` produces an unsigned CIA with a zero title key, compatible with CFW and emulators
 but not installable on stock hardware.
 

@@ -359,7 +359,7 @@ export const compressOps: OpDef[] = [
 				key: "allowEncrypted",
 				label: "Allow encrypted input",
 				tooltip:
-					"Lets you compress a ROM that still looks encrypted, even though encrypted data barely compresses. Turn on Decrypt encrypted ROMs for real savings.",
+					"Lets you compress a ROM that still looks encrypted, even though encrypted data barely compresses. Turn on Decrypt encrypted ROMs for real savings. With both on, a ROM that cannot be decrypted is compressed as is instead of failing.",
 				note: (s) =>
 					s.allowEncrypted &&
 					!s.decrypt &&

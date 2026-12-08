@@ -88,6 +88,7 @@ PS4 and PS5 `.pkg` files are inspect-only. `info` reads the header, entry table,
 Z3DS uses seekable zstd around a 3DS ROM. By default, `ctr compress` rejects an
 encrypted input. Pass `--decrypt` to decrypt and compress in one run, or
 `--allow-encrypted` to keep the encrypted bytes when that tradeoff is intentional.
+With both, a ROM that cannot be decrypted is compressed as is instead of failing.
 `ctr decompress`, `ctr encrypt`, and `ctr decrypt` use the matching ROM extension.
 `ctr convert` changes `.cia` and `.3ds`/`.cci`; its CIA output is unsigned
 and intended for CFW or emulators, not a stock 3DS. Its `.3ds` output is padded to the

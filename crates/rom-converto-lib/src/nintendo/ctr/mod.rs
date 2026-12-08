@@ -636,8 +636,14 @@ async fn verify_forged_title_key(
 /// staging dir next to `output`, because CIA decrypt rewrites its header from
 /// hashes of all decrypted content and NCSD decrypt overwrites partitions in
 /// place, so its output cannot be streamed into the compressor's first frame.
+/// With `allow_encrypted`, an input that fails to decrypt (no keys, or a
+/// decrypt error other than a cancel) is compressed as it is with a warning
+/// naming `unit`, the path the user sees, which differs from `input` when
+/// that is a staged copy.
+#[allow(clippy::too_many_arguments)]
 pub async fn decrypt_and_compress_rom(
     input: &Path,
+    unit: &Path,
     output: &Path,
     level: Option<i32>,
     allow_encrypted: bool,
@@ -673,7 +679,17 @@ pub async fn decrypt_and_compress_rom(
     let staging = private_temp_dir(output)?;
     // The input's own name keeps "Compressing <file>" in progress meaningful.
     let decrypted = staging.path().join(input.file_name().unwrap_or_default());
-    decrypt_rom(input, &decrypted, seeds, progress, cancel.clone()).await?;
+    if let Err(err) = decrypt_rom(input, &decrypted, seeds, progress, cancel.clone()).await {
+        if !allow_encrypted || cancel.is_cancelled() || Cancelled::in_chain(&err) {
+            return Err(err);
+        }
+        drop(staging);
+        progress.warn(&format!(
+            "{}: not decrypted, compressing it as it is: {err:#}",
+            unit.display()
+        ));
+        return Ok(compress_rom(input, output, level, allow_encrypted, progress, cancel).await?);
+    }
     check_cancel(&cancel)?;
     compress_rom(&decrypted, output, level, allow_encrypted, progress, cancel).await?;
     Ok(())
@@ -1999,6 +2015,7 @@ mod tests {
         let seeds = SeedSource::new(dir, None).unwrap();
         decrypt_and_compress_rom(
             input,
+            input,
             output,
             None,
             false,
@@ -2084,6 +2101,7 @@ mod tests {
         let progress = StartRecorder::default();
         decrypt_and_compress_rom(
             &input,
+            &input,
             &output,
             None,
             false,
@@ -2127,6 +2145,7 @@ mod tests {
 
         decrypt_and_compress_rom(
             &input,
+            &input,
             &output,
             None,
             false,
@@ -2148,12 +2167,13 @@ mod tests {
         assert_eq!(std::fs::read(&restored).unwrap(), original);
     }
 
-    /// Records every `start` message and counts `finish` calls. `cancelling`
-    /// also cancels the token when a message begins with the given prefix, so a
-    /// test can cancel inside one stage.
+    /// Records every `start` and `warn` message and counts `finish` calls.
+    /// `cancelling` also cancels the token when a message begins with the given
+    /// prefix, so a test can cancel inside one stage.
     #[derive(Default)]
     struct StartRecorder {
         starts: Mutex<Vec<String>>,
+        warnings: Mutex<Vec<String>>,
         finishes: std::sync::atomic::AtomicUsize,
         cancel_on: Option<(&'static str, CancelToken)>,
     }
@@ -2194,6 +2214,9 @@ mod tests {
             self.finishes
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         }
+        fn warn(&self, message: &str) {
+            self.warnings.lock().unwrap().push(message.to_owned());
+        }
     }
 
     /// Runs `decrypt_and_compress_rom` with the cancel armed on the start of
@@ -2210,9 +2233,10 @@ mod tests {
         let progress = StartRecorder::cancelling(stage, token.clone());
         let seeds = SeedSource::new(dir, None).unwrap();
 
-        let err = decrypt_and_compress_rom(input, output, None, false, &seeds, &progress, token)
-            .await
-            .expect_err("a cancel during a stage must abort the run");
+        let err =
+            decrypt_and_compress_rom(input, input, output, None, false, &seeds, &progress, token)
+                .await
+                .expect_err("a cancel during a stage must abort the run");
 
         assert!(
             Cancelled::in_chain(&err),
@@ -2295,6 +2319,111 @@ mod tests {
         assert!(
             progress.started("Compressing"),
             "compress must start before the cancel"
+        );
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn decrypt_and_compress_undecryptable_cia_falls_back_under_allow_encrypted() {
+        use crate::nintendo::ctr::test_fixtures::{SYNTH_CIA_TITLE_ID, write_undecryptable_cia};
+        use crate::nintendo::ctr::z3ds::decompress_rom;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let input = write_undecryptable_cia(tmp.path(), "game.cia", SYNTH_CIA_TITLE_ID);
+        let output = tmp.path().join("game.zcia");
+        let seeds = SeedSource::new(tmp.path(), None).unwrap();
+        let progress = StartRecorder::default();
+
+        decrypt_and_compress_rom(
+            &input,
+            &input,
+            &output,
+            None,
+            true,
+            &seeds,
+            &progress,
+            CancelToken::new(),
+        )
+        .await
+        .unwrap();
+
+        let restored = tmp.path().join("restored.cia");
+        decompress_rom(&output, &restored, &NoProgress, CancelToken::new())
+            .await
+            .unwrap();
+        assert_eq!(
+            std::fs::read(&restored).unwrap(),
+            std::fs::read(&input).unwrap()
+        );
+        let warnings = progress.warnings.lock().unwrap();
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(
+            !rom_converto_staging_present(tmp.path()),
+            "no .rom-converto-* staging left behind"
+        );
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn decrypt_and_compress_undecryptable_cia_fails_without_allow_encrypted() {
+        use crate::nintendo::ctr::test_fixtures::{SYNTH_CIA_TITLE_ID, write_undecryptable_cia};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let input = write_undecryptable_cia(tmp.path(), "game.cia", SYNTH_CIA_TITLE_ID);
+        let output = tmp.path().join("game.zcia");
+        let seeds = SeedSource::new(tmp.path(), None).unwrap();
+
+        decrypt_and_compress_rom(
+            &input,
+            &input,
+            &output,
+            None,
+            false,
+            &seeds,
+            &NoProgress,
+            CancelToken::new(),
+        )
+        .await
+        .expect_err("a decrypt error must propagate without allow_encrypted");
+
+        assert!(!output.exists(), "no partial output");
+        assert!(
+            !rom_converto_staging_present(tmp.path()),
+            "no .rom-converto-* staging left behind"
+        );
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn decrypt_and_compress_cancel_in_decrypt_skips_the_fallback() {
+        let (tmp, input) = encrypted_cia_fixture().await;
+        let output = tmp.path().join("game.zcia");
+        let token = CancelToken::new();
+        let progress = StartRecorder::cancelling("Decrypting", token.clone());
+        let seeds = SeedSource::new(tmp.path(), None).unwrap();
+
+        let err = decrypt_and_compress_rom(
+            &input, &input, &output, None, true, &seeds, &progress, token,
+        )
+        .await
+        .expect_err("a cancel during decrypt must abort the run");
+
+        assert!(
+            Cancelled::in_chain(&err),
+            "error chain must carry the cancelled variant"
+        );
+        assert!(!output.exists(), "no partial output");
+        assert!(
+            !rom_converto_staging_present(tmp.path()),
+            "no .rom-converto-* staging left behind"
+        );
+        assert!(
+            !progress.started("Compressing"),
+            "compress must not start after a cancel during decrypt"
+        );
+        assert!(
+            progress.warnings.lock().unwrap().is_empty(),
+            "a cancel must not fall back to compressing the input as it is"
         );
     }
 }

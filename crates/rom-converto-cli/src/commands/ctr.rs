@@ -244,7 +244,7 @@ pub struct CompressRomCommand {
     #[command(flatten)]
     pub conflict: ConflictArgs,
 
-    /// Compress an encrypted ROM anyway, even though it barely compresses. Use --decrypt to decrypt it first instead
+    /// Compress an encrypted ROM anyway, even though it barely compresses. Use --decrypt to decrypt it first instead. With --decrypt, a ROM that cannot be decrypted (no 3DS keys, or the decrypt fails) is compressed as is, with a warning, instead of failing
     #[arg(long = "allow-encrypted", default_value_t = false)]
     pub allow_encrypted: bool,
 

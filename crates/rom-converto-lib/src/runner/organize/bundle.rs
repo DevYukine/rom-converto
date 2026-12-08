@@ -142,8 +142,8 @@ fn has_ctr_keys(keys: Option<&Path>, basis: &Path) -> bool {
 }
 
 /// Settles each title only 3DS keys decrypt: it stays encrypted unless the
-/// keys are found from its unit, as the unit's decrypt child searches for
-/// them. One search per folder.
+/// keys are found from its unit, as the unit's decrypting compress child
+/// searches for them. One search per folder.
 pub(super) fn settle_keys(titles: &mut [Option<CtrTitle>], units: &[DatUnit], keys: Option<&Path>) {
     let mut found: HashMap<PathBuf, bool> = HashMap::new();
     for (title, unit) in titles.iter_mut().zip(units) {
