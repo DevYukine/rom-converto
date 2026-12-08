@@ -107,8 +107,14 @@ pub(super) async fn match_plans(
             platform: None,
         };
     }
+    // A CDN title is no single image a DAT lists: it keeps its folder or
+    // archive name, and never degrades to a match error that suspends clean.
+    let lookups: Vec<usize> = keep
+        .into_iter()
+        .filter(|&index| !super::cdn::is_cdn(&plans[index].action))
+        .collect();
 
-    for page in keep.chunks(BULK_MAX_ITEMS * MAX_IN_FLIGHT) {
+    for page in lookups.chunks(BULK_MAX_ITEMS * MAX_IN_FLIGHT) {
         let mut firsts: Vec<FirstPass> = Vec::with_capacity(page.len());
         for &index in page {
             if cancel.is_cancelled() {

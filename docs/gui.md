@@ -272,7 +272,7 @@ database, filed under `<output>/<console>/` following the layout template
 {input_dir}`, plus the frontend tokens `{adam} {batocera} {crossmix} {es}
 {funkeyos} {minui} {mister} {miyoocfw} {onion} {pocket} {retrodeck}
 {rocknix} {romm} {spruce} {twmenu}`), and converted to the best archival
-format for its console: GameCube and Wii compress to RVZ, 3DS to Z3DS, Switch
+format for its console: GameCube and Wii compress to RVZ, 3DS to Z3DS (an encrypted 3DS ROM is decrypted first when keys are available, and a 3DS CDN dump folder or archive becomes a decrypted `.zcia`), Switch
 to NSZ/XCZ (requires `prod.keys`; `.nup` and `.nx` are not organize targets), Wii U to WUA, PS1, PS2, Saturn, Sega CD,
 Dreamcast and LaserDisc to CHD, PSP to CSO, Xbox to XISO, Xbox 360 to ZAR, PS3 to a
 decrypted ISO, and cartridge ROMs including DS to ZIP (or 7z, tar, or tar.gz with
@@ -283,6 +283,11 @@ format are copied unchanged; unrecognized files are skipped.
 during a dry run. `.m3u` playlists for multi-disc sets are written on real
 runs only, never during a dry run. Move files deletes each source only after
 its organized copy was written successfully.
+
+The **Bundle 3DS updates and DLC** toggle packs each 3DS base game with its newest
+update and DLC into one Azahar bundle (`.bcci`, `.bcia`, or `.bcxi`), and merges newer
+updates or DLC into a matching bundle already in the output. It is off by default.
+See [3DS bundles](cli.md#3ds-bundles).
 
 The remaining options mirror the CLI flags (see [the CLI reference](cli.md#organize)).
 The page shows the common ones first and groups the rest into collapsible

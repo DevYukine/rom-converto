@@ -10,7 +10,7 @@ use crate::nintendo::ctr::constants::{
 use crate::nintendo::ctr::decrypt::cia::{parse_and_decrypt_ncch, parse_and_decrypt_ncsd};
 use crate::nintendo::ctr::decrypt::util::{derive_title_key_from_ticket, gen_iv};
 pub use crate::nintendo::ctr::encrypt::{derive_encrypted_path, encrypt_rom, encrypt_rom_batch};
-use crate::nintendo::ctr::error::NintendoCTRError;
+use crate::nintendo::ctr::error::{NintendoCTRError, NintendoCTRResult};
 use crate::nintendo::ctr::models::cia::CIA_HEADER_SIZE;
 use crate::nintendo::ctr::models::ticket::Ticket;
 use crate::nintendo::ctr::models::title_metadata::TitleMetadata;
@@ -60,6 +60,10 @@ pub mod verify;
 /// Custom Z3DS compression container format and its (de)compression pipeline.
 pub mod z3ds;
 
+pub(crate) use util::fs::{
+    check_metadata_size, is_ticket_file, pick_tmd_file, probe_cdn_title, read_tmd_title,
+};
+
 /// Options controlling a CDN-directory-to-CIA conversion.
 #[derive(Debug, Clone)]
 pub struct CdnToCiaOptions {
@@ -74,6 +78,16 @@ pub struct CdnToCiaOptions {
     pub on_conflict: ConflictPolicy,
     /// Seeds for `decrypt`.
     pub seeds: SeedSource,
+    /// TMD to use instead of searching `cdn_dir`. When set, `cdn_dir` is
+    /// not searched for a ticket either: the ticket is `ticket_path`, or a
+    /// forged one under `ensure_ticket_exists`.
+    pub tmd_path: Option<PathBuf>,
+    /// Ticket to use instead of searching `cdn_dir`.
+    pub ticket_path: Option<PathBuf>,
+    /// Forge a missing ticket into private scratch beside the output instead
+    /// of writing `ticket.tik` into `cdn_dir`. Takes effect with
+    /// `ensure_ticket_exists`.
+    pub forge_ticket_in_scratch: bool,
 }
 
 /// Derives the output path for a decrypted ROM by inserting `.decrypted`
@@ -217,8 +231,17 @@ pub(crate) async fn generate_ticket_from_cdn_with_publish(
     check_cancel(cancel)?;
     let tmd_path = find_tmd_file(cdn_dir).await?;
     debug!("Found TMD file at {}", tmd_path.display());
+    forge_ticket(&tmd_path, output, cancel, overwrite).await
+}
 
-    let mut ticket_metadata_data = Cursor::new(fs::read(&tmd_path).await?);
+/// Writes a ticket for the title of the TMD at `tmd_path` to `output`.
+async fn forge_ticket(
+    tmd_path: &Path,
+    output: &Path,
+    cancel: &CancelToken,
+    overwrite: bool,
+) -> Result<()> {
+    let mut ticket_metadata_data = Cursor::new(fs::read(tmd_path).await?);
     check_cancel(cancel)?;
     let title_metadata = TitleMetadata::read(&mut ticket_metadata_data)?;
 
@@ -378,25 +401,38 @@ async fn convert_cdn_to_cia_single(
         ConflictResolution::Write(resolved) => resolved,
     };
 
-    let (ticket_path, forged) = match find_title_file(cdn_dir).await {
+    let staging = private_temp_dir(&final_output)?;
+    let found_ticket = match (&opts.ticket_path, &opts.tmd_path) {
+        (Some(path), _) => Ok(path.clone()),
+        (None, Some(_)) => Err(NintendoCTRError::NoTitleFileFound(cdn_dir.clone())),
+        (None, None) => find_title_file(cdn_dir).await,
+    };
+    let (ticket_path, forged) = match found_ticket {
         Ok(path) => (path, false),
         Err(err) => {
             if !opts.ensure_ticket_exists {
                 return Err(err.into());
             }
             check_cancel(&cancel)?;
-            let desired = cdn_dir.join("ticket.tik");
-            let path = match resolve_conflict(&desired, opts.on_conflict)? {
-                ConflictResolution::Skip => desired,
-                ConflictResolution::Write(path) => {
-                    generate_ticket_from_cdn_with_publish(
-                        cdn_dir,
-                        &path,
-                        &cancel,
-                        opts.on_conflict == ConflictPolicy::Overwrite,
-                    )
-                    .await?;
-                    path
+            let path = if opts.forge_ticket_in_scratch {
+                let path = staging.path().join("ticket.tik");
+                let tmd_path = cdn_tmd_path(opts.tmd_path.as_deref(), cdn_dir).await?;
+                forge_ticket(&tmd_path, &path, &cancel, true).await?;
+                path
+            } else {
+                let desired = cdn_dir.join("ticket.tik");
+                match resolve_conflict(&desired, opts.on_conflict)? {
+                    ConflictResolution::Skip => desired,
+                    ConflictResolution::Write(path) => {
+                        forge_ticket(
+                            &cdn_tmd_path(opts.tmd_path.as_deref(), cdn_dir).await?,
+                            &path,
+                            &cancel,
+                            opts.on_conflict == ConflictPolicy::Overwrite,
+                        )
+                        .await?;
+                        path
+                    }
                 }
             };
             debug!("Path for ticket file: {}", path.display());
@@ -406,7 +442,7 @@ async fn convert_cdn_to_cia_single(
     };
     debug!("Found Ticket file at {}", ticket_path.display());
 
-    let title_metadata_path = find_tmd_file(cdn_dir).await?;
+    let title_metadata_path = cdn_tmd_path(opts.tmd_path.as_deref(), cdn_dir).await?;
     debug!("Found TMD file at {}", title_metadata_path.display());
 
     let mut ticket_metadata_data = Cursor::new(fs::read(&title_metadata_path).await?);
@@ -456,7 +492,6 @@ async fn convert_cdn_to_cia_single(
         );
     }
 
-    let staging = private_temp_dir(&final_output)?;
     let (file, encrypted) = private_temp_file(staging.path(), ".cia")?.into_parts();
     let out = File::from_std(file);
     let mut out_buffered = BufWriter::new(out);
@@ -511,6 +546,13 @@ async fn convert_cdn_to_cia_single(
     }
 
     Ok(())
+}
+
+async fn cdn_tmd_path(explicit: Option<&Path>, cdn_dir: &Path) -> NintendoCTRResult<PathBuf> {
+    match explicit {
+        Some(path) => Ok(path.to_path_buf()),
+        None => find_tmd_file(cdn_dir).await,
+    }
 }
 
 /// A forged ticket carries a title key derived from the title id, which only
@@ -576,7 +618,7 @@ async fn verify_forged_title_key(
 // output's parent (same filesystem, so publishing stays a rename): 0700 on
 // unix keeps other local users out (Windows grants no equivalent), and the
 // directory is removed when the guard drops, including on error.
-fn private_temp_dir(output: &Path) -> std::io::Result<tempfile::TempDir> {
+pub(crate) fn private_temp_dir(output: &Path) -> std::io::Result<tempfile::TempDir> {
     let parent = output
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
@@ -717,35 +759,12 @@ pub async fn decrypt_rom_batch(
 mod tests {
     use super::*;
     use crate::nintendo::ctr::models::cia::CiaFile;
-    use crate::nintendo::ctr::test_fixtures::{append_be, make_cert, make_ticket, make_tmd};
+    use crate::nintendo::ctr::test_fixtures::{
+        append_be, make_cert, make_ticket, make_tmd, write_cdn_title,
+    };
     use crate::util::NoProgress;
     use binrw::Endian;
     use sha2::{Digest, Sha256};
-
-    fn write_cdn_title(dir: &Path, title_id: u64) {
-        std::fs::create_dir_all(dir).unwrap();
-
-        let content: Vec<u8> = (0..0x400u32).map(|i| i as u8).collect();
-        let mut hasher = Sha256::new();
-        hasher.update(&content);
-        let mut hash = [0u8; 32];
-        hash.copy_from_slice(&hasher.finalize());
-
-        std::fs::write(dir.join("00000000"), &content).unwrap();
-
-        let tmd = make_tmd(title_id, vec![(0, 0, content.clone(), hash)], false);
-        let mut tmd_buf = Vec::new();
-        append_be(&mut tmd_buf, &tmd);
-        append_be(&mut tmd_buf, &make_cert(b"CP0000000b", 0xBB));
-        append_be(&mut tmd_buf, &make_cert(b"CA00000003", 0xAA));
-        std::fs::write(dir.join("tmd"), &tmd_buf).unwrap();
-
-        let ticket = make_ticket(title_id);
-        let mut tik_buf = Vec::new();
-        append_be(&mut tik_buf, &ticket);
-        append_be(&mut tik_buf, &make_cert(b"XS0000000c", 0xCC));
-        std::fs::write(dir.join("cetk"), &tik_buf).unwrap();
-    }
 
     fn recursive_opts(root: PathBuf, on_conflict: ConflictPolicy) -> CdnToCiaOptions {
         CdnToCiaOptions {
@@ -759,6 +778,9 @@ mod tests {
             output_dir: None,
             on_conflict,
             seeds: SeedSource::default(),
+            tmd_path: None,
+            ticket_path: None,
+            forge_ticket_in_scratch: false,
         }
     }
 
@@ -774,6 +796,9 @@ mod tests {
             output_dir: None,
             on_conflict: ConflictPolicy::Error,
             seeds: SeedSource::default(),
+            tmd_path: None,
+            ticket_path: None,
+            forge_ticket_in_scratch: false,
         }
     }
 
@@ -1195,6 +1220,82 @@ mod tests {
             err.downcast_ref::<NintendoCTRError>(),
             Some(NintendoCTRError::NoTitleFileFound(_))
         ));
+    }
+
+    #[tokio::test]
+    async fn cdn_to_cia_with_explicit_tmd_does_not_search_subfolders_for_a_ticket() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cdn_dir = tmp.path().join("title");
+        write_cdn_title(&cdn_dir, 0x0004000000030000);
+        write_cdn_title(&cdn_dir.join("Update"), 0x0004000E00030000);
+        std::fs::remove_file(cdn_dir.join("cetk")).unwrap();
+        let title = probe_cdn_title(&cdn_dir).unwrap().expect("a CDN title");
+
+        let output = tmp.path().join("title.cia");
+        let mut opts = single_opts(cdn_dir.clone(), output.clone());
+        opts.tmd_path = Some(title.tmd_path);
+        opts.ticket_path = title.ticket_path;
+        let err = convert_cdn_to_cia(opts, &NoProgress, &NoProgress, CancelToken::new())
+            .await
+            .expect_err("the update's ticket must not be picked up");
+        assert!(matches!(
+            err.downcast_ref::<NintendoCTRError>(),
+            Some(NintendoCTRError::NoTitleFileFound(_))
+        ));
+
+        let mut opts = single_opts(cdn_dir.clone(), output.clone());
+        opts.tmd_path = Some(cdn_dir.join("tmd"));
+        opts.ticket_path = Some(cdn_dir.join("Update").join("cetk"));
+        convert_cdn_to_cia(opts, &NoProgress, &NoProgress, CancelToken::new())
+            .await
+            .unwrap();
+        assert!(parses_as_cia(&output));
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn cdn_to_cia_forges_a_missing_ticket_in_scratch_and_leaves_the_folder_alone() {
+        use crate::nintendo::ctr::test_fixtures::write_encrypted_cdn_title;
+
+        fn snapshot(dir: &Path) -> Vec<(std::ffi::OsString, Vec<u8>)> {
+            let mut files: Vec<_> = std::fs::read_dir(dir)
+                .unwrap()
+                .map(|entry| {
+                    let entry = entry.unwrap();
+                    (entry.file_name(), std::fs::read(entry.path()).unwrap())
+                })
+                .collect();
+            files.sort();
+            files
+        }
+
+        let tmp = tempfile::tempdir().unwrap();
+        let cdn_dir = tmp.path().join("Game");
+        let title_id = 0x0004000000030000u64;
+        write_encrypted_cdn_title(&cdn_dir, title_id, 0x0400, false);
+        let before = snapshot(&cdn_dir);
+        let title = probe_cdn_title(&cdn_dir).unwrap().expect("a CDN title");
+        assert_eq!(title.ticket_path, None);
+
+        let out_dir = tmp.path().join("out");
+        std::fs::create_dir(&out_dir).unwrap();
+        let output = out_dir.join("Game.cia");
+        let mut opts = single_opts(cdn_dir.clone(), output.clone());
+        opts.ensure_ticket_exists = true;
+        opts.decrypt = true;
+        opts.compress = true;
+        opts.tmd_path = Some(title.tmd_path);
+        opts.forge_ticket_in_scratch = true;
+        convert_cdn_to_cia(opts, &NoProgress, &NoProgress, CancelToken::new())
+            .await
+            .unwrap();
+
+        assert_eq!(snapshot(&cdn_dir), before);
+        let produced: Vec<_> = std::fs::read_dir(&out_dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(produced, ["Game.zcia"]);
     }
 
     #[tokio::test]

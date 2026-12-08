@@ -1499,7 +1499,7 @@ rom-converto patch apply game.sfc hack.bps patched.sfc
 rom-converto organize <INPUT> --output-dir <DIR> [--output-template <TEMPLATE>] [--dat]
 rom-converto organize <INPUT> --output-dir <DIR> [--move] [--playlists] [--multi-disc-dirs] [--max-depth N]
 rom-converto organize <INPUT> --output-dir <DIR> [--on-conflict POLICY | -f] [--report FILE]
-rom-converto organize <INPUT> --output-dir <DIR> [--keys FILE] [--key FILE] [--seeddb FILE] [--allow-encrypted] [--api-base URL]
+rom-converto organize <INPUT> --output-dir <DIR> [--keys FILE] [--key FILE] [--seeddb FILE] [--allow-encrypted] [--bundle] [--api-base URL]
 rom-converto organize <INPUT> --output-dir <DIR> [--dat] [--single] [--prefer-region USA,EUR,JPN] [--dir-letter] [--clean]
 ```
 
@@ -1510,6 +1510,7 @@ its console. A `.cue` file and the `.bin` tracks it lists are one item, and zip,
 while the archive itself is what the row reports. Only the first member, by
 name, with a supported extension is organized per archive; any other
 members stay in the archive, and with `--move` such an archive keeps its source.
+An archive holding one 3DS CDN title is the exception (see [3DS CDN dumps](#3ds-cdn-dumps)).
 Detection needs the member, so
 a dry run extracts each archive to the temp directory just like the real run.
 Files whose console or target cannot be determined, including archives without a
@@ -1533,7 +1534,7 @@ also one of its outputs.
 | `--output-dir <DIR>` | Root of the organized library. Required unless the config file or a preset supplies `organize.output_dir` |
 | `--output-template <TEMPLATE>` | Layout inside `--output-dir`, with the same tokens as `--output-template` elsewhere. Defaults to `{console}/{basename}.{ext}` |
 | `--dat` | Rename files to their No-Intro/Redump names using the Playmatch DAT service (online) |
-| `--move` | Delete each source after it was organized successfully. Skipped and failed files keep their sources. Sources also kept: an archive that holds more than one entry (only single-entry archives are released, so sidecars survive), a run with `--patch-only` (the unpatched original always stays), with `--verify-after` a conversion whose format has no output check, and under `--on-conflict overwrite-invalid` an existing output that cannot be verified. The release exception: under `--on-conflict overwrite-invalid`, an existing archive, copy, or hardlink (never a symlink) that was checked and verified valid counts as organized and its source is deleted. A conversion never deletes its source when the output already existed: its check only proves the container is self-consistent, not that this source produced it |
+| `--move` | Delete each source after it was organized successfully. Skipped and failed files keep their sources. Sources also kept: an archive that holds more than one entry (only single-entry archives and archives whose entries all belong to one 3DS CDN title are released, so sidecars survive), a run with `--patch-only` (the unpatched original always stays), with `--verify-after` a conversion whose format has no output check, and under `--on-conflict overwrite-invalid` an existing output that cannot be verified. The release exception: under `--on-conflict overwrite-invalid`, an existing archive, copy, or hardlink (never a symlink) that was checked and verified valid counts as organized and its source is deleted. A conversion never deletes its source when the output already existed: its check only proves the container is self-consistent, not that this source produced it |
 | `--playlists` | Write `.m3u` playlists for multi-disc sets in the output folders. The playlists this run derives (one per multi-disc set, named after the set's base title) are derived data: planned before cleaning, so they are kept and never cleaned, and rewritten after cleaning only when their contents changed (with a `rewrote playlist that differed` row detail) regardless of `--on-conflict`; a playlist whose contents did not change is reported as already current, and one whose disc set was cleaned away is removed with it. An existing `.m3u` whose own location is under INPUT (including through a symlinked output folder) is never deleted, and is rewritten only when it is the tool's own output for the discs it lists (bare disc-file names of the playlist's title in planner order); anything else (comments, reordering, foreign lines) is kept with a `playlist is under the input directory` skip row, and a read-only `.m3u` is refused with a warning. Any other `.m3u` in a cleaned folder is deleted like any stale file unless `--clean-exclude` protects it, and a symlinked `.m3u` is never written through. A dry run lists playlists only for disc folders that already exist on disk and never writes them |
 | `--max-depth <N>` | Limit the library scan depth. `1` = top level only. Omit for unlimited |
 | `--on-conflict <POLICY>`, `-f` | What to do when an output already exists. See [Conflict policy](#conflict-policy) |
@@ -1541,7 +1542,8 @@ also one of its outputs.
 | `--keys <FILE>` | `prod.keys` or any console key file. Used as `prod.keys` when it holds a Switch key, else `prod.keys` is searched. A conversion of another console gets the file only when it holds keys for that console. See [Key files](keys.md) |
 | `--key <FILE>` | Disc key file or disc key list for every PS3 and Wii U disc in the run. Each disc takes the key from it that decrypts it. See [Key files](keys.md) |
 | `--seeddb <FILE>` | Use only this `seeddb.bin` for 3DS seeds, with no CDN fetch. See [Key files](keys.md#3ds-seeds) |
-| `--allow-encrypted` | Compress an encrypted ROM anyway, even though it barely compresses. Applies to the 3DS targets |
+| `--allow-encrypted` | Compress an encrypted 3DS ROM anyway, still encrypted, even though it barely compresses. Without it, an encrypted `.cia`, `.3ds`, or `.cci` is decrypted first when 3DS keys are available, and refused when they are not |
+| `--bundle` | Pack each 3DS base game with its newest update and newest DLC into one Azahar bundle. Off by default. See [3DS bundles](#3ds-bundles) |
 | `--api-base <URL>` | Playmatch API base URL for this run. Defaults to the public instance |
 | `--verify-after` | Verify each written archive, copy, or converted output right after writing it: size and CRC32 for archives (zip, 7z, tar, tar.gz) and copies, plus TorrentZip/RVZSTD structure for zips; conversions run the format's own verify. An archive, copy, or conversion whose post-write verification fails fails its row. Conversions whose format has no output check (3DS, Wii U, Xbox, Xbox 360, and PS3) fail as unverified and keep their source. A failed check also drops the output's `--clean` protection (the invalid output is swept as stale by the same or a later `--clean` run), while an output whose check could not run is kept |
 
@@ -1550,7 +1552,7 @@ Per-console targets:
 | Console | Target |
 |---|---|
 | GameCube, Wii | RVZ |
-| Nintendo 3DS | Z3DS (`.zcci`, `.zcia`, ...); encrypted ROMs are refused unless `--allow-encrypted` |
+| Nintendo 3DS | Z3DS (`.zcci`, `.zcia`, ...), or an Azahar bundle with `--bundle`. An encrypted ROM is decrypted first when 3DS keys are available, and refused without keys unless `--allow-encrypted`. CDN dumps become a decrypted `.zcia` |
 | Switch | NSZ / XCZ; needs `prod.keys` |
 | Wii U | WUA |
 | PS1, PS2, Saturn, Sega CD, Dreamcast (`.cue` or `.gdi`), LaserDisc | CHD |
@@ -1586,6 +1588,29 @@ that verifies valid counts as placed and its source is deleted. For an archive o
 this source's data, so an existing output of a different dump with the same name is rewritten. A conversion
 whose existing output verifies valid keeps its source: the check only proves
 the container is self-consistent, not that this source produced it.
+
+### 3DS CDN dumps
+
+`organize` recognizes a 3DS CDN title folder without any flag. Its direct children are a `tmd` file (`tmd` or `tmd.<n>`), the content files (`00000000`, ...), and optionally a `cetk` or `.tik` ticket. A zip, 7z, tar, or rar archive that holds exactly one such title, at its root or in one folder, is recognized too. Each title becomes one decrypted `.zcia` in the 3DS output folder, named after the folder or archive.
+
+- A title without a ticket gets one forged from the title ID and checked against the content hash. Nothing is ever written into the input folder.
+- An archive that holds several CDN titles is skipped with a reason. A folder whose TMD is not a 3DS title (for example Wii U) is left alone.
+- With `--move`, the title's files are deleted after the `.zcia` was written. An archive is deleted when every entry belonged to the title.
+- Excluding any file of a title with `--input-exclude` skips the whole title.
+- CDN dumps are not DAT-matched.
+
+### 3DS bundles
+
+`--bundle` packs each 3DS base game with its newest update and newest DLC, matched by title ID, into one Azahar bundle named after the base game. The extension follows the base: `.bcci` for a cartridge (`.3ds`, `.cci`), `.bcia` for a CIA, `.bcxi` for a CXI. Bundles need Azahar 2127.0 or newer (see [Formats](formats.md#bundle-roms)). A base game with no update or DLC still becomes a one-member bundle, so a later update can merge into it.
+
+These stay separate files: an update or DLC without a base, a title with more than one base game, a patched game, and members that stay encrypted (no keys, or `--allow-encrypted`). When the input holds several versions of an update or DLC, only the newest is bundled. The older ones are skipped and keep their sources.
+
+When the output already holds a bundle with a title's base game, a newer update or DLC from the input (or DLC the bundle does not have yet) is merged into that bundle at its existing path. This happens whatever `--on-conflict` says. The old bundle is replaced only after the new one is fully written, and the older version it superseded is dropped. An input member that is not newer, or a base the bundle already holds, is skipped as already bundled and keeps its source. If two bundles in the output hold the same base game, the title is skipped. A file at the bundle path that is not a matching bundle follows `--on-conflict` like any other output. A bundle that a run merges into or keeps is never replaced by another input with the same output name, whatever `--on-conflict` says. That input is skipped.
+
+- Every source keeps its own report row, and its output is the bundle. `--move` deletes the sources only after the bundle is written.
+- Members are converted to a scratch folder next to the bundle first, so a bundle needs about twice its size free. A merge needs the old and new bundle side by side.
+- 3DS outputs have no output check, so with `--verify-after` every 3DS row fails as unverified and keeps its source, and no bundle is written or merged.
+- `--single` with `--bundle` keeps the update and DLC of a kept base game.
 
 ### Choosing what gets organized
 

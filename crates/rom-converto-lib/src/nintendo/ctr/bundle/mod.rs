@@ -19,6 +19,7 @@ use crate::nintendo::ctr::z3ds::models::{Z3DS_HEADER_SIZE, Z3dsHeader};
 use crate::nintendo::ctr::z3ds::{
     ENCRYPTION_PROBE_SIZE, Z3dsReader, check_not_encrypted, error::Z3dsError, error::Z3dsResult,
 };
+use crate::util::positional_reader::PositionalReader;
 use crate::util::{
     AtomicProgress, CancelToken, Cancelled, ProgressReporter, await_with_progress_cancel,
     is_safe_dirent_name, publish_set, run_scratch_write, scratch_output_file,
@@ -143,15 +144,101 @@ pub struct BundlePlan {
 /// [`CtrBundleError::UnsupportedMember`], [`CtrBundleError::MultipleMains`],
 /// [`CtrBundleError::NameTooLong`], or [`CtrBundleError::DuplicateName`].
 pub fn plan_bundle(inputs: &[PathBuf]) -> CtrBundleResult<BundlePlan> {
+    let members: Vec<BundleMember> = inputs.iter().cloned().map(BundleMember::File).collect();
+    let (kind, main) = check_members(&members)?;
+    Ok(BundlePlan {
+        kind,
+        members: main_first(inputs.to_vec(), main),
+    })
+}
+
+/// A bundle member: a ROM file, stored under its basename with the extension
+/// lowercased, or an entry of an existing bundle, copied under its tar name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum BundleMember {
+    File(PathBuf),
+    Entry { bundle: PathBuf, entry: BundleEntry },
+}
+
+impl BundleMember {
+    fn tar_name(&self) -> String {
+        match self {
+            Self::File(path) => member_tar_name(path),
+            Self::Entry { entry, .. } => entry.name.clone(),
+        }
+    }
+
+    /// The path that names the member in errors and warnings: the file, or
+    /// the entry name under its bundle.
+    fn path(&self) -> PathBuf {
+        match self {
+            Self::File(path) => path.clone(),
+            Self::Entry { bundle, entry } => bundle.join(&entry.name),
+        }
+    }
+
+    fn ext(&self) -> Option<String> {
+        match self {
+            Self::File(path) => member_ext(path),
+            Self::Entry { entry, .. } => member_ext(Path::new(&entry.name)),
+        }
+    }
+
+    /// Opens the file holding the member's bytes and returns it with their
+    /// offset and size.
+    fn open(&self) -> std::io::Result<(std::fs::File, u64, u64)> {
+        match self {
+            Self::File(path) => {
+                let file = std::fs::File::open(path)?;
+                let size = file.metadata()?.len();
+                Ok((file, 0, size))
+            }
+            Self::Entry { bundle, entry } => {
+                Ok((std::fs::File::open(bundle)?, entry.offset, entry.size))
+            }
+        }
+    }
+}
+
+/// The planned members of a bundle built from files and entries of existing
+/// bundles, main first. Built by [`plan_bundle_members`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MemberPlan {
+    pub(crate) kind: BundleKind,
+    pub(crate) members: Vec<BundleMember>,
+}
+
+/// Plans a bundle from file and entry members with the checks of
+/// [`plan_bundle`]; a non-regular entry is an unsupported member.
+///
+/// # Errors
+/// As [`plan_bundle`].
+pub(crate) fn plan_bundle_members(inputs: Vec<BundleMember>) -> CtrBundleResult<MemberPlan> {
+    let (kind, main) = check_members(&inputs)?;
+    Ok(MemberPlan {
+        kind,
+        members: main_first(inputs, main),
+    })
+}
+
+/// Validates `inputs` as [`plan_bundle`] describes and returns the bundle
+/// kind and the index of the main member.
+fn check_members(inputs: &[BundleMember]) -> CtrBundleResult<(BundleKind, Option<usize>)> {
     if inputs.is_empty() {
         return Err(CtrBundleError::NoInputs);
     }
     let mut main: Option<(usize, BundleKind)> = None;
     for (idx, input) in inputs.iter().enumerate() {
-        let ext =
-            member_ext(input).ok_or_else(|| CtrBundleError::UnsupportedMember(input.clone()))?;
+        if let BundleMember::Entry { entry, .. } = input
+            && !entry.regular
+        {
+            return Err(CtrBundleError::UnsupportedMember(input.path()));
+        }
+        let ext = input
+            .ext()
+            .ok_or_else(|| CtrBundleError::UnsupportedMember(input.path()))?;
         if !MEMBER_EXTS.contains(&ext.as_str()) {
-            return Err(CtrBundleError::UnsupportedMember(input.clone()));
+            return Err(CtrBundleError::UnsupportedMember(input.path()));
         }
         let kind = [BundleKind::Cci, BundleKind::Cxi]
             .into_iter()
@@ -159,8 +246,8 @@ pub fn plan_bundle(inputs: &[PathBuf]) -> CtrBundleResult<BundlePlan> {
         if let Some(kind) = kind {
             if let Some((main_idx, _)) = main {
                 return Err(CtrBundleError::MultipleMains(
-                    inputs[main_idx].clone(),
-                    input.clone(),
+                    inputs[main_idx].path(),
+                    input.path(),
                 ));
             }
             main = Some((idx, kind));
@@ -168,18 +255,12 @@ pub fn plan_bundle(inputs: &[PathBuf]) -> CtrBundleResult<BundlePlan> {
     }
     let kind = main.map_or(BundleKind::Cia, |(_, kind)| kind);
     let main_idx = main.map(|(idx, _)| idx);
-    let mut members = Vec::with_capacity(inputs.len());
-    if let Some(main_idx) = main_idx {
-        members.push(inputs[main_idx].clone());
-    }
-    for (idx, input) in inputs.iter().enumerate() {
-        if Some(idx) != main_idx {
-            members.push(input.clone());
-        }
-    }
+    let order = main_idx
+        .into_iter()
+        .chain((0..inputs.len()).filter(|&idx| Some(idx) != main_idx));
     let mut names = HashSet::new();
-    for member in &members {
-        let name = member_tar_name(member);
+    for idx in order {
+        let name = inputs[idx].tar_name();
         if name.len() > MAX_NAME_LEN {
             return Err(CtrBundleError::NameTooLong(name));
         }
@@ -191,7 +272,15 @@ pub fn plan_bundle(inputs: &[PathBuf]) -> CtrBundleResult<BundlePlan> {
     if inputs.len() > MAX_MEMBERS {
         return Err(CtrBundleError::TooManyMembers(inputs.len()));
     }
-    Ok(BundlePlan { kind, members })
+    Ok((kind, main_idx))
+}
+
+fn main_first<T>(mut items: Vec<T>, main: Option<usize>) -> Vec<T> {
+    if let Some(idx) = main {
+        let main = items.remove(idx);
+        items.insert(0, main);
+    }
+    items
 }
 
 /// Key under which two member names count as the same file: Unicode
@@ -199,7 +288,7 @@ pub fn plan_bundle(inputs: &[PathBuf]) -> CtrBundleResult<BundlePlan> {
 /// merges `ſ` with `s` and the two sigma forms the way case-insensitive
 /// volumes do. Both planning directions share it, so a bundle written on one
 /// host does not unpack with duplicate names on the same host.
-fn name_key(name: &str) -> String {
+pub(crate) fn name_key(name: &str) -> String {
     name.nfc()
         .flat_map(char::to_uppercase)
         .flat_map(char::to_lowercase)
@@ -213,24 +302,28 @@ impl BundlePlan {
     /// # Errors
     /// Returns [`CtrBundleError::OutputExtension`] on a mismatch.
     pub fn check_output_extension(&self, output: &Path) -> CtrBundleResult<()> {
-        let ext = output
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(|e| e.to_ascii_lowercase());
-        if ext.as_deref() == Some(self.kind.ext()) {
-            Ok(())
-        } else {
-            Err(CtrBundleError::OutputExtension {
-                path: output.to_path_buf(),
-                expected: self.kind.ext(),
-            })
-        }
+        check_bundle_extension(self.kind, output)
+    }
+}
+
+fn check_bundle_extension(kind: BundleKind, output: &Path) -> CtrBundleResult<()> {
+    let ext = output
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase());
+    if ext.as_deref() == Some(kind.ext()) {
+        Ok(())
+    } else {
+        Err(CtrBundleError::OutputExtension {
+            path: output.to_path_buf(),
+            expected: kind.ext(),
+        })
     }
 }
 
 // 99 so the 100-byte tar name field always ends in NUL; a C reader that
 // copies the field without its own bound would otherwise run past it.
-const MAX_NAME_LEN: usize = 99;
+pub(crate) const MAX_NAME_LEN: usize = 99;
 
 /// Tar member name for an input: its basename with the extension lowercased,
 /// because Azahar matches members by lowercase suffix.
@@ -269,14 +362,37 @@ pub async fn bundle_async(
     progress: &dyn ProgressReporter,
     cancel: CancelToken,
 ) -> CtrBundleResult<()> {
-    plan.check_output_extension(&output)?;
+    let plan = MemberPlan {
+        kind: plan.kind,
+        members: plan.members.into_iter().map(BundleMember::File).collect(),
+    };
+    bundle_members_async(plan, output, progress, cancel).await
+}
+
+/// Bundles the planned members into a tar archive at `output` like
+/// [`bundle_async`]. `output` may be the bundle that entry members are read
+/// from: the new bundle is written to a scratch sibling and published over
+/// it only on success, after every reader of the old bundle is closed.
+///
+/// # Errors
+/// As [`bundle_async`]; [`CtrBundleError::OutputIsInput`] applies to file
+/// members only.
+pub(crate) async fn bundle_members_async(
+    plan: MemberPlan,
+    output: PathBuf,
+    progress: &dyn ProgressReporter,
+    cancel: CancelToken,
+) -> CtrBundleResult<()> {
+    check_bundle_extension(plan.kind, &output)?;
     let members = plan.members.clone();
     let (warnings, total) = tokio::task::spawn_blocking({
         let output = output.clone();
         let cancel = cancel.clone();
         move || {
             for member in &members {
-                if crate::util::path::is_same_file(member, &output) {
+                if let BundleMember::File(path) = member
+                    && crate::util::path::is_same_file(path, &output)
+                {
                     return Err(CtrBundleError::OutputIsInput(output));
                 }
             }
@@ -301,7 +417,7 @@ pub async fn bundle_async(
             let proxy = AtomicProgress {
                 counter: bytes_done,
             };
-            write_bundle(file, &plan, &proxy, &cancel)
+            write_bundle(file, &plan.members, &proxy, &cancel)
         },
     )
     .await?;
@@ -313,35 +429,39 @@ pub async fn bundle_async(
 /// ROMs only) and an undeterminable state only warns. Z3DS members are
 /// decoded through their seekable reader before the check. Returns the
 /// warnings and the total member size.
-fn probe_members(members: &[PathBuf], cancel: &CancelToken) -> CtrBundleResult<(Vec<String>, u64)> {
+pub(crate) fn probe_members(
+    members: &[BundleMember],
+    cancel: &CancelToken,
+) -> CtrBundleResult<(Vec<String>, u64)> {
     let mut warnings = Vec::new();
     let mut total = 0u64;
     let mut probe = vec![0u8; ENCRYPTION_PROBE_SIZE];
-    for path in members {
+    for member in members {
         if cancel.is_cancelled() {
             return Err(Cancelled.into());
         }
-        total += std::fs::metadata(path)?.len();
-        let Some(ext) = member_ext(path) else {
+        let (file, offset, size) = member.open()?;
+        total += size;
+        let Some(ext) = member.ext() else {
             continue;
         };
+        let mut reader = PositionalReader::new(file, offset, size);
         let checked = match ext.as_str() {
             "cia" | "3ds" | "cci" | "cxi" => {
-                let mut file = std::fs::File::open(path)?;
-                let read = tar::read_block(&mut file, &mut probe)?;
+                let read = tar::read_block(&mut reader, &mut probe)?;
                 check_not_encrypted(&probe[..read], &ext)
             }
-            "zcia" | "zcci" | "zcxi" => probe_z3ds(&mut probe, path, &ext[1..])?,
+            "zcia" | "zcci" | "zcxi" => probe_z3ds(&mut probe, reader, &ext[1..])?,
             _ => continue,
         };
         match checked {
             Ok(()) => {}
             Err(Z3dsError::InputNotDecrypted) => {
-                return Err(CtrBundleError::Encrypted(path.clone()));
+                return Err(CtrBundleError::Encrypted(member.path()));
             }
             Err(_) => warnings.push(format!(
                 "could not determine whether {} is decrypted; Azahar refuses encrypted bundle members",
-                path.display()
+                member.path().display()
             )),
         }
     }
@@ -353,8 +473,11 @@ fn probe_members(members: &[PathBuf], cancel: &CancelToken) -> CtrBundleResult<(
 /// `z`. I/O errors other than corrupt or truncated content are hard
 /// errors; a member whose container cannot be parsed or decompressed is
 /// undeterminable.
-fn probe_z3ds(probe: &mut [u8], path: &Path, ext: &str) -> CtrBundleResult<Z3dsResult<()>> {
-    let mut file = std::fs::File::open(path)?;
+fn probe_z3ds(
+    probe: &mut [u8],
+    mut file: impl Read + Seek,
+    ext: &str,
+) -> CtrBundleResult<Z3dsResult<()>> {
     let mut header_buf = [0u8; Z3DS_HEADER_SIZE as usize];
     if tar::read_block(&mut file, &mut header_buf)? < header_buf.len() {
         return Ok(Err(Z3dsError::EncryptionStateUnknown));
@@ -397,37 +520,40 @@ fn probe_io_error(err: std::io::Error) -> Result<Z3dsError, std::io::Error> {
 /// Byte size of the copy chunks the bundle writer and extractor use.
 const COPY_CHUNK: usize = 4 * 1024 * 1024;
 
+/// Writes `members` as a tar archive to `out`. An entry member takes the
+/// modification time of the bundle it is read from.
 fn write_bundle(
     mut out: std::fs::File,
-    plan: &BundlePlan,
+    members: &[BundleMember],
     progress: &dyn ProgressReporter,
     cancel: &CancelToken,
 ) -> CtrBundleResult<()> {
     let mut buf = vec![0u8; COPY_CHUNK];
-    for member in &plan.members {
-        let name = member_tar_name(member);
-        let mut file = std::fs::File::open(member)?;
-        let meta = file.metadata()?;
-        let size = meta.len();
-        let mtime = meta
+    for member in members {
+        let (file, offset, size) = member.open()?;
+        let mtime = file
+            .metadata()?
             .modified()
             .ok()
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .map(|d| d.as_secs())
             .unwrap_or(0);
-        tar::write_header(&mut out, &name, size, mtime)?;
-        copy_stream(&mut file, &mut out, size, &mut buf, progress, cancel)?;
+        tar::write_header(&mut out, &member.tar_name(), size, mtime)?;
+        let mut reader = PositionalReader::new(file, offset, size);
+        copy_stream(&mut reader, &mut out, size, &mut buf, progress, cancel)?;
         tar::pad_to_block(&mut out, size)?;
     }
     tar::write_end(&mut out)?;
-    out.flush()?;
+    // A merge publishes over the only copy of the entries it keeps, so the
+    // new bundle reaches the disk before the rename does.
+    out.sync_all()?;
     Ok(())
 }
 
 /// Copies `size` bytes in chunks through `buf`, checking `cancel` per chunk
 /// and advancing `progress` by each chunk written.
 fn copy_stream(
-    file: &mut std::fs::File,
+    file: &mut impl Read,
     out: &mut std::fs::File,
     size: u64,
     buf: &mut [u8],
@@ -1001,15 +1127,191 @@ mod tests {
             cancel: cancel.clone(),
             fired: std::sync::atomic::AtomicBool::new(false),
         };
-        let plan = plan_bundle(&[member]).unwrap();
         let err = write_bundle(
             std::fs::File::create(&out).unwrap(),
-            &plan,
+            &[BundleMember::File(member)],
             &reporter,
             &cancel,
         )
         .unwrap_err();
         assert!(Cancelled::in_chain(&anyhow::Error::from(err)));
+    }
+
+    fn entry_members(bundle: &Path) -> Vec<BundleMember> {
+        list_bundle(bundle)
+            .unwrap()
+            .entries
+            .into_iter()
+            .map(|entry| BundleMember::Entry {
+                bundle: bundle.to_path_buf(),
+                entry,
+            })
+            .collect()
+    }
+
+    fn no_scratch_left(dir: &Path) -> bool {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .all(|e| e.unwrap().path().extension().and_then(|s| s.to_str()) != Some("tmp"))
+    }
+
+    #[tokio::test]
+    async fn bundle_rewrites_itself_from_its_entries_plus_a_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let out = tmp.path().join("out.bcci");
+        bundle_async(
+            plan_bundle(&write_members(tmp.path())).unwrap(),
+            out.clone(),
+            &NoProgress,
+            CancelToken::new(),
+        )
+        .await
+        .unwrap();
+        let dlc = tmp.path().join("dlc.cia");
+        std::fs::write(&dlc, b"dlc-bytes").unwrap();
+
+        let mut members = entry_members(&out);
+        members.insert(0, BundleMember::File(dlc));
+        bundle_members_async(
+            plan_bundle_members(members).unwrap(),
+            out.clone(),
+            &NoProgress,
+            CancelToken::new(),
+        )
+        .await
+        .unwrap();
+
+        let bytes = std::fs::read(&out).unwrap();
+        let listed: Vec<(String, &[u8])> = list_bundle(&out)
+            .unwrap()
+            .entries
+            .into_iter()
+            .map(|e| {
+                (
+                    e.name,
+                    &bytes[e.offset as usize..(e.offset + e.size) as usize],
+                )
+            })
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                ("Game.cci".to_string(), &b"main-payload"[..]),
+                ("dlc.cia".to_string(), &b"dlc-bytes"[..]),
+                ("update.cia".to_string(), &b"update-payload!"[..]),
+            ]
+        );
+        assert!(no_scratch_left(tmp.path()));
+    }
+
+    struct CancelOnStart(CancelToken);
+
+    impl ProgressReporter for CancelOnStart {
+        fn start(&self, _total: u64, _msg: &str) {
+            self.0.cancel();
+        }
+        fn inc(&self, _delta: u64) {}
+        fn finish(&self) {}
+    }
+
+    #[tokio::test]
+    async fn failed_rewrite_in_place_keeps_the_old_bundle() {
+        let tmp = tempfile::tempdir().unwrap();
+        let out = tmp.path().join("out.bcci");
+        bundle_async(
+            plan_bundle(&write_members(tmp.path())).unwrap(),
+            out.clone(),
+            &NoProgress,
+            CancelToken::new(),
+        )
+        .await
+        .unwrap();
+        let before = std::fs::read(&out).unwrap();
+        let dlc = tmp.path().join("dlc.cia");
+        std::fs::write(&dlc, b"dlc-bytes").unwrap();
+
+        let mut members = entry_members(&out);
+        members.push(BundleMember::File(dlc));
+        let cancel = CancelToken::new();
+        let err = bundle_members_async(
+            plan_bundle_members(members).unwrap(),
+            out.clone(),
+            &CancelOnStart(cancel.clone()),
+            cancel,
+        )
+        .await
+        .unwrap_err();
+
+        assert!(Cancelled::in_chain(&anyhow::Error::from(err)));
+        assert_eq!(std::fs::read(&out).unwrap(), before);
+        assert!(no_scratch_left(tmp.path()));
+    }
+
+    #[tokio::test]
+    async fn encrypted_entry_member_is_rejected() {
+        let content = vec![0x55u8; 0x400];
+        let hash: [u8; 32] = Sha256::digest(&content).into();
+        let (_fixture, fixture_cia) = synth_cia_with_content(
+            0x0004000000030000,
+            vec![(0, 0, content.clone(), hash)],
+            content,
+            true,
+        );
+        let cia = std::fs::read(fixture_cia).unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let source = tmp.path().join("old.bcia");
+        let mut buf = Vec::new();
+        tar::write_header(&mut buf, "enc.cia", cia.len() as u64, 0).unwrap();
+        buf.extend_from_slice(&cia);
+        tar::pad_to_block(&mut buf, cia.len() as u64).unwrap();
+        tar::write_end(&mut buf).unwrap();
+        std::fs::write(&source, buf).unwrap();
+
+        let err = bundle_members_async(
+            plan_bundle_members(entry_members(&source)).unwrap(),
+            tmp.path().join("out.bcia"),
+            &NoProgress,
+            CancelToken::new(),
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(err, CtrBundleError::Encrypted(p) if p == source.join("enc.cia")));
+    }
+
+    #[test]
+    fn member_plan_checks_entries_like_files() {
+        let entry = |name: &str, regular: bool| BundleMember::Entry {
+            bundle: path("old.bcci"),
+            entry: BundleEntry {
+                name: name.to_string(),
+                offset: 512,
+                size: 1,
+                regular,
+            },
+        };
+        let plan = plan_bundle_members(vec![
+            BundleMember::File(path("dlc.cia")),
+            entry("game.cci", true),
+        ])
+        .unwrap();
+        assert_eq!(plan.kind, BundleKind::Cci);
+        assert_eq!(plan.members[0], entry("game.cci", true));
+
+        assert!(matches!(
+            plan_bundle_members(vec![entry("a.cia", true), BundleMember::File(path("A.CIA"))]),
+            Err(CtrBundleError::DuplicateName(n)) if n == "A.cia"
+        ));
+        assert!(matches!(
+            plan_bundle_members(vec![
+                entry("game.cci", true),
+                BundleMember::File(path("b.3ds"))
+            ]),
+            Err(CtrBundleError::MultipleMains(..))
+        ));
+        assert!(matches!(
+            plan_bundle_members(vec![entry("dir.cia/", false)]),
+            Err(CtrBundleError::UnsupportedMember(_))
+        ));
     }
 
     #[tokio::test]

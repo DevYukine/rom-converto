@@ -283,8 +283,15 @@ fn kind_matches(kind: &GameKind, tags: &GameTags) -> bool {
     }
 }
 
-/// Keeps one game per parent/disc bucket under `single`.
-pub(super) fn apply_single(plans: &mut [UnitPlan], preferences: &Preferences) {
+/// Keeps one game per parent/disc bucket under `single`. A 3DS update or DLC
+/// that may bundle (`bundle_title`, see [`super::bundle::bundle_title`])
+/// follows its base instead of competing with it as a title twin: it stays
+/// unless single dropped a base of its title and kept none.
+pub(super) fn apply_single(
+    plans: &mut [UnitPlan],
+    preferences: &Preferences,
+    bundle_title: &dyn Fn(&UnitPlan) -> Option<u64>,
+) {
     if !preferences.single {
         return;
     }
@@ -311,6 +318,7 @@ pub(super) fn apply_single(plans: &mut [UnitPlan], preferences: &Preferences) {
         })
         .collect();
     let mut buckets: HashMap<BucketKey, Vec<usize>> = HashMap::new();
+    let mut followers = Vec::new();
     for (index, plan) in plans.iter().enumerate() {
         if !matches!(plan.decision, Decision::Keep) {
             continue;
@@ -318,12 +326,17 @@ pub(super) fn apply_single(plans: &mut [UnitPlan], preferences: &Preferences) {
         let Some(game) = &plan.game else {
             continue;
         };
+        if bundle_title(plan).is_some_and(|id| !super::bundle::is_base(id)) {
+            followers.push(index);
+            continue;
+        }
         let title_fallback = !pc_platforms.contains(&game.platform);
         buckets
             .entry(bucket_key(game, &parents, title_fallback))
             .or_default()
             .push(index);
     }
+    let mut dropped_bases = HashSet::new();
     for indices in buckets.values() {
         let Some(winner) = indices.iter().copied().min_by(|&a, &b| {
             single_prefer(
@@ -337,8 +350,22 @@ pub(super) fn apply_single(plans: &mut [UnitPlan], preferences: &Preferences) {
         let detail = format!("duplicate of {}", input_display(&plans[winner]));
         for &index in indices {
             if index != winner {
+                dropped_bases.extend(bundle_title(&plans[index]).map(super::bundle::title_key));
                 plans[index].decision = Decision::Skip(detail.clone());
             }
+        }
+    }
+    let kept_bases: HashSet<u32> = plans
+        .iter()
+        .filter(|plan| matches!(plan.decision, Decision::Keep))
+        .filter_map(bundle_title)
+        .filter(|&id| super::bundle::is_base(id))
+        .map(super::bundle::title_key)
+        .collect();
+    for index in followers {
+        let key = bundle_title(&plans[index]).map(super::bundle::title_key);
+        if key.is_some_and(|key| dropped_bases.contains(&key) && !kept_bases.contains(&key)) {
+            plans[index].decision = Decision::Skip("single dropped its base".to_string());
         }
     }
 }
@@ -615,8 +642,16 @@ pub(super) fn path_key(path: &Path, fold_case: bool) -> String {
 /// `game.zip` are the same name); elsewhere grouping is exact. Folding is a
 /// plain ASCII/Unicode lowercase (`str::to_lowercase`), not Unicode
 /// normalization: NFC/NFD variants of the same visual name still group
-/// separately.
-pub(super) fn dedupe_by_path(plans: &mut [UnitPlan], preferences: &Preferences, fold_case: bool) {
+/// separately. Plans of the winner's 3DS title (`bundle_title`, see
+/// [`super::bundle::bundle_title`]) may bundle with it, so each of its title
+/// IDs keeps a winner: its newest version, as a bundle takes, then the
+/// usual preference.
+pub(super) fn dedupe_by_path(
+    plans: &mut [UnitPlan],
+    preferences: &Preferences,
+    fold_case: bool,
+    bundle_title: &dyn Fn(&UnitPlan) -> Option<(u64, u16)>,
+) {
     let mut groups: HashMap<String, Vec<usize>> = HashMap::new();
     for (index, plan) in plans.iter().enumerate() {
         if !matches!(plan.decision, Decision::Keep) {
@@ -632,6 +667,29 @@ pub(super) fn dedupe_by_path(plans: &mut [UnitPlan], preferences: &Preferences, 
             continue;
         }
         let winner = pick_winner(plans, &indices, preferences);
+        let mut kept = vec![winner];
+        if let Some((title, _)) = bundle_title(&plans[winner]) {
+            let mut by_id: HashMap<u64, Vec<(usize, u16)>> = HashMap::new();
+            for &index in &indices {
+                if let Some((id, version)) = bundle_title(&plans[index])
+                    && super::bundle::title_key(id) == super::bundle::title_key(title)
+                {
+                    by_id.entry(id).or_default().push((index, version));
+                }
+            }
+            kept = by_id
+                .values()
+                .map(|same| {
+                    let newest = same.iter().map(|&(_, version)| version).max();
+                    let newest: Vec<usize> = same
+                        .iter()
+                        .filter(|&&(_, version)| Some(version) == newest)
+                        .map(|&(index, _)| index)
+                        .collect();
+                    pick_winner(plans, &newest, preferences)
+                })
+                .collect();
+        }
         // Report the winner's original path, not the folded group key.
         let detail = format!(
             "duplicate output {}",
@@ -642,7 +700,7 @@ pub(super) fn dedupe_by_path(plans: &mut [UnitPlan], preferences: &Preferences, 
                 .display()
         );
         for index in indices {
-            if index != winner {
+            if !kept.contains(&index) {
                 plans[index].decision = Decision::Skip(detail.clone());
             }
         }
@@ -883,7 +941,7 @@ mod tests {
                 Action::Copy,
             ),
         ];
-        apply_single(&mut plans, &preferences);
+        apply_single(&mut plans, &preferences, &|_| None);
         assert_eq!(
             plans[0].decision,
             Decision::Skip("duplicate of Game (USA).zip".to_string())
@@ -907,7 +965,7 @@ mod tests {
                 Action::Copy,
             ),
         ];
-        apply_single(&mut plans, &prefs());
+        apply_single(&mut plans, &prefs(), &|_| None);
         assert_eq!(decisions(&plans), vec![&Decision::Keep, &Decision::Keep]);
     }
 
@@ -929,7 +987,7 @@ mod tests {
                 Action::Copy,
             ),
         ];
-        apply_single(&mut plans, &preferences);
+        apply_single(&mut plans, &preferences, &|_| None);
         assert_eq!(
             plans[0].decision,
             Decision::Skip("duplicate of Game (Rev 2).zip".to_string())
@@ -953,7 +1011,7 @@ mod tests {
                 Action::Copy,
             ),
         ];
-        apply_single(&mut plans, &prefs());
+        apply_single(&mut plans, &prefs(), &|_| None);
         assert_eq!(plans[0].decision, Decision::Keep);
         assert_eq!(
             plans[1].decision,
@@ -1075,7 +1133,7 @@ mod tests {
         ];
         plans[0].desired = Some(PathBuf::from("out/Game.zip"));
         plans[1].desired = Some(PathBuf::from("out/Game.zip"));
-        dedupe_by_path(&mut plans, &prefs(), true);
+        dedupe_by_path(&mut plans, &prefs(), true, &|_| None);
         assert_eq!(plans[0].decision, Decision::Keep);
         assert_eq!(
             plans[1].decision,
@@ -1101,7 +1159,7 @@ mod tests {
                 Action::Copy,
             ),
         ];
-        apply_single(&mut plans, &preferences);
+        apply_single(&mut plans, &preferences, &|_| None);
         assert_eq!(
             plans[0].decision,
             Decision::Skip("duplicate of Game (Europe).zip".to_string())
@@ -1134,13 +1192,58 @@ mod tests {
                 Action::Copy,
             ),
         ];
-        apply_single(&mut plans, &prefs());
+        apply_single(&mut plans, &prefs(), &|_| None);
         assert_eq!(plans[0].decision, Decision::Keep);
         assert_eq!(
             plans[1].decision,
             Decision::Skip("duplicate of Game (USA).zip".to_string())
         );
         assert_eq!(plans[2].decision, Decision::Keep);
+    }
+
+    /// Under bundle a 3DS update follows its base through single: it stays
+    /// with a kept base and leaves with a dropped one.
+    #[test]
+    fn single_keeps_the_update_of_a_kept_base_under_bundle() {
+        const USA: u64 = 0x0004_0000_0003_0000;
+        const EUR: u64 = 0x0004_0000_0004_0000;
+        const UPDATE: u64 = 0x0000_000E_0000_0000;
+        let titles = [USA, USA | UPDATE, EUR, EUR | UPDATE];
+        let mut plans = vec![
+            plan(
+                0,
+                "Game (USA).cia",
+                Some(game("a", None, "Game (USA)")),
+                Action::Copy,
+            ),
+            plan(
+                1,
+                "Game (USA) (Update).cia",
+                Some(game("b", None, "Game (USA) (Update)")),
+                Action::Copy,
+            ),
+            plan(
+                2,
+                "Game (Europe).cia",
+                Some(game("c", None, "Game (Europe)")),
+                Action::Copy,
+            ),
+            plan(
+                3,
+                "Game (Europe) (Update).cia",
+                Some(game("d", None, "Game (Europe) (Update)")),
+                Action::Copy,
+            ),
+        ];
+        let mut preferences = prefs();
+        preferences.regions = vec!["USA".to_string()];
+        apply_single(&mut plans, &preferences, &|plan| Some(titles[plan.index]));
+        let kept: Vec<usize> = plans
+            .iter()
+            .filter(|plan| plan.decision == Decision::Keep)
+            .map(|plan| plan.index)
+            .collect();
+        assert_eq!(kept, [0, 1]);
     }
 
     /// Filters run before `apply_single` and only set `Decision::Skip`; the
@@ -1172,7 +1275,7 @@ mod tests {
             ),
         ];
         plans[0].decision = Decision::Skip("filtered".to_string());
-        apply_single(&mut plans, &prefs());
+        apply_single(&mut plans, &prefs(), &|_| None);
         assert_eq!(plans[0].decision, Decision::Skip("filtered".to_string()));
         assert_eq!(plans[1].decision, Decision::Keep);
         assert_eq!(plans[2].decision, Decision::Keep);
@@ -1186,7 +1289,7 @@ mod tests {
         ];
         plans[0].desired = Some(PathBuf::from("out/Game.zip"));
         plans[1].desired = Some(PathBuf::from("out/game.zip"));
-        dedupe_by_path(&mut plans, &prefs(), true);
+        dedupe_by_path(&mut plans, &prefs(), true, &|_| None);
         assert_eq!(plans[0].decision, Decision::Keep);
         assert_eq!(
             plans[1].decision,
@@ -1204,7 +1307,7 @@ mod tests {
         ];
         plans[0].desired = Some(PathBuf::from("out/Game.zip"));
         plans[1].desired = Some(PathBuf::from("out/game.zip"));
-        dedupe_by_path(&mut plans, &prefs(), false);
+        dedupe_by_path(&mut plans, &prefs(), false, &|_| None);
         assert_eq!(decisions(&plans), vec![&Decision::Keep, &Decision::Keep]);
     }
 
@@ -1348,7 +1451,7 @@ mod tests {
         ];
         plans[0].desired = Some(PathBuf::from("out/Game.zip"));
         plans[1].desired = Some(PathBuf::from("out/Game.zip"));
-        dedupe_by_path(&mut plans, &preferences, true);
+        dedupe_by_path(&mut plans, &preferences, true, &|_| None);
         assert_eq!(plans[1].decision, Decision::Keep);
         assert_eq!(
             plans[0].decision,

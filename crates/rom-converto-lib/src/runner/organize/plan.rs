@@ -143,7 +143,8 @@ impl UnitPlan {
 
 /// Plans every unit and retains staged archive members for execution within
 /// the [`RETAIN_CAP`] budget. DAT digests and patch CRCs are computed before
-/// retention.
+/// retention. Under `bundle`, each unit's 3DS title is read while its
+/// staging lives, indexed like `units`.
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn plan_units(
     req: &RunRequest,
@@ -155,7 +156,11 @@ pub(super) async fn plan_units(
     progress: &dyn ProgressReporter,
     file_progress: &dyn ProgressReporter,
     cancel: &CancelToken,
-) -> Result<(Vec<UnitPlan>, Vec<Option<ResolvedInput>>)> {
+) -> Result<(
+    Vec<UnitPlan>,
+    Vec<Option<ResolvedInput>>,
+    Vec<Option<super::bundle::CtrTitle>>,
+)> {
     let budget = crate::util::available_space(&std::env::temp_dir())
         .unwrap_or(0)
         .saturating_div(4)
@@ -170,6 +175,8 @@ pub(super) async fn plan_units(
         super::conflict_policy(req)? == crate::util::ConflictPolicy::OverwriteInvalid;
     let mut stagings: Vec<Option<ResolvedInput>> =
         std::iter::repeat_with(|| None).take(units.len()).collect();
+    let bundle = req.options.bundle == Some(true);
+    let mut titles = Vec::with_capacity(units.len());
     let continuations = super::split_continuations(units);
     for (index, unit) in units.iter().enumerate() {
         if cancel.is_cancelled() {
@@ -196,6 +203,11 @@ pub(super) async fn plan_units(
             cancel,
         )
         .await?;
+        titles.push(if bundle {
+            super::bundle::probe_title(&plan, unit, resolved.as_ref(), progress, cancel).await?
+        } else {
+            None
+        });
         if (!req.dry_run || dry_run_retains(&plan, overwrite_invalid, patch_index))
             && matches!(plan.decision, Decision::Keep)
             && let Some(resolved) = resolved
@@ -215,7 +227,7 @@ pub(super) async fn plan_units(
         }
         plans.push(plan);
     }
-    Ok((plans, stagings))
+    Ok((plans, stagings, titles))
 }
 
 /// Whether a dry run keeps this plan's staging for execution: only the
@@ -349,23 +361,63 @@ async fn plan_unit(
         ));
     }
 
+    if let Some(dir) = super::cdn::title_dir(unit) {
+        let basename = dir
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let subdir = dir
+            .parent()
+            .and_then(|parent| parent.strip_prefix(root).ok())
+            .map(Path::to_path_buf)
+            .unwrap_or_default();
+        return Ok((cdn_plan(index, unit, basename, subdir), None));
+    }
+
     // Archive inputs are staged before detection; any staging failure keeps
     // today's skip/failed-row and clean-suspension behavior.
     let resolved = match staged {
         Ok(resolved) => resolved,
         Err(err) if is_cancelled_error(&err) => return Err(err),
-        Err(err) => {
-            let staging_error = if err.chain().any(|e| e.is::<crate::util::NoMatchingMember>()) {
-                None
-            } else {
-                progress.warn(&err.to_string());
-                Some(error_detail(&err))
+        // A CDN title's files carry no extension to pick a member by, so an
+        // archive without a convertible image may still hold one.
+        Err(err) if err.chain().any(|e| e.is::<crate::util::NoMatchingMember>()) => {
+            let path = primary.clone();
+            let token = cancel.clone();
+            let probed =
+                tokio::task::spawn_blocking(move || super::cdn::probe_archive(&path, &token))
+                    .await
+                    .context("probing archive input")?;
+            let plan = match probed {
+                Ok(super::cdn::ArchiveProbe::One(_)) => {
+                    let basename = crate::util::archive::strip_archive_ext(
+                        primary.file_name().unwrap_or_default(),
+                    );
+                    cdn_plan(index, unit, basename, input_subdir(unit, root))
+                }
+                Ok(super::cdn::ArchiveProbe::Several) => skip_plan(
+                    index,
+                    unit,
+                    root,
+                    &primary,
+                    "holds several CDN titles; an archive converts only one".to_string(),
+                ),
+                Ok(super::cdn::ArchiveProbe::NotCdn) => {
+                    skip_plan(index, unit, root, &primary, "unrecognized".to_string())
+                }
+                Err(_) if cancel.is_cancelled() => return Err(Cancelled.into()),
+                Err(err) => {
+                    progress.warn(&format!("{}: {err:#}", primary.display()));
+                    skip_plan(index, unit, root, &primary, "unrecognized".to_string())
+                }
             };
-            let detail = staging_error
-                .clone()
-                .unwrap_or_else(|| "unrecognized".to_string());
-            let mut plan = skip_plan(index, unit, root, &primary, detail);
-            plan.staging_error = staging_error;
+            return Ok((plan, None));
+        }
+        Err(err) => {
+            progress.warn(&err.to_string());
+            let detail = error_detail(&err);
+            let mut plan = skip_plan(index, unit, root, &primary, detail.clone());
+            plan.staging_error = Some(detail);
             return Ok((plan, None));
         }
     };
@@ -565,6 +617,44 @@ async fn plan_unit(
     Ok((plan, resolved))
 }
 
+/// A Keep plan converting a 3DS CDN title to a decrypted `.zcia` named
+/// `basename`: the title folder's name, or the archive's without its
+/// extension.
+fn cdn_plan(index: usize, unit: &DatUnit, basename: String, input_subdir: PathBuf) -> UnitPlan {
+    let mut tokens = TemplateTokens::new(None, unit.display_path(), "zcia");
+    tokens.basename = basename;
+    set_console(
+        &mut tokens,
+        crate::info::console_label(DetectedConsole::Ctr),
+        "",
+    );
+    UnitPlan {
+        index,
+        source: unit.display_path().to_path_buf(),
+        source_ext: String::new(),
+        action: Action::Convert {
+            op: super::cdn::CDN_OP,
+            ext: "zcia".to_string(),
+            format: None,
+        },
+        tokens,
+        input_subdir,
+        game: None,
+        header: None,
+        strip: 0,
+        trim: None,
+        pad: 0,
+        pad_fill: 0xFF,
+        patch: None,
+        staging_error: None,
+        output_error: None,
+        match_error: None,
+        member: None,
+        desired: None,
+        decision: Decision::Keep,
+    }
+}
+
 /// A Skip plan for a unit that never became actionable: unrecognized
 /// content, a staging failure (with `staging_error` set), or a split WUD
 /// continuation. Tokens stay minimal (console `None`), matching the row
@@ -728,6 +818,18 @@ pub(super) fn classify(
             "cia" | "cci" | "3ds" | "cxi" | "3dsx" => {
                 // AM6: the compressed extension comes from the z3ds map
                 // (cia -> zcia, cci/3ds -> zcci, cxi -> zcxi, 3dsx -> z3dsx).
+                // An encrypted CIA or cartridge image is decrypted into
+                // scratch first and compressed from there (`run_conversion`).
+                let encrypted = matches!(
+                    info,
+                    Some(InfoResult::Ctr(ctr))
+                        if ctr.ncch_encrypted || ctr.cia_contents.iter().any(|c| c.encrypted)
+                );
+                let op = if encrypted && matches!(ext.as_str(), "cia" | "cci" | "3ds") {
+                    "ctr.decrypt"
+                } else {
+                    "ctr.compress"
+                };
                 let compressed = crate::nintendo::ctr::z3ds::derive_compressed_path(source);
                 let ext = compressed
                     .extension()
@@ -735,7 +837,7 @@ pub(super) fn classify(
                     .unwrap_or("z3ds")
                     .to_string();
                 Ok(Action::Convert {
-                    op: "ctr.compress",
+                    op,
                     ext,
                     format: None,
                 })

@@ -119,6 +119,7 @@ const FORMAT_SCHEMA: Record<PresetFormat, FieldSpec[]> = {
 		{ key: "move_source", label: "Move files", kind: "bool" },
 		{ key: "playlists", label: "Write .m3u playlists", kind: "bool" },
 		{ key: "multi_disc_dirs", label: "Folder per multi-disc game", kind: "bool" },
+		{ key: "bundle", label: "Bundle 3DS updates and DLC", kind: "bool" },
 		{ key: "filter_regex", label: "Name matches (regex)", kind: "lines" },
 		{ key: "filter_regex_exclude", label: "Name excludes (regex)", kind: "lines" },
 		{ key: "filter_language", label: "Languages", kind: "list" },

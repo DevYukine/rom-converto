@@ -83,6 +83,7 @@ impl RunSchemaManifest {
                 delete_source: "bool",
                 source_root: "path",
                 playlists: "bool",
+                bundle: "bool",
                 skip_space_check: "bool",
                 verify_after: "bool",
                 quick: "bool",
@@ -161,6 +162,7 @@ pub struct CommonOptionsSchema {
     pub delete_source: &'static str,
     pub source_root: &'static str,
     pub playlists: &'static str,
+    pub bundle: &'static str,
     pub skip_space_check: &'static str,
     pub verify_after: &'static str,
     pub quick: &'static str,
@@ -655,6 +657,12 @@ pub struct RunContext {
     /// The warnings about an ignored `keys` file this run already gave, so
     /// a recursive run warns once for all its children.
     pub(crate) key_notes: std::sync::Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
+    /// The input of a `ctr.cdn_to_cia` run is one 3DS title folder that must
+    /// stay untouched: the TMD and ticket come from its direct children, a
+    /// missing ticket is forged into private scratch, and free space is
+    /// checked first. Organize sets it; the standalone command searches the
+    /// folder as before.
+    pub(crate) cdn_title_folder: bool,
 }
 
 impl std::fmt::Debug for RunContext {
@@ -668,6 +676,7 @@ impl std::fmt::Debug for RunContext {
             .field("key_basis", &self.key_basis)
             .field("ps3_key_file", &self.ps3_key_file)
             .field("key_notes", &self.key_notes)
+            .field("cdn_title_folder", &self.cdn_title_folder)
             .finish()
     }
 }
@@ -746,6 +755,7 @@ pub struct RunOptions {
     /// The folder a single `delete_source` run was queued from: folder pruning stops there.
     pub source_root: Option<PathBuf>,
     pub playlists: Option<bool>,
+    pub bundle: Option<bool>,
     pub input_exclude: Option<Vec<String>>,
     pub filter_regex: Option<Vec<String>>,
     pub filter_regex_exclude: Option<Vec<String>>,

@@ -17,9 +17,10 @@ use crate::nintendo::ctr::models::title_metadata::{
     ContentChunkRecord, ContentInfoRecord, ContentType, TitleMetadata, TitleMetadataHeader,
 };
 use crate::util::ProgressReporter;
-use binrw::{BinWrite, Endian};
+use binrw::{BinRead, BinWrite, Endian};
 use sha2::{Digest, Sha256};
 use std::io::{Cursor, Write as _};
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 /// Title id baked into [`synth_cia`]. Tests that round-trip a synth CIA
@@ -333,6 +334,17 @@ pub fn make_fake_ncsd(title_id: u64) -> Vec<u8> {
     data
 }
 
+/// Like [`make_fake_ncsd`] but the boot partition is not marked NoCrypto, so
+/// decrypting it takes the embedded 3DS keys. Every NCCH section is empty,
+/// so there is no real ciphertext to produce.
+#[cfg(feature = "embedded-keys")]
+pub(crate) fn make_encrypted_fake_ncsd(title_id: u64) -> Vec<u8> {
+    let mut data = make_fake_ncsd(title_id);
+    let flags7 = 0x800 + NCCH_FLAGS_OFFSET + 7;
+    data[flags7] &= !NCCH_FLAGS7_NOCRYPTO;
+    data
+}
+
 /// Build a [`MetaData`] block (0x3AC0 bytes) filled with a per-field offset
 /// pattern derived from `seed`, so any byte slippage between fields is
 /// detectable by an equality check.
@@ -496,6 +508,166 @@ pub fn synth_encrypted_cia_multi_content(
     f.flush().unwrap();
 
     (tmp, out_path, contents)
+}
+
+/// Write a CDN title folder at `dir`: a `tmd`, a `cetk` and one plaintext
+/// content file. The content is not an NCCH, so a decrypting conversion of
+/// it fails.
+pub(crate) fn write_cdn_title(dir: &Path, title_id: u64) {
+    std::fs::create_dir_all(dir).unwrap();
+
+    let content: Vec<u8> = (0..0x400u32).map(|i| i as u8).collect();
+    let mut hasher = Sha256::new();
+    hasher.update(&content);
+    let mut hash = [0u8; 32];
+    hash.copy_from_slice(&hasher.finalize());
+
+    std::fs::write(dir.join("00000000"), &content).unwrap();
+
+    let tmd = make_tmd(title_id, vec![(0, 0, content.clone(), hash)], false);
+    let mut tmd_buf = Vec::new();
+    append_be(&mut tmd_buf, &tmd);
+    append_be(&mut tmd_buf, &make_cert(b"CP0000000b", 0xBB));
+    append_be(&mut tmd_buf, &make_cert(b"CA00000003", 0xAA));
+    std::fs::write(dir.join("tmd"), &tmd_buf).unwrap();
+
+    let ticket = make_ticket(title_id);
+    let mut tik_buf = Vec::new();
+    append_be(&mut tik_buf, &ticket);
+    append_be(&mut tik_buf, &make_cert(b"XS0000000c", 0xCC));
+    std::fs::write(dir.join("cetk"), &tik_buf).unwrap();
+}
+
+/// Write a decrypted synthetic CIA named `name` under `dir` whose TMD carries
+/// `version`. The single NCCH content differs per title id and version, so
+/// two calls never produce the same bytes.
+pub(crate) fn write_synth_cia(dir: &Path, name: &str, title_id: u64, version: u16) -> PathBuf {
+    let mut content = make_ncch_header_bytes(title_id);
+    content[0x40..0x42].copy_from_slice(&version.to_be_bytes());
+    let hash = sha256_array(&content);
+    let (_tmp, built) = synth_cia_with_content(
+        title_id,
+        vec![(0, 0, content.clone(), hash)],
+        content,
+        false,
+    );
+
+    let mut cia = CiaFile::read_options(
+        &mut Cursor::new(std::fs::read(&built).unwrap()),
+        Endian::Little,
+        (),
+    )
+    .unwrap();
+    cia.tmd.header.title_version = version;
+    let mut buf = Vec::new();
+    cia.write_options(&mut Cursor::new(&mut buf), Endian::Little, ())
+        .unwrap();
+    let out = dir.join(name);
+    std::fs::write(&out, buf).unwrap();
+    out
+}
+
+#[cfg(feature = "embedded-keys")]
+fn cbc_encrypt(key: &[u8; 16], iv: &[u8; 16], plain: &[u8]) -> Vec<u8> {
+    use aes::Aes128;
+    use block_padding::NoPadding;
+    use cbc::cipher::{BlockModeEncrypt, KeyIvInit};
+
+    let len = plain.len();
+    let mut buf = plain.to_vec();
+    buf.resize(len + 16, 0);
+    cbc::Encryptor::<Aes128>::new_from_slices(key, iv)
+        .unwrap()
+        .encrypt_padded::<NoPadding>(&mut buf, len)
+        .unwrap()
+        .to_vec()
+}
+
+/// The plaintext title key [`make_ticket`] carries for `title_id`.
+#[cfg(feature = "embedded-keys")]
+fn ticket_title_key(title_id: u64) -> [u8; 16] {
+    let mut ticket = Vec::new();
+    append_be(&mut ticket, &make_ticket(title_id));
+    crate::nintendo::ctr::decrypt::util::derive_title_key_from_ticket(&mut Cursor::new(ticket), 0)
+        .unwrap()
+}
+
+/// Write a synthetic CIA named `name` under `dir` whose TMD marks the content
+/// encrypted: a NoCrypto NCCH header under the ticket's title key layer.
+/// Decrypting it needs the embedded 3DS common key.
+#[cfg(feature = "embedded-keys")]
+pub(crate) fn write_encrypted_cia(dir: &Path, name: &str, title_id: u64) -> PathBuf {
+    write_encrypted_cia_from(dir, name, title_id, make_ncch_header_bytes(title_id))
+}
+
+/// [`write_encrypted_cia`] whose NCCH header declares an ExeFS past the end
+/// of its content: the title key decrypts it, then the decrypt fails.
+#[cfg(feature = "embedded-keys")]
+pub(crate) fn write_undecryptable_cia(dir: &Path, name: &str, title_id: u64) -> PathBuf {
+    let mut plain = make_ncch_header_bytes(title_id);
+    plain[0x1A0..0x1A4].copy_from_slice(&1u32.to_le_bytes());
+    plain[0x1A4..0x1A8].copy_from_slice(&1u32.to_le_bytes());
+    write_encrypted_cia_from(dir, name, title_id, plain)
+}
+
+#[cfg(feature = "embedded-keys")]
+fn write_encrypted_cia_from(dir: &Path, name: &str, title_id: u64, plain: Vec<u8>) -> PathBuf {
+    use crate::nintendo::ctr::decrypt::util::gen_iv;
+
+    let cipher = cbc_encrypt(&ticket_title_key(title_id), &gen_iv(0), &plain);
+    let (_tmp, built) = synth_cia_with_content(
+        title_id,
+        vec![(0, 0, cipher.clone(), sha256_array(&plain))],
+        cipher,
+        true,
+    );
+    let out = dir.join(name);
+    std::fs::copy(built, &out).unwrap();
+    out
+}
+
+/// Write a CDN title folder at `dir` whose single content is a NoCrypto NCCH
+/// header under the title key layer, with TMD version `version`. With
+/// `with_cetk` the key comes from the written ticket; without it the key is
+/// the one a forged ticket derives from the title id, as for a real dump
+/// that shipped no ticket.
+#[cfg(feature = "embedded-keys")]
+pub(crate) fn write_encrypted_cdn_title(dir: &Path, title_id: u64, version: u16, with_cetk: bool) {
+    use crate::nintendo::ctr::constants::CTR_DEFAULT_TITLE_KEY_PASSWORD;
+    use crate::nintendo::ctr::decrypt::util::gen_iv;
+
+    std::fs::create_dir_all(dir).unwrap();
+    let plain = make_ncch_header_bytes(title_id);
+    let key: [u8; 16] = if with_cetk {
+        ticket_title_key(title_id)
+    } else {
+        crate::nintendo::ctr::title_key::generate_key(
+            &format!("{title_id:016X}"),
+            CTR_DEFAULT_TITLE_KEY_PASSWORD.unwrap(),
+        )
+        .map(|hex| hex::decode(hex).unwrap().try_into().unwrap())
+        .unwrap()
+    };
+    std::fs::write(dir.join("00000000"), cbc_encrypt(&key, &gen_iv(0), &plain)).unwrap();
+
+    let mut tmd = make_tmd(
+        title_id,
+        vec![(0, 0, plain.clone(), sha256_array(&plain))],
+        true,
+    );
+    tmd.header.title_version = version;
+    let mut tmd_buf = Vec::new();
+    append_be(&mut tmd_buf, &tmd);
+    append_be(&mut tmd_buf, &make_cert(b"CP0000000b", 0xBB));
+    append_be(&mut tmd_buf, &make_cert(b"CA00000003", 0xAA));
+    std::fs::write(dir.join("tmd"), &tmd_buf).unwrap();
+
+    if with_cetk {
+        let mut tik_buf = Vec::new();
+        append_be(&mut tik_buf, &make_ticket(title_id));
+        append_be(&mut tik_buf, &make_cert(b"XS0000000c", 0xCC));
+        std::fs::write(dir.join("cetk"), &tik_buf).unwrap();
+    }
 }
 
 // ---- internal helpers ----

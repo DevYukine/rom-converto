@@ -19,6 +19,7 @@ use crate::nintendo::ctr::models::cia::{CIA_HEADER_SIZE, CiaHeader, CiaLayout, M
 use crate::nintendo::ctr::models::ncch_header::NcchHeader;
 use crate::nintendo::ctr::models::smdh::{AgeRating, SMDH_LARGE_ICON_DIM, SMDH_TOTAL_SIZE, Smdh};
 use crate::nintendo::ctr::models::title_metadata::ContentChunkRecord;
+use crate::nintendo::ctr::read_tmd_title;
 use crate::nintendo::ctr::seed::SeedSource;
 use crate::nintendo::ctr::util::is_twl_title_id;
 use crate::nintendo::ctr::z3ds::Z3dsReader;
@@ -329,6 +330,95 @@ fn read_bundle_member(path: &Path, entry: &BundleEntry, seeds: &SeedSource) -> R
     read_info_from(&mut reader, seeds)
 }
 
+/// Reads the title ID and, for a CIA, the TMD title version from the headers
+/// of the CIA, NCSD, NCCH, or Z3DS-wrapped ROM at `path`. An NCSD or NCCH
+/// carries no title version, so its version is `None`.
+///
+/// # Errors
+/// Returns an error for an unreadable file, an unrecognized format, a
+/// malformed header, or a CIA whose TMD is not a 3DS title.
+pub(crate) fn read_title_version(path: &Path) -> Result<(u64, Option<u16>)> {
+    let mut reader = BufReader::new(File::open(path)?);
+    read_title_version_from(&mut reader).with_context(|| format!("ctr title: {}", path.display()))
+}
+
+/// [`read_title_version`] for the member `entry` of the bundle at `bundle`.
+///
+/// # Errors
+/// As [`read_title_version`].
+pub(crate) fn read_bundle_entry_title_version(
+    bundle: &Path,
+    entry: &BundleEntry,
+) -> Result<(u64, Option<u16>)> {
+    let file = File::open(bundle)?;
+    let mut reader = BufReader::new(PositionalReader::new(file, entry.offset, entry.size));
+    read_title_version_from(&mut reader)
+        .with_context(|| format!("ctr title: {} in {}", entry.name, bundle.display()))
+}
+
+fn read_title_version_from(mut reader: &mut dyn ReadSeek) -> Result<(u64, Option<u16>)> {
+    let mut probe = [0u8; NCCH_MAGIC_OFFSET + 4];
+    let mut n = 0;
+    while n < probe.len() {
+        let k = reader.read(&mut probe[n..])?;
+        if k == 0 {
+            break;
+        }
+        n += k;
+    }
+    reader.seek(SeekFrom::Start(0))?;
+    if n < 4 {
+        bail!("file is too small");
+    }
+
+    if &probe[0..4] == Z3DS_MAGIC.as_slice() {
+        let mut header_buf = [0u8; Z3DS_HEADER_SIZE as usize];
+        reader.read_exact(&mut header_buf)?;
+        let header =
+            Z3dsHeader::read(&mut Cursor::new(&header_buf)).context("parse Z3DS header")?;
+        let payload_offset = u64::from(header.header_size) + u64::from(header.metadata_size);
+        let mut z = Z3dsReader::open(reader, payload_offset, header.compressed_size)
+            .context("Z3DS seek table")?;
+        if z.len() != header.uncompressed_size {
+            bail!("Z3DS seek table disagrees with header size");
+        }
+        refuse_nested_z3ds(&mut z)?;
+        return read_title_version_from(&mut z);
+    }
+
+    // The title ID comes from the boot NCCH, as `read_info` reports it.
+    if n == probe.len() {
+        let magic = &probe[NCCH_MAGIC_OFFSET..];
+        if magic == b"NCSD" || magic == NCCH_MAGIC.as_bytes() {
+            let ncch_start = if magic == b"NCSD" {
+                reader.seek(SeekFrom::Start(NCSD_PARTITION_TABLE_OFFSET as u64))?;
+                let offset_mu = reader.read_u32::<LE>()?;
+                if offset_mu == 0 {
+                    bail!("NCSD has no boot partition");
+                }
+                u64::from(offset_mu) * u64::from(CTR_MEDIA_UNIT_SIZE)
+            } else {
+                0
+            };
+            reader.seek(SeekFrom::Start(ncch_start))?;
+            let title_id = u64::from_le_bytes(read_ncch_header_at(&mut reader)?.titleid);
+            return Ok((title_id, None));
+        }
+    }
+
+    if u32::from_le_bytes(probe[0..4].try_into()?) == CIA_HEADER_SIZE {
+        let mut header_buf = vec![0u8; CIA_HEADER_SIZE as usize];
+        reader.read_exact(&mut header_buf)?;
+        let cia_header =
+            CiaHeader::read_le(&mut Cursor::new(&header_buf)).context("parse CIA header")?;
+        reader.seek(SeekFrom::Start(cia_header.layout().tmd_start))?;
+        let tmd = read_tmd_title(reader)?.ok_or_else(|| anyhow!("CIA TMD is not a 3DS title"))?;
+        return Ok((tmd.title_id, Some(tmd.version)));
+    }
+
+    bail!("unrecognized format")
+}
+
 fn bundled_title_row(info: &CtrInfo, entry: &BundleEntry, is_main: bool) -> CtrBundledTitle {
     let title = info.smdh.as_ref().and_then(|smdh| {
         smdh.titles
@@ -376,9 +466,25 @@ fn read_z3ds_info(reader: &mut dyn ReadSeek, seeds: &SeedSource) -> Result<CtrIn
     if z.len() != header.uncompressed_size {
         bail!("ctr info: Z3DS seek table disagrees with header size");
     }
+    refuse_nested_z3ds(&mut z).context("ctr info")?;
     let mut result = read_info_from(&mut z, seeds)?;
     result.compressed = true;
     Ok(result)
+}
+
+/// Refuses a Z3DS payload that is Z3DS again. No image nests, and every
+/// level read would stack one more decoder over an untrusted file.
+fn refuse_nested_z3ds<R: Read + Seek>(payload: &mut R) -> Result<()> {
+    let mut magic = Vec::with_capacity(Z3DS_MAGIC.len());
+    payload
+        .by_ref()
+        .take(Z3DS_MAGIC.len() as u64)
+        .read_to_end(&mut magic)?;
+    payload.seek(SeekFrom::Start(0))?;
+    if magic == Z3DS_MAGIC {
+        bail!("Z3DS payload is itself Z3DS");
+    }
+    Ok(())
 }
 
 fn read_cia_info<R: Read + Seek>(reader: &mut R, seeds: &SeedSource) -> Result<CtrInfo> {
@@ -1161,6 +1267,23 @@ mod tests {
         assert!(info.smdh.is_some());
     }
 
+    #[tokio::test]
+    async fn a_z3ds_inside_a_z3ds_is_refused() {
+        let (dir, zcxi) = zcxi_with_frames(64 * 1024).await;
+        let inner = dir.path().join("inner.cxi");
+        std::fs::copy(&zcxi, &inner).unwrap();
+        let nested = dir.path().join("nested.zcxi");
+        compress_rom(&inner, &nested, None, true, &NoProgress, CancelToken::new())
+            .await
+            .unwrap();
+
+        assert!(read_title_version(&zcxi).is_ok());
+        let err = read_title_version(&nested).unwrap_err();
+        assert!(format!("{err:#}").contains("itself Z3DS"), "{err:#}");
+        let err = read_info(&nested, &SeedSource::default()).unwrap_err();
+        assert!(format!("{err:#}").contains("itself Z3DS"), "{err:#}");
+    }
+
     /// Compresses a synthetic CXI into `game.zcxi` inside a fresh tempdir.
     async fn zcxi_with_frames(size: usize) -> (tempfile::TempDir, std::path::PathBuf) {
         let dir = tempfile::tempdir().unwrap();
@@ -1611,6 +1734,45 @@ mod tests {
         assert!(!info.bundled_titles[1].main);
         assert_eq!(info.bundled_titles[1].name, "game.cxi");
         assert_eq!(info.format, CtrFormat::Ncch);
+    }
+
+    #[tokio::test]
+    async fn title_version_reads_back_from_cia_zcia_and_bundle_entries() {
+        use crate::nintendo::ctr::bundle::{bundle_async, plan_bundle};
+        use crate::nintendo::ctr::test_fixtures::{make_fake_ncsd, write_synth_cia};
+
+        let base = 0x0004_0000_0003_0000u64;
+        let update = 0x0004_000E_0003_0000u64;
+        let dir = tempfile::tempdir().unwrap();
+        let cia = write_synth_cia(dir.path(), "update.cia", update, 0x0400);
+        assert_eq!(read_title_version(&cia).unwrap(), (update, Some(0x0400)));
+
+        let zcia = dir.path().join("update.zcia");
+        compress_rom(&cia, &zcia, None, false, &NoProgress, CancelToken::new())
+            .await
+            .unwrap();
+        assert_eq!(read_title_version(&zcia).unwrap(), (update, Some(0x0400)));
+
+        let cci = dir.path().join("game.cci");
+        std::fs::write(&cci, make_fake_ncsd(base)).unwrap();
+        assert_eq!(read_title_version(&cci).unwrap(), (base, None));
+
+        let bundle = dir.path().join("game.bcci");
+        bundle_async(
+            plan_bundle(&[cci, zcia]).unwrap(),
+            bundle.clone(),
+            &NoProgress,
+            CancelToken::new(),
+        )
+        .await
+        .unwrap();
+        let read: Vec<_> = list_bundle(&bundle)
+            .unwrap()
+            .entries
+            .iter()
+            .map(|entry| read_bundle_entry_title_version(&bundle, entry).unwrap())
+            .collect();
+        assert_eq!(read, [(base, None), (update, Some(0x0400))]);
     }
 
     #[test]

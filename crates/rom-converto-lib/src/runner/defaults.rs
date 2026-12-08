@@ -163,6 +163,7 @@ pub fn apply_organize_defaults(
     fill(&mut options.dat, defaults.dat);
     fill(&mut options.move_source, defaults.move_source);
     fill(&mut options.playlists, defaults.playlists);
+    fill(&mut options.bundle, defaults.bundle);
     fill(&mut options.filter_regex, defaults.filter_regex);
     fill(
         &mut options.filter_regex_exclude,

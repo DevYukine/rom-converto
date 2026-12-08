@@ -16,6 +16,8 @@
 //! run still hashes every unit and queries the Playmatch API; playlists are
 //! only written on real runs.
 
+mod bundle;
+mod cdn;
 mod clean;
 mod dat_match;
 mod headers;
@@ -147,6 +149,15 @@ pub(crate) async fn organize(
     let scanned = crate::dat::units::collect_units(&root, req.options.max_depth, &cancel)
         .await
         .with_context(|| format!("scanning {}", root.display()))?;
+    // A 3DS CDN title folder is one unit before claims and exclusions see
+    // its files, so they are claimed once and excluded together.
+    let (scanned, cdn_warnings) = {
+        let cancel = cancel.clone();
+        tokio::task::spawn_blocking(move || cdn::group_titles(scanned, &cancel)).await??
+    };
+    for warning in &cdn_warnings {
+        progress.warn(warning);
+    }
     // Capture every scanned unit's files before exclusions drop them: clean
     // must never eat a file the scan saw just because this run excluded it.
     let scanned_sources: Vec<PathBuf> = scanned.iter().flat_map(unit_source_files).collect();
@@ -198,7 +209,7 @@ pub(crate) async fn organize(
 
     // Phase 1: plan every unit, compute archive member facts, then retain a
     // bounded prefix of real-run stagings for execution.
-    let (mut plans, mut stagings) = plan::plan_units(
+    let (mut plans, mut stagings, mut ctr_titles) = plan::plan_units(
         &req,
         &units,
         &root,
@@ -210,6 +221,11 @@ pub(crate) async fn organize(
         &cancel,
     )
     .await?;
+    // Under `bundle`, a title only 3DS keys decrypt bundles when its unit
+    // finds them.
+    bundle::settle_keys(&mut ctr_titles, &units, req.options.keys.as_deref());
+    let bundle_member = |plan: &UnitPlan| bundle::bundle_title(plan, &ctr_titles);
+    let bundle_title = |plan: &UnitPlan| bundle_member(plan).map(|(id, _)| id);
 
     // Phase 2: the global passes, in fixed order. Matching runs before patch
     // expansion, so `plans` holds only base plans here.
@@ -227,7 +243,7 @@ pub(crate) async fn organize(
         vec![DatNaming::default(); units.len()]
     };
     select::apply_filters(&mut plans, &filters);
-    select::apply_single(&mut plans, &preferences);
+    select::apply_single(&mut plans, &preferences, &bundle_title);
     select::dedupe_by_game(&mut plans, &preferences);
     // Patch matching uses plan-time CRCs for staged archive members and
     // streams plain-file CRCs only for the surviving plans.
@@ -277,7 +293,7 @@ pub(crate) async fn organize(
     // laid-out path below, so the post-layout pass can re-decide every
     // group.
     let fold_case = select::probe_case_insensitive(&output_dir);
-    select::dedupe_by_path(&mut plans, &preferences, fold_case);
+    select::dedupe_by_path(&mut plans, &preferences, fold_case, &bundle_member);
     if letter_layout.is_some() || multi_disc_dirs {
         // Only a dedupe loser is Skip with a resolved path: every other skip
         // decision predates `resolve_paths`. The mask indexes the original
@@ -360,7 +376,7 @@ pub(crate) async fn organize(
                 dirs.push(dir.clone());
             }
         }
-        select::dedupe_by_path(&mut plans, &preferences, fold_case);
+        select::dedupe_by_path(&mut plans, &preferences, fold_case, &bundle_member);
     }
 
     // Phase 3: execute the surviving plans.
@@ -387,12 +403,107 @@ pub(crate) async fn organize(
             }
         }
     }
+    let canonical_root = std::fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
+    // Under `bundle`, each 3DS title's base, newest update, and newest DLC
+    // become one bundle, or merge into the bundle the output already holds;
+    // every plan of a group now names it. Held bundles under the input root
+    // or scanned as units are never merge targets.
+    let groups = if ctr_titles.iter().any(Option::is_some) {
+        let (index, warnings) = {
+            let (output_dir, root) = (output_dir.clone(), canonical_root.clone());
+            let sources: HashSet<FileIdentity> = source_identities.keys().cloned().collect();
+            let token = cancel.clone();
+            tokio::task::spawn_blocking(move || {
+                bundle::index_bundles(
+                    &output_dir,
+                    |path| {
+                        location_under_root(path, &root)
+                            || FileIdentity::of(path)
+                                .is_some_and(|identity| sources.contains(&identity))
+                    },
+                    &token,
+                )
+            })
+            .await??
+        };
+        for warning in &warnings {
+            progress.warn(warning);
+        }
+        // An in-place unit and a source under the output folder are left
+        // where they are.
+        let mut groups = bundle::group_plans(&mut plans, &ctr_titles, &index, |plan| {
+            plan.desired.as_deref().is_some_and(|desired| {
+                !unit_files[plan.index]
+                    .iter()
+                    .any(|path| same_location(path, desired))
+            }) && !location_under_root(&plan.source, &output_dir)
+        });
+        // Every bundle a group writes or keeps has one owner: a merging
+        // group, then a group that only keeps its held bundles, then a new
+        // bundle. A later group on an owned path writes nothing, and no other
+        // plan may write there, whatever the conflict policy.
+        let mut order: Vec<usize> = (0..groups.len()).collect();
+        order.sort_by_key(|&at| (!groups[at].merge, groups[at].members.is_empty()));
+        let mut bundles: HashMap<String, PathBuf> = HashMap::new();
+        for at in order {
+            let group = &mut groups[at];
+            if !group.members.is_empty()
+                && let Some(owner) = bundles.get(&select::path_key(&group.bundle, fold_case))
+            {
+                let reason = format!("duplicate output {}", owner.display());
+                for &plan in &group.plans {
+                    if matches!(plans[plan].decision, Decision::Keep) {
+                        plans[plan].decision = Decision::Skip(reason.clone());
+                    }
+                }
+                group.members.clear();
+            }
+            for path in &group.keep {
+                bundles
+                    .entry(select::path_key(path, fold_case))
+                    .or_insert_with(|| path.clone());
+            }
+        }
+        let grouped: HashSet<usize> = groups
+            .iter()
+            .flat_map(|group| group.plans.iter().copied())
+            .collect();
+        for (at, plan) in plans.iter_mut().enumerate() {
+            if grouped.contains(&at) || !matches!(plan.decision, Decision::Keep) {
+                continue;
+            }
+            if let Some(bundle) = plan
+                .desired
+                .as_deref()
+                .and_then(|desired| bundles.get(&select::path_key(desired, fold_case)))
+            {
+                plan.decision = Decision::Skip(format!("duplicate output {}", bundle.display()));
+            }
+        }
+        // Dedupe spared the plans that may bundle; those that did not group
+        // compete for their own path again.
+        select::dedupe_by_path(&mut plans, &preferences, fold_case, &|plan| {
+            plan.desired
+                .as_deref()
+                .is_some_and(|desired| bundles.contains_key(&select::path_key(desired, fold_case)))
+                .then(|| bundle_member(plan))
+                .flatten()
+        });
+        groups
+    } else {
+        Vec::new()
+    };
+    let group_of: HashMap<usize, usize> = groups
+        .iter()
+        .enumerate()
+        .flat_map(|(at, group)| group.plans.iter().map(move |&plan| (plan, at)))
+        .collect();
     let mut guards = WriteGuards {
         sources: &source_identities,
         realized: HashSet::new(),
         released: HashSet::new(),
         policy: conflict_policy(&req)?,
-        root: std::fs::canonicalize(&root).unwrap_or_else(|_| root.clone()),
+        root: canonical_root,
     };
     let overlap = paths_overlap(&root, &output_dir);
     // A unit's batch bytes advance once, and its sources move out, only
@@ -441,10 +552,40 @@ pub(crate) async fn organize(
     // removal failure flips only the rows that claimed the move.
     type SettledRows = (usize, usize, Vec<(usize, bool)>);
     let mut unit_rows: Vec<SettledRows> = vec![(0, 0, Vec::new()); units.len()];
-    for plan in &plans {
+    // Rows a bundle group produced for its plans still to come.
+    let mut group_rows: HashMap<usize, OrganizeRow> = HashMap::new();
+    // The groups whose bundle this run wrote (or a dry run plans to write).
+    let mut written_groups: HashSet<usize> = HashSet::new();
+    for position in 0..plans.len() {
         if cancel.is_cancelled() {
             return Err(Cancelled.into());
         }
+        // A bundle group runs whole at its first plan, so every unit of the
+        // group settles only after the bundle is written.
+        if let Some(&group) = group_of.get(&position)
+            && !group_rows.contains_key(&position)
+        {
+            let (rows, written) = execute_group(
+                &req,
+                &groups[group],
+                &mut plans,
+                &units,
+                &unit_files,
+                &mut stagings,
+                archive_format,
+                link_mode,
+                &mut guards,
+                progress,
+                file_progress.as_ref(),
+                &cancel,
+            )
+            .await?;
+            group_rows.extend(rows);
+            if written {
+                written_groups.insert(group);
+            }
+        }
+        let plan = &plans[position];
         let unit = &units[plan.index];
         let unit_started = Instant::now();
         // The write guards: an existing output that is another unit's
@@ -468,40 +609,25 @@ pub(crate) async fn organize(
         } else {
             None
         };
-        let row = match refused {
+        // A group's row already went through the group's own guards.
+        let row = match group_rows.remove(&position).or(refused) {
             Some(row) => row,
             None => {
-                // A fallback extraction can run short of temp space while
-                // other units' stagings are retained: free them all and run
-                // the unit once more.
-                let row = loop {
-                    let row = execute_unit(
-                        &req,
-                        plan,
-                        stagings[plan.index].as_ref(),
-                        unit,
-                        own_sources,
-                        archive_format,
-                        link_mode,
-                        &guards,
-                        convert_keep_reason.clone(),
-                        progress,
-                        file_progress.as_ref(),
-                        &cancel,
-                    )
-                    .await;
-                    match &row {
-                        Err(err)
-                            if err
-                                .chain()
-                                .any(|cause| cause.is::<crate::util::TempSpaceShortfall>())
-                                && stagings.iter().any(Option::is_some) =>
-                        {
-                            stagings.iter_mut().for_each(|staging| *staging = None);
-                        }
-                        _ => break row,
-                    }
-                };
+                let row = execute_unit_retrying(
+                    &req,
+                    plan,
+                    &mut stagings,
+                    unit,
+                    own_sources,
+                    archive_format,
+                    link_mode,
+                    &guards,
+                    convert_keep_reason.clone(),
+                    progress,
+                    file_progress.as_ref(),
+                    &cancel,
+                )
+                .await;
                 match row {
                     Ok(row) => row,
                     Err(err) if is_cancelled_error(&err) || cancel.is_cancelled() => {
@@ -525,8 +651,10 @@ pub(crate) async fn organize(
         // Every non-failed row with a disc-image output feeds playlist
         // planning: skipped-but-valid outputs and dry-run plans count too.
         // The same rows join the realized set: a later unit desiring the
-        // same file by identity is refused above.
+        // same file by identity is refused above. A group's skip row only
+        // names its bundle; a group that writes realized the path itself.
         if row.status != FileStatus::Failed
+            && !(row.status == FileStatus::Skipped && group_of.contains_key(&position))
             && let Some(output) = &row.output
         {
             guards.realized(output);
@@ -585,7 +713,7 @@ pub(crate) async fn organize(
                     // An archive holding several entries is never removed:
                     // every entry this run did not place would be destroyed
                     // with it.
-                    match archive_member_note(unit).await {
+                    match archive_member_note(unit, cdn::is_cdn(&plan.action)).await {
                         Some(note) => {
                             if !dry_run {
                                 progress.warn(&note);
@@ -715,6 +843,16 @@ pub(crate) async fn organize(
     // so a stale one must stay deletable.
     let mut unit_keep = clean_keep_set(&plans, &rows);
     unit_keep.extend(scanned_sources.iter().cloned());
+    unit_keep.extend(groups.iter().flat_map(|group| group.keep.iter().cloned()));
+    // A grouped plan's output from before grouping stays while no bundle
+    // holds the plan: its bundle was not written, or the plan failed.
+    for (at, group) in groups.iter().enumerate() {
+        for (position, flat) in &group.flat {
+            if !written_groups.contains(&at) || rows[*position].status == FileStatus::Failed {
+                unit_keep.insert(flat.clone());
+            }
+        }
+    }
     // Files a dry-run clean only planned to remove: the post-clean playlist
     // scan must ignore them, so staleness previews what a real run sees.
     let mut clean_planned_deletes: BTreeSet<PathBuf> = BTreeSet::new();
@@ -959,6 +1097,277 @@ fn dry_run_needs_member(
     action_needs_member || plan.patch.is_some()
 }
 
+/// [`execute_unit`] with the unit's retained staging. A fallback extraction
+/// can run short of temp space while other units' stagings are retained:
+/// it frees them all and runs the unit once more.
+#[allow(clippy::too_many_arguments)]
+async fn execute_unit_retrying(
+    req: &RunRequest,
+    plan: &UnitPlan,
+    stagings: &mut [Option<ResolvedInput>],
+    unit: &DatUnit,
+    own_sources: &[PathBuf],
+    archive_format: ArchiveFormat,
+    link_mode: Option<LinkMode>,
+    guards: &WriteGuards<'_>,
+    convert_keep_reason: Option<RefusalCause>,
+    progress: &dyn ProgressReporter,
+    file_progress: &dyn ProgressReporter,
+    cancel: &CancelToken,
+) -> Result<OrganizeRow> {
+    loop {
+        let row = execute_unit(
+            req,
+            plan,
+            stagings[plan.index].as_ref(),
+            unit,
+            own_sources,
+            archive_format,
+            link_mode,
+            guards,
+            convert_keep_reason.clone(),
+            progress,
+            file_progress,
+            cancel,
+        )
+        .await;
+        match &row {
+            Err(err)
+                if err
+                    .chain()
+                    .any(|cause| cause.is::<crate::util::TempSpaceShortfall>())
+                    && stagings.iter().any(Option::is_some) =>
+            {
+                stagings.iter_mut().for_each(|staging| *staging = None);
+            }
+            _ => return row,
+        }
+    }
+}
+
+/// Runs a bundle group whole: converts each member into a private scratch
+/// folder beside the bundle, then writes the bundle from them and the held
+/// entries it keeps. Returns a row for every plan of the group, each naming
+/// the bundle, and whether the bundle was written (a dry run: would be). A
+/// new bundle follows `on_conflict` when its path holds another file; a
+/// merge rewrites its bundle whatever the policy. A dry run plans the rows
+/// and writes nothing.
+#[allow(clippy::too_many_arguments)]
+async fn execute_group(
+    req: &RunRequest,
+    group: &bundle::Group,
+    plans: &mut [UnitPlan],
+    units: &[DatUnit],
+    unit_files: &[Vec<PathBuf>],
+    stagings: &mut [Option<ResolvedInput>],
+    archive_format: ArchiveFormat,
+    link_mode: Option<LinkMode>,
+    guards: &mut WriteGuards<'_>,
+    progress: &dyn ProgressReporter,
+    file_progress: &dyn ProgressReporter,
+    cancel: &CancelToken,
+) -> Result<(Vec<(usize, OrganizeRow)>, bool)> {
+    let started = Instant::now();
+    let mut written = false;
+    let dry_run = req.dry_run;
+    let mut target = group.bundle.clone();
+    // Set when every member gets the same row: nothing is converted.
+    let mut uniform: Option<(FileStatus, String)> = None;
+    if !group.merge {
+        match crate::util::resolve_conflict(&group.bundle, guards.policy)
+            .map_err(anyhow::Error::from)
+        {
+            Ok(crate::util::ConflictResolution::Write(path)) => target = path,
+            Ok(crate::util::ConflictResolution::Skip) => {
+                uniform = Some((FileStatus::Skipped, "output exists".to_string()));
+            }
+            Err(err) if OutputExists::in_chain(&err) => {
+                progress.warn(&err.to_string());
+                uniform = Some((FileStatus::Skipped, "output exists".to_string()));
+            }
+            Err(err) => uniform = Some((FileStatus::Failed, plan::error_detail(&err))),
+        }
+    }
+    if uniform.is_none()
+        && target == group.bundle
+        && let Some(&(first, _)) = group.members.first()
+        && let Some(cause) =
+            guards.would_refuse_cause(&plans[first], &unit_files[plans[first].index])
+    {
+        uniform = Some((
+            FileStatus::Failed,
+            WriteGuards::refusal_detail(&cause, &group.bundle),
+        ));
+    }
+    let row_of = |plans: &[UnitPlan], index: usize, status: FileStatus, detail: String| {
+        let plan = &plans[index];
+        let unit = &units[plan.index];
+        OrganizeRow {
+            input: unit.display_path().to_path_buf(),
+            output: None,
+            console: plan.tokens.console.clone(),
+            action: if status == FileStatus::Skipped {
+                "skip".to_string()
+            } else {
+                action_label(&plan.action)
+            },
+            status,
+            planned: dry_run,
+            verify: None,
+            detail: Some(detail),
+            input_bytes: unit.size_bytes(),
+            output_bytes: 0,
+            elapsed_ms: elapsed_ms(started),
+        }
+    };
+
+    // A bundle takes only decrypted members: an image the plan decrypts
+    // fails its own row when it cannot be, instead of being compressed
+    // still encrypted.
+    let decrypt_req = RunRequest {
+        options: RunOptions {
+            allow_encrypted: Some(false),
+            ..req.options.clone()
+        },
+        ..req.clone()
+    };
+    let mut member_rows = Vec::with_capacity(group.members.len());
+    if let Some((status, detail)) = uniform {
+        for &(index, _) in &group.members {
+            member_rows.push(row_of(plans, index, status, detail.clone()));
+        }
+    } else if dry_run {
+        let detail = if group.merge {
+            "merge".to_string()
+        } else if target != group.bundle {
+            format!("rename to {}", target.display())
+        } else if target.exists() {
+            "overwrite".to_string()
+        } else {
+            "new".to_string()
+        };
+        for &(index, _) in &group.members {
+            member_rows.push(row_of(plans, index, FileStatus::Ok, detail.clone()));
+        }
+        written = !group.members.is_empty();
+    } else if !group.members.is_empty() {
+        match bundle::scratch_beside(&target).await {
+            Err(err) => {
+                for &(index, _) in &group.members {
+                    member_rows.push(row_of(plans, index, FileStatus::Failed, err.to_string()));
+                }
+            }
+            Ok(scratch) => {
+                let mut files = Vec::with_capacity(group.members.len());
+                for (position, (index, name)) in group.members.iter().enumerate() {
+                    let member = scratch.path().join(name);
+                    // Nothing is written without a new bundle's base: the other
+                    // members are not converted once it failed, and
+                    // `bundled_members` gives their rows the reason.
+                    if !group.merge
+                        && position > 0
+                        && member_rows
+                            .first()
+                            .is_some_and(|row: &OrganizeRow| row.status != FileStatus::Ok)
+                    {
+                        member_rows.push(row_of(plans, *index, FileStatus::Failed, String::new()));
+                        files.push(member);
+                        continue;
+                    }
+                    let unit = plans[*index].index;
+                    let member_req = match plans[*index].action {
+                        Action::Convert {
+                            op: "ctr.decrypt", ..
+                        } => &decrypt_req,
+                        _ => req,
+                    };
+                    let bundle_path = plans[*index].desired.replace(member.clone());
+                    let converted = execute_unit_retrying(
+                        member_req,
+                        &plans[*index],
+                        stagings,
+                        &units[unit],
+                        &unit_files[unit],
+                        archive_format,
+                        link_mode,
+                        guards,
+                        None,
+                        progress,
+                        file_progress,
+                        cancel,
+                    )
+                    .await;
+                    plans[*index].desired = bundle_path;
+                    let row = match converted {
+                        Ok(row) => row,
+                        Err(err) if is_cancelled_error(&err) || cancel.is_cancelled() => {
+                            return Err(err);
+                        }
+                        Err(err) => {
+                            progress.warn(&err.to_string());
+                            row_of(plans, *index, FileStatus::Failed, plan::error_detail(&err))
+                        }
+                    };
+                    files.push(row.output.clone().unwrap_or(member));
+                    member_rows.push(row);
+                }
+                let bundled = bundle::bundled_members(&mut member_rows, !group.merge);
+                if !bundled.is_empty() {
+                    let joined = bundled
+                        .iter()
+                        .map(|&position| (group.members[position].0, files[position].clone()))
+                        .collect();
+                    // Whatever the write leaves at the target, no later plan
+                    // of this run may overwrite it.
+                    guards.realized(&target);
+                    let outcome = bundle::write(
+                        bundle::contents(group, joined),
+                        &target,
+                        req.options.skip_space_check != Some(true),
+                        file_progress,
+                        cancel,
+                    )
+                    .await;
+                    match outcome {
+                        Ok(()) => written = true,
+                        Err(err) if is_cancelled_error(&err) || cancel.is_cancelled() => {
+                            return Err(err);
+                        }
+                        Err(err) => {
+                            progress.warn(&format!("{}: {err:#}", target.display()));
+                            for &position in &bundled {
+                                let row = &mut member_rows[position];
+                                row.status = FileStatus::Failed;
+                                row.detail = Some(plan::error_detail(&err));
+                                row.output_bytes = 0;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut rows: Vec<(usize, OrganizeRow)> = group
+        .members
+        .iter()
+        .map(|&(index, _)| index)
+        .zip(member_rows)
+        .collect();
+    for &index in &group.plans {
+        if let Decision::Skip(reason) = &plans[index].decision {
+            rows.push((
+                index,
+                row_of(plans, index, FileStatus::Skipped, reason.clone()),
+            ));
+        }
+    }
+    for (_, row) in &mut rows {
+        row.output = Some(target.clone());
+    }
+    Ok((rows, written))
+}
+
 /// Executes one planned unit, producing its row. Only cancellation aborts
 /// the run: every per-unit failure becomes a `failed` row.
 #[allow(clippy::too_many_arguments)]
@@ -1037,10 +1446,17 @@ async fn execute_unit(
     }
 
     let archive = crate::util::is_archive_path(&primary);
+    let cdn_title = cdn::is_cdn(&plan.action);
     let needs_member =
         !dry_run || !archive || dry_run_needs_member(plan, guards.policy, desired, guards);
     let fallback = if archive && staged_member.is_none() && needs_member {
-        match plan::stage_unit(&primary, cancel).await {
+        // A CDN archive extracts its whole title, never a single member.
+        let staged = if cdn_title {
+            cdn::stage_archive(&primary, cancel).await.map(Some)
+        } else {
+            plan::stage_unit(&primary, cancel).await
+        };
+        match staged {
             Ok(resolved) => resolved,
             Err(err) if is_cancelled_error(&err) => return Err(err),
             // The execute loop frees retained stagings and retries.
@@ -1067,7 +1483,9 @@ async fn execute_unit(
     } else {
         None
     };
-    let mut source: &Path = if archive && staged_member.is_none() && fallback.is_none() {
+    let mut source: &Path = if let Some(dir) = cdn::title_dir(unit) {
+        dir
+    } else if archive && staged_member.is_none() && fallback.is_none() && !cdn_title {
         plan.member
             .as_ref()
             .expect("staged archive plan without member facts")
@@ -1282,14 +1700,82 @@ async fn run_conversion(
         RefusalCause::Source(_) => "kept: it is another unit's source file",
         RefusalCause::Realized => unreachable!("realized keeps return above"),
     });
-    let mut child = child_request(req, operation, source, desired, format);
+    // A plan-time encrypted 3DS image is decrypted into scratch and
+    // compressed from there. The compress child settles the conflict before
+    // it reads its input, so nothing is decrypted for an output it keeps.
+    // Under overwrite-invalid only the child's verify tells whether it
+    // rewrites, so the image is decrypted for a rewrite it may skip.
+    let decrypting = operation == "ctr.decrypt";
+    let scratch = if decrypting
+        && !dry_run
+        && convert_keep_reason.is_none()
+        && (!desired.exists()
+            || matches!(
+                conflict_policy(req)?,
+                ConflictPolicy::Overwrite
+                    | ConflictPolicy::Rename
+                    | ConflictPolicy::OverwriteInvalid
+            )) {
+        match decrypt_to_scratch(req, source, desired, &primary, file_progress, cancel).await {
+            Ok(scratch) => Some(scratch),
+            Err(err) if is_cancelled_error(&err) => return Err(err),
+            // Without 3DS keys the compress child decides as it always did:
+            // it refuses the encrypted file, or compresses it as it is under
+            // `allow_encrypted`.
+            Err(err) if lacks_ctr_keys(&err) => None,
+            Err(err) if req.options.allow_encrypted == Some(true) => {
+                progress.warn(&format!(
+                    "{}: not decrypted, compressing it as it is: {}",
+                    primary.display(),
+                    plan::error_detail(&err)
+                ));
+                None
+            }
+            Err(err) => {
+                return Ok(failed_row(
+                    &primary,
+                    console,
+                    operation.to_string(),
+                    plan::error_detail(&err),
+                    input_bytes,
+                    unit_started,
+                    dry_run,
+                ));
+            }
+        }
+    } else {
+        None
+    };
+    let source = scratch
+        .as_ref()
+        .map_or(source, |(_, decrypted)| decrypted.as_path());
+    let child_op = if decrypting {
+        "ctr.compress"
+    } else {
+        operation
+    };
+    let cdn_title = operation == cdn::CDN_OP;
+    // `ctr.cdn_to_cia` derives the `.zcia` from the `.cia` it is given.
+    let output = if cdn_title {
+        desired.with_extension("cia")
+    } else {
+        desired.clone()
+    };
+    let mut child = child_request(req, child_op, source, &output, format);
     // The source may be a staged member or a patched temp copy: keys and
     // seeds sit beside the unit itself.
     child.ctx.key_basis = Some(primary.clone());
+    child.ctx.cdn_title_folder = cdn_title;
     let dispatched = match apply_config_defaults(child) {
         Ok(mut child) => {
             child.options.report = None;
             child.options.recursive = None;
+            if cdn_title {
+                child.options.compress = Some(true);
+                child.options.decrypt = Some(true);
+                child.options.ensure_ticket_exists = Some(true);
+                child.options.cleanup = Some(false);
+            }
             // A guarded conversion keeps the existing output instead of
             // failing: the child skips, and the row says why.
             if convert_keep_reason.is_some() {
@@ -1378,6 +1864,63 @@ async fn run_conversion(
             dry_run,
         )),
     }
+}
+
+/// Decrypts `source` through a `ctr.decrypt` child into a private scratch
+/// directory beside `desired` (same volume, so the compress child reads it
+/// without a cross-device copy), returned with the decrypted file. Dropping
+/// the directory removes it.
+async fn decrypt_to_scratch(
+    req: &RunRequest,
+    source: &Path,
+    desired: &Path,
+    primary: &Path,
+    progress: &dyn ProgressReporter,
+    cancel: &CancelToken,
+) -> Result<(tempfile::TempDir, PathBuf)> {
+    // The compress child reads the format from the extension, so the
+    // decrypted copy keeps the source's name.
+    let name = source
+        .file_name()
+        .ok_or_else(|| anyhow::anyhow!("{} names no file", source.display()))?;
+    // The folders made for the scratch go again when the decrypt fails, so
+    // a unit refused for want of keys leaves no empty folder behind.
+    let parent = desired.parent().unwrap_or_else(|| Path::new("."));
+    let made = parent.ancestors().take_while(|dir| !dir.exists()).last();
+    tokio::fs::create_dir_all(parent).await?;
+    let scratch = crate::nintendo::ctr::private_temp_dir(desired)?;
+    let decrypted = scratch.path().join(name);
+    let mut child =
+        apply_config_defaults(child_request(req, "ctr.decrypt", source, &decrypted, None))?;
+    child.ctx.key_basis = Some(primary.to_path_buf());
+    child.options.report = None;
+    child.options.recursive = None;
+    child.options.verify_after = None;
+    if let Err(err) = run_single_request(child, progress, cancel.clone()).await {
+        drop(scratch);
+        if let Some(made) = made {
+            for dir in parent.ancestors() {
+                if tokio::fs::remove_dir(dir).await.is_err() || dir == made {
+                    break;
+                }
+            }
+        }
+        return Err(err);
+    }
+    Ok((scratch, decrypted))
+}
+
+/// True when `err` failed for want of 3DS keys: none are embedded and no
+/// key file supplied them.
+fn lacks_ctr_keys(err: &anyhow::Error) -> bool {
+    use crate::nintendo::ctr::error::NintendoCTRError;
+    err.chain().any(|cause| {
+        cause.is::<crate::util::embedded_keys::NoEmbeddedKeys>()
+            || matches!(
+                cause.downcast_ref::<NintendoCTRError>(),
+                Some(NintendoCTRError::NoEmbeddedKeys(_))
+            )
+    })
 }
 
 /// Folds a dispatched child conversion response into the row's outcome
@@ -2238,7 +2781,7 @@ fn source_claim_counts(units: &[DatUnit]) -> HashMap<FileIdentity, usize> {
 /// not place, or it could not be inspected. `None` when the source holds
 /// exactly one entry and is safe to remove. The listing runs on the
 /// blocking pool: a 7z or rar header parse never stalls the runtime.
-async fn archive_member_note(unit: &DatUnit) -> Option<String> {
+async fn archive_member_note(unit: &DatUnit, cdn_title: bool) -> Option<String> {
     let DatUnit::File(path) = unit else {
         return None;
     };
@@ -2247,6 +2790,19 @@ async fn archive_member_note(unit: &DatUnit) -> Option<String> {
     }
     let display = path.display().to_string();
     let path = path.clone();
+    // A CDN archive holds several entries by nature: it goes only when its
+    // title claimed every one of them.
+    if cdn_title {
+        let claimed = tokio::task::spawn_blocking(move || cdn::claims_every_entry(&path)).await;
+        return match claimed {
+            Ok(Ok(true)) => None,
+            Ok(Ok(false)) => Some(format!(
+                "source kept: {display} holds entries outside its CDN title"
+            )),
+            Ok(Err(err)) => Some(format!("source kept: could not inspect {display}: {err}")),
+            Err(err) => Some(format!("source kept: could not inspect {display}: {err}")),
+        };
+    }
     let listed =
         tokio::task::spawn_blocking(move || crate::util::archive::entry_count(&path)).await;
     match listed {
@@ -9560,4 +10116,47 @@ mod tests {
             );
         }
     }
+
+    /// Without 3DS keys an encrypted cartridge image the plan meant to
+    /// decrypt keeps today's outcome: refused, or compressed as it is under
+    /// `allow_encrypted`, with no scratch left behind.
+    #[cfg(not(feature = "embedded-keys"))]
+    #[tokio::test]
+    async fn an_encrypted_cci_without_keys_is_compressed_as_it_is_only_when_allowed() {
+        use crate::nintendo::ctr::constants::{NCCH_FLAGS_OFFSET, NCCH_FLAGS7_NOCRYPTO};
+        let lib = TempDir::new().unwrap();
+        let out = TempDir::new().unwrap();
+        let mut bytes = crate::nintendo::ctr::test_fixtures::make_fake_ncsd(0x0004_0000_0003_0000);
+        bytes[0x800 + NCCH_FLAGS_OFFSET + 7] &= !NCCH_FLAGS7_NOCRYPTO;
+        // A 0x20-byte exheader in a two media unit partition gives the
+        // decryptor ciphertext, so it needs a key.
+        bytes[0x980..0x984].copy_from_slice(&0x10u32.to_le_bytes());
+        bytes[0x904..0x908].copy_from_slice(&2u32.to_le_bytes());
+        bytes[0x124..0x128].copy_from_slice(&2u32.to_le_bytes());
+        bytes[0x104..0x108].copy_from_slice(&6u32.to_le_bytes());
+        bytes.resize(0xC00, 0);
+        std::fs::write(lib.path().join("Game.cci"), &bytes).unwrap();
+        let listing = |dir: &Path| -> Vec<std::ffi::OsString> {
+            std::fs::read_dir(dir)
+                .map(|entries| entries.map(|entry| entry.unwrap().file_name()).collect())
+                .unwrap_or_default()
+        };
+
+        for (allow, status) in [(false, FileStatus::Failed), (true, FileStatus::Ok)] {
+            let mut req = organize_request(lib.path(), Some(out.path()), false);
+            req.options.allow_encrypted = Some(allow);
+            let response = organize(req, &RecordingProgress::default(), CancelToken::new())
+                .await
+                .unwrap();
+            let Some(RunData::Organize(data)) = response.data else {
+                panic!("expected organize data");
+            };
+            let row = row_for(&data, "Game.cci");
+            assert_eq!(row.action, "ctr.decrypt", "{allow}");
+            assert_eq!(row.status, status, "{allow}: {:?}", row.detail);
+        }
+        assert_eq!(listing(&out.path().join("3DS")), ["Game.zcci"]);
+    }
+
+    mod ctr_bundle;
 }

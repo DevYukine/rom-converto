@@ -96,6 +96,12 @@ partition instead. A trimmed file still carries the full card size in its header
 seek table; `ctr info` reads only the frames it needs through that table and rejects a
 payload without one.
 
+`organize` differs from `ctr compress` on encrypted input: it decrypts an encrypted
+`.cia`, `.3ds`, or `.cci` first when 3DS keys are available, and refuses it without keys
+unless `--allow-encrypted`. It also turns a CDN title (a folder or a single-title archive
+with a `tmd`, content files, and an optional ticket) into a decrypted `.zcia`, forging a
+missing ticket from the title ID (see [3DS CDN dumps](cli.md#3ds-cdn-dumps)).
+
 ### Bundle ROMs
 
 `.bcia`, `.bcci`, and `.bcxi` are Azahar bundle containers: a plain uncompressed tar
@@ -111,7 +117,9 @@ layout is described in [Azahar PR #2369](https://github.com/azahar-emu/azahar/pu
 A bundle of Z3DS members is the recommended way to keep a 3DS game for emulation (see
 [Recommended formats](#recommended-formats)). Bundles are emulator-only: a real 3DS
 cannot load them. `ctr bundle` packs members into a bundle and `ctr unbundle` extracts
-them.
+them. `organize --bundle` builds bundles from a library: a base game with its newest
+update and DLC, one bundle per base, and it merges newer updates or DLC into a bundle
+already in the output (see [3DS bundles](cli.md#3ds-bundles)).
 
 ### RVZ and legacy Nintendo disc containers
 

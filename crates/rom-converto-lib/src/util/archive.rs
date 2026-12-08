@@ -111,7 +111,7 @@ const STRIPPED_ARCHIVE_SUFFIXES: &[&str] = &[".tar.gz", ".tgz", ".zip", ".7z", "
 /// The file name without one archive extension, matched case-insensitively
 /// while keeping the original case of the rest, so `Game.ISO.zip` becomes
 /// `Game.ISO`.
-fn strip_archive_ext(name: &OsStr) -> String {
+pub(crate) fn strip_archive_ext(name: &OsStr) -> String {
     let name = name.to_string_lossy();
     let raw = name.as_bytes();
     for suffix in STRIPPED_ARCHIVE_SUFFIXES {
@@ -846,6 +846,14 @@ pub fn entry_count(path: &Path) -> Result<usize> {
     count_entries(path, |_| true)
 }
 
+/// [`entry_count`] without OS junk files, which may go with the archive.
+///
+/// # Errors
+/// Same as [`entry_count`].
+pub(crate) fn entry_count_without_junk(path: &Path) -> Result<usize> {
+    count_entries(path, |name| !is_os_junk_file(basename(name)))
+}
+
 /// [`entry_count`] over the entries whose in-archive name `counts` keeps.
 /// An entry whose name cannot be decoded is passed as an empty name.
 fn count_entries(path: &Path, counts: impl Fn(&str) -> bool) -> Result<usize> {
@@ -1574,6 +1582,264 @@ fn stage_selection(
         sole_member: members.len() == 1,
         _tmp: Some(tmp),
     })
+}
+
+/// Extracts the `members` at `indices` (positions in a [`list_members_with`]
+/// listing of `path`) side by side into one temp directory, for an input that
+/// spans several entries such as a 3DS CDN title. The returned input's path
+/// is that directory. Only basenames are written: an entry whose name is
+/// absolute or climbs out of the archive, two entries sharing a basename, and
+/// an entry extracted as a link are refused. Every format is read in one
+/// pass.
+///
+/// # Errors
+/// Errors on unsafe or clashing names, [`TempSpaceShortfall`] when the temp
+/// volume cannot hold the entries, declared-size mismatches, extraction
+/// failures, and [`crate::util::Cancelled`] once `cancel` fires.
+pub(crate) fn extract_flat(
+    path: &Path,
+    members: &[ArchiveMember],
+    indices: &[usize],
+    cancel: &crate::util::CancelToken,
+) -> Result<ResolvedInput> {
+    let kind = kind_of(path).ok_or_else(|| {
+        anyhow!(
+            "gzip archives without a tar container are not supported, extract the file first: {}",
+            path.display()
+        )
+    })?;
+    let mut names = HashSet::new();
+    let mut needed = 0u64;
+    for &index in indices {
+        let name = &members[index].name;
+        if name.starts_with(['/', '\\']) || name.split(['/', '\\']).any(|part| part == "..") {
+            bail!("unsafe archive member name: {name}");
+        }
+        if !names.insert(safe_basename(name)?) {
+            bail!(
+                "{} holds two entries named {}",
+                path.display(),
+                basename(name)
+            );
+        }
+        needed = needed
+            .checked_add(members[index].size)
+            .ok_or_else(|| anyhow!("archive extraction size overflow"))?;
+    }
+    let tmp = tempfile::tempdir()?;
+    if let Ok(available) = available_space(tmp.path())
+        && space_shortfall(available, needed, DEFAULT_SPACE_HEADROOM).is_some()
+    {
+        return Err(anyhow::Error::new(TempSpaceShortfall).context(format!(
+            "not enough space on the temp volume at {} to extract {}: need about {}, only {} free. Point TMPDIR at a larger volume or extract the archive first.",
+            tmp.path().display(),
+            path.display(),
+            format_bytes(needed.saturating_add(DEFAULT_SPACE_HEADROOM)),
+            format_bytes(available)
+        )));
+    }
+    match kind {
+        ArchiveKind::Zip => extract_zip_members(path, members, indices, tmp.path(), cancel)?,
+        ArchiveKind::SevenZ => extract_7z_members(path, members, indices, tmp.path(), cancel)?,
+        ArchiveKind::Tar | ArchiveKind::TarGz => extract_tar_members(
+            path,
+            kind == ArchiveKind::TarGz,
+            members,
+            indices,
+            tmp.path(),
+            cancel,
+        )?,
+        ArchiveKind::Rar => extract_rar_members(path, members, indices, tmp.path(), cancel)?,
+    }
+    Ok(ResolvedInput {
+        path: tmp.path().to_path_buf(),
+        output_basis: path.with_file_name(strip_archive_ext(path.file_name().unwrap_or_default())),
+        staged_bytes: needed,
+        sole_member: members.len() == 1,
+        _tmp: Some(tmp),
+    })
+}
+
+/// The temp paths [`extract_flat`] writes the `members` at `indices` to,
+/// keyed by listing position.
+fn flat_targets(
+    members: &[ArchiveMember],
+    indices: &[usize],
+    dest_dir: &Path,
+) -> Result<std::collections::HashMap<usize, PathBuf>> {
+    indices
+        .iter()
+        .map(|&index| Ok((index, dest_dir.join(safe_basename(&members[index].name)?))))
+        .collect()
+}
+
+/// Extracts the zip members at `indices` into `dest_dir`, opening the archive
+/// once and resolving every name in one pass over its directory. A name maps
+/// to its first entry, as [`read_member`] resolves it. The caller's temporary
+/// directory cleans up staged files on error.
+fn extract_zip_members(
+    path: &Path,
+    members: &[ArchiveMember],
+    indices: &[usize],
+    dest_dir: &Path,
+    cancel: &crate::util::CancelToken,
+) -> Result<()> {
+    let mut zip = zip::ZipArchive::new(CancelRead::new(File::open(path)?, cancel))?;
+    let mut wanted: std::collections::HashMap<&str, &ArchiveMember> = indices
+        .iter()
+        .map(|&index| (members[index].name.as_str(), &members[index]))
+        .collect();
+    let mut found = Vec::with_capacity(wanted.len());
+    for index in 0..zip.len() {
+        if wanted.is_empty() {
+            break;
+        }
+        let Some(name) = zip.name_for_index(index).transpose()? else {
+            continue;
+        };
+        if let Some(member) = wanted.remove(name.as_ref()) {
+            found.push((index, member));
+        }
+    }
+    if let Some(name) = wanted.keys().next() {
+        bail!("member {name} not found in {}", path.display());
+    }
+    for (index, member) in found {
+        let out = dest_dir.join(safe_basename(&member.name)?);
+        let written = copy_member(&mut zip.by_index(index)?, &out, member.size, cancel)?;
+        if written != member.size {
+            return Err(declared_size_error(
+                path,
+                &member.name,
+                written,
+                member.size,
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Extracts the tar members at `indices` into `dest_dir` in one pass, so a
+/// title with many contents does not decompress the archive once per entry.
+fn extract_tar_members(
+    path: &Path,
+    gz: bool,
+    members: &[ArchiveMember],
+    indices: &[usize],
+    dest_dir: &Path,
+    cancel: &crate::util::CancelToken,
+) -> Result<()> {
+    let mut wanted = flat_targets(members, indices, dest_dir)?;
+    let mut archive = open_tar(path, gz, cancel)?;
+    // Count members exactly as list_tar does, so the indices address the
+    // listing they came from.
+    let mut kept = 0;
+    for entry in archive.entries()? {
+        if wanted.is_empty() {
+            break;
+        }
+        let mut entry = entry?;
+        let is_file = entry.header().entry_type().is_file();
+        let name = entry.path()?.to_string_lossy().replace('\\', "/");
+        if !is_kept(&name, !is_file) {
+            continue;
+        }
+        if let Some(out) = wanted.remove(&kept) {
+            let member = &members[kept];
+            if name != member.name {
+                bail!(
+                    "archive member at index {kept} changed: expected {}, found {name}",
+                    member.name
+                );
+            }
+            let written = copy_member(&mut entry, &out, member.size, cancel)?;
+            if written != member.size {
+                return Err(declared_size_error(
+                    path,
+                    &member.name,
+                    written,
+                    member.size,
+                ));
+            }
+        }
+        kept += 1;
+    }
+    if !wanted.is_empty() {
+        bail!("{} is missing listed members", path.display());
+    }
+    Ok(())
+}
+
+/// Extracts the rar members at `indices` into `dest_dir` in one pass. unrar
+/// recreates link entries as links, which would redirect every later read
+/// of the extraction, so anything but a plain file with one link is
+/// refused.
+fn extract_rar_members(
+    path: &Path,
+    members: &[ArchiveMember],
+    indices: &[usize],
+    dest_dir: &Path,
+    cancel: &crate::util::CancelToken,
+) -> Result<()> {
+    let mut wanted = flat_targets(members, indices, dest_dir)?;
+    let mut archive = unrar::Archive::new(path).open_for_processing()?;
+    // Count members exactly as list_rar does, so the indices address the
+    // listing they came from.
+    let mut kept = 0;
+    while !wanted.is_empty() {
+        if cancel.is_cancelled() {
+            return Err(crate::util::Cancelled.into());
+        }
+        let Some(header) = archive.read_header()? else {
+            break;
+        };
+        let entry = header.entry();
+        // A split file's continuation header repeats in every volume part.
+        if entry.is_split_before() {
+            archive = header.skip()?;
+            continue;
+        }
+        let name = entry.filename.to_string_lossy().replace('\\', "/");
+        if !is_kept(&name, entry.is_directory()) {
+            archive = header.skip()?;
+            continue;
+        }
+        archive = match wanted.remove(&kept) {
+            Some(out) => {
+                let member = &members[kept];
+                if name != member.name {
+                    bail!(
+                        "archive member at index {kept} changed: expected {}, found {name}",
+                        member.name
+                    );
+                }
+                let next = header.extract_to(&out)?;
+                let meta = std::fs::symlink_metadata(&out)?;
+                #[cfg(unix)]
+                let linked = std::os::unix::fs::MetadataExt::nlink(&meta) > 1;
+                #[cfg(not(unix))]
+                let linked = false;
+                if !meta.file_type().is_file() || linked {
+                    bail!("{} member {} is a link", path.display(), member.name);
+                }
+                if meta.len() != member.size {
+                    return Err(declared_size_error(
+                        path,
+                        &member.name,
+                        meta.len(),
+                        member.size,
+                    ));
+                }
+                next
+            }
+            None => header.skip()?,
+        };
+        kept += 1;
+    }
+    if !wanted.is_empty() {
+        bail!("{} is missing listed members", path.display());
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -2938,6 +3204,68 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    /// The picked entries of one folder land side by side under their
+    /// basenames, and nothing else is extracted.
+    #[test]
+    fn extract_flat_writes_the_picked_entries_side_by_side() {
+        let dir = tempfile::tempdir().unwrap();
+        let cancel = CancelToken::new();
+        let entries: &[(&str, &[u8])] = &[
+            ("Title/tmd", b"tmd bytes"),
+            ("Other/readme.txt", b"readme"),
+            ("Title/00000000", b"content"),
+        ];
+        let zip = dir.path().join("t.zip");
+        write_zip(&zip, zip::CompressionMethod::Deflated, entries);
+        let tar = dir.path().join("t.tar.gz");
+        write_tar(&tar, true, entries);
+        for path in [zip, tar] {
+            let members = list_members_with(&path, &cancel).unwrap();
+            let staged = extract_flat(&path, &members, &[0, 2], &cancel).unwrap();
+            let mut names: Vec<_> = std::fs::read_dir(staged.path())
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name())
+                .collect();
+            names.sort();
+            assert_eq!(names, ["00000000", "tmd"], "{}", path.display());
+            assert_eq!(
+                std::fs::read(staged.path().join("tmd")).unwrap(),
+                b"tmd bytes"
+            );
+            assert_eq!(
+                std::fs::read(staged.path().join("00000000")).unwrap(),
+                b"content"
+            );
+        }
+    }
+
+    /// A rooted or escaping name is refused before anything is read, and
+    /// two entries sharing a basename are refused instead of one silently
+    /// replacing the other.
+    #[test]
+    fn extract_flat_refuses_rooted_escaping_and_clashing_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let cancel = CancelToken::new();
+        let path = dir.path().join("t.zip");
+        write_zip(
+            &path,
+            zip::CompressionMethod::Stored,
+            &[("A/tmd", b"a"), ("B/tmd", b"b")],
+        );
+        for name in ["../tmd", "Title/../../tmd", "/abs/tmd", "\\abs\\tmd"] {
+            let members = [ArchiveMember {
+                name: name.to_string(),
+                size: 1,
+            }];
+            assert!(
+                extract_flat(&path, &members, &[0], &cancel).is_err(),
+                "{name}"
+            );
+        }
+        let members = list_members_with(&path, &cancel).unwrap();
+        assert!(extract_flat(&path, &members, &[0, 1], &cancel).is_err());
     }
 
     #[test]

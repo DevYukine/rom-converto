@@ -130,6 +130,7 @@ pub struct OrganizeDefaults {
     pub dat: Option<bool>,
     pub move_source: Option<bool>,
     pub playlists: Option<bool>,
+    pub bundle: Option<bool>,
     pub filter_regex: Option<Vec<String>>,
     pub filter_regex_exclude: Option<Vec<String>>,
     pub filter_language: Option<Vec<String>>,
@@ -233,6 +234,7 @@ impl_merge_over!(OrganizeDefaults {
     dat,
     move_source,
     playlists,
+    bundle,
     filter_regex,
     filter_regex_exclude,
     filter_language,
@@ -572,6 +574,14 @@ mod tests {
             cfg.organize.unwrap().clean_backup.unwrap(),
             Path::new(BASE).join("bak")
         );
+    }
+
+    #[test]
+    fn organize_bundle_key_reaches_run_options() {
+        let cfg = parse_str("[organize]\nbundle = true\n", base()).unwrap();
+        let mut options = crate::runner::models::RunOptions::default();
+        crate::runner::defaults::apply_organize_defaults(&mut options, None, cfg.organize.as_ref());
+        assert_eq!(serde_json::to_value(&options).unwrap()["bundle"], true);
     }
 
     #[test]

@@ -52,6 +52,10 @@ pub struct OrganizeCommand {
     #[arg(long, require_equals = true, default_missing_value = "true", num_args = 0..=1)]
     pub playlists: Option<bool>,
 
+    /// Pack each 3DS base game with its update and DLC into one Azahar bundle (.bcci for a cartridge base, .bcia for a CIA base, .bcxi for a CXI base) and merge newer updates and DLC into bundles already in the output. Bare flag or =true enables; =false disables, overriding the config
+    #[arg(long, require_equals = true, default_missing_value = "true", num_args = 0..=1)]
+    pub bundle: Option<bool>,
+
     /// Maximum directory depth. 1 = top level only. Omit for unlimited
     #[arg(long = "max-depth", value_name = "N")]
     pub max_depth: Option<usize>,
@@ -75,7 +79,7 @@ pub struct OrganizeCommand {
     #[arg(long, value_name = "FILE")]
     pub seeddb: Option<PathBuf>,
 
-    /// Compress an encrypted ROM anyway, even though it barely compresses
+    /// Compress an encrypted 3DS ROM that cannot be decrypted (no 3DS keys) still encrypted instead of refusing it, even though it barely compresses
     #[arg(long = "allow-encrypted", default_value_t = false)]
     pub allow_encrypted: bool,
 
@@ -253,6 +257,7 @@ impl OrganizeCommand {
             dat: self.dat,
             move_source: self.move_source,
             playlists: self.playlists,
+            bundle: self.bundle,
             allow_encrypted: self.allow_encrypted.then_some(true),
             input_exclude: explicit_empty(self.input_exclude.clone()),
             filter_regex: explicit_empty(self.filter_regex.clone()),
@@ -500,6 +505,7 @@ mod tests {
         assert_eq!(options.dat, None);
         assert_eq!(options.move_source, None);
         assert_eq!(options.playlists, None);
+        assert_eq!(options.bundle, None);
         assert_eq!(options.only_retail, None);
         assert_eq!(options.single, None);
         assert_eq!(options.prefer_verified, None);
@@ -596,6 +602,7 @@ mod tests {
             only_retail: Some(flag),
             only_type: Some(vec!["bios".to_string()]),
             playlists: Some(flag),
+            bundle: Some(flag),
             prefer_filename_regex: Some(vec!["Other".to_string()]),
             prefer_game_regex: Some(vec!["Other".to_string()]),
             prefer_good: Some(flag),

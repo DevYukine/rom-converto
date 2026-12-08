@@ -2775,6 +2775,25 @@ pub(crate) async fn ctr_cdn_to_cia(
     if let Some(line) = plan.line {
         return Ok(planned(line));
     }
+    let title = if req.ctx.cdn_title_folder {
+        let dir = input.clone();
+        let title =
+            tokio::task::spawn_blocking(move || crate::nintendo::ctr::probe_cdn_title(&dir))
+                .await??
+                .ok_or_else(|| anyhow::anyhow!("{} holds no 3DS CDN title", input.display()))?;
+        if !req.options.skip_space_check.unwrap_or(false) {
+            // The encrypted CIA, the decrypted CIA, and the `.zcia` all land
+            // beside the output before the intermediates go.
+            let content_bytes: u64 = title.content_paths.iter().map(|path| file_len(path)).sum();
+            preflight_space(
+                resolved.parent().unwrap_or(&resolved),
+                content_bytes.saturating_mul(3),
+            )?;
+        }
+        Some(title)
+    } else {
+        None
+    };
     let policy = conflict_policy(&req)?;
     let opts = crate::nintendo::ctr::CdnToCiaOptions {
         cdn_dir: input.clone(),
@@ -2792,6 +2811,9 @@ pub(crate) async fn ctr_cdn_to_cia(
             ConflictPolicy::OverwriteInvalid => ConflictPolicy::Overwrite,
             other => other,
         },
+        tmd_path: title.as_ref().map(|title| title.tmd_path.clone()),
+        ticket_path: title.and_then(|title| title.ticket_path),
+        forge_ticket_in_scratch: req.ctx.cdn_title_folder,
     };
     run_file_op(&input, &resolved, operation, file_len, || async {
         crate::nintendo::ctr::convert_cdn_to_cia(opts, progress, progress, cancel).await

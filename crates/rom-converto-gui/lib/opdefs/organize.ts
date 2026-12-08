@@ -40,7 +40,7 @@ const fields: FieldDef[] = [
 		kind: "toggle",
 		key: "moveSource",
 		label: "Move files (delete sources after success)",
-		tooltip: "Deletes each source file after its organized copy was written successfully. Skipped or failed files keep their sources, and so do multi-entry archives (only single-entry archives are released), patch-only runs, and, with Verify-after on, conversions whose format has no output check. The exception: an existing archive, copy, or hardlink (never a symlink) that verifies valid under Overwrite if invalid counts as written and its source is deleted.",
+		tooltip: "Deletes each source file after its organized copy was written successfully. Skipped or failed files keep their sources, and so do multi-entry archives (only single-entry archives and archives holding exactly one 3DS CDN title are released), patch-only runs, and, with Verify-after on, conversions whose format has no output check. The exception: an existing archive, copy, or hardlink (never a symlink) that verifies valid under Overwrite if invalid counts as written and its source is deleted.",
 	},
 	{
 		kind: "toggle",
@@ -52,7 +52,15 @@ const fields: FieldDef[] = [
 		kind: "toggle",
 		key: "allowEncrypted",
 		label: "Compress encrypted 3DS ROMs",
-		tooltip: "Compresses encrypted 3DS ROMs directly instead of requiring decrypted dumps.",
+		tooltip:
+			"Encrypted 3DS ROMs are decrypted before compressing when 3DS keys are available. With this on, a ROM that cannot be decrypted is compressed still encrypted instead of being refused.",
+	},
+	{
+		kind: "toggle",
+		key: "bundle",
+		label: "Bundle 3DS updates and DLC",
+		tooltip:
+			"Packs each 3DS base game with its newest update and DLC into one bundle that Azahar loads: .bcci for a cartridge base, .bcia for a CIA base, .bcxi for a CXI base. A newer update or DLC is merged into a bundle already in the output.",
 	},
 	{
 		kind: "number",
@@ -294,7 +302,6 @@ const fields: FieldDef[] = [
 		tooltip:
 			"Places every multi-disc set in its own folder named after the game. With playlists on, the .m3u is written inside that folder.",
 	},
-
 	{
 		kind: "segmented",
 		key: "archiveFormat",
@@ -503,6 +510,7 @@ export const organizeOps: OpDef[] = [
 					move_source: store.moveSource,
 					playlists: store.playlists,
 					multi_disc_dirs: store.multiDiscDirs,
+					bundle: store.bundle,
 					allow_encrypted: store.allowEncrypted,
 					max_depth: store.maxDepth ?? undefined,
 					keys: store.keys || null,
