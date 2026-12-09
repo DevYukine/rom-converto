@@ -87,6 +87,7 @@ impl RunSchemaManifest {
                 no_trim: "bool",
                 no_migrate: "bool",
                 no_decrypt: "bool",
+                no_compress: "bool",
                 skip_space_check: "bool",
                 verify_after: "bool",
                 quick: "bool",
@@ -169,6 +170,7 @@ pub struct CommonOptionsSchema {
     pub no_trim: &'static str,
     pub no_migrate: &'static str,
     pub no_decrypt: &'static str,
+    pub no_compress: &'static str,
     pub skip_space_check: &'static str,
     pub verify_after: &'static str,
     pub quick: &'static str,
@@ -772,6 +774,11 @@ pub struct RunOptions {
     /// a Wii U disc image is copied, and a Wii U CDN title or split WUD set
     /// is skipped.
     pub no_decrypt: Option<bool>,
+    /// Organize copies a file in its current format instead of compressing
+    /// it: an encrypted 3DS image is only decrypted, a 3DS CDN title becomes
+    /// a decrypted CIA, and a Wii U CDN title or split WUD set is skipped.
+    /// Cue and gdi sets still convert to CHD.
+    pub no_compress: Option<bool>,
     pub input_exclude: Option<Vec<String>>,
     pub filter_regex: Option<Vec<String>>,
     pub filter_regex_exclude: Option<Vec<String>>,

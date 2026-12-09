@@ -314,6 +314,14 @@ Wii U CDN titles and split `.wud` sets are skipped. It is off by default. Bundle
 need decrypted members, so while it is on **Bundle 3DS updates and DLC** is
 disabled and the run does not bundle.
 
+**Keep files in their current format** (`--no-compress`) copies files as they
+are instead of compressing them: NSP stays NSP, cartridge ROMs stay unzipped, and
+Wii U `.wud` or `.wux` images are copied. Encrypted 3DS ROMs are only decrypted,
+and 3DS CDN titles become `.cia` files. Wii U CDN titles and split `.wud` sets
+are skipped. Cue and gdi sets still convert to CHD. It is off by default. Bundles
+need compressed members, so while it is on **Bundle 3DS updates and DLC** is
+disabled and the run does not bundle.
+
 The remaining options mirror the CLI flags (see [the CLI reference](cli.md#organize)).
 The page shows the common ones first and groups the rest into collapsible
 sections under the same headings as the CLI reference. A section starts open

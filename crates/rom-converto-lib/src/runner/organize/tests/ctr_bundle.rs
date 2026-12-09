@@ -812,6 +812,43 @@ async fn an_encrypted_cci_becomes_a_decrypted_zcci() {
     );
 }
 
+/// Under `no_compress` an encrypted CIA and cartridge image are decrypted
+/// to their own format instead of compressed.
+#[cfg(feature = "embedded-keys")]
+#[tokio::test]
+async fn no_compress_only_decrypts_an_encrypted_cia_and_cci() {
+    use crate::nintendo::ctr::constants::{NCCH_FLAGS_OFFSET, NCCH_FLAGS7_NOCRYPTO};
+    let lib = TempDir::new().unwrap();
+    let out = TempDir::new().unwrap();
+    write_encrypted_cia(lib.path(), "Game.cia", BASE_TID);
+    std::fs::write(
+        lib.path().join("Cart.cci"),
+        make_encrypted_fake_ncsd(BASE_TID),
+    )
+    .unwrap();
+    let mut req = organize_request(lib.path(), Some(out.path()), false);
+    req.options.no_compress = Some(true);
+
+    let data = run_organize(req).await;
+
+    for name in ["Game.cia", "Cart.cci"] {
+        let row = row_for(&data, name);
+        assert_eq!(row.action, "ctr.decrypt", "{name}");
+        assert_eq!(row.status, FileStatus::Ok, "{name}: {:?}", row.detail);
+    }
+    assert_eq!(
+        files_under(out.path()),
+        paths(&["3DS/Cart.cci", "3DS/Game.cia"])
+    );
+    assert_decrypted_cia(&std::fs::read(out.path().join("3DS/Game.cia")).unwrap());
+    let cart = std::fs::read(out.path().join("3DS/Cart.cci")).unwrap();
+    assert_eq!(&cart[0x100..0x104], b"NCSD");
+    assert_ne!(
+        cart[0x800 + NCCH_FLAGS_OFFSET + 7] & NCCH_FLAGS7_NOCRYPTO,
+        0
+    );
+}
+
 // ---- G3: more grouping cases ----
 
 fn write_base_and_two_updates(dir: &Path) {

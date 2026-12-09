@@ -123,6 +123,7 @@ const FORMAT_SCHEMA: Record<PresetFormat, FieldSpec[]> = {
 		{ key: "no_trim", label: "Keep Xbox disc images untrimmed", kind: "bool" },
 		{ key: "no_migrate", label: "Keep old CHD, GCZ, and WIA files as they are", kind: "bool" },
 		{ key: "no_decrypt", label: "Keep 3DS, PS3, and Wii U dumps encrypted", kind: "bool" },
+		{ key: "no_compress", label: "Keep files in their current format", kind: "bool" },
 		{ key: "filter_regex", label: "Name matches (regex)", kind: "lines" },
 		{ key: "filter_regex_exclude", label: "Name excludes (regex)", kind: "lines" },
 		{ key: "filter_language", label: "Languages", kind: "list" },

@@ -134,7 +134,7 @@ pub(super) async fn probe_title(
 /// Whether a decrypt of the unit at `basis` finds 3DS keys: the build
 /// carries them, or a key file given with `keys` or found from `basis`
 /// supplied them.
-fn has_ctr_keys(keys: Option<&Path>, basis: &Path) -> bool {
+pub(super) fn has_ctr_keys(keys: Option<&Path>, basis: &Path) -> bool {
     use crate::nintendo::ctr::constants::{common_key, key_x};
     crate::keys::console::prepare_any(keys, Some(basis)).is_ok()
         && key_x(0).is_ok()

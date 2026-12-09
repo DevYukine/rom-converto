@@ -70,6 +70,10 @@ pub struct OrganizeCommand {
     #[arg(long, require_equals = true, default_missing_value = "true", num_args = 0..=1)]
     pub no_decrypt: Option<bool>,
 
+    /// Copy files in their current format instead of compressing them (NSP stays NSP, carts stay unzipped). An encrypted 3DS ROM is only decrypted, a 3DS CDN title becomes a .cia, and Wii U CDN titles are skipped. Cue and gdi sets still convert to CHD. Cannot be combined with --bundle. Bare flag or =true enables; =false disables, overriding the config
+    #[arg(long, require_equals = true, default_missing_value = "true", num_args = 0..=1)]
+    pub no_compress: Option<bool>,
+
     /// Maximum directory depth. 1 = top level only. Omit for unlimited
     #[arg(long = "max-depth", value_name = "N")]
     pub max_depth: Option<usize>,
@@ -275,6 +279,7 @@ impl OrganizeCommand {
             no_trim: self.no_trim,
             no_migrate: self.no_migrate,
             no_decrypt: self.no_decrypt,
+            no_compress: self.no_compress,
             allow_encrypted: self.allow_encrypted.then_some(true),
             input_exclude: explicit_empty(self.input_exclude.clone()),
             filter_regex: explicit_empty(self.filter_regex.clone()),
@@ -526,6 +531,7 @@ mod tests {
         assert_eq!(options.no_trim, None);
         assert_eq!(options.no_migrate, None);
         assert_eq!(options.no_decrypt, None);
+        assert_eq!(options.no_compress, None);
         assert_eq!(options.only_retail, None);
         assert_eq!(options.single, None);
         assert_eq!(options.prefer_verified, None);
@@ -626,6 +632,7 @@ mod tests {
             no_trim: Some(flag),
             no_migrate: Some(flag),
             no_decrypt: Some(flag),
+            no_compress: Some(flag),
             prefer_filename_regex: Some(vec!["Other".to_string()]),
             prefer_game_regex: Some(vec!["Other".to_string()]),
             prefer_good: Some(flag),
@@ -767,6 +774,27 @@ mod tests {
             parse(&["bin", "organize", "./library", "--no-decrypt=false"]).spelled_options();
         apply_organize_defaults(&mut options, None, Some(&config));
         assert_eq!(options.no_decrypt, Some(false));
+    }
+
+    #[test]
+    fn no_compress_takes_explicit_values_over_the_config() {
+        use rom_converto_lib::config::OrganizeDefaults;
+        use rom_converto_lib::runner::defaults::apply_organize_defaults;
+
+        let bare = parse(&["bin", "organize", "./library", "--no-compress"]);
+        assert_eq!(bare.spelled_options().no_compress, Some(true));
+
+        let config = OrganizeDefaults {
+            no_compress: Some(true),
+            ..Default::default()
+        };
+        let mut options = parse(&["bin", "organize", "./library"]).spelled_options();
+        apply_organize_defaults(&mut options, None, Some(&config));
+        assert_eq!(options.no_compress, Some(true));
+        let mut options =
+            parse(&["bin", "organize", "./library", "--no-compress=false"]).spelled_options();
+        apply_organize_defaults(&mut options, None, Some(&config));
+        assert_eq!(options.no_compress, Some(false));
     }
 
     #[test]

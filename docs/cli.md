@@ -1584,7 +1584,7 @@ rom-converto patch apply game.sfc hack.bps patched.sfc
 rom-converto organize <INPUT> --output-dir <DIR> [--output-template <TEMPLATE>] [--dat]
 rom-converto organize <INPUT> --output-dir <DIR> [--move] [--playlists] [--multi-disc-dirs] [--max-depth N]
 rom-converto organize <INPUT> --output-dir <DIR> [--on-conflict POLICY | -f] [--report FILE]
-rom-converto organize <INPUT> --output-dir <DIR> [--keys FILE] [--key FILE] [--seeddb FILE] [--allow-encrypted] [--bundle] [--no-trim] [--no-migrate] [--no-decrypt] [--api-base URL]
+rom-converto organize <INPUT> --output-dir <DIR> [--keys FILE] [--key FILE] [--seeddb FILE] [--allow-encrypted] [--bundle] [--no-trim] [--no-migrate] [--no-decrypt] [--no-compress] [--api-base URL]
 rom-converto organize <INPUT> --output-dir <DIR> [--dat] [--single] [--prefer-region USA,EUR,JPN] [--dir-letter] [--clean]
 ```
 
@@ -1633,6 +1633,7 @@ also one of its outputs.
 | `--no-trim` | Copy Xbox full disc images as they are instead of trimming them to XISO. Off by default |
 | `--no-migrate` | Copy CHD v1-4, GameCube GCZ, and Wii GCZ or WIA images as they are instead of migrating them to CHD v5 or RVZ. Off by default |
 | `--no-decrypt` | Never decrypt: keep 3DS, PS3, and Wii U dumps encrypted. An encrypted 3DS ROM is compressed as it is, a 3DS CDN title becomes an encrypted `.cia`, and an encrypted PS3 ISO or a Wii U `.wud` or `.wux` is copied. A Wii U CDN title and a split `.wud` set are skipped with a reason, since they only convert to WUA. Cannot be combined with `--bundle`. Off by default |
+| `--no-compress` | Copy files in their current format instead of compressing them: an NSP stays an NSP, a cartridge ROM stays unzipped, and a disc image stays an ISO, `.wud`, or `.wux`. An encrypted 3DS ROM is only decrypted, keeping its extension (copied as is with `--no-decrypt`, or without keys under `--allow-encrypted`), and a 3DS CDN title becomes a `.cia`. A Wii U CDN title and a split `.wud` set are skipped with a reason, since they only convert to WUA. Cue and gdi sets still convert to CHD. Cannot be combined with `--bundle`. Off by default |
 | `--api-base <URL>` | Playmatch API base URL for this run. Defaults to the public instance |
 | `--verify-after` | Verify each written archive, copy, or converted output right after writing it: size and CRC32 for archives (zip, 7z, tar, tar.gz) and copies, plus TorrentZip/RVZSTD structure for zips; conversions run the format's own verify. An archive, copy, or conversion whose post-write verification fails fails its row. Conversions whose format has no output check (3DS, Wii U, Xbox, Xbox 360, and PS3) fail as unverified and keep their source. A failed check also drops the output's `--clean` protection (the invalid output is swept as stale by the same or a later `--clean` run), while an output whose check could not run is kept |
 
@@ -1640,18 +1641,18 @@ Per-console targets:
 
 | Console | Target |
 |---|---|
-| GameCube | RVZ. A GCZ is copied as is with `--no-migrate` |
-| Wii | RVZ. CDN dumps become a `.wad`. A GCZ or WIA is copied as is with `--no-migrate` |
-| Nintendo 3DS | Z3DS (`.zcci`, `.zcia`, ...), or an Azahar bundle with `--bundle`. An encrypted ROM is decrypted first when 3DS keys are available, and refused without keys unless `--allow-encrypted`. CDN dumps become a decrypted `.zcia`. With `--no-decrypt`, an encrypted ROM is compressed as it is and CDN dumps become an encrypted `.cia` |
-| Switch | NSZ / XCZ; needs `prod.keys` |
-| Wii U | WUA. CDN dumps become a `.wua`. With `--no-decrypt`, a `.wud` or `.wux` is copied as is, and CDN dumps and split `.wud` sets are skipped |
-| PS1, PS2, Saturn, Sega CD, Dreamcast (`.cue` or `.gdi`), LaserDisc | CHD |
-| PSP | CSO |
+| GameCube | RVZ. A GCZ is copied as is with `--no-migrate`, an ISO with `--no-compress` |
+| Wii | RVZ. CDN dumps become a `.wad`. A GCZ or WIA is copied as is with `--no-migrate`, an ISO or WBFS with `--no-compress` |
+| Nintendo 3DS | Z3DS (`.zcci`, `.zcia`, ...), or an Azahar bundle with `--bundle`. An encrypted ROM is decrypted first when 3DS keys are available, and refused without keys unless `--allow-encrypted`. CDN dumps become a decrypted `.zcia`. With `--no-decrypt`, an encrypted ROM is compressed as it is and CDN dumps become an encrypted `.cia`. With `--no-compress`, an encrypted ROM is only decrypted, anything else is copied as is, and CDN dumps become a `.cia` |
+| Switch | NSZ / XCZ; needs `prod.keys`. Copied as is with `--no-compress` |
+| Wii U | WUA. CDN dumps become a `.wua`. With `--no-decrypt` or `--no-compress`, a `.wud` or `.wux` is copied as is, and CDN dumps and split `.wud` sets are skipped |
+| PS1, PS2, Saturn, Sega CD, Dreamcast (`.cue` or `.gdi`), LaserDisc | CHD. A single-file image is copied as is with `--no-compress`; a cue or gdi set still converts |
+| PSP | CSO, or copied as is with `--no-compress` |
 | Xbox (full disc image) | XISO (the game partition), or copied as is with `--no-trim` |
-| Xbox 360 disc | ZAR |
+| Xbox 360 disc | ZAR, or copied as is with `--no-compress` |
 | PS3 (encrypted ISO) | decrypted ISO; the disc key comes from `--key`, a sibling `.dkey` or `.key`, `ps3_disc.keys`, or the embedded key database. Copied as is with `--no-decrypt` |
 | CHD v1-v4 | CHD v5, or copied as is with `--no-migrate` |
-| Cartridge ROMs, Nintendo DS | ZIP (TorrentZip; RVZSTD with `--zip-format rvzstd`), or 7z, tar, tar.gz with `--archive-format` |
+| Cartridge ROMs, Nintendo DS | ZIP (TorrentZip; RVZSTD with `--zip-format rvzstd`), or 7z, tar, tar.gz with `--archive-format`. Copied unzipped with `--no-compress`, under the headerless extension when `--remove-headers` strips a header |
 | already in its target format | copied unchanged, or hardlinked, symlinked, or reflinked with `--link-mode` |
 | anything unrecognized | skipped |
 
@@ -1681,7 +1682,7 @@ the container is self-consistent, not that this source produced it.
 
 ### 3DS CDN dumps
 
-`organize` recognizes a 3DS CDN title folder without any flag. Its direct children are a `tmd` file (`tmd` or `tmd.<n>`), the content files (`00000000`, ...), and optionally a `cetk` or `.tik` ticket. A zip, 7z, tar, or rar archive that holds exactly one such title, at its root or in one folder, is recognized too. Each title becomes one decrypted `.zcia` in the 3DS output folder, named after the folder or archive. With `--no-decrypt` it becomes an encrypted `.cia` instead.
+`organize` recognizes a 3DS CDN title folder without any flag. Its direct children are a `tmd` file (`tmd` or `tmd.<n>`), the content files (`00000000`, ...), and optionally a `cetk` or `.tik` ticket. A zip, 7z, tar, or rar archive that holds exactly one such title, at its root or in one folder, is recognized too. Each title becomes one decrypted `.zcia` in the 3DS output folder, named after the folder or archive. With `--no-decrypt` it becomes an encrypted `.cia` instead, and with `--no-compress` alone a decrypted `.cia`.
 
 - A title without a ticket gets one forged from the title ID and checked against the content hash. Nothing is ever written into the input folder.
 - An archive that holds several CDN titles is skipped with a reason. A folder whose TMD is neither a 3DS, a Wii U, nor a Wii title is left alone.
@@ -1693,8 +1694,8 @@ the container is self-consistent, not that this source produced it.
 
 `organize` recognizes a Wii U CDN title folder, or a zip, 7z, tar, or rar archive that holds one
 title, the same way `wup cdn-to-wua` reads it (see [wup](#wup-wii-u)). Each title becomes one
-`.wua` in the Wii U output folder, named after the folder or archive. With `--no-decrypt` the
-title is skipped, since a WUA holds decrypted content only.
+`.wua` in the Wii U output folder, named after the folder or archive. With `--no-decrypt` or
+`--no-compress` the title is skipped, since a WUA holds decrypted, compressed content only.
 
 - A title without a ticket derives its key the same way `wup cdn-to-wua` does.
 - With `--move`, the title's files are deleted after the `.wua` was written. Files the `.wua` does not hold, such as an older `tmd.<N>` or a `notes.txt`, stay. An archive is deleted only when every entry went into the `.wua`.
@@ -1713,7 +1714,7 @@ in the Wii output folder, `Wii/<name>.wad`, named after the folder or archive.
 
 ### 3DS bundles
 
-`--bundle` packs each 3DS base game with its newest update and newest DLC, matched by title ID, into one Azahar bundle named after the base game. Bundles need decrypted members, so `--bundle` cannot be combined with `--no-decrypt`, also when either comes from the config file. The extension follows the base: `.bcci` for a cartridge (`.3ds`, `.cci`), `.bcia` for a CIA, `.bcxi` for a CXI. Bundles need Azahar 2127.0 or newer (see [Formats](formats.md#bundle-roms)). A base game with no update or DLC still becomes a one-member bundle, so a later update can merge into it.
+`--bundle` packs each 3DS base game with its newest update and newest DLC, matched by title ID, into one Azahar bundle named after the base game. Bundles need decrypted, compressed members, so `--bundle` cannot be combined with `--no-decrypt` or `--no-compress`, also when either comes from the config file. The extension follows the base: `.bcci` for a cartridge (`.3ds`, `.cci`), `.bcia` for a CIA, `.bcxi` for a CXI. Bundles need Azahar 2127.0 or newer (see [Formats](formats.md#bundle-roms)). A base game with no update or DLC still becomes a one-member bundle, so a later update can merge into it.
 
 These stay separate files: an update or DLC without a base, a title with more than one base game, a patched game, and members that stay encrypted (no keys, or `--allow-encrypted`). When the input holds several versions of an update or DLC, only the newest is bundled. The older ones are skipped and keep their sources.
 

@@ -150,6 +150,11 @@ pub(crate) async fn organize(
             "--bundle cannot be combined with --no-decrypt: bundles need decrypted members",
         ));
     }
+    if req.options.bundle == Some(true) && req.options.no_compress == Some(true) {
+        return Err(invalid_arg(
+            "--bundle cannot be combined with --no-compress: bundles need compressed members",
+        ));
+    }
 
     let scanned = crate::dat::units::collect_units(&root, req.options.max_depth, &cancel)
         .await
@@ -1584,7 +1589,8 @@ async fn execute_unit(
     // Linked sources must be plain files: retained or fallback archive
     // members and patched ROMs live in temp directories. A link also cannot
     // carry a rewritten payload, so a header strip or trim pad places as a
-    // copy too.
+    // copy too. Without 3DS keys, `allow_encrypted` copies an image
+    // `no_compress` only decrypts as it is.
     let demote_reason = if matches!(plan.action, Action::Link) {
         if plan.strip > 0 || plan.pad > 0 {
             Some("copied: link cannot carry a stripped/padded payload")
@@ -1593,12 +1599,43 @@ async fn execute_unit(
         } else {
             None
         }
+    } else if plan.decrypts_only()
+        && req.options.allow_encrypted == Some(true)
+        && !bundle::has_ctr_keys(req.options.keys.as_deref(), &primary)
+    {
+        Some("copied as it is: no 3DS keys to decrypt it")
     } else {
         None
     };
 
+    // A fallback extraction lives only for this plan: placement may move it
+    // into place instead of copying it. Only unix zip/7z/tar extractions
+    // qualify: they are created with the default file mode, while unrar
+    // applies archive attributes and a Windows temp file keeps the temp
+    // dir's ACL.
+    let consume_source = cfg!(unix)
+        && fallback.is_some()
+        && patched.is_none()
+        && !ext_of(&primary).eq_ignore_ascii_case("rar");
+    let place = |demote_reason| {
+        place::run_place(
+            req,
+            plan,
+            unit,
+            own_sources,
+            source,
+            consume_source,
+            demote_reason,
+            archive_format,
+            link_mode,
+            guards,
+            progress,
+            file_progress,
+            cancel,
+        )
+    };
     match &plan.action {
-        Action::Convert { op, format, .. } => {
+        Action::Convert { op, format, .. } if demote_reason.is_none() => {
             // A dry run mirrors a source this run frees: the desired path
             // still exists, but a real run finds it gone, so the plan is
             // a new output rather than what the child would see on disk.
@@ -1618,7 +1655,7 @@ async fn execute_unit(
                     elapsed_ms: elapsed_ms(unit_started),
                 });
             }
-            run_conversion(
+            let row = run_conversion(
                 req,
                 plan,
                 unit,
@@ -1631,34 +1668,26 @@ async fn execute_unit(
                 file_progress,
                 cancel,
             )
-            .await
+            .await?;
+            // With keys found, a decrypt can still fail (a missing seed or
+            // ticket). Under `allow_encrypted` the image is then copied as it
+            // is, as the compress path compresses it as it is.
+            if plan.decrypts_only()
+                && req.options.allow_encrypted == Some(true)
+                && row.status == FileStatus::Failed
+                && row.verify.is_none()
+            {
+                progress.warn(&format!(
+                    "{}: not decrypted, copying it as it is: {}",
+                    primary.display(),
+                    row.detail.as_deref().unwrap_or("the decrypt failed")
+                ));
+                return place(Some("copied as it is: it could not be decrypted")).await;
+            }
+            Ok(row)
         }
-        Action::Zip | Action::Copy | Action::Link => {
-            // A fallback extraction lives only for this plan: placement may
-            // move it into place instead of copying it. Only unix zip/7z/tar
-            // extractions qualify: they are created with the default file
-            // mode, while unrar applies archive attributes and a Windows
-            // temp file keeps the temp dir's ACL.
-            let consume_source = cfg!(unix)
-                && fallback.is_some()
-                && patched.is_none()
-                && !ext_of(&primary).eq_ignore_ascii_case("rar");
-            place::run_place(
-                req,
-                plan,
-                unit,
-                own_sources,
-                source,
-                consume_source,
-                demote_reason,
-                archive_format,
-                link_mode,
-                guards,
-                progress,
-                file_progress,
-                cancel,
-            )
-            .await
+        Action::Convert { .. } | Action::Zip | Action::Copy | Action::Link => {
+            place(demote_reason).await
         }
     }
 }
@@ -1714,11 +1743,12 @@ async fn run_conversion(
         RefusalCause::Realized => unreachable!("realized keeps return above"),
     });
     // A plan-time encrypted 3DS image is decrypted into scratch and
-    // compressed from there. The compress child settles the conflict before
-    // it reads its input, so nothing is decrypted for an output it keeps.
-    // Under overwrite-invalid only the child's verify tells whether it
-    // rewrites, so the image is decrypted for a rewrite it may skip.
-    let decrypting = operation == "ctr.decrypt";
+    // compressed from there, unless `no_compress` decrypts it straight to
+    // its output. The compress child settles the conflict before it reads
+    // its input, so nothing is decrypted for an output it keeps. Under
+    // overwrite-invalid only the child's verify tells whether it rewrites,
+    // so the image is decrypted for a rewrite it may skip.
+    let decrypting = operation == "ctr.decrypt" && !plan.decrypts_only();
     let scratch = if decrypting
         && !dry_run
         && convert_keep_reason.is_none()
@@ -1788,9 +1818,11 @@ async fn run_conversion(
                 child.options.cleanup = Some(false);
             }
             if ctr_cdn {
-                // Under `no_decrypt` the title stays an encrypted `.cia`.
+                // Under `no_decrypt` the title stays an encrypted `.cia`, and
+                // under `no_compress` a decrypted one. Compressing without
+                // decrypting is refused, so `no_decrypt` also skips it.
                 let decrypt = req.options.no_decrypt != Some(true);
-                child.options.compress = Some(decrypt);
+                child.options.compress = Some(decrypt && req.options.no_compress != Some(true));
                 child.options.decrypt = Some(decrypt);
                 child.options.ensure_ticket_exists = Some(true);
             }
@@ -3828,31 +3860,38 @@ mod tests {
         }
     }
 
-    /// Bundles need decrypted members: `bundle` with `no_decrypt` is
-    /// rejected up front, whether `bundle` comes from the request or from
-    /// the config file.
+    /// Bundles need decrypted, compressed members: `bundle` with
+    /// `no_decrypt` or `no_compress` is rejected up front, whether `bundle`
+    /// comes from the request or from the config file.
     #[tokio::test]
-    async fn bundle_is_rejected_with_no_decrypt() {
+    async fn bundle_is_rejected_with_no_decrypt_or_no_compress() {
         let lib = TempDir::new().unwrap();
         let out = TempDir::new().unwrap();
         let config = lib.path().join("converto.toml");
         std::fs::write(&config, "[organize]\nbundle = true\n").unwrap();
 
-        let mut flag = organize_request(lib.path(), Some(out.path()), false);
-        flag.options.bundle = Some(true);
-        let mut from_config = organize_request(lib.path(), Some(out.path()), false);
-        from_config.config = Some(config);
-        for mut req in [flag, from_config] {
-            req.options.no_decrypt = Some(true);
-            let err =
-                crate::runner::run_request(req, &RecordingProgress::default(), CancelToken::new())
-                    .await
-                    .unwrap_err()
-                    .to_string();
-            assert!(
-                err.contains("--bundle") && err.contains("--no-decrypt"),
-                "{err}"
-            );
+        let set_no_decrypt = |options: &mut RunOptions| options.no_decrypt = Some(true);
+        let set_no_compress = |options: &mut RunOptions| options.no_compress = Some(true);
+        for (set, name) in [
+            (&set_no_decrypt as &dyn Fn(&mut RunOptions), "--no-decrypt"),
+            (&set_no_compress, "--no-compress"),
+        ] {
+            let mut flag = organize_request(lib.path(), Some(out.path()), false);
+            flag.options.bundle = Some(true);
+            let mut from_config = organize_request(lib.path(), Some(out.path()), false);
+            from_config.config = Some(config.clone());
+            for mut req in [flag, from_config] {
+                set(&mut req.options);
+                let err = crate::runner::run_request(
+                    req,
+                    &RecordingProgress::default(),
+                    CancelToken::new(),
+                )
+                .await
+                .unwrap_err()
+                .to_string();
+                assert!(err.contains("--bundle") && err.contains(name), "{err}");
+            }
         }
     }
 
@@ -9807,45 +9846,60 @@ mod tests {
         }
     }
 
-    /// Under `no_decrypt` a lone `.wud` is copied, but a split set is
-    /// skipped with a reason: copying it would place only its first part, so
-    /// `--move` keeps every part.
+    /// Under `no_decrypt` or `no_compress` a lone `.wud` is copied, but a
+    /// split set is skipped with a reason, its other parts with it: copying
+    /// it would place only its first part, so `--move` keeps every part.
     #[tokio::test]
-    async fn no_decrypt_copies_a_wud_and_skips_a_split_set() {
-        let lib = TempDir::new().unwrap();
-        let out = TempDir::new().unwrap();
-        let parts = ["game_part1.wud", "game_part2.wud", "game_part3.wud"];
-        for name in parts {
-            std::fs::write(lib.path().join(name), b"part").unwrap();
-        }
-        std::fs::write(lib.path().join("Lone.wud"), b"disc").unwrap();
-        let mut req = organize_request(lib.path(), Some(out.path()), false);
-        req.options.move_source = Some(true);
-        req.options.no_decrypt = Some(true);
-        let response = organize(req, &RecordingProgress::default(), CancelToken::new())
-            .await
-            .unwrap();
-        let Some(RunData::Organize(data)) = response.data else {
-            panic!("expected organize data");
-        };
+    async fn no_decrypt_or_no_compress_copies_a_wud_and_skips_a_split_set() {
+        let set_no_decrypt = |options: &mut RunOptions| options.no_decrypt = Some(true);
+        let set_no_compress = |options: &mut RunOptions| options.no_compress = Some(true);
+        for set_flag in [
+            &set_no_decrypt as &dyn Fn(&mut RunOptions),
+            &set_no_compress,
+        ] {
+            let lib = TempDir::new().unwrap();
+            let out = TempDir::new().unwrap();
+            let parts = ["game_part1.wud", "game_part2.wud", "game_part3.wud"];
+            for name in parts {
+                std::fs::write(lib.path().join(name), b"part").unwrap();
+            }
+            std::fs::write(lib.path().join("Lone.wud"), b"disc").unwrap();
+            let mut req = organize_request(lib.path(), Some(out.path()), false);
+            req.options.move_source = Some(true);
+            set_flag(&mut req.options);
+            let response = organize(req, &RecordingProgress::default(), CancelToken::new())
+                .await
+                .unwrap();
+            let Some(RunData::Organize(data)) = response.data else {
+                panic!("expected organize data");
+            };
 
-        let set = row_for(&data, "game_part1.wud");
-        assert_eq!(set.status, FileStatus::Skipped, "{set:?}");
-        assert!(
-            set.detail.as_deref().is_some_and(|d| d.contains("split")),
-            "{set:?}"
-        );
-        for name in parts {
-            assert!(lib.path().join(name).exists(), "{name} must survive");
+            let set = row_for(&data, "game_part1.wud");
+            assert_eq!(set.status, FileStatus::Skipped, "{set:?}");
+            assert!(
+                set.detail.as_deref().is_some_and(|d| d.contains("split")),
+                "{set:?}"
+            );
+            for name in &parts[1..] {
+                let part = row_for(&data, name);
+                assert_eq!(
+                    part.detail.as_deref(),
+                    Some("skipped with game_part1.wud"),
+                    "{part:?}"
+                );
+            }
+            for name in parts {
+                assert!(lib.path().join(name).exists(), "{name} must survive");
+            }
+            let lone = row_for(&data, "Lone.wud");
+            assert_eq!(lone.status, FileStatus::Ok, "{lone:?}");
+            let wiiu = crate::info::console_label(crate::info::DetectedConsole::Wup).unwrap();
+            assert_eq!(
+                std::fs::read(out.path().join(wiiu).join("Lone.wud")).unwrap(),
+                b"disc"
+            );
+            assert!(!lib.path().join("Lone.wud").exists());
         }
-        let lone = row_for(&data, "Lone.wud");
-        assert_eq!(lone.status, FileStatus::Ok, "{lone:?}");
-        let wiiu = crate::info::console_label(crate::info::DetectedConsole::Wup).unwrap();
-        assert_eq!(
-            std::fs::read(out.path().join(wiiu).join("Lone.wud")).unwrap(),
-            b"disc"
-        );
-        assert!(!lib.path().join("Lone.wud").exists());
     }
 
     /// A `.gdi` set converts as one unit under `--move`: the CHD is
@@ -10231,9 +10285,6 @@ mod tests {
         }
     }
 
-    /// Without 3DS keys an encrypted cartridge image the plan meant to
-    /// decrypt keeps today's outcome: refused, or compressed as it is under
-    /// `allow_encrypted`, with no scratch left behind.
     /// An encrypted cartridge image: a 0x20-byte exheader in a two media
     /// unit partition gives the decryptor ciphertext, so it needs a key.
     fn encrypted_cci() -> Vec<u8> {
@@ -10248,6 +10299,9 @@ mod tests {
         bytes
     }
 
+    /// Without 3DS keys an encrypted cartridge image the plan meant to
+    /// decrypt keeps today's outcome: refused, or compressed as it is under
+    /// `allow_encrypted`, with no scratch left behind.
     #[cfg(not(feature = "embedded-keys"))]
     #[tokio::test]
     async fn an_encrypted_cci_without_keys_is_compressed_as_it_is_only_when_allowed() {
@@ -10295,6 +10349,100 @@ mod tests {
         assert_eq!(row.action, "ctr.compress");
         assert_eq!(row.status, FileStatus::Ok, "{:?}", row.detail);
         assert!(out.path().join("3DS").join("Game.zcci").exists());
+    }
+
+    /// Under `no_compress` without 3DS keys, an encrypted cartridge image
+    /// the plan only decrypts is refused, or copied as it is under
+    /// `allow_encrypted`.
+    #[cfg(not(feature = "embedded-keys"))]
+    #[tokio::test]
+    async fn no_compress_without_keys_copies_an_encrypted_cci_only_when_allowed() {
+        let lib = TempDir::new().unwrap();
+        let out = TempDir::new().unwrap();
+        let bytes = encrypted_cci();
+        std::fs::write(lib.path().join("Game.cci"), &bytes).unwrap();
+        let output = out.path().join("3DS").join("Game.cci");
+
+        for (allow, action, status) in [
+            (false, "ctr.decrypt", FileStatus::Failed),
+            (true, "copy", FileStatus::Ok),
+        ] {
+            let mut req = organize_request(lib.path(), Some(out.path()), false);
+            req.options.no_compress = Some(true);
+            req.options.allow_encrypted = Some(allow);
+            let response = organize(req, &RecordingProgress::default(), CancelToken::new())
+                .await
+                .unwrap();
+            let Some(RunData::Organize(data)) = response.data else {
+                panic!("expected organize data");
+            };
+            let row = row_for(&data, "Game.cci");
+            assert_eq!(row.action, action, "{allow}");
+            assert_eq!(row.status, status, "{allow}: {:?}", row.detail);
+            assert_eq!(output.exists(), allow, "{allow}");
+        }
+        assert_eq!(std::fs::read(&output).unwrap(), bytes);
+    }
+
+    /// With keys found, an image whose decrypt still fails (a seeded title
+    /// without its seed) is refused, or copied as it is under
+    /// `allow_encrypted`.
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn no_compress_copies_an_image_it_cannot_decrypt_only_when_allowed() {
+        use crate::nintendo::ctr::constants::{NCCH_FLAGS_OFFSET, NCCH_FLAGS7_SEED_CRYPTO};
+        let lib = TempDir::new().unwrap();
+        let out = TempDir::new().unwrap();
+        let mut bytes = encrypted_cci();
+        bytes[0x800 + NCCH_FLAGS_OFFSET + 7] |= NCCH_FLAGS7_SEED_CRYPTO;
+        std::fs::write(lib.path().join("Game.cci"), &bytes).unwrap();
+        let output = out.path().join("3DS").join("Game.cci");
+
+        for (allow, action, status) in [
+            (false, "ctr.decrypt", FileStatus::Failed),
+            (true, "copy", FileStatus::Ok),
+        ] {
+            let mut req = organize_request(lib.path(), Some(out.path()), false);
+            req.options.no_compress = Some(true);
+            req.options.allow_encrypted = Some(allow);
+            let response = organize(req, &RecordingProgress::default(), CancelToken::new())
+                .await
+                .unwrap();
+            let Some(RunData::Organize(data)) = response.data else {
+                panic!("expected organize data");
+            };
+            let row = row_for(&data, "Game.cci");
+            assert_eq!(row.action, action, "{allow}");
+            assert_eq!(row.status, status, "{allow}: {:?}", row.detail);
+            assert_eq!(output.exists(), allow, "{allow}");
+        }
+        assert_eq!(std::fs::read(&output).unwrap(), bytes);
+    }
+
+    /// With `no_compress` and `no_decrypt` together an encrypted cartridge
+    /// image is copied as it is, keys or not.
+    #[tokio::test]
+    async fn no_compress_and_no_decrypt_copy_an_encrypted_cci() {
+        let lib = TempDir::new().unwrap();
+        let out = TempDir::new().unwrap();
+        let bytes = encrypted_cci();
+        std::fs::write(lib.path().join("Game.cci"), &bytes).unwrap();
+        let mut req = organize_request(lib.path(), Some(out.path()), false);
+        req.options.no_compress = Some(true);
+        req.options.no_decrypt = Some(true);
+        let response = organize(req, &RecordingProgress::default(), CancelToken::new())
+            .await
+            .unwrap();
+        let Some(RunData::Organize(data)) = response.data else {
+            panic!("expected organize data");
+        };
+        let row = row_for(&data, "Game.cci");
+        assert_eq!(row.action, "copy");
+        assert_eq!(row.status, FileStatus::Ok, "{:?}", row.detail);
+        assert_eq!(
+            std::fs::read(out.path().join("3DS").join("Game.cci")).unwrap(),
+            bytes
+        );
     }
 
     mod ctr_bundle;
