@@ -24,9 +24,13 @@
 //! and a template whose every component resolves empty is an error.
 //! Unknown tokens are left as literal text.
 
-use crate::info::{ContentKind, DetectedConsole, InfoResult, console_label, retro::RetroDetails};
+use crate::info::{
+    ContentKind, DetectedConsole, InfoResult, Ps3Info, PspInfo, PsxInfo, console_label,
+    retro::RetroDetails,
+};
 use crate::microsoft::xex::XexInfo;
 use crate::nintendo::nx::info::CnmtTitleKind;
+use crate::sony::DiscContent;
 use crate::util::frontends;
 use anyhow::{Result, bail};
 use std::path::{Path, PathBuf};
@@ -226,6 +230,8 @@ impl TemplateTokens {
             InfoResult::Nup(n) => {
                 tokens.console = console_label(DetectedConsole::Nup).map(str::to_string);
                 if let Some(p) = n.packages.first() {
+                    tokens.title = p.name.clone().and_then(non_empty);
+                    tokens.title_id = p.program_id.clone().and_then(non_empty);
                     tokens.version = Some(p.version.to_string());
                     tokens.display_version = p.display_version.clone().and_then(non_empty);
                     tokens.content_type = kind_name(match p.kind.as_str() {
@@ -239,57 +245,50 @@ impl TemplateTokens {
             InfoResult::Nxar(_) => {
                 tokens.console = console_label(DetectedConsole::Nxar).map(str::to_string);
             }
-            InfoResult::Chd(_) => {
+            InfoResult::Chd(c) => {
+                fill_disc_content(&mut tokens, c.content.as_ref());
                 tokens.console = console_label(DetectedConsole::Chd).map(str::to_string);
             }
-            InfoResult::Cso(_) => {
+            InfoResult::Cso(c) => {
+                fill_disc_content(&mut tokens, c.content.as_ref());
                 tokens.console = console_label(DetectedConsole::Cso).map(str::to_string);
             }
             InfoResult::Xbox(x) => {
                 tokens.console = console_label(DetectedConsole::Xbox).map(str::to_string);
                 if let Some(xbe) = &x.xbe {
+                    fill_title_meta(
+                        &mut tokens,
+                        non_empty(xbe.title_name.clone()),
+                        &xbe.title_id_code,
+                        &xbe.region_names,
+                    );
                     tokens.version = Some(xbe.version.to_string());
                     // The XBE certificate counts discs from 0.
                     tokens.disc = Some((u64::from(xbe.disc_number) + 1).to_string());
                 } else if let Some(xex) = &x.xex {
-                    (tokens.version, tokens.disc) = xex_version_disc(xex);
+                    fill_xex(&mut tokens, xex);
                 }
             }
             InfoResult::Xenon(z) => {
                 tokens.console = console_label(DetectedConsole::Xenon).map(str::to_string);
                 if let Some(xex) = &z.xex {
-                    (tokens.version, tokens.disc) = xex_version_disc(xex);
+                    fill_xex(&mut tokens, xex);
                 }
             }
             InfoResult::Ps3(p) => {
-                tokens.title = p.title.clone().and_then(non_empty);
-                tokens.title_id = p.title_id.clone().and_then(non_empty);
-                tokens.region = p.region.clone().and_then(non_empty);
+                fill_ps3(&mut tokens, p);
                 tokens.console = console_label(DetectedConsole::Ps3).map(str::to_string);
-                tokens.serial = p.title_id.clone().and_then(non_empty);
-                tokens.version = p
-                    .app_ver
-                    .clone()
-                    .and_then(non_empty)
-                    .or_else(|| p.version.clone().and_then(non_empty));
-                tokens.content_type = kind_name(p.content_kind);
             }
             InfoResult::Psx(p) => {
-                tokens.title_id = p.title_id.clone().and_then(non_empty);
+                fill_psx(&mut tokens, p);
                 tokens.console = match p.console.as_str() {
                     "PS1" | "PS2" => Some(p.console.clone()),
                     _ => None,
                 };
-                tokens.serial = p.title_id.clone().and_then(non_empty);
-                tokens.version = p.version.clone().and_then(non_empty);
             }
             InfoResult::Psp(p) => {
-                tokens.title = p.title.clone().and_then(non_empty);
-                tokens.title_id = p.title_id.clone().and_then(non_empty);
+                fill_psp(&mut tokens, p);
                 tokens.console = console_label(DetectedConsole::Psp).map(str::to_string);
-                tokens.serial = p.title_id.clone().and_then(non_empty);
-                tokens.version = p.version.clone().and_then(non_empty);
-                tokens.content_type = kind_name(p.content_kind);
             }
             InfoResult::LaserDisc(_) => {
                 tokens.console = console_label(DetectedConsole::LaserDisc).map(str::to_string);
@@ -360,6 +359,7 @@ impl TemplateTokens {
             InfoResult::Retro(r) => {
                 tokens.console = Some(retro_label(&r.details).to_string());
                 tokens.version = retro_version(&r.details);
+                fill_retro_meta(&mut tokens, &r.details);
             }
         }
 
@@ -479,13 +479,110 @@ pub(crate) fn ctr_display_version(version: u16) -> String {
     )
 }
 
-/// `{version}` and `{disc}` from an Xbox 360 XEX. Its disc number counts
-/// from 1; 0 means the header carries none.
-fn xex_version_disc(xex: &XexInfo) -> (Option<String>, Option<String>) {
-    (
-        non_empty(xex.version.clone()),
-        (xex.disc_number > 0).then(|| xex.disc_number.to_string()),
-    )
+/// `{title}`, `{titleId}`, `{serial}` and `{region}` for a title whose ID
+/// code doubles as its serial.
+fn fill_title_meta(
+    tokens: &mut TemplateTokens,
+    title: Option<String>,
+    id: &str,
+    regions: &[String],
+) {
+    tokens.title = title;
+    tokens.title_id = non_empty(id.to_string());
+    tokens.serial = tokens.title_id.clone();
+    tokens.region = non_empty(regions.join(", "));
+}
+
+/// The metadata tokens from an Xbox 360 XEX. Its disc number counts from 1;
+/// 0 means the header carries none.
+fn fill_xex(tokens: &mut TemplateTokens, xex: &XexInfo) {
+    fill_title_meta(
+        tokens,
+        xex.title_name.clone().and_then(non_empty),
+        &xex.title_id_hex,
+        &xex.region_names,
+    );
+    tokens.version = non_empty(xex.version.clone());
+    tokens.disc = (xex.disc_number > 0).then(|| xex.disc_number.to_string());
+}
+
+fn fill_ps3(tokens: &mut TemplateTokens, p: &Ps3Info) {
+    tokens.title = p.title.clone().and_then(non_empty);
+    tokens.title_id = p.title_id.clone().and_then(non_empty);
+    tokens.region = p.region.clone().and_then(non_empty);
+    tokens.serial = p.title_id.clone().and_then(non_empty);
+    tokens.version = p
+        .app_ver
+        .clone()
+        .and_then(non_empty)
+        .or_else(|| p.version.clone().and_then(non_empty));
+    tokens.content_type = kind_name(p.content_kind);
+}
+
+fn fill_psx(tokens: &mut TemplateTokens, p: &PsxInfo) {
+    tokens.title_id = p.title_id.clone().and_then(non_empty);
+    tokens.serial = p.title_id.clone().and_then(non_empty);
+    tokens.version = p.version.clone().and_then(non_empty);
+}
+
+fn fill_psp(tokens: &mut TemplateTokens, p: &PspInfo) {
+    tokens.title = p.title.clone().and_then(non_empty);
+    tokens.title_id = p.title_id.clone().and_then(non_empty);
+    tokens.serial = p.title_id.clone().and_then(non_empty);
+    tokens.version = p.version.clone().and_then(non_empty);
+    tokens.content_type = kind_name(p.content_kind);
+}
+
+/// The PlayStation metadata tokens of the disc inside a CHD or CSO.
+fn fill_disc_content(tokens: &mut TemplateTokens, content: Option<&DiscContent>) {
+    match content {
+        Some(DiscContent::Psx(p)) => fill_psx(tokens, p),
+        Some(DiscContent::Psp(p)) => fill_psp(tokens, p),
+        Some(DiscContent::Ps3(p)) => fill_ps3(tokens, p),
+        None => {}
+    }
+}
+
+/// `{title}`, `{titleId}`, `{serial}` and `{region}` from a cartridge or Sega
+/// disc header, for the systems whose header stores them.
+fn fill_retro_meta(tokens: &mut TemplateTokens, details: &RetroDetails) {
+    let regions = |r: &[String]| non_empty(r.join(", "));
+    let id = |s: &str| non_empty(s.to_string());
+    let (title, code, region) = match details {
+        RetroDetails::Snes(i) => (id(&i.title), None, i.region.clone()),
+        RetroDetails::N64(i) => (id(&i.internal_name), id(&i.game_id), i.region.clone()),
+        RetroDetails::GameBoy(i) => (id(&i.title), None, i.destination_name.clone()),
+        RetroDetails::Gba(i) => (id(&i.title), id(&i.game_code), i.region.clone()),
+        RetroDetails::MegaDrive(i) | RetroDetails::Sega32x(i) => (
+            id(&i.overseas_title).or_else(|| id(&i.domestic_title)),
+            id(&i.serial),
+            regions(&i.region),
+        ),
+        // An unset header reads as product code 0.
+        RetroDetails::MasterSystem(i) | RetroDetails::GameGear(i) => (
+            None,
+            (i.product_code != 0).then(|| i.product_code.to_string()),
+            i.region.clone(),
+        ),
+        RetroDetails::VirtualBoy(i) => (id(&i.title), id(&i.game_code), None),
+        RetroDetails::NeoGeoPocket(i) => (id(&i.title), None, None),
+        RetroDetails::Lynx(i) => (id(&i.cart_name), None, None),
+        RetroDetails::Atari7800(i) => (id(&i.title), None, None),
+        RetroDetails::SegaSaturn(i) => (id(&i.title), id(&i.product_number), regions(&i.regions)),
+        RetroDetails::SegaCd(i) => (
+            id(&i.overseas_title).or_else(|| id(&i.domestic_title)),
+            id(&i.serial),
+            regions(&i.region),
+        ),
+        RetroDetails::Dreamcast(i) => (id(&i.title), id(&i.product_number), regions(&i.regions)),
+        RetroDetails::Nes(_) | RetroDetails::WonderSwan(_) | RetroDetails::Fds(_) => {
+            (None, None, None)
+        }
+    };
+    tokens.title = title;
+    tokens.title_id = code.clone();
+    tokens.serial = code;
+    tokens.region = region.and_then(non_empty);
 }
 
 /// The header version of a cartridge or Sega disc, for the systems whose
@@ -723,12 +820,13 @@ mod tests {
     use crate::atari::handy::HandyInfo;
     use crate::bandai::ws::WsInfo;
     use crate::info::{
-        ChdInfo, CtrInfo, DolInfo, InfoResult, NtrInfo, NupInfo, NxFirmwareInfo, NxInfo, PbpInfo,
-        PkgInfo, Ps3Info, Ps4PkgInfo, Ps5PkgInfo, PspInfo, PsxInfo, RetroInfo, RvlInfo, VpkInfo,
-        WupInfo, XisoInfo, ZarInfo, retro::RetroDetails,
+        ChdInfo, CsoInfo, CtrInfo, DolInfo, InfoResult, NtrInfo, NupInfo, NxFirmwareInfo, NxInfo,
+        PbpInfo, PkgInfo, Ps3Info, Ps4PkgInfo, Ps5PkgInfo, PspInfo, PsxInfo, RetroInfo, RvlInfo,
+        VpkInfo, WupInfo, XisoInfo, ZarInfo, retro::RetroDetails,
     };
     use crate::microsoft::xbox::XbeInfo;
     use crate::microsoft::xdvdfs::PartitionKind;
+    use crate::nintendo::agb::AgbInfo;
     use crate::nintendo::ctr::info::{CtrSmdhInfo, CtrSmdhTitle};
     use crate::nintendo::dmg::DmgInfo;
     use crate::nintendo::nup::info::NupPackageInfo;
@@ -1753,5 +1851,157 @@ mod tests {
         ] {
             assert_eq!(base_title_id(id), base, "{id:016X}");
         }
+    }
+
+    /// `{title}`, `{titleId}`, `{serial}` and `{region}` of `info`.
+    fn meta(info: InfoResult) -> [String; 4] {
+        let t = TemplateTokens::new(Some(&info), Path::new("g.bin"), "out");
+        ["title", "titleId", "serial", "region"].map(|name| resolve_token(name, &t).unwrap())
+    }
+
+    fn retro(details: RetroDetails) -> InfoResult {
+        InfoResult::Retro(RetroInfo {
+            file_size: 0,
+            details,
+        })
+    }
+
+    #[test]
+    fn xbox_meta_comes_from_the_xbe_or_the_xex() {
+        let xbe = XbeInfo {
+            title_name: "Halo".to_string(),
+            title_id_code: "MS-004".to_string(),
+            region_names: vec!["North America".to_string(), "Japan".to_string()],
+            ..Default::default()
+        };
+        assert_eq!(
+            meta(xiso(Some(xbe), None)),
+            strings(["Halo", "MS-004", "MS-004", "North America, Japan"])
+        );
+        let xex = XexInfo {
+            title_name: Some("Halo 3".to_string()),
+            title_id_hex: "4D5307E6".to_string(),
+            region_names: vec!["NTSC-U".to_string()],
+            ..xex_info(1)
+        };
+        assert_eq!(
+            meta(xiso(None, Some(xex.clone()))),
+            strings(["Halo 3", "4D5307E6", "4D5307E6", "NTSC-U"])
+        );
+        let zar = InfoResult::Xenon(ZarInfo {
+            file_count: 0,
+            dir_count: 0,
+            logical_size: 0,
+            compressed_size: 0,
+            block_count: 0,
+            has_default_xex: true,
+            xex: Some(xex),
+            root_entries: Vec::new(),
+        });
+        assert_eq!(
+            meta(zar),
+            strings(["Halo 3", "4D5307E6", "4D5307E6", "NTSC-U"])
+        );
+    }
+
+    #[test]
+    fn retro_meta_comes_from_the_header() {
+        let gba = AgbInfo {
+            title: "TESTGAME".to_string(),
+            game_code: "ATSE".to_string(),
+            region: Some("USA".to_string()),
+            maker_code: String::new(),
+            version: 0,
+            header_checksum: 0,
+            computed_header_checksum: 0,
+            header_checksum_valid: true,
+            logo_valid: true,
+        };
+        assert_eq!(
+            meta(retro(RetroDetails::Gba(gba))),
+            strings(["TESTGAME", "ATSE", "ATSE", "USA"])
+        );
+        let saturn = SaturnInfo {
+            sector_size: 2048,
+            hardware_id: String::new(),
+            maker_id: String::new(),
+            product_number: "MK-81000".to_string(),
+            version: String::new(),
+            release_date: String::new(),
+            device_info: String::new(),
+            area_symbols: String::new(),
+            regions: vec!["Japan".to_string(), "USA".to_string()],
+            peripheral_symbols: String::new(),
+            peripherals: Vec::new(),
+            title: "NIGHTS".to_string(),
+        };
+        assert_eq!(
+            meta(retro(RetroDetails::SegaSaturn(saturn))),
+            strings(["NIGHTS", "MK-81000", "MK-81000", "Japan, USA"])
+        );
+        let mut sms = sms_info();
+        sms.product_code = 7012;
+        sms.region = Some("Export".to_string());
+        assert_eq!(
+            meta(retro(RetroDetails::MasterSystem(sms))),
+            strings(["g", "7012", "7012", "Export"])
+        );
+        // An unset product code falls back to the basename.
+        assert_eq!(
+            meta(retro(RetroDetails::GameGear(sms_info()))),
+            strings(["g", "g", "g", ""])
+        );
+        let mut dmg = dmg_info(0);
+        dmg.destination_name = Some("Japan".to_string());
+        assert_eq!(
+            meta(retro(RetroDetails::GameBoy(dmg))),
+            strings(["ZELDA", "g", "g", "Japan"])
+        );
+    }
+
+    #[test]
+    fn chd_and_cso_take_the_inner_disc_metadata_and_keep_their_console() {
+        let chd = InfoResult::Chd(ChdInfo {
+            content: Some(DiscContent::Psx(PsxInfo {
+                console: "PS1".to_string(),
+                title_id: Some("SLUS_000.01".to_string()),
+                version: Some("1.00".to_string()),
+                ..Default::default()
+            })),
+            ..Default::default()
+        });
+        let t = TemplateTokens::new(Some(&chd), Path::new("g.chd"), "chd");
+        assert_eq!(t.console.as_deref(), Some("CHD"));
+        assert_eq!(t.serial.as_deref(), Some("SLUS_000.01"));
+        assert_eq!(t.version.as_deref(), Some("1.00"));
+
+        let cso = InfoResult::Cso(CsoInfo {
+            content: Some(DiscContent::Psp(PspInfo {
+                title: Some("Patapon".to_string()),
+                title_id: Some("UCUS98711".to_string()),
+                content_kind: Some(ContentKind::Game),
+                ..Default::default()
+            })),
+            ..Default::default()
+        });
+        let t = TemplateTokens::new(Some(&cso), Path::new("g.cso"), "cso");
+        assert_eq!(t.console.as_deref(), Some("CSO"));
+        assert_eq!(t.title.as_deref(), Some("Patapon"));
+        assert_eq!(t.title_id.as_deref(), Some("UCUS98711"));
+        assert_eq!(t.content_type.as_deref(), Some("Game"));
+    }
+
+    #[test]
+    fn nup_title_and_id_come_from_the_first_package() {
+        let nup = InfoResult::Nup(NupInfo {
+            packages: vec![NupPackageInfo {
+                kind: "base".to_string(),
+                name: Some("Zelda".to_string()),
+                program_id: Some("01007EF00011E000".to_string()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        assert_eq!(meta(nup), strings(["Zelda", "01007EF00011E000", "g", ""]));
     }
 }

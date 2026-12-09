@@ -342,11 +342,11 @@ literally, so `/` in the template creates a subdirectory. The resolved path is j
 
 | Token | Resolves to |
 |---|---|
-| `{title}` | 3DS SMDH short title, GameCube banner or header name, Wii IMET or header name, Wii U meta.xml long name, Switch NACP title. Prefers the English entry |
-| `{titleId}` | 3DS title id, GameCube/Wii game id, Wii TMD title id (hex), Wii U title id (hex), Switch application id (hex) |
-| `{region}` | 3DS SMDH region, GameCube/Wii region, Wii U region list. Empty for Switch and CHD/CSO |
+| `{title}` | 3DS SMDH short title, GameCube banner or header name, Wii IMET or header name, Wii U meta.xml long name, Switch NACP title, Switch 1 or 2 NUP package name, Xbox XBE or Xbox 360 XEX title, cartridge and Sega disc header titles, and the PlayStation title inside a CHD or CSO. Prefers the English entry |
+| `{titleId}` | 3DS title id, GameCube/Wii game id, Wii TMD title id (hex), Wii U title id (hex), Switch application id (hex), NUP program id (hex), Xbox XBE or Xbox 360 XEX title id, cartridge game or product codes, Sega disc product numbers, and the PlayStation title id inside a CHD or CSO |
+| `{region}` | 3DS SMDH region, GameCube/Wii region, Wii U region list, Xbox and Xbox 360 region list, cartridge and Sega disc header regions, and the PlayStation region inside a CHD or CSO. Empty for Switch |
 | `{console}` | The console name, for example `3DS`, `GameCube`, `Wii`, `WiiU`, `Switch`, `NDS`, `Xbox`, `Xbox 360`, `PS1`, `PS2`, `PS3`, `PSP`, `Vita`, `CHD`, `CSO`, or a retro system name |
-| `{serial}` | 3DS product code, GameCube/Wii game id, Wii U product code. Falls back to the basename otherwise |
+| `{serial}` | 3DS product code, GameCube/Wii game id, Wii U product code, Xbox and Xbox 360 title id, cartridge game or product codes, Sega disc product numbers, and the PlayStation serial inside a CHD or CSO. Falls back to the basename otherwise |
 | `{ext}` | The output extension for the operation, for example `rvz`, `iso`, `chd`, `nsz` |
 | `{basename}` | The input filename without its extension |
 | `{version}` | Switch title version or firmware version, NUP package version, 3DS CIA or CDN TMD version (empty for carts), Wii U title version or CDN TMD version, Wii disc version or CDN TMD version, GameCube disc version, DS ROM version, the header version of SNES, N64, Game Boy, GBA, Master System, Game Gear, Virtual Boy, WonderSwan, Lynx, Atari 7800, Saturn, and Dreamcast images, PS1/PS2 `VER`, PSP `DISC_VERSION`, PS3 and PS4 `APP_VER` (else `VERSION`), Vita `APP_VER`, PS5 content version, Xbox XBE version, Xbox and Xbox 360 XEX version |
