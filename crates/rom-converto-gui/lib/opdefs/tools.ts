@@ -4,6 +4,7 @@ import { usePlaylistStore } from "~/stores/playlist";
 import { useCueMergeStore } from "~/stores/cue-merge";
 import { usePatchApplyStore } from "~/stores/patch-apply";
 import { useCtrCdnToCiaStore } from "~/stores/ctr-cdn-to-cia";
+import { useWupCdnToWuaStore } from "~/stores/wup-cdn-to-wua";
 import { useCtrGenerateTicketStore } from "~/stores/ctr-generate-ticket";
 import { useNxMergeStore } from "~/stores/nx-merge";
 import { useNxSplitStore } from "~/stores/nx-split";
@@ -483,6 +484,90 @@ const cdn2cia: OpDef = {
 	chips: (store) => [store.decrypt && "decrypt", store.compress && "compress", store.ensureTicket && "ticket"]
 		.filter(Boolean)
 		.join("+"),
+};
+
+const cdn2wua: OpDef = {
+	op: "tools",
+	console: "cdn2wua",
+	opLabel: "Tools",
+	storeId: "wup-cdn-to-wua",
+	useStore: useWupCdnToWuaStore,
+	command: "cmd_run",
+	resultKind: "text",
+
+	title: "Convert CDN to WUA",
+	subtitle: "Builds a .wua file from a Wii U CDN folder or archive.",
+	dropText: "Drop a Wii U CDN folder or archive",
+	acceptedExts: [],
+	browseAlsoDirectory: true,
+	browseFilters: [{ name: "CDN archive", extensions: ARCHIVE_EXTS }],
+	progressKey: "cdn-to-wua",
+
+	fields: [
+		{
+			kind: "toggle",
+			key: "recursive",
+			label: "Recursive",
+			tooltip: "Converts each title folder and Wii U CDN title archive directly inside the folder.",
+		},
+		{
+			kind: "toggle",
+			key: "cleanup",
+			label: "Cleanup",
+			tooltip: "Deletes the original Wii U CDN files after the WUA is created. An archive is removed only when it holds nothing but the title, and a multi-volume rar set is always kept.",
+		},
+	],
+	outputRows: [
+		{
+			kind: "directory",
+			label: "Directory",
+			display: (store) => store.outputDir || "",
+			placeholder: "Same as source",
+			value: (store) => store.outputDir,
+			set: (store, value) => {
+				store.outputDir = value;
+			},
+			tooltip: "Directory the WUA file is written into.",
+		},
+		{
+			kind: "save",
+			label: "File",
+			display: (store) => (store.recursive ? "" : store.output),
+			placeholder: "Automatic",
+			set: setSavedFile,
+			filters: [{ name: "WUA", extensions: ["wua"] }],
+			tooltip: "Filename for the output WUA file. With Recursive on, every title folder writes its own WUA.",
+		},
+	],
+
+	showConflict: true,
+	showDryRun: false,
+	actionNote: "Runs in the global queue like everything else.",
+
+	// An archive is always a single title, so Recursive only applies to folders.
+	deriveOutput: (input, store) => {
+		if (hasArchiveExt(input)) return withOutputDir(store.output || `${stripArchiveExt(input)}.wua`, store.outputDir || dirName(input));
+		return store.recursive ? "" : withOutputDir(store.output || `${input}.wua`, store.outputDir || dirName(input));
+	},
+	buildArgs: (store, item, taskId) => {
+		const recursive = store.recursive && !hasArchiveExt(item.path);
+		const explicit = !!store.output && !recursive;
+		return runArgs(
+			"wup.cdn_to_wua",
+			item.path,
+			explicit ? withOutputDir(store.output, store.outputDir || dirName(item.path)) : null,
+			{
+				output_dir: explicit ? null : store.outputDir || null,
+				cleanup: store.cleanup,
+				recursive,
+				on_conflict: store.onConflict,
+				skip_space_check: store.skipSpaceCheck,
+			},
+			false,
+			taskId,
+		);
+	},
+	chips: () => "",
 };
 
 const ticket: OpDef = {
@@ -1011,6 +1096,7 @@ export const toolOps: OpDef[] = [
 	merge,
 	patchApply,
 	cdn2cia,
+	cdn2wua,
 	ticket,
 	nxMerge,
 	nxSplit,

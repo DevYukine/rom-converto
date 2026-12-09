@@ -193,7 +193,7 @@ reports all apply.
 ### Recursive runs
 
 `options.recursive: true` walks `input` for the extensions the operation
-handles (`ctr.cdn_to_cia` enumerates title directories instead) and processes
+handles (`ctr.cdn_to_cia` and `wup.cdn_to_wua` enumerate title directories instead) and processes
 each file as its own child request. Archives (`zip`, `7z`, `rar`, `tar`,
 `tar.gz`, `tgz`) are inputs too when the member picked by name order carries
 one of those extensions; the record names the archive. A member with an
@@ -282,7 +282,7 @@ requests produce records too, so `options.report` writes a report for them.
 
 - A dry run returns a plan line (`operation`, `input`, `output`, `decision`,
   `media`, `missing_keys`) for every operation that writes one output,
-  `wup.decrypt`, `ctr.cdn_to_cia`, and `ctr.generate_cdn_ticket` included.
+  `wup.decrypt`, `wup.cdn_to_wua`, `ctr.cdn_to_cia`, and `ctr.generate_cdn_ticket` included.
   Recursive dry runs return `{ "plans": [...] }`.
 - A conversion returns `{ "comparison": { ... } }` with `input_bytes`,
   `output_bytes`, `ratio_pct`, `input_format`, and `output_format`. With

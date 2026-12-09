@@ -51,7 +51,17 @@ pub trait ContentBytesSource {
         }
         Ok(())
     }
+
+    /// The dump's own H3 table for the hashed content `content_id`, when
+    /// the source keeps one.
+    fn h3_table(&mut self, _content_id: u32) -> WupResult<Option<Vec<u8>>> {
+        Ok(None)
+    }
 }
+
+/// Bytes of the largest `.h3` table read: far above the 20 bytes per
+/// 256 MiB of content a real one holds.
+const MAX_H3_TABLE_LEN: u64 = 1024 * 1024;
 
 /// [`ContentBytesSource`] backed by a NUS-layout title directory on disk.
 pub struct DirectoryContentSource {
@@ -114,6 +124,17 @@ impl ContentBytesSource for DirectoryContentSource {
         file.seek(SeekFrom::Start(offset))?;
         file.read_exact(output)?;
         Ok(())
+    }
+
+    fn h3_table(&mut self, content_id: u32) -> WupResult<Option<Vec<u8>>> {
+        let file = match std::fs::File::open(self.resolver.h3_path(content_id)) {
+            Ok(file) => file,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(err) => return Err(err.into()),
+        };
+        let mut table = Vec::new();
+        file.take(MAX_H3_TABLE_LEN + 1).read_to_end(&mut table)?;
+        Ok((table.len() as u64 <= MAX_H3_TABLE_LEN).then_some(table))
     }
 }
 

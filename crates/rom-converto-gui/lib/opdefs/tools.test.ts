@@ -430,3 +430,54 @@ describe("cdn to cia page archive input", () => {
 		expect(cdn.deriveOutput!("/lib/Game.zip", store)).toMatch(/\/lib\/Game\.cia$/);
 	});
 });
+
+describe("cdn to wua page", () => {
+	const wua = defByStoreId["wup-cdn-to-wua"]!;
+
+	it("offers archives in the browse filters but keeps a dropped folder one item", () => {
+		const extensions = (wua.browseFilters ?? []).flatMap((filter) => filter.extensions);
+		expect(extensions).toEqual(expect.arrayContaining(["zip", "7z", "rar", "tar"]));
+		expect(wua.acceptedExts).toEqual([]);
+	});
+
+	it("sends an archive as a single title even with Recursive on", () => {
+		const payload = argsFor("wup-cdn-to-wua", "/lib/Game.zip", (s) => {
+			s.recursive = true;
+		});
+		expect(payload.request.operation).toBe("wup.cdn_to_wua");
+		expect(payload.request.input).toBe("/lib/Game.zip");
+		expect(payload.request.options.recursive).toBe(false);
+	});
+
+	it("names the output after the archive stem even with Recursive on", () => {
+		const store = wua.useStore();
+		store.recursive = true;
+		expect(wua.deriveOutput!("/lib/Game.zip", store)).toMatch(/\/lib\/Game\.wua$/);
+	});
+
+	it("echoes the wup cdn-to-wua command with the flags that are set", () => {
+		const folder = buildCliCommand(argsFor("wup-cdn-to-wua", "/lib/titles", (s) => {
+			s.recursive = true;
+			s.cleanup = true;
+			s.outputDir = "/out";
+		}));
+		expect(folder).toContain("rom-converto wup cdn-to-wua");
+		expect(folder).toMatch(/ (-R|--recursive)( |$)/);
+		expect(folder).toMatch(/ (-C|--cleanup)( |$)/);
+		expect(folder).toContain("--output-dir /out");
+
+		const archive = buildCliCommand(argsFor("wup-cdn-to-wua", "/lib/Game.zip", (s) => {
+			s.recursive = true;
+		}));
+		expect(archive).toContain("rom-converto wup cdn-to-wua");
+		expect(archive).not.toMatch(/ (-R|--recursive)( |$)/);
+	});
+
+	it("keeps Recursive for a folder", () => {
+		const payload = argsFor("wup-cdn-to-wua", "/lib/titles", (s) => {
+			s.recursive = true;
+		});
+		expect(payload.request.operation).toBe("wup.cdn_to_wua");
+		expect(payload.request.options.recursive).toBe(true);
+	});
+});

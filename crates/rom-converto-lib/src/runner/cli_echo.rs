@@ -852,6 +852,10 @@ const PATH_FLAGS: &[(&str, &[&str])] = &[
             "verify_after",
         ],
     ),
+    (
+        "wup cdn-to-wua",
+        &["cleanup", "keys", "on_conflict", "output_dir", "recursive"],
+    ),
     ("wup decrypt", &["keys", "on_conflict"]),
     (
         "wup to-wud",

@@ -30,6 +30,7 @@ use crate::nintendo::wup::loadiine::{
 use crate::nintendo::wup::nus::compress::{
     NusTitlePlan, compress_prepared_nus_title_with_cancel, prepare_nus_title,
 };
+use crate::nintendo::wup::nus::layout::{content_id, file_names, pick_nus_names};
 use crate::util::worker_pool::parallelism;
 use crate::util::{CancelToken, Cancelled, ProgressReporter, scratch_output_file};
 use crate::zar::{
@@ -161,67 +162,15 @@ pub fn detect_title_format(path: &Path) -> WupResult<TitleInputFormat> {
     }
     // NUS covers both the canonical Nintendo layout
     // (`title.tmd` + `title.tik` + `{id}.app`) and the community
-    // layout (`tmd.<N>` + optional `cetk.<N>` + `{id}` with no
-    // extension). A TMD plus at least one content file is enough;
-    // the ticket is optional because the loader can derive the title
-    // key for any CDN-minted title.
-    if has_any_tmd(path)? && has_any_content_file(path)? {
+    // layout (`tmd` or `tmd.<N>` + optional `cetk` or `cetk.<N>` +
+    // `{id}` with no extension). A TMD plus at least one content file
+    // is enough; the ticket is optional because the loader can derive
+    // the title key for any CDN-minted title.
+    let names = file_names(path)?;
+    if pick_nus_names(&names).is_some() && names.iter().any(|name| content_id(name).is_some()) {
         return Ok(TitleInputFormat::Nus);
     }
     Err(WupError::UnrecognizedTitleDirectory(path.to_path_buf()))
-}
-
-/// True when the directory contains either a canonical `title.tmd`
-/// or any `tmd.<digits>` file.
-fn has_any_tmd(dir: &Path) -> WupResult<bool> {
-    if dir.join("title.tmd").is_file() {
-        return Ok(true);
-    }
-    for entry in std::fs::read_dir(dir)? {
-        let entry = entry?;
-        if !entry.file_type().map(|t| t.is_file()).unwrap_or(false) {
-            continue;
-        }
-        if let Some(name) = entry.file_name().to_str()
-            && let Some(rest) = name.strip_prefix("tmd.")
-            && rest.chars().all(|c| c.is_ascii_digit())
-            && !rest.is_empty()
-        {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-/// True when the directory has at least one content file of the
-/// form `{id:08x}` or `{id:08x}.app`. Ignores `.h3` sidecars and
-/// any other trailing extension.
-fn has_any_content_file(dir: &Path) -> WupResult<bool> {
-    for entry in std::fs::read_dir(dir)? {
-        let entry = entry?;
-        if !entry.file_type().map(|t| t.is_file()).unwrap_or(false) {
-            continue;
-        }
-        let file_name = entry.file_name();
-        let Some(name) = file_name.to_str() else {
-            continue;
-        };
-        if is_content_filename(name) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-fn is_content_filename(name: &str) -> bool {
-    // Strip an optional ".app" suffix, then accept iff the remainder
-    // is exactly 8 lowercase hex digits. This rules out `.h3`
-    // sidecars (not 8 hex) and short partial names.
-    let core = name.strip_suffix(".app").unwrap_or(name);
-    core.len() == 8
-        && core
-            .chars()
-            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
 }
 
 /// Derive the default `.wua` output path from an input title directory or
@@ -1172,6 +1121,91 @@ mod tests {
             derive_wua_path(Path::new("/roms/game.WUX")),
             PathBuf::from("/roms/game.wua")
         );
+    }
+
+    #[test]
+    fn detect_nus_layout_with_the_raw_cdn_names() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("tmd"), b"fake").unwrap();
+        std::fs::write(dir.path().join("cetk"), b"fake").unwrap();
+        std::fs::write(dir.path().join("00000000"), b"fake").unwrap();
+        std::fs::write(dir.path().join("00000000.h3"), [0u8; 20]).unwrap();
+        assert_eq!(
+            detect_title_format(dir.path()).unwrap(),
+            TitleInputFormat::Nus
+        );
+    }
+
+    mod cdn_titles {
+        use super::*;
+        use crate::nintendo::wup::test_fixtures::{WupTicketMode, write_wup_cdn_title};
+
+        const TITLE_ID: u64 = 0x0005_0000_1010_1000;
+
+        /// Compress a fixture title and return the error text, which a
+        /// ticketless title with an unusable key must make name the ticket.
+        fn compress_error(ticket: WupTicketMode) -> String {
+            let dir = tempfile::tempdir().unwrap();
+            let title = dir.path().join("title");
+            write_wup_cdn_title(&title, TITLE_ID, ticket, true);
+            let output = dir.path().join("out.wua");
+            compress_title(&title, &output, WupCompressOptions::default(), &NoProgress)
+                .unwrap_err()
+                .to_string()
+        }
+
+        #[cfg(feature = "embedded-keys")]
+        async fn assert_compresses(ticket: WupTicketMode) {
+            let dir = tempfile::tempdir().unwrap();
+            let title = dir.path().join("title");
+            let plaintext = write_wup_cdn_title(&title, TITLE_ID, ticket, true);
+            let output = dir.path().join("out.wua");
+            compress_titles_async(
+                vec![TitleInput::auto(&title)],
+                output.clone(),
+                WupCompressOptions::default(),
+                &NoProgress,
+                CancelToken::new(),
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                read_archived(
+                    &output,
+                    &format!(
+                        "{TITLE_ID:016x}_v{}/content/hello.bin",
+                        crate::nintendo::wup::test_fixtures::TEST_TITLE_VERSION
+                    )
+                ),
+                plaintext
+            );
+        }
+
+        #[cfg(feature = "embedded-keys")]
+        #[tokio::test]
+        async fn a_folder_with_bare_tmd_and_cetk_compresses() {
+            assert_compresses(WupTicketMode::Ticket).await;
+        }
+
+        #[cfg(feature = "embedded-keys")]
+        #[tokio::test]
+        async fn a_ticketless_folder_under_the_derived_key_compresses() {
+            assert_compresses(WupTicketMode::NoTicketDerivedKey).await;
+        }
+
+        #[cfg(feature = "embedded-keys")]
+        #[test]
+        fn a_ticketless_folder_under_another_key_fails_naming_the_ticket() {
+            let error = compress_error(WupTicketMode::NoTicketOtherKey);
+            assert!(error.contains("ticket"), "{error}");
+        }
+
+        #[cfg(not(feature = "embedded-keys"))]
+        #[test]
+        fn a_ticketless_folder_without_embedded_keys_fails_naming_the_ticket() {
+            let error = compress_error(WupTicketMode::NoTicketOtherKey);
+            assert!(error.contains("ticket"), "{error}");
+        }
     }
 
     #[test]

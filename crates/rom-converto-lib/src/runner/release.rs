@@ -16,8 +16,9 @@ use crate::disc::cue::CueParser;
 use crate::keys::disc_list::parse_disc_keys;
 use crate::keys::search::read_capped;
 use crate::nintendo::wup::disc::sector_stream::split_part_number;
+use crate::nintendo::wup::error::WupError;
 use crate::nintendo::wup::loadiine::ALLOWED_TOP_LEVEL;
-use crate::nintendo::wup::nus::layout::{NusLayout, TicketSource};
+use crate::nintendo::wup::nus::layout::{file_names, packed_names, pick_nus_names};
 use crate::nintendo::wup::nus::read_tmd_file;
 use crate::nintendo::wup::{TitleInputFormat, detect_title_format};
 use crate::util::fs::{has_ext, is_os_junk_file};
@@ -978,7 +979,7 @@ async fn whole_tracks(sheet: &Path) -> std::result::Result<Vec<PathBuf>, String>
 /// Deletes a folder input whole, never one holding an output of this run,
 /// the current folder, or the home folder, and never a filesystem root, nor
 /// a Wii U title folder that holds an entry its WUA does not.
-async fn release_folder(
+pub(crate) async fn release_folder(
     dir: &Path,
     operation: &str,
     outputs: &[PathBuf],
@@ -1012,7 +1013,7 @@ async fn release_folder(
         ));
         return removal;
     }
-    if operation == "wup.compress" {
+    if matches!(operation, "wup.compress" | "wup.cdn_to_wua") {
         let reason = match unpacked_wup_entry(dir) {
             Ok(None) => None,
             Ok(Some(name)) => Some(format!(
@@ -1043,9 +1044,10 @@ async fn release_folder(
 
 /// The first entry of the Wii U title folder `dir` its WUA does not hold.
 /// A loadiine title packs the folders `meta`, `code` and `content`. A NUS
-/// title packs the contents its chosen TMD lists, read with that TMD, its
-/// ticket, `title.cert` and their `.h3` hashes; an older `tmd.<N>`, a
-/// content only another TMD lists, and any subfolder stay. OS junk files do
+/// title packs what [`packed_names`] names: the contents its chosen TMD
+/// lists, read with that TMD, its ticket, `title.cert` and their `.h3`
+/// hashes; an older `tmd.<N>`, a content only another TMD lists, the unread
+/// `{id}` twin of an `{id}.app`, and any subfolder stay. OS junk files do
 /// not count.
 fn unpacked_wup_entry(dir: &Path) -> Result<Option<OsString>> {
     let loadiine = detect_title_format(dir)? == TitleInputFormat::Loadiine;
@@ -1053,19 +1055,17 @@ fn unpacked_wup_entry(dir: &Path) -> Result<Option<OsString>> {
     if loadiine {
         packed.extend(ALLOWED_TOP_LEVEL.iter().map(OsString::from));
     } else {
-        let layout = NusLayout::discover(dir)?;
-        let tmd = read_tmd_file(&layout.tmd_path)?;
-        packed.insert("title.cert".into());
-        packed.extend(layout.tmd_path.file_name().map(OsString::from));
-        if let TicketSource::OnDisk(ticket) = &layout.ticket_source {
-            packed.extend(ticket.file_name().map(OsString::from));
-        }
-        for content in &tmd.contents {
-            if let Some(file) = layout.content.resolve(content.content_id) {
-                packed.extend(file.file_name().map(OsString::from));
-                packed.insert(format!("{:08x}.h3", content.content_id).into());
-            }
-        }
+        let names = file_names(dir)?;
+        let picked = pick_nus_names(&names)
+            .ok_or_else(|| WupError::UnrecognizedTitleDirectory(dir.to_path_buf()))?;
+        let tmd = read_tmd_file(&dir.join(picked.tmd))?;
+        // A title missing its first content packs nothing.
+        packed.extend(
+            packed_names(&names, &picked, &tmd)
+                .into_iter()
+                .flatten()
+                .map(OsString::from),
+        );
     }
     let mut first: Option<OsString> = None;
     for entry in std::fs::read_dir(dir)? {

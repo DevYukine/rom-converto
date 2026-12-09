@@ -25,6 +25,8 @@ pub mod meta_source;
 pub mod meta_xml;
 pub mod models;
 pub mod nus;
+#[cfg(test)]
+pub(crate) mod test_fixtures;
 pub mod ticket_synth;
 pub mod title_key_derive;
 pub mod verify;

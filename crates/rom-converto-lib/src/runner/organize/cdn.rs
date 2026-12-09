@@ -1,27 +1,125 @@
-//! 3DS CDN titles in organize. A title folder's TMD, ticket, and content
-//! files form one unit, a [`DatUnit::CueSet`] with the TMD as its sheet, and
-//! an archive holding exactly one title is one unit too. Both convert
-//! through [`CDN_OP`].
+//! CDN titles in organize. A title folder's TMD, ticket, and content files
+//! form one unit, a [`DatUnit::CueSet`] with the TMD as its sheet, and an
+//! archive holding exactly one title is one unit too. Each converts through
+//! the op of its [`Platform`].
 
 use super::plan::Action;
 use crate::dat::units::DatUnit;
-use crate::nintendo::ctr::{
-    check_metadata_size, is_ticket_file, pick_tmd_file, probe_cdn_title, read_tmd_title,
-};
+use crate::info::DetectedConsole;
+use crate::nintendo::ctr::models::signature::SignatureType;
+use crate::nintendo::ctr::{check_metadata_size, is_ticket_file, probe_cdn_title, read_tmd_title};
+use crate::nintendo::wup::nus::layout::{file_names, packed_names, pick_nus_names};
+use crate::nintendo::wup::nus::read_tmd_file;
 use crate::util::archive::{
     ArchiveMember, entry_count_without_junk, extract_flat, list_members_with,
 };
 use crate::util::{CancelToken, Cancelled, ResolvedInput};
 use anyhow::{Result, bail};
+use binrw::BinRead;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
-/// The child op a CDN unit converts through.
-pub(super) const CDN_OP: &str = "ctr.cdn_to_cia";
+/// The console a CDN title is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Platform {
+    Ctr,
+    Wup,
+}
+
+/// How the titles of one [`Platform`] convert.
+pub(crate) struct Target {
+    pub(crate) platform: Platform,
+    /// The child op a unit converts through.
+    pub(crate) op: &'static str,
+    /// The extension organize writes.
+    pub(crate) ext: &'static str,
+    pub(crate) console: DetectedConsole,
+    /// The platform's name in messages.
+    pub(crate) name: &'static str,
+}
+
+const TARGETS: &[Target] = &[
+    Target {
+        platform: Platform::Ctr,
+        op: "ctr.cdn_to_cia",
+        ext: "zcia",
+        console: DetectedConsole::Ctr,
+        name: "3DS",
+    },
+    Target {
+        platform: Platform::Wup,
+        op: "wup.cdn_to_wua",
+        ext: "wua",
+        console: DetectedConsole::Wup,
+        name: "Wii U",
+    },
+];
+
+impl Platform {
+    /// The platform of a title ID, by its high 16 bits.
+    fn of(title_id: u64) -> Option<Self> {
+        match title_id >> 48 {
+            0x0004 => Some(Self::Ctr),
+            0x0005 => Some(Self::Wup),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn target(self) -> &'static Target {
+        TARGETS
+            .iter()
+            .find(|target| target.platform == self)
+            .expect("every platform has a target")
+    }
+
+    /// The error for `input` when it holds no title of this platform.
+    pub(crate) fn no_title(self, input: &Path) -> anyhow::Error {
+        anyhow::anyhow!(
+            "{} holds no {} CDN title",
+            input.display(),
+            self.target().name
+        )
+    }
+}
+
+/// The CDN platform whose child op is `op`.
+pub(crate) fn op_platform(op: &str) -> Option<Platform> {
+    TARGETS
+        .iter()
+        .find(|target| target.op == op)
+        .map(|target| target.platform)
+}
+
+/// The platform of a plan that converts a CDN title.
+pub(super) fn platform(action: &Action) -> Option<Platform> {
+    match action {
+        Action::Convert { op, .. } => op_platform(op),
+        _ => None,
+    }
+}
 
 /// Whether a plan converts a CDN title.
 pub(super) fn is_cdn(action: &Action) -> bool {
-    matches!(action, Action::Convert { op, .. } if *op == CDN_OP)
+    platform(action).is_some()
+}
+
+/// The platform of the TMD at `path`, from the title ID in its header, read
+/// before anything else so each platform parses only its own TMDs. `None`
+/// for a title of another console.
+///
+/// # Errors
+/// Errors when the TMD cannot be read or has an unknown signature type.
+pub(crate) fn tmd_platform(path: &Path) -> Result<Option<Platform>> {
+    let mut reader = std::io::BufReader::new(std::fs::File::open(path)?);
+    let signature = SignatureType::read_be(&mut reader)
+        .map_err(|err| anyhow::anyhow!("malformed TMD: {err}"))?;
+    // A 0x40-byte issuer and 12 bytes of versions open the header.
+    let skip = signature.signature_size() + signature.padding_size() + 0x4C;
+    reader.seek_relative(skip as i64)?;
+    let mut title_id = [0; 8];
+    reader.read_exact(&mut title_id)?;
+    Ok(Platform::of(u64::from_be_bytes(title_id)))
 }
 
 /// The title folder of a unit [`group_titles`] built. `collect_units` only
@@ -40,11 +138,61 @@ pub(super) fn title_dir(unit: &DatUnit) -> Option<&Path> {
     }
 }
 
-/// Replaces the files of each 3DS CDN title folder (a folder whose direct
-/// children hold a 3DS TMD) with one unit at the position of its first file,
-/// claiming exactly the TMD, the ticket, and the contents the TMD lists.
-/// Other folders keep their files as they were. Returns the warnings for
-/// folders whose TMD could not be read or whose metadata is oversized.
+/// A CDN title in a folder, found by [`probe_folder`].
+pub(super) struct FolderTitle {
+    pub(super) tmd_path: PathBuf,
+    /// Every other file the conversion reads: the ticket and the contents
+    /// the TMD lists, and for a Wii U title also their `.h3` hashes and
+    /// `title.cert`.
+    pub(super) files: Vec<PathBuf>,
+}
+
+/// Probes the direct children of `dir` for a CDN title. The Wii U picker
+/// takes the TMD, its names holding the 3DS ones, and the title ID in its
+/// header picks the platform: a 3DS title is read as the 3DS conversion
+/// reads it, and a Wii U title claims exactly what its `.wua` packs.
+/// `None` when no file is a TMD, its title is for another console, or a
+/// Wii U title's first content is missing.
+///
+/// # Errors
+/// Errors when `dir` cannot be listed or the TMD or ticket cannot be read,
+/// is oversized, or is malformed.
+pub(super) fn probe_folder(dir: &Path) -> Result<Option<FolderTitle>> {
+    let names = file_names(dir)?;
+    let Some(picked) = pick_nus_names(&names) else {
+        return Ok(None);
+    };
+    let tmd_path = dir.join(picked.tmd);
+    Ok(match tmd_platform(&tmd_path)? {
+        Some(Platform::Ctr) => probe_cdn_title(dir)?.map(|title| FolderTitle {
+            tmd_path: title.tmd_path,
+            files: title
+                .ticket_path
+                .into_iter()
+                .chain(title.content_paths)
+                .collect(),
+        }),
+        Some(Platform::Wup) => {
+            let tmd = read_tmd_file(&tmd_path)?;
+            packed_names(&names, &picked, &tmd).map(|packed| FolderTitle {
+                files: packed
+                    .into_iter()
+                    .filter(|&name| name != picked.tmd)
+                    .map(|name| dir.join(name))
+                    .collect(),
+                tmd_path,
+            })
+        }
+        None => None,
+    })
+}
+
+/// Replaces the files of each CDN title folder (a folder whose direct
+/// children hold a 3DS or Wii U TMD) with one unit at the position of its
+/// first file, claiming exactly the files [`probe_folder`] says the
+/// conversion reads. Other folders keep their files as they were. Returns the
+/// warnings for folders whose TMD could not be read or whose metadata is
+/// oversized.
 ///
 /// # Errors
 /// Only [`Cancelled`].
@@ -55,7 +203,12 @@ pub(super) fn group_titles(
     let dirs: BTreeSet<&Path> = units
         .iter()
         .filter_map(|unit| match unit {
-            DatUnit::File(path) if path.file_stem().is_some_and(|stem| stem == "tmd") => {
+            DatUnit::File(path)
+                if path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| pick_nus_names(&[name]).is_some()) =>
+            {
                 path.parent()
             }
             _ => None,
@@ -68,7 +221,7 @@ pub(super) fn group_titles(
         if cancel.is_cancelled() {
             return Err(Cancelled.into());
         }
-        let title = match probe_cdn_title(dir) {
+        let title = match probe_folder(dir) {
             Ok(Some(title)) => title,
             Ok(None) => continue,
             Err(err) => {
@@ -76,17 +229,12 @@ pub(super) fn group_titles(
                 continue;
             }
         };
-        let bins: Vec<PathBuf> = title
-            .ticket_path
-            .into_iter()
-            .chain(title.content_paths)
-            .collect();
-        for path in std::iter::once(&title.tmd_path).chain(&bins) {
+        for path in std::iter::once(&title.tmd_path).chain(&title.files) {
             owner.insert(path.clone(), sets.len());
         }
         sets.push(Some(DatUnit::CueSet {
             cue: title.tmd_path,
-            bins,
+            bins: title.files,
         }));
     }
     if sets.is_empty() {
@@ -106,42 +254,41 @@ pub(super) fn group_titles(
     Ok((grouped, warnings))
 }
 
-/// The listing of an archive holding one 3DS CDN title and the positions of
-/// the title's TMD, ticket, and content entries in it, each once.
+/// The listing of an archive holding one CDN title and the positions of
+/// the title's entries in it, each once.
 pub(super) struct ArchivedTitle {
     members: Vec<ArchiveMember>,
     claimed: Vec<usize>,
+    pub(super) platform: Platform,
     title_id: u64,
     version: u16,
 }
 
-/// What an archive holds in 3DS CDN titles.
+/// What an archive holds in CDN titles.
 pub(super) enum ArchiveProbe {
-    /// No 3DS title among the first two TMDs.
+    /// No 3DS or Wii U title among the first two TMDs.
     NotCdn,
     One(ArchivedTitle),
-    /// A 3DS title next to another title of any console; one archive
-    /// converts only one.
+    /// A title next to another title of any console; one archive converts
+    /// only one.
     Several,
 }
 
-/// Finds the 3DS CDN titles in the archive at `path`: every folder (or the
-/// root) whose entries hold a TMD, picked and read the way a title folder is.
-/// Only the TMD entries are extracted, one at a time, and the search stops
-/// at the second TMD, whatever console its title is for.
+/// Finds the CDN titles in the archive at `path`: every folder (or the
+/// root) whose entries hold a TMD, picked, read, and claimed the way
+/// [`probe_folder`] does it for a title folder. Only the TMD entries are
+/// extracted, one at a time, and the search stops at the second TMD,
+/// whatever console its title is for.
 ///
 /// # Errors
-/// Errors when the archive cannot be listed, a TMD or ticket entry is
+/// Errors when the archive cannot be listed, a TMD or 3DS ticket entry is
 /// oversized, a TMD cannot be extracted or parsed, or `cancel` fires.
 pub(super) fn probe_archive(path: &Path, cancel: &CancelToken) -> Result<ArchiveProbe> {
     let members = list_members_with(path, cancel)?;
-    let mut folders: BTreeMap<&str, Vec<(PathBuf, usize)>> = BTreeMap::new();
+    let mut folders: BTreeMap<&str, Vec<(&str, usize)>> = BTreeMap::new();
     for (index, member) in members.iter().enumerate() {
         let (folder, name) = member.name.rsplit_once('/').unwrap_or(("", &member.name));
-        folders
-            .entry(folder)
-            .or_default()
-            .push((PathBuf::from(name), index));
+        folders.entry(folder).or_default().push((name, index));
     }
     let mut titles = Vec::new();
     let mut tmds = 0;
@@ -153,53 +300,66 @@ pub(super) fn probe_archive(path: &Path, cancel: &CancelToken) -> Result<Archive
             return Err(Cancelled.into());
         }
         files.sort();
-        let names: Vec<PathBuf> = files.iter().map(|(name, _)| name.clone()).collect();
-        let index_of = |name: &Path| {
-            let at = files.partition_point(|(file, _)| file.as_path() < name);
+        let names: Vec<&str> = files.iter().map(|&(name, _)| name).collect();
+        let index_of = |name: &str| {
+            let at = files.partition_point(|&(file, _)| file < name);
             files
                 .get(at)
-                .filter(|(file, _)| file == name)
+                .filter(|&&(file, _)| file == name)
                 .map(|&(_, index)| index)
         };
-        let Some(tmd) = pick_tmd_file(&names) else {
+        let Some(picked) = pick_nus_names(&names) else {
             continue;
         };
         tmds += 1;
-        let tmd_index = index_of(tmd).expect("the TMD was picked from these files");
+        let tmd_index = index_of(picked.tmd).expect("the TMD was picked from these files");
         check_metadata_size(Path::new(&members[tmd_index].name), members[tmd_index].size)?;
         let staged = extract_flat(path, &members, &[tmd_index], cancel)?;
-        let mut reader = std::io::BufReader::new(std::fs::File::open(staged.path().join(tmd))?);
-        let Some(tmd_title) = read_tmd_title(&mut reader)? else {
-            continue;
-        };
+        let tmd_path = staged.path().join(picked.tmd);
         let mut claimed = BTreeSet::from([tmd_index]);
-        if let Some(ticket) = names
-            .iter()
-            .find(|name| is_ticket_file(name))
-            .and_then(|name| index_of(name))
-        {
-            check_metadata_size(Path::new(&members[ticket].name), members[ticket].size)?;
-            claimed.insert(ticket);
-        }
-        claimed.extend(
-            tmd_title
-                .content_ids
-                .iter()
-                .filter_map(|id| index_of(Path::new(&format!("{id:08x}")))),
-        );
-        titles.push((
-            claimed.into_iter().collect(),
-            tmd_title.title_id,
-            tmd_title.version,
-        ));
+        let (platform, title_id, version) = match tmd_platform(&tmd_path)? {
+            Some(Platform::Ctr) => {
+                let mut reader = std::io::BufReader::new(std::fs::File::open(&tmd_path)?);
+                let Some(tmd_title) = read_tmd_title(&mut reader)? else {
+                    continue;
+                };
+                if let Some(ticket) = names
+                    .iter()
+                    .find(|name| is_ticket_file(Path::new(name)))
+                    .and_then(|name| index_of(name))
+                {
+                    check_metadata_size(Path::new(&members[ticket].name), members[ticket].size)?;
+                    claimed.insert(ticket);
+                }
+                claimed.extend(
+                    tmd_title
+                        .content_ids
+                        .iter()
+                        .filter_map(|id| index_of(&format!("{id:08x}"))),
+                );
+                (Platform::Ctr, tmd_title.title_id, tmd_title.version)
+            }
+            Some(Platform::Wup) => {
+                let tmd = read_tmd_file(&tmd_path)?;
+                let Some(packed) = packed_names(&names, &picked, &tmd) else {
+                    continue;
+                };
+                // A name the archive holds twice is read once; its twin stays.
+                claimed.extend(packed.into_iter().filter_map(index_of));
+                (Platform::Wup, tmd.title_id, tmd.title_version)
+            }
+            None => continue,
+        };
+        titles.push((claimed.into_iter().collect(), platform, title_id, version));
     }
     Ok(match (titles.len(), tmds) {
         (0, _) => ArchiveProbe::NotCdn,
         (1, 1) => {
-            let (claimed, title_id, version) = titles.swap_remove(0);
+            let (claimed, platform, title_id, version) = titles.swap_remove(0);
             ArchiveProbe::One(ArchivedTitle {
                 members,
                 claimed,
+                platform,
                 title_id,
                 version,
             })
@@ -208,8 +368,8 @@ pub(super) fn probe_archive(path: &Path, cancel: &CancelToken) -> Result<Archive
     })
 }
 
-/// The title ID and version of the CDN title a unit converts: read from its
-/// folder's TMD, or from the TMD in its archive.
+/// The title ID and version of the 3DS CDN title a unit converts: read
+/// from its folder's TMD, or from the TMD in its archive.
 ///
 /// # Errors
 /// Errors when the TMD cannot be read or no longer holds one 3DS title.
@@ -220,11 +380,13 @@ pub(super) fn unit_title(unit: &DatUnit, cancel: &CancelToken) -> Result<(u64, u
             read_tmd_title(&mut reader)?.map(|tmd| (tmd.title_id, tmd.version))
         }
         DatUnit::File(path) => match probe_archive(path, cancel)? {
-            ArchiveProbe::One(title) => Some((title.title_id, title.version)),
+            ArchiveProbe::One(title) if title.platform == Platform::Ctr => {
+                Some((title.title_id, title.version))
+            }
             _ => None,
         },
     };
-    title.ok_or_else(|| anyhow::anyhow!("{} holds no 3DS CDN title", unit.display_path().display()))
+    title.ok_or_else(|| Platform::Ctr.no_title(unit.display_path()))
 }
 
 /// Extracts the one CDN title of the archive at `path` flat into a temp
@@ -233,20 +395,21 @@ pub(super) fn unit_title(unit: &DatUnit, cancel: &CancelToken) -> Result<(u64, u
 /// [`claims_every_entry`] does.
 ///
 /// # Errors
-/// Errors naming the archive when it holds no 3DS CDN title or several
-/// titles, and as [`probe_archive`], [`extract_flat`], and
-/// [`entry_count_without_junk`] do.
+/// Errors naming the archive, before extracting anything, when it holds no
+/// `platform` CDN title or several titles, and as [`probe_archive`],
+/// [`extract_flat`], and [`entry_count_without_junk`] do.
 pub(crate) async fn stage_archive(
     path: &Path,
     count: bool,
+    platform: Platform,
     cancel: &CancelToken,
 ) -> Result<(ResolvedInput, Option<bool>)> {
     let path = path.to_path_buf();
     let token = cancel.clone();
     tokio::task::spawn_blocking(move || {
         let title = match probe_archive(&path, &token)? {
-            ArchiveProbe::One(title) => title,
-            ArchiveProbe::NotCdn => bail!("{} holds no 3DS CDN title", path.display()),
+            ArchiveProbe::One(title) if title.platform == platform => title,
+            ArchiveProbe::One(_) | ArchiveProbe::NotCdn => return Err(platform.no_title(&path)),
             ArchiveProbe::Several => bail!(
                 "{} holds several CDN titles; an archive converts only one",
                 path.display()

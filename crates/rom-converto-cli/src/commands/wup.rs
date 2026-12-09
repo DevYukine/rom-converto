@@ -22,6 +22,7 @@ use rom_converto_lib::util::ConflictPolicy;
 #[derive(Subcommand, Debug, Eq, PartialEq)]
 pub enum WupCommands {
     Compress(CompressWupCommand),
+    CdnToWua(CdnToWuaCommand),
     Decrypt(DecryptWupCommand),
     ToWux(ToWuxCommand),
     ToWud(ToWudCommand),
@@ -136,6 +137,49 @@ pub struct CompressWupCommand {
 
     #[command(flatten)]
     pub source: SourceArgs,
+
+    #[command(flatten)]
+    pub keys: KeysArgs,
+}
+
+/// Convert a Wii U CDN title to a .wua archive
+#[derive(Parser, Debug, Clone, Eq, PartialEq)]
+#[command(
+    long_about = "Convert a Wii U CDN title to a .wua archive\n\nThe input is a folder holding the title's TMD (tmd, title.tmd or tmd.<N>), an optional ticket (cetk, title.tik or cetk.<N>) and its encrypted contents, or a zip, 7z, tar, or rar archive holding one such title. Without a ticket the title key is derived from the title ID, which needs a build with embedded keys or a key file.",
+    after_long_help = "EXAMPLES:\n  Single folder:   rom-converto wup cdn-to-wua ./cdn-content\n  Explicit output: rom-converto wup cdn-to-wua ./cdn-content game.wua\n  Archive:         rom-converto wup cdn-to-wua ./game.zip\n  Whole folder:    rom-converto wup cdn-to-wua -R ./cdn-dumps --output-dir ./wua\n"
+)]
+pub struct CdnToWuaCommand {
+    /// Path to the CDN title folder, or a zip, 7z, tar, or rar archive holding one CDN title
+    #[arg(value_name = "CDN_DIR")]
+    pub cdn_dir: PathBuf,
+
+    /// Output .wua file path, defaults to the folder or archive name with .wua extension
+    #[arg(value_name = "OUTPUT")]
+    pub output: Option<PathBuf>,
+
+    /// Output .wua file path, defaults to the folder or archive name with .wua extension
+    #[arg(
+        short = 'o',
+        long = "output",
+        value_name = "OUTPUT",
+        conflicts_with = "output"
+    )]
+    pub output_flag: Option<PathBuf>,
+
+    /// Write output into this directory using the derived filename. Created if missing. Works with --recursive
+    #[arg(long = "output-dir", value_name = "DIR", conflicts_with_all = ["output", "output_flag"])]
+    pub output_dir: Option<PathBuf>,
+
+    /// Clean up after conversion by removing the original CDN files. A folder or archive is removed only when it holds nothing but the title; a multi-volume rar set is always kept
+    #[arg(long, short = 'C', default_value = "false")]
+    pub cleanup: bool,
+
+    /// Convert each title folder and each CDN title archive (zip, 7z, tar, rar) directly inside CDN_DIR to its own .wua file
+    #[arg(long, short = 'R', default_value = "false")]
+    pub recursive: bool,
+
+    #[command(flatten)]
+    pub conflict: ConflictArgs,
 
     #[command(flatten)]
     pub keys: KeysArgs,
@@ -293,6 +337,33 @@ pub async fn run(command: WupCommands, ctx: DispatchCtx<'_>) -> Result<()> {
             cmd.source.apply(&mut options);
             options.keys = cmd.keys.keys;
             batch::run(&run, "wup.compress", input, Some(cmd.output), options).await?;
+        }
+        WupCommands::CdnToWua(cmd) => {
+            let eff = &effective.wup;
+            require_input(&cmd.cdn_dir, cmd.recursive)?;
+            let mut options = RunOptions::from(batch::Common {
+                recursive: cmd.recursive,
+                output_dir: cmd.output_dir,
+                output_template: None,
+                max_depth: None,
+                report: None,
+                policy: resolve_policy(
+                    cmd.conflict.on_conflict,
+                    cmd.conflict.force,
+                    config::policy_fallback(&eff.on_conflict)?,
+                ),
+                skip_space_check,
+            });
+            options.cleanup = Some(cmd.cleanup);
+            options.keys = cmd.keys.keys;
+            batch::run(
+                &run,
+                "wup.cdn_to_wua",
+                cmd.cdn_dir,
+                cmd.output_flag.or(cmd.output),
+                options,
+            )
+            .await?;
         }
         WupCommands::Decrypt(cmd) => {
             ensure_input_exists(&cmd.input)?;
@@ -484,6 +555,29 @@ mod tests {
         };
         assert_eq!(c.output, PathBuf::from("out_dir"));
         assert_eq!(c.input, PathBuf::from("input_dir"));
+    }
+
+    #[test]
+    fn cdn_to_wua_recursive_parses_on_conflict() {
+        let h = Harness::parse_from(["bin", "cdn-to-wua", "-R", "./cdn", "--on-conflict", "skip"]);
+        let WupCommands::CdnToWua(c) = h.cmd else {
+            panic!("expected CdnToWua");
+        };
+        assert_eq!(c.cdn_dir, PathBuf::from("./cdn"));
+        assert!(c.recursive);
+        assert!(!c.cleanup);
+        assert_eq!(c.conflict.on_conflict, Some(ConflictPolicyArg::Skip));
+    }
+
+    #[test]
+    fn cdn_to_wua_parses_cleanup_and_output_dir() {
+        let h = Harness::parse_from(["bin", "cdn-to-wua", "-C", "--output-dir", "out", "game.zip"]);
+        let WupCommands::CdnToWua(c) = h.cmd else {
+            panic!("expected CdnToWua");
+        };
+        assert!(c.cleanup);
+        assert!(!c.recursive);
+        assert_eq!(c.output_dir, Some(PathBuf::from("out")));
     }
 
     #[test]

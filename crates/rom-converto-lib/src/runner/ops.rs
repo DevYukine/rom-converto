@@ -17,6 +17,7 @@ use super::ops_ms::{
 };
 use super::ops_nx_pack::{derive_pack_path, derive_unpack_dir, nx_pack, nx_rebuild, nx_unpack};
 use super::ops_sony::{ps3_decrypt, psp_extract, psp_to_iso, psx_to_pbp, vita_extract};
+use super::organize::cdn::Platform;
 use super::organize::{FileIdentity, location_under_root, organize};
 use super::release::ReleaseScope;
 use super::{RUN_SCHEMA, invalid_arg, is_cancelled_error, planned_verb, record_verb};
@@ -609,6 +610,21 @@ pub(crate) static OPS: &[OpSpec] = &[
         required_bytes: None,
         derive_output: Some(|_, p| crate::nintendo::wup::derive_wua_path(p)),
         run: |req, progress, cancel| Box::pin(wup_compress(req, progress, cancel)),
+    },
+    OpSpec {
+        name: "wup.cdn_to_wua",
+        aliases: &["wup.cdn-to-wua"],
+        batch_exts: None,
+        input_exts: None,
+        batch_output_dir: None,
+        writes_output: true,
+        required_bytes: None,
+        derive_output: Some(|_, basis: &Path| {
+            let mut name = basis.file_name().unwrap_or_default().to_os_string();
+            name.push(".wua");
+            basis.with_file_name(name)
+        }),
+        run: |req, progress, cancel| Box::pin(wup_cdn_to_wua(req, progress, cancel)),
     },
     OpSpec {
         name: "wup.decrypt",
@@ -1263,7 +1279,7 @@ pub(crate) async fn run_batch_request(
     // A CDN dump is a tree of title directories, not of files, so its batch
     // form enumerates the subdirectories instead of scanning for extensions,
     // plus the archives beside them that each hold a title.
-    let (files, wanted) = if op.name == "ctr.cdn_to_cia" {
+    let (files, wanted) = if super::organize::cdn::op_platform(op.name).is_some() {
         let scan_root = root.clone();
         let scan_cancel = cancel.clone();
         let files = tokio::task::spawn_blocking(move || -> Result<Vec<_>> {
@@ -1857,8 +1873,8 @@ pub(crate) async fn run_batch_request(
 }
 
 /// Every immediate subdirectory of `root` that is not OS junk, sorted: the
-/// CDN title directories of a recursive `ctr.cdn_to_cia` run and the game
-/// folder candidates of a recursive `nx.merge` run.
+/// CDN title directories of a recursive `ctr.cdn_to_cia` or `wup.cdn_to_wua`
+/// run and the game folder candidates of a recursive `nx.merge` run.
 fn immediate_subdirs(root: &Path) -> Result<Vec<PathBuf>> {
     let mut dirs = std::fs::read_dir(root)
         .with_context(|| format!("scanning {}", root.display()))?
@@ -2810,8 +2826,228 @@ pub(crate) async fn ctr_cdn_to_cia(
         req.options.output_dir = req.options.output_dir_cia.clone();
     }
     let input = required_input(&req)?;
-    let archive = input.is_file() && crate::util::is_archive_path(&input);
-    let cia_output = output_or(&req, &input, || {
+    let input = input.as_path();
+    let compress = req.options.compress.unwrap_or(false);
+    // Built before the dry-run return, so a bad `seeddb` fails the plan too.
+    let seeds = crate::nintendo::ctr::seed::SeedSource::new(
+        key_basis(&req, input),
+        req.options.seeddb.clone(),
+    )?;
+    let req = &req;
+    let written = |cia: &Path| {
+        if compress {
+            crate::nintendo::ctr::z3ds::derive_compressed_path(cia)
+        } else {
+            cia.to_path_buf()
+        }
+    };
+    cdn_to_file(
+        req,
+        input,
+        Platform::Ctr,
+        "cia",
+        written,
+        progress,
+        &cancel,
+        |job| async move {
+            // An extracted title is one title folder too, read the way
+            // organize reads one.
+            let title_folder = req.ctx.cdn_title_folder || job.archive;
+            let title = if title_folder {
+                let dir = job.dir.clone();
+                let title = tokio::task::spawn_blocking(move || {
+                    crate::nintendo::ctr::probe_cdn_title(&dir)
+                })
+                .await??
+                .ok_or_else(|| Platform::Ctr.no_title(input))?;
+                if !req.options.skip_space_check.unwrap_or(false) {
+                    // The encrypted CIA, the decrypted CIA, and the `.zcia`
+                    // all land beside the output before the intermediates go.
+                    let content_bytes: u64 =
+                        title.content_paths.iter().map(|path| file_len(path)).sum();
+                    preflight_space(
+                        job.output.parent().unwrap_or(&job.output),
+                        content_bytes.saturating_mul(3),
+                    )?;
+                }
+                Some(title)
+            } else {
+                None
+            };
+            let opts = crate::nintendo::ctr::CdnToCiaOptions {
+                cdn_dir: job.dir,
+                output: Some(job.named),
+                // The extraction is a temp folder; the archive goes after.
+                cleanup: req.options.cleanup.unwrap_or(false) && !job.archive,
+                recursive: false,
+                ensure_ticket_exists: req.options.ensure_ticket_exists.unwrap_or(false),
+                decrypt: req.options.decrypt.unwrap_or(false),
+                compress,
+                output_dir: req.options.output_dir.clone(),
+                seeds,
+                // The runner settled the conflict already; `overwrite-invalid`
+                // would make the conversion skip the rewrite the plan just
+                // approved, and a `skip` there would succeed without writing
+                // and let cleanup go on.
+                on_conflict: match job.policy {
+                    ConflictPolicy::OverwriteInvalid => ConflictPolicy::Overwrite,
+                    ConflictPolicy::Skip => ConflictPolicy::Error,
+                    other => other,
+                },
+                tmd_path: title.as_ref().map(|title| title.tmd_path.clone()),
+                ticket_path: title.and_then(|title| title.ticket_path),
+                forge_ticket_in_scratch: title_folder,
+            };
+            crate::nintendo::ctr::convert_cdn_to_cia(opts, progress, progress, job.cancel).await
+        },
+    )
+    .await
+}
+
+pub(crate) async fn wup_cdn_to_wua(
+    req: RunRequest,
+    progress: &dyn ProgressReporter,
+    cancel: CancelToken,
+) -> Result<RunResponse> {
+    let input = required_input(&req)?;
+    let input = input.as_path();
+    let req = &req;
+    cdn_to_file(
+        req,
+        input,
+        Platform::Wup,
+        "wua",
+        Path::to_path_buf,
+        progress,
+        &cancel,
+        |job| async move {
+            // cdn_to_file names an archive itself.
+            let archive = job.archive;
+            let named = |err: anyhow::Error| {
+                if archive {
+                    err
+                } else {
+                    let context = format!("{}: {err:#}", input.display());
+                    err.context(context)
+                }
+            };
+            let dir = job.dir.clone();
+            let title_bytes = tokio::task::spawn_blocking(move || wup_title_bytes(&dir))
+                .await?
+                .map_err(named)?
+                .ok_or_else(|| Platform::Wup.no_title(input))?;
+            if !req.options.skip_space_check.unwrap_or(false) {
+                preflight_space(job.output.parent().unwrap_or(&job.output), title_bytes)?;
+            }
+            // Always run, cleanup or not: a corrupt dump would convert into a
+            // broken .wua, and -C and organize --move would then delete the
+            // only good copy of what is left.
+            let (dir, cancel) = (job.dir.clone(), job.cancel.clone());
+            crate::util::spawn_blocking_with_progress(progress, move |progress| {
+                crate::nintendo::wup::verify::verify_nus_contents(&dir, progress, &cancel)
+            })
+            .await
+            .map_err(named)?;
+            let mut opts = crate::nintendo::wup::WupCompressOptions::default();
+            if let Some(level) = req.options.level {
+                opts.zstd_level = level;
+            }
+            let title = crate::nintendo::wup::TitleInput {
+                format: Some(crate::nintendo::wup::TitleInputFormat::Nus),
+                ..crate::nintendo::wup::TitleInput::auto(job.dir)
+            };
+            crate::nintendo::wup::compress_titles_async(
+                vec![title],
+                job.output,
+                opts,
+                progress,
+                job.cancel,
+            )
+            .await
+            .map_err(anyhow::Error::from)
+        },
+    )
+    .await
+}
+
+/// The content bytes the TMD in `dir` lists, or `None` when `dir` holds no
+/// Wii U NUS title. The NUS loader skips a file that runs past a short
+/// content, so a content missing or shorter than its TMD size fails here
+/// instead of converting into an incomplete WUA.
+fn wup_title_bytes(dir: &Path) -> Result<Option<u64>> {
+    use crate::nintendo::wup::error::WupError;
+    use crate::nintendo::wup::nus::layout::NusLayout;
+    let layout = match NusLayout::discover(dir) {
+        Ok(layout) => layout,
+        Err(WupError::UnrecognizedTitleDirectory(_)) => return Ok(None),
+        Err(err) => return Err(err.into()),
+    };
+    if super::organize::cdn::tmd_platform(&layout.tmd_path)? != Some(Platform::Wup) {
+        return Ok(None);
+    }
+    let tmd = crate::nintendo::wup::nus::read_tmd_file(&layout.tmd_path)?;
+    let mut total = 0u64;
+    let mut seen = std::collections::HashSet::new();
+    for content in tmd
+        .contents
+        .iter()
+        .filter(|content| seen.insert(content.content_id))
+    {
+        let id = content.content_id;
+        let Some(path) = layout.content.resolve(id) else {
+            anyhow::bail!("content {id:08x} is missing: the dump is incomplete");
+        };
+        let len = std::fs::metadata(&path)?.len();
+        if len < content.size {
+            anyhow::bail!(
+                "content {id:08x} is {len} bytes but the TMD lists {}: the dump is incomplete",
+                content.size
+            );
+        }
+        total = total.saturating_add(content.size);
+    }
+    Ok(Some(total))
+}
+
+/// What a CDN conversion reads and writes, settled by [`cdn_to_file`].
+struct CdnJob {
+    /// The title folder: the input, or the archive's temp extraction.
+    dir: PathBuf,
+    /// The output named after the input, before the conflict policy.
+    named: PathBuf,
+    /// The path the plan resolved for the output.
+    output: PathBuf,
+    archive: bool,
+    policy: ConflictPolicy,
+    cancel: CancelToken,
+}
+
+/// Converts `input`, a CDN title folder or an archive holding one
+/// `platform` title, into one file: `{name}.{ext}` beside it (the folder's
+/// name, or the archive's without its extension), mapped by `written` to
+/// the path `convert` writes. An archive is checked and staged only once
+/// the plan writes. With `cleanup`, an archive goes when it holds nothing
+/// but the title and is no split rar volume, and a Wii U folder goes the
+/// way `delete_source` deletes one; either removal commits the output
+/// claim, and a failed one fails the record.
+#[allow(clippy::too_many_arguments)]
+async fn cdn_to_file<F, Fut>(
+    req: &RunRequest,
+    input: &Path,
+    platform: Platform,
+    ext: &str,
+    written: impl FnOnce(&Path) -> PathBuf,
+    progress: &dyn ProgressReporter,
+    cancel: &CancelToken,
+    convert: F,
+) -> Result<RunResponse>
+where
+    F: FnOnce(CdnJob) -> Fut,
+    Fut: std::future::Future<Output = Result<()>>,
+{
+    let operation = platform.target().op;
+    let archive = input.is_file() && crate::util::is_archive_path(input);
+    let named = output_or(req, input, || {
         let name = match input.file_name() {
             Some(name) if archive => crate::util::archive::strip_archive_ext(name),
             name => name
@@ -2819,97 +3055,47 @@ pub(crate) async fn ctr_cdn_to_cia(
                 .unwrap_or("title")
                 .to_string(),
         };
-        input.with_file_name(format!("{name}.cia"))
+        input.with_file_name(format!("{name}.{ext}"))
     })?;
-    let compress = req.options.compress.unwrap_or(false);
-    let output = if compress {
-        crate::nintendo::ctr::z3ds::derive_compressed_path(&cia_output)
-    } else {
-        cia_output.clone()
-    };
-    let operation = "ctr.cdn_to_cia";
-    // Built before the dry-run return, so a bad `seeddb` fails the plan too.
-    let seeds = crate::nintendo::ctr::seed::SeedSource::new(
-        key_basis(&req, &input),
-        req.options.seeddb.clone(),
-    )?;
-    let policy = conflict_policy(&req)?;
-    refuse_overwriting_input(policy, &input, &output)?;
+    let output = written(&named);
+    let policy = conflict_policy(req)?;
+    refuse_overwriting_input(policy, input, &output)?;
     let plan = prepare_output(
         progress,
-        &req,
-        &input,
+        req,
+        input,
         &output,
         operation,
         OutputVerify::None,
-        &cancel,
+        cancel,
     )
     .await?;
     let Some(resolved) = plan.output else {
-        return Ok(skipped(&input, &output, operation, None));
+        return Ok(skipped(input, &output, operation, None));
     };
     if let Some(line) = plan.line {
         return Ok(planned(line));
     }
     let cleanup = req.options.cleanup.unwrap_or(false);
     let staged = if archive {
-        Some(super::organize::cdn::stage_archive(&input, cleanup, &cancel).await?)
+        Some(super::organize::cdn::stage_archive(input, cleanup, platform, cancel).await?)
     } else {
         None
     };
-    let cdn_dir = staged
-        .as_ref()
-        .map_or_else(|| input.clone(), |(staged, _)| staged.path().to_path_buf());
-    // An extracted title is one title folder too, read the way organize
-    // reads one.
-    let title_folder = req.ctx.cdn_title_folder || archive;
-    let title = if title_folder {
-        let dir = cdn_dir.clone();
-        let title =
-            tokio::task::spawn_blocking(move || crate::nintendo::ctr::probe_cdn_title(&dir))
-                .await??
-                .ok_or_else(|| anyhow::anyhow!("{} holds no 3DS CDN title", input.display()))?;
-        if !req.options.skip_space_check.unwrap_or(false) {
-            // The encrypted CIA, the decrypted CIA, and the `.zcia` all land
-            // beside the output before the intermediates go.
-            let content_bytes: u64 = title.content_paths.iter().map(|path| file_len(path)).sum();
-            preflight_space(
-                resolved.parent().unwrap_or(&resolved),
-                content_bytes.saturating_mul(3),
-            )?;
-        }
-        Some(title)
-    } else {
-        None
+    let job = CdnJob {
+        dir: staged.as_ref().map_or_else(
+            || input.to_path_buf(),
+            |(staged, _)| staged.path().to_path_buf(),
+        ),
+        named,
+        output: resolved.clone(),
+        archive,
+        policy,
+        cancel: cancel.clone(),
     };
-    let opts = crate::nintendo::ctr::CdnToCiaOptions {
-        cdn_dir,
-        output: Some(cia_output),
-        // The extraction is a temp folder; the archive goes below instead.
-        cleanup: cleanup && !archive,
-        recursive: false,
-        ensure_ticket_exists: req.options.ensure_ticket_exists.unwrap_or(false),
-        decrypt: req.options.decrypt.unwrap_or(false),
-        compress,
-        output_dir: req.options.output_dir.clone(),
-        seeds,
-        // The runner settled the conflict already; `overwrite-invalid` would
-        // make the conversion skip the rewrite the plan just approved, and a
-        // `skip` there would succeed without writing and let cleanup go on.
-        on_conflict: match policy {
-            ConflictPolicy::OverwriteInvalid => ConflictPolicy::Overwrite,
-            ConflictPolicy::Skip => ConflictPolicy::Error,
-            other => other,
-        },
-        tmd_path: title.as_ref().map(|title| title.tmd_path.clone()),
-        ticket_path: title.and_then(|title| title.ticket_path),
-        forge_ticket_in_scratch: title_folder,
-    };
-    let response = run_file_op(&input, &resolved, operation, file_len, || async {
-        let converted =
-            crate::nintendo::ctr::convert_cdn_to_cia(opts, progress, progress, cancel).await;
-        // The library names the temp extraction, so lead with the archive.
-        match converted {
+    let response = run_file_op(input, &resolved, operation, file_len, || async {
+        // The conversion names the temp extraction, so lead with the archive.
+        match convert(job).await {
             Err(err) if archive => {
                 let context = format!("{}: {err:#}", input.display());
                 Err(err.context(context))
@@ -2918,30 +3104,58 @@ pub(crate) async fn ctr_cdn_to_cia(
         }
     })
     .await?;
-    if let Some((_, claims_every_entry)) = staged
-        && cleanup
-    {
-        let kept = split_rar_note(&input).or_else(|| {
-            (claims_every_entry != Some(true)).then(|| {
-                format!(
-                    "kept {}: it holds entries outside its CDN title",
-                    input.display()
-                )
-            })
-        });
-        match kept {
-            Some(note) => progress.warn(&note),
-            None => {
-                tokio::fs::remove_file(&input).await?;
-                // The output is the only copy of the title now, so no later
-                // job may write over it.
-                if let Some(claim) = plan.claim {
-                    claim.commit();
+    if !cleanup {
+        return Ok(response);
+    }
+    let (removed, failure) = match (staged, platform) {
+        (Some((_, claims_every_entry)), _) => {
+            let kept = split_rar_note(input).or_else(|| {
+                (claims_every_entry != Some(true)).then(|| {
+                    format!(
+                        "kept {}: it holds entries outside its CDN title",
+                        input.display()
+                    )
+                })
+            });
+            match kept {
+                Some(note) => {
+                    progress.warn(&note);
+                    (false, None)
+                }
+                None => {
+                    tokio::fs::remove_file(input).await?;
+                    (true, None)
                 }
             }
         }
+        // The 3DS conversion removes its folder itself.
+        (None, Platform::Ctr) => (false, None),
+        (None, Platform::Wup) => {
+            let (_, failures, kept) =
+                super::release::release_folder(input, operation, &[resolved], false).await;
+            for note in &kept {
+                progress.warn(note);
+            }
+            let failure = (!failures.is_empty()).then(|| {
+                failures
+                    .iter()
+                    .map(|(path, err)| format!("could not delete source {}: {err}", path.display()))
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            });
+            // A folder renamed aside is gone even when deleting it failed.
+            (std::fs::symlink_metadata(input).is_err(), failure)
+        }
+    };
+    // The output is the only copy of the title now, so no later job may
+    // write over it.
+    if removed && let Some(claim) = plan.claim {
+        claim.commit();
     }
-    Ok(response)
+    match failure {
+        Some(detail) => Err(anyhow::anyhow!(detail)),
+        None => Ok(response),
+    }
 }
 
 /// Why cleanup keeps the archive `input` whatever it holds: it is one
@@ -3214,6 +3428,37 @@ pub(crate) async fn wup_compress(
                 opts.zstd_level = level;
             }
             let titles = wup_titles(req, &input, &basis)?;
+            // A deleted source leaves the output as the only copy, so its
+            // contents must match their TMD hashes first.
+            let verify = req.options.delete_source == Some(true);
+            let verify_cancel = cancel.clone();
+            let titles =
+                crate::util::spawn_blocking_with_progress(progress, move |progress| -> Result<_> {
+                    use crate::nintendo::wup::{TitleInputFormat, detect_title_format};
+                    for title in &titles {
+                        let format = title
+                            .format
+                            .or_else(|| detect_title_format(&title.dir).ok());
+                        if format != Some(TitleInputFormat::Nus) {
+                            continue;
+                        }
+                        let named = |err: anyhow::Error| {
+                            let context = format!("{}: {err:#}", title.dir.display());
+                            err.context(context)
+                        };
+                        wup_title_bytes(&title.dir).map_err(named)?;
+                        if verify {
+                            crate::nintendo::wup::verify::verify_nus_contents(
+                                &title.dir,
+                                progress,
+                                &verify_cancel,
+                            )
+                            .map_err(named)?;
+                        }
+                    }
+                    Ok(titles)
+                })
+                .await?;
             crate::nintendo::wup::compress_titles_async(titles, output, opts, progress, cancel)
                 .await
                 .map_err(anyhow::Error::from)
@@ -6926,13 +7171,13 @@ mod tests {
 
     /// A writing operation that recurses must say which output a child
     /// claims, or duplicate detection silently skips it. `cue.merge` writes
-    /// to an explicit output only; `ctr.cdn_to_cia` and `nx.merge` recurse
-    /// through their own directory walks.
+    /// to an explicit output only; `ctr.cdn_to_cia`, `wup.cdn_to_wua`, and
+    /// `nx.merge` recurse through their own directory walks.
     #[test]
     fn recursive_writing_rows_declare_their_output() {
         for op in OPS {
-            let recurses =
-                op.batch_exts.is_some() || matches!(op.name, "ctr.cdn_to_cia" | "nx.merge");
+            let recurses = op.batch_exts.is_some()
+                || matches!(op.name, "ctr.cdn_to_cia" | "wup.cdn_to_wua" | "nx.merge");
             if op.writes_output && recurses && op.name != "cue.merge" {
                 assert!(
                     op.derive_output.is_some() || op.batch_output_dir.is_some(),
@@ -8663,5 +8908,536 @@ mod tests {
         }
         assert!(split_rar_note(&single).is_none());
         assert!(split_rar_note(&zip).is_none());
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    const WUP_TITLE_ID: u64 = 0x0005_0000_1010_1000;
+
+    #[cfg(feature = "embedded-keys")]
+    fn wup_title_dir(
+        dir: &Path,
+        title_id: u64,
+        ticket: crate::nintendo::wup::test_fixtures::WupTicketMode,
+    ) {
+        crate::nintendo::wup::test_fixtures::write_wup_cdn_title(dir, title_id, ticket, true);
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    fn wup_title_zip(zip_path: &Path, title_id: u64, extra: &[(&str, &[u8])]) {
+        let src = tempfile::tempdir().unwrap();
+        wup_title_dir(
+            src.path(),
+            title_id,
+            crate::nintendo::wup::test_fixtures::WupTicketMode::Ticket,
+        );
+        zip_cdn(zip_path, &[("", src.path())], extra);
+    }
+
+    /// The `.wua` holds the title's one file, byte for byte.
+    #[cfg(feature = "embedded-keys")]
+    fn assert_wua_holds_the_title(wua: &Path, title_id: u64) {
+        assert!(
+            std::fs::metadata(wua).is_ok_and(|meta| meta.len() > 0),
+            "{wua:?}"
+        );
+        let mut reader = crate::zar::ZarReader::open(std::fs::File::open(wua).unwrap()).unwrap();
+        let index = reader
+            .lookup(&format!(
+                "{title_id:016x}_v{}/content/hello.bin",
+                crate::nintendo::wup::test_fixtures::TEST_TITLE_VERSION
+            ))
+            .unwrap();
+        let mut bytes = Vec::new();
+        reader.read_file(index, &mut bytes).unwrap();
+        assert_eq!(bytes, (0u8..32).collect::<Vec<_>>());
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    async fn run_cdn_to_wua(
+        input: &Path,
+        dry_run: bool,
+        options: serde_json::Value,
+    ) -> RunResponse {
+        let req = json!({
+            "operation": "wup.cdn_to_wua",
+            "input": input,
+            "dry_run": dry_run,
+            "options": options
+        });
+        run_json(&req.to_string(), CancelToken::new()).await
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn cdn_to_wua_converts_a_folder_with_the_raw_cdn_names() {
+        use crate::nintendo::wup::test_fixtures::WupTicketMode;
+
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("Cool Game");
+        wup_title_dir(&folder, WUP_TITLE_ID, WupTicketMode::Ticket);
+
+        let res = run_cdn_to_wua(&folder, false, json!({})).await;
+        assert!(res.ok, "{res:?}");
+        assert_wua_holds_the_title(&dir.path().join("Cool Game.wua"), WUP_TITLE_ID);
+        assert!(folder.join("tmd").exists());
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn cdn_to_wua_converts_the_title_in_an_archive() {
+        let dir = tempfile::tempdir().unwrap();
+        let zip = dir.path().join("Cool Game.zip");
+        wup_title_zip(&zip, WUP_TITLE_ID, &[]);
+
+        let res = run_cdn_to_wua(&zip, false, json!({})).await;
+        assert!(res.ok, "{res:?}");
+        assert_wua_holds_the_title(&dir.path().join("Cool Game.wua"), WUP_TITLE_ID);
+        assert!(zip.exists());
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn cdn_to_wua_converts_a_ticketless_folder_with_the_derived_key() {
+        use crate::nintendo::wup::test_fixtures::WupTicketMode;
+
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("No Ticket");
+        wup_title_dir(&folder, WUP_TITLE_ID, WupTicketMode::NoTicketDerivedKey);
+
+        let res = run_cdn_to_wua(&folder, false, json!({})).await;
+        assert!(res.ok, "{res:?}");
+        assert_wua_holds_the_title(&dir.path().join("No Ticket.wua"), WUP_TITLE_ID);
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn cdn_to_wua_recursive_converts_folders_and_archives_and_records_a_bad_archive() {
+        use crate::nintendo::wup::test_fixtures::WupTicketMode;
+
+        let dir = tempfile::tempdir().unwrap();
+        wup_title_dir(&dir.path().join("A"), WUP_TITLE_ID, WupTicketMode::Ticket);
+        wup_title_zip(&dir.path().join("B.zip"), WUP_TITLE_ID + 0x100, &[]);
+        zip_cdn(
+            &dir.path().join("junk.zip"),
+            &[],
+            &[("readme.txt", b"hello")],
+        );
+
+        let res = run_cdn_to_wua(dir.path(), false, json!({ "recursive": true })).await;
+        assert_wua_holds_the_title(&dir.path().join("A.wua"), WUP_TITLE_ID);
+        assert_wua_holds_the_title(&dir.path().join("B.wua"), WUP_TITLE_ID + 0x100);
+        assert!(!dir.path().join("junk.wua").exists());
+        let failed: Vec<_> = res
+            .records
+            .iter()
+            .filter(|record| record.status == FileStatus::Failed)
+            .collect();
+        assert_eq!(failed.len(), 1, "{:?}", res.records);
+        assert!(failed[0].input_path.ends_with("junk.zip"), "{failed:?}");
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn cdn_to_wua_honours_output_dir() {
+        use crate::nintendo::wup::test_fixtures::WupTicketMode;
+
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("Cool Game");
+        wup_title_dir(&folder, WUP_TITLE_ID, WupTicketMode::Ticket);
+        let out = dir.path().join("out");
+
+        let res = run_cdn_to_wua(&folder, false, json!({ "output_dir": out })).await;
+        assert!(res.ok, "{res:?}");
+        assert_wua_holds_the_title(&out.join("Cool Game.wua"), WUP_TITLE_ID);
+        assert!(!dir.path().join("Cool Game.wua").exists());
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn cdn_to_wua_dry_run_plans_the_output_and_writes_nothing() {
+        use crate::nintendo::wup::test_fixtures::WupTicketMode;
+
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("Cool Game");
+        wup_title_dir(&folder, WUP_TITLE_ID, WupTicketMode::Ticket);
+
+        let res = run_cdn_to_wua(&folder, true, json!({})).await;
+        assert!(res.ok, "{res:?}");
+        let data = serde_json::to_value(res.data.unwrap()).unwrap();
+        assert_eq!(
+            data["output"].as_str(),
+            dir.path().join("Cool Game.wua").to_str()
+        );
+        assert!(!dir.path().join("Cool Game.wua").exists());
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn cdn_to_wua_cleanup_removes_a_clean_folder_and_a_clean_archive() {
+        use crate::nintendo::wup::test_fixtures::WupTicketMode;
+
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("Folder Game");
+        wup_title_dir(&folder, WUP_TITLE_ID, WupTicketMode::Ticket);
+        let zip = dir.path().join("Zip Game.zip");
+        wup_title_zip(&zip, WUP_TITLE_ID + 0x100, &[]);
+
+        for input in [&folder, &zip] {
+            let res = run_cdn_to_wua(input, false, json!({ "cleanup": true })).await;
+            assert!(res.ok, "{res:?}");
+        }
+        assert_wua_holds_the_title(&dir.path().join("Folder Game.wua"), WUP_TITLE_ID);
+        assert_wua_holds_the_title(&dir.path().join("Zip Game.wua"), WUP_TITLE_ID + 0x100);
+        assert!(!folder.exists());
+        assert!(!zip.exists());
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn cdn_to_wua_cleanup_keeps_a_folder_and_an_archive_with_extra_files() {
+        use crate::nintendo::wup::test_fixtures::WupTicketMode;
+
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("Folder Game");
+        wup_title_dir(&folder, WUP_TITLE_ID, WupTicketMode::Ticket);
+        std::fs::write(folder.join("notes.txt"), b"hello").unwrap();
+        let zip = dir.path().join("Zip Game.zip");
+        wup_title_zip(&zip, WUP_TITLE_ID + 0x100, &[("readme.txt", b"hello")]);
+
+        for input in [&folder, &zip] {
+            let res = run_cdn_to_wua(input, false, json!({ "cleanup": true })).await;
+            assert!(res.ok, "{res:?}");
+        }
+        assert_wua_holds_the_title(&dir.path().join("Folder Game.wua"), WUP_TITLE_ID);
+        assert_wua_holds_the_title(&dir.path().join("Zip Game.wua"), WUP_TITLE_ID + 0x100);
+        assert!(folder.join("notes.txt").exists());
+        assert!(zip.exists());
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn cdn_to_wua_refuses_to_write_over_its_input_archive() {
+        let dir = tempfile::tempdir().unwrap();
+        let zip = dir.path().join("Cool Game.zip");
+        wup_title_zip(&zip, WUP_TITLE_ID, &[]);
+        let before = std::fs::read(&zip).unwrap();
+
+        let req = json!({
+            "operation": "wup.cdn_to_wua",
+            "input": zip,
+            "output": zip,
+            "options": { "cleanup": true, "on_conflict": "overwrite" }
+        });
+        let res = run_json(&req.to_string(), CancelToken::new()).await;
+        assert!(!res.ok, "{res:?}");
+        assert!(!res.message.contains("unknown operation"), "{res:?}");
+        assert_eq!(std::fs::read(&zip).unwrap(), before);
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn cdn_to_wua_fails_naming_an_archive_that_holds_a_3ds_title() {
+        let dir = tempfile::tempdir().unwrap();
+        let zip = dir.path().join("Three DS.zip");
+        cdn_title_zip(&zip, 0x0004_0000_0001_3000, &[]);
+
+        let res = run_cdn_to_wua(&zip, false, json!({})).await;
+        assert!(!res.ok, "{res:?}");
+        assert!(res.message.contains("Three DS.zip"), "{res:?}");
+        assert!(!dir.path().join("Three DS.wua").exists());
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn cdn_to_wua_converts_a_folder_with_the_canonical_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("Cool Game");
+        crate::nintendo::wup::test_fixtures::write_wup_cdn_title(
+            &folder,
+            WUP_TITLE_ID,
+            crate::nintendo::wup::test_fixtures::WupTicketMode::Ticket,
+            false,
+        );
+
+        let res = run_cdn_to_wua(&folder, false, json!({})).await;
+        assert!(res.ok, "{res:?}");
+        assert_wua_holds_the_title(&dir.path().join("Cool Game.wua"), WUP_TITLE_ID);
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn cdn_to_wua_converts_a_zip_with_the_canonical_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = tempfile::tempdir().unwrap();
+        crate::nintendo::wup::test_fixtures::write_wup_cdn_title(
+            src.path(),
+            WUP_TITLE_ID,
+            crate::nintendo::wup::test_fixtures::WupTicketMode::Ticket,
+            false,
+        );
+        let zip = dir.path().join("Cool Game.zip");
+        zip_cdn(&zip, &[("", src.path())], &[]);
+
+        let res = run_cdn_to_wua(&zip, false, json!({})).await;
+        assert!(res.ok, "{res:?}");
+        assert_wua_holds_the_title(&dir.path().join("Cool Game.wua"), WUP_TITLE_ID);
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn cdn_to_wua_output_passes_wup_verify() {
+        use crate::nintendo::wup::test_fixtures::WupTicketMode;
+
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("Cool Game");
+        wup_title_dir(&folder, WUP_TITLE_ID, WupTicketMode::Ticket);
+        let res = run_cdn_to_wua(&folder, false, json!({})).await;
+        assert!(res.ok, "{res:?}");
+
+        let wua = dir.path().join("Cool Game.wua");
+        let req = json!({ "operation": "wup.verify", "input": wua });
+        let res = run_json(&req.to_string(), CancelToken::new()).await;
+        assert!(res.ok, "{res:?}");
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn cdn_to_wua_fails_naming_a_folder_that_holds_a_3ds_title() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("Three DS");
+        crate::nintendo::ctr::test_fixtures::write_encrypted_cdn_title(
+            &folder,
+            0x0004_0000_0001_3100,
+            0,
+            true,
+        );
+
+        let res = run_cdn_to_wua(&folder, false, json!({})).await;
+        assert!(!res.ok, "{res:?}");
+        assert!(res.message.contains("Three DS"), "{res:?}");
+        assert!(!dir.path().join("Three DS.wua").exists());
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn cdn_to_cia_fails_naming_an_archive_that_holds_a_wii_u_title() {
+        let dir = tempfile::tempdir().unwrap();
+        let zip = dir.path().join("Wii U Game.zip");
+        wup_title_zip(&zip, WUP_TITLE_ID, &[]);
+
+        let res = run_cdn_to_cia(&zip, false, json!({})).await;
+        assert!(!res.ok, "{res:?}");
+        assert!(res.message.contains("Wii U Game.zip"), "{res:?}");
+        assert!(!dir.path().join("Wii U Game.cia").exists());
+        assert!(!dir.path().join("Wii U Game.zcia").exists());
+    }
+
+    /// Title folders under `root` that each hold one file their WUA does
+    /// not pack: an older TMD, a bare twin of a `.app` content, and the
+    /// hashes of a content the TMD does not list.
+    #[cfg(feature = "embedded-keys")]
+    fn wup_titles_with_an_unpacked_file(root: &Path) -> [(PathBuf, u64); 3] {
+        use crate::nintendo::wup::test_fixtures::{WupTicketMode, write_wup_cdn_title};
+
+        let old_tmd = root.join("Old TMD");
+        write_wup_cdn_title(&old_tmd, WUP_TITLE_ID, WupTicketMode::Ticket, true);
+        std::fs::copy(old_tmd.join("tmd"), old_tmd.join("tmd.31")).unwrap();
+        let twin = root.join("Twin");
+        write_wup_cdn_title(&twin, WUP_TITLE_ID + 0x100, WupTicketMode::Ticket, false);
+        std::fs::copy(twin.join("00000001.app"), twin.join("00000001")).unwrap();
+        let hashes = root.join("Unlisted Hashes");
+        write_wup_cdn_title(&hashes, WUP_TITLE_ID + 0x200, WupTicketMode::Ticket, true);
+        std::fs::write(hashes.join("00000002.h3"), [0u8; 20]).unwrap();
+        [
+            (old_tmd, WUP_TITLE_ID),
+            (twin, WUP_TITLE_ID + 0x100),
+            (hashes, WUP_TITLE_ID + 0x200),
+        ]
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn cdn_to_wua_cleanup_keeps_a_folder_with_a_file_the_wua_does_not_pack() {
+        let dir = tempfile::tempdir().unwrap();
+        for (folder, title_id) in wup_titles_with_an_unpacked_file(dir.path()) {
+            let before = std::fs::read_dir(&folder).unwrap().count();
+            let res = run_cdn_to_wua(&folder, false, json!({ "cleanup": true })).await;
+            assert!(res.ok, "{res:?}");
+            assert_wua_holds_the_title(&folder.with_extension("wua"), title_id);
+            assert_eq!(
+                std::fs::read_dir(&folder).unwrap().count(),
+                before,
+                "{folder:?}"
+            );
+        }
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn cdn_to_wua_cleanup_keeps_an_archive_with_a_file_the_wua_does_not_pack() {
+        let src = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        for (folder, title_id) in wup_titles_with_an_unpacked_file(src.path()) {
+            let name = folder.file_name().unwrap().to_str().unwrap();
+            let zip = dir.path().join(format!("{name}.zip"));
+            zip_cdn(&zip, &[("", &folder)], &[]);
+            let res = run_cdn_to_wua(&zip, false, json!({ "cleanup": true })).await;
+            assert!(res.ok, "{res:?}");
+            assert_wua_holds_the_title(&zip.with_extension("wua"), title_id);
+            assert!(zip.exists(), "{zip:?}");
+        }
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn cdn_to_wua_fails_on_an_incomplete_dump_and_cleanup_keeps_it() {
+        use crate::nintendo::wup::test_fixtures::WupTicketMode;
+
+        let dir = tempfile::tempdir().unwrap();
+        let short = dir.path().join("Short");
+        wup_title_dir(&short, WUP_TITLE_ID, WupTicketMode::Ticket);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(short.join("00000001"))
+            .unwrap()
+            .set_len(16)
+            .unwrap();
+        let zip = dir.path().join("Short Zip.zip");
+        zip_cdn(&zip, &[("", &short)], &[]);
+        let missing = dir.path().join("Missing");
+        wup_title_dir(&missing, WUP_TITLE_ID, WupTicketMode::Ticket);
+        std::fs::remove_file(missing.join("00000001")).unwrap();
+
+        for (input, detail) in [
+            (&short, "content 00000001 is 16 bytes but the TMD lists"),
+            (&zip, "content 00000001 is 16 bytes but the TMD lists"),
+            (&missing, "content 00000001 is missing"),
+        ] {
+            let res = run_cdn_to_wua(input, false, json!({ "cleanup": true })).await;
+            assert!(!res.ok, "{res:?}");
+            let name = input.file_name().unwrap().to_str().unwrap();
+            assert!(res.message.contains(name), "{res:?}");
+            assert!(res.message.contains(detail), "{res:?}");
+            assert!(res.message.contains("the dump is incomplete"), "{res:?}");
+            assert!(input.exists(), "{input:?}");
+            assert!(!input.with_extension("wua").exists(), "{input:?}");
+        }
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn cdn_to_wua_fails_on_a_content_that_does_not_match_its_hash_and_cleanup_keeps_it() {
+        use crate::nintendo::wup::test_fixtures::WupTicketMode;
+
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("Corrupt");
+        wup_title_dir(&folder, WUP_TITLE_ID, WupTicketMode::Ticket);
+        // The zero-filled tail a preallocating downloader leaves when cut off.
+        let content = folder.join("00000001");
+        let mut bytes = std::fs::read(&content).unwrap();
+        let half = bytes.len() / 2;
+        bytes[half..].fill(0);
+        std::fs::write(&content, bytes).unwrap();
+        let zip = dir.path().join("Corrupt Zip.zip");
+        zip_cdn(&zip, &[("", &folder)], &[]);
+
+        for input in [&folder, &zip] {
+            let res = run_cdn_to_wua(input, false, json!({ "cleanup": true })).await;
+            assert!(!res.ok, "{res:?}");
+            let name = input.file_name().unwrap().to_str().unwrap();
+            assert!(res.message.contains(name), "{res:?}");
+            assert!(
+                res.message
+                    .contains("content 00000001 does not match its TMD hash: the dump is corrupt"),
+                "{res:?}"
+            );
+            assert!(input.exists(), "{input:?}");
+            assert!(!input.with_extension("wua").exists(), "{input:?}");
+        }
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn cdn_to_wua_names_a_wrong_derived_key_before_any_hash() {
+        use crate::nintendo::wup::test_fixtures::WupTicketMode;
+
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("Wrong Key");
+        wup_title_dir(&folder, WUP_TITLE_ID, WupTicketMode::NoTicketOtherKey);
+
+        let res = run_cdn_to_wua(&folder, false, json!({ "cleanup": true })).await;
+        assert!(!res.ok, "{res:?}");
+        assert!(res.message.contains("Wrong Key"), "{res:?}");
+        assert!(
+            res.message
+                .contains("the key derived from the title ID does not decrypt it"),
+            "{res:?}"
+        );
+        assert!(folder.exists());
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn wup_compress_fails_on_a_truncated_nus_content_and_keeps_the_folder() {
+        use crate::nintendo::wup::test_fixtures::WupTicketMode;
+
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("Short");
+        wup_title_dir(&folder, WUP_TITLE_ID, WupTicketMode::Ticket);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(folder.join("00000001"))
+            .unwrap()
+            .set_len(16)
+            .unwrap();
+        let before = std::fs::read_dir(&folder).unwrap().count();
+
+        let req = json!({
+            "operation": "wup.compress",
+            "input": folder,
+            "options": { "delete_source": true }
+        });
+        let res = run_json(&req.to_string(), CancelToken::new()).await;
+        assert!(!res.ok, "{res:?}");
+        assert!(res.message.contains("Short"), "{res:?}");
+        assert!(
+            res.message
+                .contains("content 00000001 is 16 bytes but the TMD lists"),
+            "{res:?}"
+        );
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), before);
+        assert!(!dir.path().join("Short.wua").exists());
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn wup_compress_with_delete_source_fails_on_a_corrupt_nus_content_and_keeps_the_folder() {
+        use crate::nintendo::wup::test_fixtures::WupTicketMode;
+
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("Corrupt");
+        wup_title_dir(&folder, WUP_TITLE_ID, WupTicketMode::Ticket);
+        let content = folder.join("00000001");
+        let mut bytes = std::fs::read(&content).unwrap();
+        let half = bytes.len() / 2;
+        bytes[half..].fill(0);
+        std::fs::write(&content, bytes).unwrap();
+        let before = std::fs::read_dir(&folder).unwrap().count();
+
+        let req = json!({
+            "operation": "wup.compress",
+            "input": folder,
+            "options": { "delete_source": true }
+        });
+        let res = run_json(&req.to_string(), CancelToken::new()).await;
+        assert!(!res.ok, "{res:?}");
+        assert!(res.message.contains("Corrupt"), "{res:?}");
+        assert!(
+            res.message
+                .contains("content 00000001 does not match its TMD hash: the dump is corrupt"),
+            "{res:?}"
+        );
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), before);
+        assert!(!dir.path().join("Corrupt.wua").exists());
     }
 }

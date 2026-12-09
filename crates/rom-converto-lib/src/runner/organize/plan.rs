@@ -371,7 +371,21 @@ async fn plan_unit(
             .and_then(|parent| parent.strip_prefix(root).ok())
             .map(Path::to_path_buf)
             .unwrap_or_default();
-        return Ok((cdn_plan(index, unit, basename, subdir), None));
+        let tmd = primary.clone();
+        let platform = tokio::task::spawn_blocking(move || super::cdn::tmd_platform(&tmd))
+            .await
+            .context("reading a CDN title's TMD")?;
+        // Grouping read this header already, so only a TMD changed since
+        // fails here.
+        let plan = match platform {
+            Ok(Some(platform)) => cdn_plan(index, unit, basename, subdir, platform),
+            Ok(None) => skip_plan(index, unit, root, &primary, "unrecognized".to_string()),
+            Err(err) => {
+                progress.warn(&format!("{}: {err:#}", primary.display()));
+                skip_plan(index, unit, root, &primary, "unrecognized".to_string())
+            }
+        };
+        return Ok((plan, None));
     }
 
     // Archive inputs are staged before detection; any staging failure keeps
@@ -389,11 +403,17 @@ async fn plan_unit(
                     .await
                     .context("probing archive input")?;
             let plan = match probed {
-                Ok(super::cdn::ArchiveProbe::One(_)) => {
+                Ok(super::cdn::ArchiveProbe::One(title)) => {
                     let basename = crate::util::archive::strip_archive_ext(
                         primary.file_name().unwrap_or_default(),
                     );
-                    cdn_plan(index, unit, basename, input_subdir(unit, root))
+                    cdn_plan(
+                        index,
+                        unit,
+                        basename,
+                        input_subdir(unit, root),
+                        title.platform,
+                    )
                 }
                 Ok(super::cdn::ArchiveProbe::Several) => skip_plan(
                     index,
@@ -617,24 +637,27 @@ async fn plan_unit(
     Ok((plan, resolved))
 }
 
-/// A Keep plan converting a 3DS CDN title to a decrypted `.zcia` named
-/// `basename`: the title folder's name, or the archive's without its
-/// extension.
-fn cdn_plan(index: usize, unit: &DatUnit, basename: String, input_subdir: PathBuf) -> UnitPlan {
-    let mut tokens = TemplateTokens::new(None, unit.display_path(), "zcia");
+/// A Keep plan converting a CDN title of `platform`, a 3DS title to a
+/// decrypted `.zcia` and a Wii U title to a `.wua`, named `basename`: the
+/// title folder's name, or the archive's without its extension.
+fn cdn_plan(
+    index: usize,
+    unit: &DatUnit,
+    basename: String,
+    input_subdir: PathBuf,
+    platform: super::cdn::Platform,
+) -> UnitPlan {
+    let target = platform.target();
+    let mut tokens = TemplateTokens::new(None, unit.display_path(), target.ext);
     tokens.basename = basename;
-    set_console(
-        &mut tokens,
-        crate::info::console_label(DetectedConsole::Ctr),
-        "",
-    );
+    set_console(&mut tokens, crate::info::console_label(target.console), "");
     UnitPlan {
         index,
         source: unit.display_path().to_path_buf(),
         source_ext: String::new(),
         action: Action::Convert {
-            op: super::cdn::CDN_OP,
-            ext: "zcia".to_string(),
+            op: target.op,
+            ext: target.ext.to_string(),
             format: None,
         },
         tokens,

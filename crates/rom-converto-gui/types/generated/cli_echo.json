@@ -306,6 +306,14 @@
       "vita",
       "extract"
     ],
+    "wup.cdn-to-wua": [
+      "wup",
+      "cdn-to-wua"
+    ],
+    "wup.cdn_to_wua": [
+      "wup",
+      "cdn-to-wua"
+    ],
     "wup.compress": [
       "wup",
       "compress"
@@ -1646,6 +1654,20 @@
     "vita.extract": [
       "keys"
     ],
+    "wup.cdn-to-wua": [
+      "cleanup",
+      "keys",
+      "on_conflict",
+      "output_dir",
+      "recursive"
+    ],
+    "wup.cdn_to_wua": [
+      "cleanup",
+      "keys",
+      "on_conflict",
+      "output_dir",
+      "recursive"
+    ],
     "wup.compress": [
       "delete_source",
       "key",
@@ -1804,6 +1826,8 @@
     "rvz.decompress": "positional",
     "rvz.migrate": "positional",
     "vita.extract": "positional",
+    "wup.cdn-to-wua": "positional",
+    "wup.cdn_to_wua": "positional",
     "wup.compress": "output_flag",
     "wup.decrypt": "output_flag",
     "wup.to-wud": "positional",

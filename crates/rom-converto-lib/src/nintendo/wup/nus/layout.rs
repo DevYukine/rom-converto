@@ -3,18 +3,22 @@
 //! Handles two layouts:
 //!
 //! - **Canonical**: `title.tmd` + `title.tik` + `{id:08x}.app`.
-//! - **Community**: `tmd.<version>` + optional `cetk.<version>` +
-//!   extensionless `{id:08x}` content files plus `{id:08x}.h3` hash
-//!   sidecars.
+//! - **Community**: `tmd` or `tmd.<version>` + optional `cetk` or
+//!   `cetk.<version>` + extensionless `{id:08x}` content files plus
+//!   `{id:08x}.h3` hash sidecars.
 //!
 //! When a directory has several `tmd.<N>` files, the highest-numbered
 //! version wins. The matching `cetk.<N>` is preferred as the ticket;
 //! otherwise the highest cetk, otherwise a derived ticket via
-//! [`title_key_derive`][super::super::title_key_derive].
+//! [`title_key_derive`][super::super::title_key_derive]. [`pick_nus_names`]
+//! makes this pick over plain file names, so a folder and an archive
+//! listing pick the same files.
 
+use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::nintendo::wup::error::{WupError, WupResult};
+use crate::nintendo::wup::models::WupTmd;
 
 /// Where the loader pulls the ticket (and title key) from.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -53,6 +57,121 @@ impl ContentFilenameResolver {
         }
         None
     }
+
+    /// The path of the `.h3` hash table a hashed content `content_id` has
+    /// beside it in a CDN dump.
+    pub fn h3_path(&self, content_id: u32) -> PathBuf {
+        self.root.join(format!("{content_id:08x}.h3"))
+    }
+}
+
+/// Rank of a TMD or ticket name: `<raw>.<n>` by `n`, below the bare
+/// `<raw>`, below the canonical name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Slot {
+    Numbered(u32),
+    Raw,
+    Canonical,
+}
+
+impl Slot {
+    fn of(name: &str, canonical: &str, raw: &str) -> Option<Self> {
+        if name == canonical {
+            Some(Self::Canonical)
+        } else if name == raw {
+            Some(Self::Raw)
+        } else {
+            let version = name.strip_prefix(raw)?.strip_prefix('.')?;
+            version.parse().ok().map(Self::Numbered)
+        }
+    }
+
+    fn tmd(name: &str) -> Option<Self> {
+        Self::of(name, "title.tmd", "tmd")
+    }
+
+    fn ticket(name: &str) -> Option<Self> {
+        Self::of(name, "title.tik", "cetk")
+    }
+}
+
+/// The TMD and ticket names [`pick_nus_names`] picks.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct NusNames<'a> {
+    pub(crate) tmd: &'a str,
+    pub(crate) ticket: Option<&'a str>,
+}
+
+/// Picks the TMD and ticket of a NUS title among the file `names` of its
+/// folder. The TMD is `title.tmd`, else `tmd`, else the `tmd.<n>` with the
+/// highest `n`. The ticket is `title.tik`, else `cetk`, else the `cetk.<n>`
+/// of the TMD's `n`, else the highest. `None` when no name is a TMD.
+pub(crate) fn pick_nus_names<S: AsRef<str>>(names: &[S]) -> Option<NusNames<'_>> {
+    let ranked = |slot: fn(&str) -> Option<Slot>| {
+        names
+            .iter()
+            .filter_map(move |name| Some((slot(name.as_ref())?, name.as_ref())))
+    };
+    let (tmd_slot, tmd) = ranked(Slot::tmd).max()?;
+    // A named ticket, then the TMD's own version, beats any other version.
+    let ticket = ranked(Slot::ticket)
+        .max_by_key(|&(slot, _)| (slot >= Slot::Raw || slot == tmd_slot, slot))
+        .map(|(_, name)| name);
+    Some(NusNames { tmd, ticket })
+}
+
+/// The content ID of a NUS content file name, `{id:08x}` or
+/// `{id:08x}.app`, in lowercase hex.
+pub(crate) fn content_id(name: &str) -> Option<u32> {
+    let stem = name.strip_suffix(".app").unwrap_or(name);
+    if stem.len() != 8 || !stem.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+        return None;
+    }
+    u32::from_str_radix(stem, 16).ok()
+}
+
+/// The names among a NUS title folder's file `names` that its `.wua` packs,
+/// each once: the `picked` TMD and ticket, `title.cert`, and for each
+/// content `tmd` lists that is there, the file [`ContentFilenameResolver`]
+/// reads and its `.h3` hashes. `None` when the first content, which holds
+/// the file table, is missing: no title reads then, like the `code` folder
+/// of an unpacked title, which holds a TMD but no contents.
+pub(crate) fn packed_names<'a, S: AsRef<str>>(
+    names: &'a [S],
+    picked: &NusNames<'a>,
+    tmd: &WupTmd,
+) -> Option<BTreeSet<&'a str>> {
+    let present: HashSet<&'a str> = names.iter().map(AsRef::as_ref).collect();
+    let find = |name: String| present.get(name.as_str()).copied();
+    let resolve = |id: u32| find(format!("{id:08x}.app")).or_else(|| find(format!("{id:08x}")));
+    resolve(tmd.contents.first()?.content_id)?;
+    let mut packed: BTreeSet<&'a str> =
+        [Some(picked.tmd), picked.ticket, find("title.cert".into())]
+            .into_iter()
+            .flatten()
+            .collect();
+    for id in tmd.contents.iter().map(|content| content.content_id) {
+        if let Some(file) = resolve(id) {
+            packed.insert(file);
+            packed.extend(find(format!("{id:08x}.h3")));
+        }
+    }
+    Some(packed)
+}
+
+/// The names of the regular files directly in `dir`. A name that is not
+/// UTF-8 is no title file.
+pub(crate) fn file_names(dir: &Path) -> std::io::Result<Vec<String>> {
+    let mut names = Vec::new();
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        if entry.file_type()?.is_file()
+            && let Ok(name) = entry.file_name().into_string()
+        {
+            names.push(name);
+        }
+    }
+    Ok(names)
 }
 
 /// Full resolution of one title directory.
@@ -70,77 +189,14 @@ impl NusLayout {
         if !dir.is_dir() {
             return Err(WupError::UnrecognizedTitleDirectory(dir.to_path_buf()));
         }
-
-        let entries: Vec<(PathBuf, String)> = std::fs::read_dir(dir)?
-            .filter_map(|e| e.ok())
-            .filter(|e| e.file_type().map(|t| t.is_file()).unwrap_or(false))
-            .map(|e| {
-                let name = e.file_name().to_string_lossy().to_string();
-                (e.path(), name)
-            })
-            .collect();
-
-        // Pick the TMD. Canonical wins when present; otherwise take
-        // the highest `tmd.<N>` by the decimal suffix.
-        let mut canonical_tmd: Option<PathBuf> = None;
-        let mut numbered_tmds: Vec<(u32, PathBuf)> = Vec::new();
-        for (path, name) in &entries {
-            if name == "title.tmd" {
-                canonical_tmd = Some(path.clone());
-            } else if let Some(rest) = name.strip_prefix("tmd.")
-                && let Ok(version) = rest.parse::<u32>()
-            {
-                numbered_tmds.push((version, path.clone()));
-            }
-        }
-        let (chosen_tmd_version, tmd_path) = if let Some(p) = canonical_tmd {
-            // Canonical has no version hint; treat it as "unknown".
-            (None, p)
-        } else if !numbered_tmds.is_empty() {
-            numbered_tmds.sort_by_key(|&(v, _)| v);
-            let (v, p) = numbered_tmds
-                .last()
-                .expect("checked non-empty above")
-                .clone();
-            (Some(v), p)
-        } else {
-            return Err(WupError::UnrecognizedTitleDirectory(dir.to_path_buf()));
-        };
-
-        // Pick the ticket. Canonical `title.tik` wins; else try to
-        // match the chosen TMD's version among `cetk.<N>` files;
-        // else take the highest cetk; else fall back to derivation.
-        let mut canonical_tik: Option<PathBuf> = None;
-        let mut numbered_ceteks: Vec<(u32, PathBuf)> = Vec::new();
-        for (path, name) in &entries {
-            if name == "title.tik" {
-                canonical_tik = Some(path.clone());
-            } else if let Some(rest) = name.strip_prefix("cetk.")
-                && let Ok(version) = rest.parse::<u32>()
-            {
-                numbered_ceteks.push((version, path.clone()));
-            }
-        }
-        let ticket_source = if let Some(p) = canonical_tik {
-            TicketSource::OnDisk(p)
-        } else if !numbered_ceteks.is_empty() {
-            numbered_ceteks.sort_by_key(|&(v, _)| v);
-            let matched = chosen_tmd_version
-                .and_then(|v| numbered_ceteks.iter().find(|(cv, _)| *cv == v).cloned());
-            let chosen = matched.unwrap_or_else(|| {
-                numbered_ceteks
-                    .last()
-                    .expect("checked non-empty above")
-                    .clone()
-            });
-            TicketSource::OnDisk(chosen.1)
-        } else {
-            TicketSource::Derive
-        };
-
+        let names = file_names(dir)?;
+        let picked = pick_nus_names(&names)
+            .ok_or_else(|| WupError::UnrecognizedTitleDirectory(dir.to_path_buf()))?;
         Ok(Self {
-            tmd_path,
-            ticket_source,
+            tmd_path: dir.join(picked.tmd),
+            ticket_source: picked.ticket.map_or(TicketSource::Derive, |ticket| {
+                TicketSource::OnDisk(dir.join(ticket))
+            }),
             content: ContentFilenameResolver::new(dir),
         })
     }
@@ -199,6 +255,20 @@ mod tests {
         let layout = NusLayout::discover(dir.path()).unwrap();
         assert_eq!(layout.tmd_path, dir.path().join("tmd.0"));
         assert_eq!(layout.ticket_source, TicketSource::Derive);
+    }
+
+    #[test]
+    fn raw_cdn_names_win_over_numbered_versions() {
+        let dir = TempDir::new().unwrap();
+        for name in ["tmd", "tmd.16", "cetk", "cetk.16", "00000000"] {
+            touch(dir.path(), name);
+        }
+        let layout = NusLayout::discover(dir.path()).unwrap();
+        assert_eq!(layout.tmd_path, dir.path().join("tmd"));
+        assert_eq!(
+            layout.ticket_source,
+            TicketSource::OnDisk(dir.path().join("cetk"))
+        );
     }
 
     #[test]
@@ -265,5 +335,67 @@ mod tests {
         std::fs::write(&f, b"x").unwrap();
         let err = NusLayout::discover(&f);
         assert!(matches!(err, Err(WupError::UnrecognizedTitleDirectory(_))));
+    }
+
+    #[test]
+    fn packed_names_are_the_files_the_loader_reads() {
+        use crate::nintendo::wup::models::tmd::{TmdContentEntry, TmdContentFlags};
+
+        let content = |content_id| TmdContentEntry {
+            content_id,
+            index: 0,
+            flags: TmdContentFlags::ENCRYPTED,
+            size: 0,
+            hash: [0; 32],
+        };
+        let tmd = WupTmd {
+            signature_type: 0x0001_0004,
+            tmd_version: 1,
+            title_id: 0x0005_0000_1010_1000,
+            title_type: 0,
+            group_id: 0,
+            access_rights: 0,
+            title_version: 0,
+            boot_index: 0,
+            content_info_hash: [0; 32],
+            contents: vec![content(0), content(1)],
+        };
+        let names = [
+            "tmd",
+            "tmd.31",
+            "cetk",
+            "00000000",
+            "00000000.h3",
+            "00000001.app",
+            "00000001",
+            "00000001.h3",
+            "00000002.h3",
+            "notes.txt",
+        ];
+        let picked = pick_nus_names(&names).unwrap();
+        let packed = packed_names(&names, &picked, &tmd).unwrap();
+        assert_eq!(
+            packed.into_iter().collect::<Vec<_>>(),
+            [
+                "00000000",
+                "00000000.h3",
+                "00000001.app",
+                "00000001.h3",
+                "cetk",
+                "tmd"
+            ]
+        );
+
+        let names = ["title.tmd", "title.cert", "00000000.app"];
+        let picked = pick_nus_names(&names).unwrap();
+        let packed = packed_names(&names, &picked, &tmd).unwrap();
+        assert_eq!(
+            packed.into_iter().collect::<Vec<_>>(),
+            ["00000000.app", "title.cert", "title.tmd"]
+        );
+
+        let names = ["title.tmd", "title.tik", "00000001.app"];
+        let picked = pick_nus_names(&names).unwrap();
+        assert!(packed_names(&names, &picked, &tmd).is_none());
     }
 }

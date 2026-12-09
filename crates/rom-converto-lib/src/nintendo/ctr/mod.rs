@@ -60,9 +60,7 @@ pub mod verify;
 /// Custom Z3DS compression container format and its (de)compression pipeline.
 pub mod z3ds;
 
-pub(crate) use util::fs::{
-    check_metadata_size, is_ticket_file, pick_tmd_file, probe_cdn_title, read_tmd_title,
-};
+pub(crate) use util::fs::{check_metadata_size, is_ticket_file, probe_cdn_title, read_tmd_title};
 
 /// Options controlling a CDN-directory-to-CIA conversion.
 #[derive(Debug, Clone)]

@@ -149,8 +149,8 @@ pub(crate) async fn organize(
     let scanned = crate::dat::units::collect_units(&root, req.options.max_depth, &cancel)
         .await
         .with_context(|| format!("scanning {}", root.display()))?;
-    // A 3DS CDN title folder is one unit before claims and exclusions see
-    // its files, so they are claimed once and excluded together.
+    // A CDN title folder is one unit before claims and exclusions see its
+    // files, so they are claimed once and excluded together.
     let (scanned, cdn_warnings) = {
         let cancel = cancel.clone();
         tokio::task::spawn_blocking(move || cdn::group_titles(scanned, &cancel)).await??
@@ -1446,17 +1446,16 @@ async fn execute_unit(
     }
 
     let archive = crate::util::is_archive_path(&primary);
-    let cdn_title = cdn::is_cdn(&plan.action);
+    let cdn_platform = cdn::platform(&plan.action);
     let needs_member =
         !dry_run || !archive || dry_run_needs_member(plan, guards.policy, desired, guards);
     let fallback = if archive && staged_member.is_none() && needs_member {
         // A CDN archive extracts its whole title, never a single member.
-        let staged = if cdn_title {
-            cdn::stage_archive(&primary, false, cancel)
+        let staged = match cdn_platform {
+            Some(platform) => cdn::stage_archive(&primary, false, platform, cancel)
                 .await
-                .map(|(staged, _)| Some(staged))
-        } else {
-            plan::stage_unit(&primary, cancel).await
+                .map(|(staged, _)| Some(staged)),
+            None => plan::stage_unit(&primary, cancel).await,
         };
         match staged {
             Ok(resolved) => resolved,
@@ -1487,7 +1486,7 @@ async fn execute_unit(
     };
     let mut source: &Path = if let Some(dir) = cdn::title_dir(unit) {
         dir
-    } else if archive && staged_member.is_none() && fallback.is_none() && !cdn_title {
+    } else if archive && staged_member.is_none() && fallback.is_none() && cdn_platform.is_none() {
         plan.member
             .as_ref()
             .expect("staged archive plan without member facts")
@@ -1756,9 +1755,10 @@ async fn run_conversion(
     } else {
         operation
     };
-    let cdn_title = operation == cdn::CDN_OP;
+    let cdn_platform = cdn::op_platform(operation);
+    let ctr_cdn = cdn_platform == Some(cdn::Platform::Ctr);
     // `ctr.cdn_to_cia` derives the `.zcia` from the `.cia` it is given.
-    let output = if cdn_title {
+    let output = if ctr_cdn {
         desired.with_extension("cia")
     } else {
         desired.clone()
@@ -1767,16 +1767,18 @@ async fn run_conversion(
     // The source may be a staged member or a patched temp copy: keys and
     // seeds sit beside the unit itself.
     child.ctx.key_basis = Some(primary.clone());
-    child.ctx.cdn_title_folder = cdn_title;
+    child.ctx.cdn_title_folder = ctr_cdn;
     let dispatched = match apply_config_defaults(child) {
         Ok(mut child) => {
             child.options.report = None;
             child.options.recursive = None;
-            if cdn_title {
+            if cdn_platform.is_some() {
+                child.options.cleanup = Some(false);
+            }
+            if ctr_cdn {
                 child.options.compress = Some(true);
                 child.options.decrypt = Some(true);
                 child.options.ensure_ticket_exists = Some(true);
-                child.options.cleanup = Some(false);
             }
             // A guarded conversion keeps the existing output instead of
             // failing: the child skips, and the row says why.
@@ -10161,4 +10163,8 @@ mod tests {
     }
 
     mod ctr_bundle;
+    #[cfg(feature = "embedded-keys")]
+    mod wup_cdn;
+    #[cfg(feature = "embedded-keys")]
+    mod wup_cdn_move;
 }

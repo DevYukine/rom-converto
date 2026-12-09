@@ -41,10 +41,10 @@ fn parse_content0_fst(path: &Path, title_key: &TitleKey) -> WupResult<VirtualFs>
 }
 
 pub(crate) struct NusTitlePlan {
-    layout: NusLayout,
-    tmd: crate::nintendo::wup::models::WupTmd,
-    title_key: TitleKey,
-    fs: VirtualFs,
+    pub(crate) layout: NusLayout,
+    pub(crate) tmd: crate::nintendo::wup::models::WupTmd,
+    pub(crate) title_key: TitleKey,
+    pub(crate) fs: VirtualFs,
 }
 
 impl NusTitlePlan {
@@ -69,7 +69,9 @@ pub(crate) fn prepare_nus_title(title_dir: &Path) -> WupResult<NusTitlePlan> {
             }
             key
         }
-        TicketSource::Derive => TitleKey(derive_title_key(tmd.title_id)?),
+        TicketSource::Derive => {
+            TitleKey(derive_title_key(tmd.title_id).map_err(WupError::NoTicketNoKeys)?)
+        }
     };
     let content_0 = tmd.contents.first().ok_or(WupError::InvalidTmd)?;
     let content_0_path =
@@ -79,7 +81,12 @@ pub(crate) fn prepare_nus_title(title_dir: &Path) -> WupResult<NusTitlePlan> {
             .ok_or(WupError::ContentNotFound {
                 content_id: content_0.content_id,
             })?;
-    let fs = parse_content0_fst(&content_0_path, &title_key)?;
+    let fs = parse_content0_fst(&content_0_path, &title_key).map_err(|err| match err {
+        WupError::InvalidFst if layout.ticket_source == TicketSource::Derive => {
+            WupError::DerivedTitleKeyWrong
+        }
+        err => err,
+    })?;
     Ok(NusTitlePlan {
         layout,
         tmd,

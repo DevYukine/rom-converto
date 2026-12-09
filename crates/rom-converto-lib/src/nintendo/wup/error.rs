@@ -48,6 +48,12 @@ pub enum WupError {
     #[error("FST section is malformed")]
     InvalidFst,
 
+    #[error("the title has no ticket and no embedded keys to derive its title key")]
+    NoTicketNoKeys(#[source] crate::util::embedded_keys::NoEmbeddedKeys),
+
+    #[error("the title has no ticket and the key derived from the title ID does not decrypt it")]
+    DerivedTitleKeyWrong,
+
     #[error("unknown common key index {0}")]
     InvalidCommonKeyIndex(u8),
 

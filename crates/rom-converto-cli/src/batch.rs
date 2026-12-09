@@ -704,27 +704,10 @@ pub async fn nx_verify(
     finish_verify(VerifyTally { total, ok, failed })
 }
 
-/// A direct subdirectory of `input_dir` is a NUS title dir when it
-/// holds a `title.tmd` or any community `tmd.<N>` file, mirroring the
-/// NUS layout discovery in the wup loader.
+/// A direct subdirectory of `input_dir` is a NUS title dir when the wup
+/// loader's NUS layout discovery finds a TMD in it.
 fn is_nus_title_dir(dir: &Path) -> bool {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return false;
-    };
-    for entry in entries.flatten() {
-        let Ok(name) = entry.file_name().into_string() else {
-            continue;
-        };
-        if name == "title.tmd" {
-            return true;
-        }
-        if let Some(rest) = name.strip_prefix("tmd.")
-            && rest.parse::<u32>().is_ok()
-        {
-            return true;
-        }
-    }
-    false
+    rom_converto_lib::nintendo::wup::nus::layout::NusLayout::discover(dir).is_ok()
 }
 
 pub async fn wup_verify(
