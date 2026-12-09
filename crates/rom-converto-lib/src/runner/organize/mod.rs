@@ -245,6 +245,9 @@ pub(crate) async fn organize(
     select::apply_filters(&mut plans, &filters);
     select::apply_single(&mut plans, &preferences, &bundle_title);
     select::dedupe_by_game(&mut plans, &preferences);
+    // Titles are borrowed once the selection passes settled which games this
+    // run organizes, and before patch expansion adds plans per unit.
+    let borrowed = plan::borrow_base_titles(&mut plans);
     // Patch matching uses plan-time CRCs for staged archive members and
     // streams plain-file CRCs only for the surviving plans.
     let crcs = if patch_index.is_empty() {
@@ -259,14 +262,19 @@ pub(crate) async fn organize(
         req.options.patch_only == Some(true),
     );
     dat_match::apply_dat_naming(&mut plans, &naming);
-    plan::resolve_paths(
-        &mut plans,
-        &output_dir,
-        &template,
-        archive_format.ext(),
-        zip_exclude.as_ref(),
-        link_mode,
-    );
+    let resolve = |plans: &mut [UnitPlan]| {
+        plan::resolve_paths(
+            plans,
+            &output_dir,
+            &template,
+            archive_format.ext(),
+            zip_exclude.as_ref(),
+            link_mode,
+        )
+    };
+    resolve(&mut plans);
+    let fold_case = select::probe_case_insensitive(&output_dir);
+    plan::drop_colliding_titles(&mut plans, &borrowed, fold_case, &resolve);
     // Clean manages the template-level directory of each output; the layout
     // subdirectories below it (letter and multi-disc folders) belong to this
     // run's layout, so the dirs are captured before the layout passes
@@ -292,7 +300,6 @@ pub(crate) async fn organize(
     // stands; with one, the losers split out here and rejoin their group's
     // laid-out path below, so the post-layout pass can re-decide every
     // group.
-    let fold_case = select::probe_case_insensitive(&output_dir);
     select::dedupe_by_path(&mut plans, &preferences, fold_case, &bundle_member);
     if letter_layout.is_some() || multi_disc_dirs {
         // Only a dedupe loser is Skip with a resolved path: every other skip

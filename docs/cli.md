@@ -358,7 +358,12 @@ literally, so `/` in the template creates a subdirectory. The resolved path is j
 
 `{title}`, `{titleId}`, and `{serial}` fall back to the input basename when the metadata is
 missing, `{baseTitleId}` falls back to what `{titleId}` resolves to, and `{displayVersion}`
-to `{version}`. Every other token resolves to an empty string. Each resolved path
+to `{version}`. In `organize`, a Switch, 3DS, or Wii U update or DLC without a title of its
+own takes the title of its game, or of an update of it, from the same run. It keeps its file
+name when the borrowed name would land on another output in the same run, or when the
+template rejects it. Add `{titleId}` and `{version}`, or `{basename}`, to the layout so every
+update and DLC keeps a name of its own across runs too. Every other token resolves to an
+empty string. Each resolved path
 component is sanitized for cross-platform safety: `< > : " / \ | ? *` become `_`, control
 characters are stripped, trailing dots and spaces are trimmed, components are capped at 200
 bytes on a UTF-8 boundary, and Windows reserved names get a trailing `_`. The template may
@@ -1878,6 +1883,12 @@ Organize templates accept the shared `--output-template` tokens (see
 | `{dat}` | Name of the DAT the match came from |
 | `{input_dir}` | The input file's folder, relative to the scanned input folder |
 | `{region}` | With a DAT match, the DAT region code such as `USA`; otherwise as documented under [Output-path templates](#output-path-templates) |
+
+A Switch, 3DS, or Wii U update or DLC without a title of its own takes `{title}` from
+its base game, or an update of it, in the same run, unless that would give two outputs
+the same path. Add `{contentType}` or `{titleId}` to the template, for example
+`{console}/{title} [{titleId}].{ext}`, so the game, its updates, and its DLC keep
+separate names.
 
 Frontend tokens resolve to the ROM folder name each frontend documents for the
 detected console: `{adam}`, `{batocera}`, `{crossmix}`, `{es}`, `{funkeyos}`,

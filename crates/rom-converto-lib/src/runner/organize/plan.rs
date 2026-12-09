@@ -7,6 +7,7 @@ use super::dat_match::StagedDigests;
 use super::ext_of;
 use super::headers;
 use super::place::LinkMode;
+use super::select::path_key;
 use super::trim;
 use crate::dat::tags::GameTags;
 use crate::dat::units::DatUnit;
@@ -21,7 +22,7 @@ use crate::util::{
 };
 use anyhow::{Context, Result};
 use globset::GlobSet;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -1083,6 +1084,144 @@ pub(super) fn resolve_paths(
     }
 }
 
+/// Gives a Switch, 3DS or Wii U plan without a title of its own (an update
+/// or DLC carries no NACP or SMDH) the title of a game or update of its
+/// console that this run organizes and whose title id or base title id is
+/// its base title id: the base game first, else the first such plan in
+/// input order. Runs on the base plans, one per unit in order, so the
+/// result holds, by unit index, the unit each borrowed title came from.
+pub(super) fn borrow_base_titles(plans: &mut [UnitPlan]) -> Vec<Option<usize>> {
+    let consoles = [
+        DetectedConsole::Nx,
+        DetectedConsole::Ctr,
+        DetectedConsole::Wup,
+    ]
+    .map(crate::info::console_label);
+    let dlc = Some(crate::info::ContentKind::Dlc.display_name());
+    // Keyed by console and base title id: whether the donor is the game
+    // itself, its title, and its unit.
+    let mut donors: HashMap<(&str, &str), (bool, &str, usize)> = HashMap::new();
+    for plan in plans.iter() {
+        let tokens = &plan.tokens;
+        let (Some(console), Some(title)) = (tokens.console.as_deref(), tokens.title.as_deref())
+        else {
+            continue;
+        };
+        if plan.decision != Decision::Keep
+            || !consoles.contains(&Some(console))
+            || tokens.content_type.as_deref() == dlc
+        {
+            continue;
+        }
+        for (id, is_game) in [(&tokens.title_id, true), (&tokens.base_title_id, false)] {
+            let Some(id) = id.as_deref() else {
+                continue;
+            };
+            let donor = donors
+                .entry((console, id))
+                .or_insert((is_game, title, plan.index));
+            if is_game && !donor.0 {
+                *donor = (true, title, plan.index);
+            }
+        }
+    }
+    let titles: Vec<Option<(String, usize)>> = plans
+        .iter()
+        .map(|plan| {
+            let tokens = &plan.tokens;
+            if tokens.title.is_some() {
+                return None;
+            }
+            let key = (tokens.console.as_deref()?, tokens.base_title_id.as_deref()?);
+            donors
+                .get(&key)
+                .map(|&(_, title, donor)| (title.to_string(), donor))
+        })
+        .collect();
+    plans
+        .iter_mut()
+        .zip(titles)
+        .map(|(plan, borrowed)| {
+            borrowed.map(|(title, donor)| {
+                plan.tokens.title = Some(title);
+                donor
+            })
+        })
+        .collect()
+}
+
+/// Drops each borrowed title (`donors` from [`borrow_base_titles`]) whose
+/// resolved output path equals another plan's, so an update or DLC keeps
+/// its own name instead of losing the output to the game it is named after,
+/// and resolves that plan again with `resolve`. A title borrowed from a unit
+/// this run does not organize is dropped too: that game's output from an
+/// earlier run can sit at the borrowed path with nothing in this run to
+/// claim it. A re-resolved name can land on another borrowed path, so this
+/// repeats until none collides. Paths compare like `dedupe_by_path` groups
+/// them under `fold_case`.
+pub(super) fn drop_colliding_titles(
+    plans: &mut [UnitPlan],
+    donors: &[Option<usize>],
+    fold_case: bool,
+    resolve: &dyn Fn(&mut [UnitPlan]),
+) {
+    let organized: HashSet<usize> = plans
+        .iter()
+        .filter(|plan| plan.decision == Decision::Keep)
+        .map(|plan| plan.index)
+        .collect();
+    let mut borrowed: Vec<Option<usize>> = plans.iter().map(|plan| donors[plan.index]).collect();
+    // Two dumps of one title and version share a path on purpose and
+    // `dedupe_by_path` picks between them, so only another title or version
+    // at the path collides. A plan without a title id is a title of its own.
+    let title = |at: usize, plan: &UnitPlan| {
+        let tokens = &plan.tokens;
+        match &tokens.title_id {
+            Some(id) => (
+                tokens.console.clone(),
+                Some(id.clone()),
+                tokens.version.clone(),
+                0,
+            ),
+            None => (None, None, None, at),
+        }
+    };
+    loop {
+        let mut outputs: HashMap<String, HashSet<_>> = HashMap::new();
+        for (at, plan) in plans.iter().enumerate() {
+            if let Some(desired) = plan.desired.as_deref() {
+                outputs
+                    .entry(path_key(desired, fold_case))
+                    .or_default()
+                    .insert(title(at, plan));
+            }
+        }
+        let mut dropped = false;
+        for (plan, donor) in plans.iter_mut().zip(borrowed.iter_mut()) {
+            let Some(from) = *donor else {
+                continue;
+            };
+            let collides = plan
+                .desired
+                .as_deref()
+                .is_some_and(|desired| outputs[&path_key(desired, fold_case)].len() > 1);
+            // A title the template cannot place (`..` as a folder) fails the
+            // borrower too, so it falls back to the file name as well.
+            if collides || plan.output_error.is_some() || !organized.contains(&from) {
+                *donor = None;
+                plan.tokens.title = None;
+                plan.desired = None;
+                plan.output_error = None;
+                resolve(std::slice::from_mut(plan));
+                dropped = true;
+            }
+        }
+        if !dropped {
+            return;
+        }
+    }
+}
+
 /// Flattens an error's chain into one detail string.
 pub(super) fn error_detail(err: &anyhow::Error) -> String {
     let mut detail = err.to_string();
@@ -1582,6 +1721,381 @@ mod tests {
             .unwrap();
             assert_eq!(plan.strip, expected_strip);
         }
+    }
+
+    /// A Keep copy plan of `console` read from `name`, with the given title
+    /// and raw title and base title ids.
+    fn titled_plan(
+        index: usize,
+        console: DetectedConsole,
+        name: &str,
+        title: Option<&str>,
+        title_id: &str,
+        base_title_id: &str,
+    ) -> UnitPlan {
+        let mut plan = plan_with_stem(index);
+        plan.source = PathBuf::from(name);
+        plan.action = Action::Copy;
+        plan.tokens = TemplateTokens::new(None, Path::new(name), "nsz");
+        set_console(&mut plan.tokens, crate::info::console_label(console), "");
+        plan.tokens.title = title.map(str::to_string);
+        plan.tokens.title_id = Some(title_id.to_string());
+        plan.tokens.base_title_id = Some(base_title_id.to_string());
+        plan
+    }
+
+    const GAME: &str = "0100000000010000";
+
+    /// Borrows the base titles, resolves `template` and drops the borrowed
+    /// titles that collide, the way `organize` runs these passes.
+    fn borrow_and_resolve(plans: &mut [UnitPlan], template: &str) -> Vec<Option<usize>> {
+        let resolve = |plans: &mut [UnitPlan]| {
+            resolve_paths(plans, Path::new("out"), template, "zip", None, None)
+        };
+        let borrowed = borrow_base_titles(plans);
+        resolve(plans);
+        drop_colliding_titles(plans, &borrowed, false, &resolve);
+        borrowed
+    }
+
+    fn desired(plan: &UnitPlan) -> &Path {
+        plan.desired.as_deref().expect("resolved output path")
+    }
+
+    #[test]
+    fn dlc_borrows_the_base_game_title() {
+        let mut plans = vec![
+            titled_plan(0, DetectedConsole::Nx, "game.nsp", Some("Game"), GAME, GAME),
+            titled_plan(
+                1,
+                DetectedConsole::Nx,
+                "dlc.nsp",
+                None,
+                "0100000000011001",
+                GAME,
+            ),
+        ];
+        let borrowed = borrow_and_resolve(&mut plans, "{title} [{titleId}].{ext}");
+        assert_eq!(borrowed, [None, Some(0)]);
+        assert_eq!(
+            desired(&plans[1]),
+            Path::new("out/Game [0100000000011001].nsz")
+        );
+    }
+
+    #[test]
+    fn dlc_borrows_an_update_title_without_a_base_game() {
+        let mut plans = vec![
+            titled_plan(
+                0,
+                DetectedConsole::Nx,
+                "update.nsp",
+                Some("Game"),
+                "0100000000010800",
+                GAME,
+            ),
+            titled_plan(
+                1,
+                DetectedConsole::Nx,
+                "dlc.nsp",
+                None,
+                "0100000000011001",
+                GAME,
+            ),
+        ];
+        borrow_and_resolve(&mut plans, "{title} [{titleId}].{ext}");
+        assert_eq!(plans[1].tokens.title.as_deref(), Some("Game"));
+    }
+
+    /// The base game donates before an update that comes first in input
+    /// order.
+    #[test]
+    fn base_game_title_wins_over_an_update_title() {
+        let mut plans = vec![
+            titled_plan(
+                0,
+                DetectedConsole::Nx,
+                "update.nsp",
+                Some("Update"),
+                "0100000000010800",
+                GAME,
+            ),
+            titled_plan(1, DetectedConsole::Nx, "game.nsp", Some("Game"), GAME, GAME),
+            titled_plan(
+                2,
+                DetectedConsole::Nx,
+                "dlc.nsp",
+                None,
+                "0100000000011001",
+                GAME,
+            ),
+        ];
+        borrow_and_resolve(&mut plans, "{title} [{titleId}].{ext}");
+        assert_eq!(plans[2].tokens.title.as_deref(), Some("Game"));
+    }
+
+    /// Without a donor of the same console and base title id the DLC keeps
+    /// its file name.
+    #[test]
+    fn dlc_without_a_donor_keeps_its_file_name() {
+        let mut plans = vec![
+            titled_plan(
+                0,
+                DetectedConsole::Wup,
+                "game.wua",
+                Some("Wii U Game"),
+                GAME,
+                GAME,
+            ),
+            titled_plan(
+                1,
+                DetectedConsole::Nx,
+                "other.nsp",
+                Some("Other"),
+                "0100000000020000",
+                "0100000000020000",
+            ),
+            titled_plan(
+                2,
+                DetectedConsole::Nx,
+                "dlc.nsp",
+                None,
+                "0100000000011001",
+                GAME,
+            ),
+        ];
+        let borrowed = borrow_and_resolve(&mut plans, "{title}.{ext}");
+        assert_eq!(borrowed, [None, None, None]);
+        assert_eq!(desired(&plans[2]), Path::new("out/dlc.nsz"));
+    }
+
+    /// A borrowed title that would put two DLC on the base game's output
+    /// falls back to the file name, so all three outputs stay and the base
+    /// game keeps its own.
+    #[test]
+    fn colliding_borrowed_titles_fall_back_to_the_file_name() {
+        let mut plans = vec![
+            titled_plan(0, DetectedConsole::Nx, "game.nsp", Some("Game"), GAME, GAME),
+            titled_plan(
+                1,
+                DetectedConsole::Nx,
+                "dlc1.nsp",
+                None,
+                "0100000000011001",
+                GAME,
+            ),
+            titled_plan(
+                2,
+                DetectedConsole::Nx,
+                "dlc2.nsp",
+                None,
+                "0100000000011002",
+                GAME,
+            ),
+        ];
+        borrow_and_resolve(&mut plans, "{console}/{title}.{ext}");
+        let preferences =
+            super::super::select::Preferences::from_options(&Default::default()).unwrap();
+        super::super::select::dedupe_by_path(&mut plans, &preferences, false, &|_| None);
+        let outputs: Vec<&Path> = plans.iter().map(desired).collect();
+        assert_eq!(
+            outputs,
+            [
+                Path::new("out/Switch/Game.nsz"),
+                Path::new("out/Switch/dlc1.nsz"),
+                Path::new("out/Switch/dlc2.nsz"),
+            ]
+        );
+        assert!(plans.iter().all(|plan| plan.decision == Decision::Keep));
+    }
+
+    /// A 3DS CDN DLC, which has no SMDH, takes the title of its base CIA.
+    #[test]
+    fn cdn_dlc_borrows_the_base_cia_title() {
+        let unit = DatUnit::CueSet {
+            cue: PathBuf::from("lib/dlc/tmd"),
+            bins: Vec::new(),
+        };
+        let mut plans = vec![
+            titled_plan(
+                0,
+                DetectedConsole::Ctr,
+                "game.cia",
+                Some("Game"),
+                "0004000000030600",
+                "0004000000030600",
+            ),
+            cdn_plan(
+                1,
+                &unit,
+                "dlc".to_string(),
+                PathBuf::new(),
+                Platform::Ctr,
+                0x0004_008C_0003_0600,
+                0,
+            ),
+        ];
+        borrow_and_resolve(&mut plans, "{title} [{contentType}].{ext}");
+        assert_eq!(desired(&plans[1]), Path::new("out/Game [DLC].zcia"));
+    }
+
+    /// A DLC with a title of its own never names another DLC, and a game
+    /// that is skipped in this run names nothing.
+    #[test]
+    fn only_an_organized_game_or_update_donates() {
+        let mut titled_dlc = titled_plan(
+            0,
+            DetectedConsole::Nx,
+            "dlc1.nsp",
+            Some("Dlc One"),
+            "0100000000011001",
+            GAME,
+        );
+        titled_dlc.tokens.content_type = Some("DLC".to_string());
+        let mut plans = vec![
+            titled_dlc,
+            titled_plan(
+                1,
+                DetectedConsole::Nx,
+                "dlc2.nsp",
+                None,
+                "0100000000011002",
+                GAME,
+            ),
+        ];
+        let borrowed = borrow_and_resolve(&mut plans, "{title}.{ext}");
+        assert_eq!(borrowed, [None, None]);
+        assert_eq!(desired(&plans[1]), Path::new("out/dlc2.nsz"));
+
+        let mut game = titled_plan(0, DetectedConsole::Nx, "game.nsp", Some("Game"), GAME, GAME);
+        game.decision = Decision::Skip("filtered".to_string());
+        let mut plans = vec![
+            game,
+            titled_plan(
+                1,
+                DetectedConsole::Nx,
+                "dlc.nsp",
+                None,
+                "0100000000011001",
+                GAME,
+            ),
+        ];
+        borrow_and_resolve(&mut plans, "{title}.{ext}");
+        assert_eq!(plans[1].tokens.title, None);
+        assert_eq!(desired(&plans[1]), Path::new("out/dlc.nsz"));
+
+        // An organized update donates in place of a skipped base game.
+        let mut game = titled_plan(0, DetectedConsole::Nx, "game.nsp", Some("Game"), GAME, GAME);
+        game.decision = Decision::Skip("filtered".to_string());
+        let mut plans = vec![
+            game,
+            titled_plan(
+                1,
+                DetectedConsole::Nx,
+                "update.nsp",
+                Some("Game Update"),
+                "0100000000010800",
+                GAME,
+            ),
+            titled_plan(
+                2,
+                DetectedConsole::Nx,
+                "dlc.nsp",
+                None,
+                "0100000000011001",
+                GAME,
+            ),
+        ];
+        let borrowed = borrow_and_resolve(&mut plans, "{title} [{titleId}].{ext}");
+        assert_eq!(borrowed, [None, None, Some(1)]);
+        assert_eq!(
+            desired(&plans[2]),
+            Path::new("out/Game Update [0100000000011001].nsz")
+        );
+    }
+
+    /// A borrowed title the template cannot place falls back to the file
+    /// name instead of failing the add-on.
+    #[test]
+    fn a_borrowed_title_the_template_rejects_falls_back() {
+        let mut plans = vec![
+            titled_plan(0, DetectedConsole::Nx, "game.nsp", Some(".."), GAME, GAME),
+            titled_plan(
+                1,
+                DetectedConsole::Nx,
+                "dlc.nsp",
+                None,
+                "0100000000011001",
+                GAME,
+            ),
+        ];
+        borrow_and_resolve(&mut plans, "{title}/{basename}.{ext}");
+        assert!(plans[0].output_error.is_some());
+        assert_eq!(plans[1].output_error, None);
+        assert_eq!(desired(&plans[1]), Path::new("out/dlc/dlc.nsz"));
+    }
+
+    /// Two dumps of one DLC share the borrowed name and are left to
+    /// `dedupe_by_path`.
+    #[test]
+    fn dumps_of_one_dlc_keep_the_borrowed_title() {
+        let mut game = titled_plan(0, DetectedConsole::Nx, "game.xci", Some("Game"), GAME, GAME);
+        game.tokens.ext = "xcz".to_string();
+        let dlc = |index, name| {
+            titled_plan(
+                index,
+                DetectedConsole::Nx,
+                name,
+                None,
+                "0100000000011001",
+                GAME,
+            )
+        };
+        let mut plans = vec![game, dlc(1, "dlc a.nsp"), dlc(2, "dlc b.nsp")];
+        borrow_and_resolve(&mut plans, "{title} [{titleId}].{ext}");
+        for plan in &plans[1..] {
+            assert_eq!(desired(plan), Path::new("out/Game [0100000000011001].nsz"));
+        }
+    }
+
+    /// A DLC that falls back to its file name can land on another DLC's
+    /// borrowed name, which then falls back too.
+    #[test]
+    fn a_fallback_name_that_collides_drops_the_next_borrowed_title() {
+        const OTHER: &str = "0100000000020000";
+        let mut other = titled_plan(1, DetectedConsole::Nx, "b.xci", Some("B"), OTHER, OTHER);
+        other.tokens.ext = "xcz".to_string();
+        let mut plans = vec![
+            titled_plan(0, DetectedConsole::Nx, "a.nsp", Some("A"), GAME, GAME),
+            other,
+            titled_plan(
+                2,
+                DetectedConsole::Nx,
+                "B.nsp",
+                None,
+                "0100000000011001",
+                GAME,
+            ),
+            titled_plan(
+                3,
+                DetectedConsole::Nx,
+                "x.nsp",
+                None,
+                "0100000000021001",
+                OTHER,
+            ),
+        ];
+        borrow_and_resolve(&mut plans, "{title}.{ext}");
+        let outputs: Vec<&Path> = plans.iter().map(desired).collect();
+        assert_eq!(
+            outputs,
+            [
+                Path::new("out/A.nsz"),
+                Path::new("out/B.xcz"),
+                Path::new("out/B.nsz"),
+                Path::new("out/x.nsz"),
+            ]
+        );
     }
 
     fn plan_with_stem(index: usize) -> UnitPlan {
