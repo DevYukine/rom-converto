@@ -1,9 +1,17 @@
-# rom-converto
+<p align="center">
+  <img src="crates/rom-converto-gui/src-tauri/icons/icon.png" alt="rom-converto icon" width="128" height="128">
+</p>
+
+<h1 align="center">rom-converto</h1>
+
+<div align="center">
 
 [![Tests](https://github.com/DevYukine/rom-converto/actions/workflows/tests.yml/badge.svg)](https://github.com/DevYukine/rom-converto/actions/workflows/tests.yml)
 [![Latest release](https://img.shields.io/github/v/release/DevYukine/rom-converto)](https://github.com/DevYukine/rom-converto/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/DevYukine/rom-converto/total)](https://github.com/DevYukine/rom-converto/releases)
 [![Sponsor](https://img.shields.io/badge/Sponsor-DevYukine-EA4AAA?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/DevYukine)
+
+</div>
 
 rom-converto is a batch ROM converter, compressor, and decryptor for Windows, macOS, and Linux, with a desktop app and a command line tool.
 
