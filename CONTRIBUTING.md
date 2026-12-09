@@ -32,7 +32,7 @@ git switch -c develop upstream/develop
 cargo build -p rom-converto-cli
 ```
 
-For the desktop app, run `pnpm install --frozen-lockfile` and `pnpm tauri dev` in `crates/rom-converto-gui`.
+To run the desktop app, see [Run and build](docs/development.md#run-and-build).
 
 ## Make a change
 
@@ -48,11 +48,11 @@ Larger changes, such as a new console or a new output format, are easier to revi
 
 ## Run the checks
 
-CI builds with the current stable toolchain, so run `rustup update stable` first. Then run the commands listed under [Checks](docs/development.md#checks) in the development guide. They are the same commands CI runs: `cargo fmt`, `cargo check`, `cargo test`, `cargo clippy` with `-D warnings`, the TypeScript binding check, and `pnpm test` plus `pnpm typecheck` for the frontend.
+CI builds with the current stable toolchain, so run `rustup update stable` first. Then run the commands listed under [Checks](docs/development.md#checks) in the development guide. They are the same commands CI runs.
 
 Two things CI checks that are easy to miss:
 
-- If you changed Rust types the GUI uses, or the CLI echo tables in `runner/cli_echo.rs`, regenerate the bindings with `cargo test -p rom-converto-gui --features ts-export ts_export` and commit the result.
+- If you changed Rust types the GUI uses, or the CLI echo tables in `runner/cli_echo.rs`, regenerate the bindings with the `ts_export` command under [Checks](docs/development.md#checks) and commit the result.
 - Code behind `cfg(windows)` or `cfg(target_os = "macos")` only compiles in the build workflows, not in the test job. Check it on that platform or say that you could not.
 
 Format and conversion code should also be checked against real files on your machine. Round trips that reproduce the input byte for byte, or outputs that load in the target emulator, are the usual proof. Mention what you verified in the PR.

@@ -105,90 +105,114 @@ set through the C ABI.
 
 ### Operations
 
-Operations added since the first ABI v1 release: `cue.to_iso`, `cue.to_cso`, `ntr.encrypt`, `ntr.decrypt` (the original `nds.encrypt` and `nds.decrypt` ids still resolve as aliases),
-`dol.convert`, `rvl.convert`, `nx.decrypt`, `nx.decrypt_firmware`, `nx.merge`, `nx.split`, `nx.extract`, `nx.pack`, `nx.unpack`, `nx.rebuild`, `nx2.pack`, `nx2.unpack`, `nx2.verify`, `ctr.bundle`, `ctr.unbundle`, `patch.apply`, `ps3.decrypt`, `psp.to_iso`,
-`psp.extract`, `psx.to_pbp`, `vita.extract`, `xbox.convert`, `xbox.extract`, `wup.to_wux`, `wup.to_wud`,
-`wup.cdn_to_wua`, `rvl.cdn_to_wad`, `xenon.compress`, `xenon.convert`, `xenon.extract`, and `xenon.verify`.
+Operations added since the first ABI v1 release:
 
-`dol.convert` accepts `options.format` `iso` (default), `gcz`, or `rvz`;
-`rvl.convert` also accepts `wbfs` and `wia`. Their format-specific options are
-`level`, `chunk_size` (RVZ), `block_size` (GCZ, default 131072 bytes),
-`compression` (WIA: `none`, `bzip2`, `lzma`, `lzma2`, default `lzma2`), and
-`skip_verify` (skip the integrity pass on GCZ, WIA, and NKit inputs).
-RVZ uses a Zstandard level; WIA uses 0 through 9 for LZMA/LZMA2 or 1 through 9
-for bzip2, and ignores level for `none`. WIA is Wii-only and uses 2 MiB chunks.
-GCZ block size must be a power of two from 32 KiB through 2 MiB.
-Without `options.format`, an explicit output extension selects the target;
-otherwise the default is ISO. A conflicting format and output extension returns
-`invalid_argument`. An input already in the target format returns a `skipped`
-record. NKit input is restored to a full image; NKit output is not supported.
-Both operations take the common output, conflict, recursive, depth, and report
-options. `dol.decompress` and `rvl.decompress` accept the same containers and
-integrity-skip option, but write ISO (or WBFS for Wii when `output` ends in `.wbfs`).
+- `cue.to_iso`, `cue.to_cso`
+- `ntr.encrypt`, `ntr.decrypt` (the original `nds.encrypt` and `nds.decrypt` ids still resolve as aliases)
+- `dol.convert`, `rvl.convert`
+- `nx.decrypt`, `nx.decrypt_firmware`, `nx.merge`, `nx.split`, `nx.extract`, `nx.pack`, `nx.unpack`, `nx.rebuild`
+- `nx2.pack`, `nx2.unpack`, `nx2.verify`
+- `ctr.bundle`, `ctr.unbundle`
+- `patch.apply`
+- `ps3.decrypt`
+- `psp.to_iso`, `psp.extract`
+- `psx.to_pbp`
+- `vita.extract`
+- `xbox.convert`, `xbox.extract`
+- `wup.to_wux`, `wup.to_wud`, `wup.cdn_to_wua`
+- `rvl.cdn_to_wad`
+- `xenon.compress`, `xenon.convert`, `xenon.extract`, `xenon.verify`
 
-`nx.merge` takes its containers in `options.inputs` (the first names the
-record) and its format in `options.format` (`nsp`, default, or `xci`); each
-input may be an archive holding an NSP or XCI.
-`nx.extract` takes its containers (NSP, XCI, NSZ, XCZ, or an archive holding one)
-in `options.inputs`, the first naming the records. It writes
-`<TITLE ID>/romfs` and `<TITLE ID>/exefs` under `output` or `options.output_dir`,
-defaulting to a directory named after the first input. `options.romfs` and
-`options.exefs` select one filesystem; neither or both writes both. It also takes
-`options.keys`, `on_conflict`, and `skip_space_check`. A dry run returns a `plans`
-list with one line per target directory and writes nothing.
-`nx.decrypt` writes a single output file, `<name>.dnsp` or `<name>.dxci`, and
-takes the same options as `nx.decompress`. It needs `prod.keys`, and the
-output loads only in NxEmu.
-`nx.decrypt_firmware` takes a firmware dump folder or `.zip` as `input` and
-writes one `<name>.dnsp` for NxEmu's firmware install. It takes `options.keys`,
-`output_dir`, `on_conflict`, and `skip_space_check`, and its `message` names the
-firmware version and NCA count.
-`nx.split` writes into `output` or `options.output_dir`, defaulting to a
-`<name>_split` directory next to the input. A plain single-title NSP is a
-`skipped` record: the request returns `ok` with no output, and the plan's
-warnings are logged first, so a key problem shows up instead of hiding behind
-the skip. An archive holding one is staged before the title count is read,
-and its dry run plans a write. A single-title XCI converts to one NSP.
-`nx.pack` and `nx2.pack` write one `.nup` or `.nx`. `options.format` (`nup` or `nx`) is
-required, and `level` is the zstd level 1 to 22 (default 3). `nx.pack` takes several
-Switch 1 files in `options.inputs` (the first names the record) and needs `prod.keys`
-only for encrypted containers (DNSP, DXCI and RAW dumps need none); `nx2.pack` takes one input. Each refuses the other
-platform's content and writes nothing. `nx.unpack` and `nx2.unpack` write a RAW dump
-folder named after the input, next to it. `output` is that folder itself; `options.output_dir` is the parent that gets `<name>` under it, and an overwrite never touches its other files.
-`nx.rebuild` writes the `<name>.dnsp` or `<name>.dxci` files of a `.nx` into `output` or
-`options.output_dir`, defaulting to the input's folder. `nx.verify` also takes `.nup` and
-`.nx`; `nx2.verify` takes only those.
-`ctr.bundle` takes its member ROM paths in `options.inputs` (the first names
-the record); an explicit `output` must end in the bundle extension the member
-set produces (`.bcci`, `.bcxi`, or `.bcia`). `ctr.unbundle` writes into
-`output` or `options.output_dir`, defaulting to a `<name>_unbundled` directory
-next to the input. Directory-output operations (`nx.split`, `nx.extract`, `nx.unpack`, `nx2.unpack`, `nx.rebuild`, `ctr.unbundle`,
-`psp.extract`, `vita.extract`, `xbox.extract`, `xenon.extract`,
-`xenon.convert`, `wup.decrypt`) accept `on_conflict` `error`, `overwrite`, and `skip`;
-`rename` is refused when the output directory already holds files. `overwrite` replaces an
-existing file at the path and writes into a non-empty directory as it is, but refuses an
-output path that is the input itself, or an existing file inside a directory input, with
-`invalid_argument`; `overwrite_invalid` acts as `skip`.
+#### `dol.convert` and `rvl.convert`
 
-`patch.apply` takes the ROM in `input` and the patch in `options.patch_file`;
-`output`, `options.output_dir` and `options.output_template` are optional;
-template tokens describe the ROM. The default output is
-`<patch stem>.<ROM extension>` beside the ROM, or
-`<patch stem> (patched).<ROM extension>` when that name equals the ROM's file
-name ignoring case. An archive input and an output path that is the ROM or the
-patch file are refused with `invalid_argument`. `on_conflict` applies.
+- `options.format` is `iso` (default), `gcz`, or `rvz`. `rvl.convert` also accepts `wbfs` and `wia`.
+- Format-specific options:
+  - `level`
+  - `chunk_size` (RVZ)
+  - `block_size` (GCZ, default 131072 bytes)
+  - `compression` (WIA: `none`, `bzip2`, `lzma`, `lzma2`, default `lzma2`)
+  - `skip_verify` (skip the integrity pass on GCZ, WIA, and NKit inputs)
+- RVZ uses a Zstandard level. WIA uses 0 through 9 for LZMA/LZMA2 or 1 through 9 for bzip2, and ignores level for `none`.
+- WIA is Wii-only and uses 2 MiB chunks.
+- GCZ block size must be a power of two from 32 KiB through 2 MiB.
+- Without `options.format`, an explicit output extension selects the target. Otherwise the default is ISO.
+- A conflicting format and output extension returns `invalid_argument`.
+- An input already in the target format returns a `skipped` record.
+- NKit input is restored to a full image. NKit output is not supported.
+- Both take the common output, conflict, recursive, depth, and report options.
+- `dol.decompress` and `rvl.decompress` accept the same containers and integrity-skip option, but write ISO (or WBFS for Wii when `output` ends in `.wbfs`).
 
-`xenon.convert` writes a Games on Demand container and returns `data` with
-`title_id`, `media_id`, `part_count`, and `total_bytes`. `options.title`
-cannot be combined with `options.recursive`.
+#### `nx` and `nx2` operations
 
-`chd.migrate` upgrades legacy CHDs to v5. It behaves like every other
-conversion: `output` names a single file, otherwise the output is
-`<name>.v5.chd` next to the input, re-rooted by `options.output_dir` or shaped
-by `options.output_template`. Recursive runs, per-file conflict policies, and
-reports all apply.
+- `nx.merge` takes its containers in `options.inputs` (the first names the record) and its format in `options.format` (`nsp`, default, or `xci`). Each input may be an archive holding an NSP or XCI.
+- `nx.extract`:
+  - Takes its containers (NSP, XCI, NSZ, XCZ, or an archive holding one) in `options.inputs`, the first naming the records.
+  - Writes `<TITLE ID>/romfs` and `<TITLE ID>/exefs` under `output` or `options.output_dir`, defaulting to a directory named after the first input.
+  - `options.romfs` and `options.exefs` select one filesystem. Neither or both writes both.
+  - Also takes `options.keys`, `on_conflict`, and `skip_space_check`.
+  - A dry run returns a `plans` list with one line per target directory and writes nothing.
+- `nx.decrypt` writes a single output file, `<name>.dnsp` or `<name>.dxci`, and takes the same options as `nx.decompress`. It needs `prod.keys`, and the output loads only in NxEmu.
+- `nx.decrypt_firmware` takes a firmware dump folder or `.zip` as `input` and writes one `<name>.dnsp` for NxEmu's firmware install. It takes `options.keys`, `output_dir`, `on_conflict`, and `skip_space_check`, and its `message` names the firmware version and NCA count.
+- `nx.split`:
+  - Writes into `output` or `options.output_dir`, defaulting to a `<name>_split` directory next to the input.
+  - A plain single-title NSP is a `skipped` record: the request returns `ok` with no output, and the plan's warnings are logged first, so a key problem shows up instead of hiding behind the skip.
+  - An archive holding one is staged before the title count is read, and its dry run plans a write.
+  - A single-title XCI converts to one NSP.
+- `nx.pack` and `nx2.pack`:
+  - Write one `.nup` or `.nx`.
+  - `options.format` (`nup` or `nx`) is required, and `level` is the zstd level 1 to 22 (default 3).
+  - `nx.pack` takes several Switch 1 files in `options.inputs` (the first names the record) and needs `prod.keys` only for encrypted containers (DNSP, DXCI and RAW dumps need none).
+  - `nx2.pack` takes one input.
+  - Each refuses the other platform's content and writes nothing.
+- `nx.unpack` and `nx2.unpack` write a RAW dump folder named after the input, next to it. `output` is that folder itself. `options.output_dir` is the parent that gets `<name>` under it, and an overwrite never touches its other files.
+- `nx.rebuild` writes the `<name>.dnsp` or `<name>.dxci` files of a `.nx` into `output` or `options.output_dir`, defaulting to the input's folder.
+- `nx.verify` also takes `.nup` and `.nx`. `nx2.verify` takes only those.
 
-`psx.to_pbp` reads a `.cue`, a CD-mode `.chd`, or an `.m3u` of either as `input`, and writes one game folder per EBOOT into `output` or `options.output_dir`, defaulting to `<INPUT>_psp` next to the input. An `output` (or `options.output_dir`) ending in `.pbp` that is not a folder is written as that one file instead, and a set that needs one EBOOT per disc is then refused with `invalid_argument`. `options.disc_id` (such as `SLUS-99999`) sets the disc ID. It applies when `SYSTEM.CNF` names none and overrides the ID it names. `options.splash` (480x272), `options.icon0` (144x80), and `options.pic1` (480x272) take PNG or JPEG paths. `options.compression` is `deflate` (default) or `stored`. `on_conflict` applies to this game's EBOOT, not to an output folder: `skip` keeps the existing EBOOT, `error` refuses it, and `overwrite` replaces it. `overwrite_invalid` acts as `skip`, since an EBOOT is not verified. `rename` is refused with `invalid_argument`.
+#### `ctr.bundle` and `ctr.unbundle`
+
+- `ctr.bundle` takes its member ROM paths in `options.inputs` (the first names the record). An explicit `output` must end in the bundle extension the member set produces (`.bcci`, `.bcxi`, or `.bcia`).
+- `ctr.unbundle` writes into `output` or `options.output_dir`, defaulting to a `<name>_unbundled` directory next to the input.
+
+#### Directory-output operations
+
+- Covers `nx.split`, `nx.extract`, `nx.unpack`, `nx2.unpack`, `nx.rebuild`, `ctr.unbundle`, `psp.extract`, `vita.extract`, `xbox.extract`, `xenon.extract`, `xenon.convert`, and `wup.decrypt`.
+- They accept `on_conflict` `error`, `overwrite`, and `skip`. `rename` is refused when the output directory already holds files.
+- `overwrite` replaces an existing file at the path and writes into a non-empty directory as it is. It refuses an output path that is the input itself, or an existing file inside a directory input, with `invalid_argument`.
+- `overwrite_invalid` acts as `skip`.
+
+#### `patch.apply`
+
+- Takes the ROM in `input` and the patch in `options.patch_file`.
+- `output`, `options.output_dir` and `options.output_template` are optional. Template tokens describe the ROM.
+- The default output is `<patch stem>.<ROM extension>` beside the ROM, or `<patch stem> (patched).<ROM extension>` when that name equals the ROM's file name ignoring case.
+- An archive input and an output path that is the ROM or the patch file are refused with `invalid_argument`.
+- `on_conflict` applies.
+
+#### `xenon.convert`
+
+- Writes a Games on Demand container and returns `data` with `title_id`, `media_id`, `part_count`, and `total_bytes`.
+- `options.title` cannot be combined with `options.recursive`.
+
+#### `chd.migrate`
+
+- Upgrades legacy CHDs to v5.
+- Behaves like every other conversion: `output` names a single file, otherwise the output is `<name>.v5.chd` next to the input, re-rooted by `options.output_dir` or shaped by `options.output_template`.
+- Recursive runs, per-file conflict policies, and reports all apply.
+
+#### `psx.to_pbp`
+
+- Input is a `.cue`, a CD-mode `.chd`, or an `.m3u` of either.
+- Output is one game folder per EBOOT, written into `output` or `options.output_dir`, defaulting to `<INPUT>_psp` next to the input.
+- An `output` (or `options.output_dir`) ending in `.pbp` that is not a folder is written as that one file instead. A set that needs one EBOOT per disc is then refused with `invalid_argument`.
+- `options.disc_id` (such as `SLUS-99999`) sets the disc ID. It applies when `SYSTEM.CNF` names none and overrides the ID it names.
+- `options.splash` (480x272), `options.icon0` (144x80), and `options.pic1` (480x272) take PNG or JPEG paths.
+- `options.compression` is `deflate` (default) or `stored`.
+- `on_conflict` applies to this game's EBOOT, not to an output folder:
+  - `skip` keeps the existing EBOOT.
+  - `error` refuses it.
+  - `overwrite` replaces it.
+  - `overwrite_invalid` acts as `skip`, since an EBOOT is not verified.
+  - `rename` is refused with `invalid_argument`.
 
 ### Recursive runs
 

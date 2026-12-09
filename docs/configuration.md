@@ -119,9 +119,11 @@ on both.
 
 ## Key files
 
-Key files are not TOML settings. Name one with a flag, or put it in the config folder (the
-folder that holds `config.toml`) or beside the input. See [Key files](keys.md).
+Key files are not TOML settings. Name one with a flag, or put it where the key search
+finds it. See [Key files](keys.md) and its [search order](keys.md#search-order).
+
+## Hash cache
 
 The persistent hash and verify cache is separate from configuration. It is stored at
 `rom-converto/hash-cache.json.gz` under the user config directory. Use
-`--rebuild-cache` to recreate it.
+`--rebuild-cache` to recreate it. See [Hash and verify cache](cli.md#hash-and-verify-cache).
