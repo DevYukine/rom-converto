@@ -706,6 +706,12 @@
       "kind": "bool",
       "explicit_off": true
     },
+    "no_decrypt": {
+      "flag": "--no-decrypt",
+      "global": false,
+      "kind": "bool",
+      "explicit_off": true
+    },
     "no_migrate": {
       "flag": "--no-migrate",
       "global": false,
@@ -1487,6 +1493,7 @@
       "move_delete_dirs",
       "move_source",
       "multi_disc_dirs",
+      "no_decrypt",
       "no_migrate",
       "no_trim",
       "no_type",

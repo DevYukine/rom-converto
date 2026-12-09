@@ -348,7 +348,14 @@ no_trim: boolean | null,
 /**
  * Organize copies a CHD v1-4, GCZ, or WIA instead of migrating it.
  */
-no_migrate: boolean | null, input_exclude: Array<string> | null, filter_regex: Array<string> | null, filter_regex_exclude: Array<string> | null, filter_language: Array<string> | null, filter_region: Array<string> | null, no_type: Array<string> | null, only_type: Array<string> | null, only_retail: boolean | null, single: boolean | null, prefer_game_regex: Array<string> | null, prefer_verified: boolean | null, prefer_good: boolean | null, prefer_language: Array<string> | null, prefer_region: Array<string> | null, prefer_revision: string | null, prefer_retail: boolean | null, prefer_parent: boolean | null, prefer_filename_regex: Array<string> | null, dir_letter: boolean | null, dir_letter_count: number | null, dir_letter_limit: number | null, dir_letter_group: boolean | null, multi_disc_dirs: boolean | null, zip_format: string | null, archive_format: string | null, zip_exclude: string | null, link_mode: string | null, symlink_relative: boolean | null, remove_headers: Array<string> | null, trim_add_padding: boolean | null, patch: Array<string> | null, 
+no_migrate: boolean | null, 
+/**
+ * Organize never decrypts: an encrypted 3DS image is compressed as it
+ * is, a 3DS CDN title becomes an encrypted CIA, an encrypted PS3 ISO or
+ * a Wii U disc image is copied, and a Wii U CDN title or split WUD set
+ * is skipped.
+ */
+no_decrypt: boolean | null, input_exclude: Array<string> | null, filter_regex: Array<string> | null, filter_regex_exclude: Array<string> | null, filter_language: Array<string> | null, filter_region: Array<string> | null, no_type: Array<string> | null, only_type: Array<string> | null, only_retail: boolean | null, single: boolean | null, prefer_game_regex: Array<string> | null, prefer_verified: boolean | null, prefer_good: boolean | null, prefer_language: Array<string> | null, prefer_region: Array<string> | null, prefer_revision: string | null, prefer_retail: boolean | null, prefer_parent: boolean | null, prefer_filename_regex: Array<string> | null, dir_letter: boolean | null, dir_letter_count: number | null, dir_letter_limit: number | null, dir_letter_group: boolean | null, multi_disc_dirs: boolean | null, zip_format: string | null, archive_format: string | null, zip_exclude: string | null, link_mode: string | null, symlink_relative: boolean | null, remove_headers: Array<string> | null, trim_add_padding: boolean | null, patch: Array<string> | null, 
 /**
  * The single patch file `patch.apply` applies.
  */

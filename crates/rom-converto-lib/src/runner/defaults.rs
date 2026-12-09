@@ -166,6 +166,7 @@ pub fn apply_organize_defaults(
     fill(&mut options.bundle, defaults.bundle);
     fill(&mut options.no_trim, defaults.no_trim);
     fill(&mut options.no_migrate, defaults.no_migrate);
+    fill(&mut options.no_decrypt, defaults.no_decrypt);
     fill(&mut options.filter_regex, defaults.filter_regex);
     fill(
         &mut options.filter_regex_exclude,

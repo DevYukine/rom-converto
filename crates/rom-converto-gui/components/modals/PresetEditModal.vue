@@ -122,6 +122,7 @@ const FORMAT_SCHEMA: Record<PresetFormat, FieldSpec[]> = {
 		{ key: "bundle", label: "Bundle 3DS updates and DLC", kind: "bool" },
 		{ key: "no_trim", label: "Keep Xbox disc images untrimmed", kind: "bool" },
 		{ key: "no_migrate", label: "Keep old CHD, GCZ, and WIA files as they are", kind: "bool" },
+		{ key: "no_decrypt", label: "Keep 3DS, PS3, and Wii U dumps encrypted", kind: "bool" },
 		{ key: "filter_regex", label: "Name matches (regex)", kind: "lines" },
 		{ key: "filter_regex_exclude", label: "Name excludes (regex)", kind: "lines" },
 		{ key: "filter_language", label: "Languages", kind: "list" },

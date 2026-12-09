@@ -66,6 +66,10 @@ pub struct OrganizeCommand {
     #[arg(long, require_equals = true, default_missing_value = "true", num_args = 0..=1)]
     pub no_migrate: Option<bool>,
 
+    /// Never decrypt: keep 3DS, PS3, and Wii U dumps encrypted. Wii U CDN titles and split .wud sets are skipped. Cannot be combined with --bundle. Bare flag or =true enables; =false disables, overriding the config
+    #[arg(long, require_equals = true, default_missing_value = "true", num_args = 0..=1)]
+    pub no_decrypt: Option<bool>,
+
     /// Maximum directory depth. 1 = top level only. Omit for unlimited
     #[arg(long = "max-depth", value_name = "N")]
     pub max_depth: Option<usize>,
@@ -270,6 +274,7 @@ impl OrganizeCommand {
             bundle: self.bundle,
             no_trim: self.no_trim,
             no_migrate: self.no_migrate,
+            no_decrypt: self.no_decrypt,
             allow_encrypted: self.allow_encrypted.then_some(true),
             input_exclude: explicit_empty(self.input_exclude.clone()),
             filter_regex: explicit_empty(self.filter_regex.clone()),
@@ -520,6 +525,7 @@ mod tests {
         assert_eq!(options.bundle, None);
         assert_eq!(options.no_trim, None);
         assert_eq!(options.no_migrate, None);
+        assert_eq!(options.no_decrypt, None);
         assert_eq!(options.only_retail, None);
         assert_eq!(options.single, None);
         assert_eq!(options.prefer_verified, None);
@@ -619,6 +625,7 @@ mod tests {
             bundle: Some(flag),
             no_trim: Some(flag),
             no_migrate: Some(flag),
+            no_decrypt: Some(flag),
             prefer_filename_regex: Some(vec!["Other".to_string()]),
             prefer_game_regex: Some(vec!["Other".to_string()]),
             prefer_good: Some(flag),
@@ -739,6 +746,27 @@ mod tests {
             parse(&["bin", "organize", "./library", "--no-migrate=false"]).spelled_options();
         apply_organize_defaults(&mut options, None, Some(&config));
         assert_eq!(options.no_migrate, Some(false));
+    }
+
+    #[test]
+    fn no_decrypt_takes_explicit_values_over_the_config() {
+        use rom_converto_lib::config::OrganizeDefaults;
+        use rom_converto_lib::runner::defaults::apply_organize_defaults;
+
+        let bare = parse(&["bin", "organize", "./library", "--no-decrypt"]);
+        assert_eq!(bare.spelled_options().no_decrypt, Some(true));
+
+        let config = OrganizeDefaults {
+            no_decrypt: Some(true),
+            ..Default::default()
+        };
+        let mut options = parse(&["bin", "organize", "./library"]).spelled_options();
+        apply_organize_defaults(&mut options, None, Some(&config));
+        assert_eq!(options.no_decrypt, Some(true));
+        let mut options =
+            parse(&["bin", "organize", "./library", "--no-decrypt=false"]).spelled_options();
+        apply_organize_defaults(&mut options, None, Some(&config));
+        assert_eq!(options.no_decrypt, Some(false));
     }
 
     #[test]

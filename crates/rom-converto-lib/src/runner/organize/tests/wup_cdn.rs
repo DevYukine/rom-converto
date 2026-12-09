@@ -135,6 +135,58 @@ async fn a_3ds_cdn_folder_still_becomes_a_zcia_beside_a_wii_u_one() {
     assert_eq!(data.failed, 0, "{:?}", data.rows);
 }
 
+/// Under `no_decrypt` a 3DS CDN title becomes an encrypted `.cia`, and a
+/// Wii U one, which only converts to a decrypted WUA, is skipped.
+#[tokio::test]
+async fn no_decrypt_keeps_a_3ds_cdn_title_an_encrypted_cia_and_skips_a_wii_u_one() {
+    let lib = TempDir::new().unwrap();
+    let out = TempDir::new().unwrap();
+    write_wup_cdn_title(
+        &lib.path().join("Wii U Game"),
+        WUP_TID,
+        WupTicketMode::Ticket,
+        true,
+    );
+    write_encrypted_cdn_title(&lib.path().join("3DS Game"), CTR_TID, 0, true);
+    let mut req = organize_request(lib.path(), Some(out.path()), false);
+    req.options.no_decrypt = Some(true);
+
+    let data = run_organize(req).await;
+
+    assert_eq!(
+        files_under(out.path()),
+        paths(&["3DS/3DS Game.cia"]),
+        "{:?}",
+        data.rows
+    );
+    assert_eq!(data.failed, 0, "{:?}", data.rows);
+    let info = crate::info::read_info(
+        &out.path().join("3DS/3DS Game.cia"),
+        &crate::info::InfoOptions::default(),
+    )
+    .unwrap();
+    let crate::info::InfoResult::Ctr(ctr) = info else {
+        panic!("expected 3DS info, got {info:?}");
+    };
+    assert!(
+        !ctr.cia_contents.is_empty() && ctr.cia_contents.iter().all(|content| content.encrypted),
+        "{:?}",
+        ctr.cia_contents
+    );
+    let wup = data
+        .rows
+        .iter()
+        .find(|row| row.input.starts_with(lib.path().join("Wii U Game")))
+        .expect("a row for the Wii U title");
+    assert_eq!(wup.status, FileStatus::Skipped, "{wup:?}");
+    assert!(
+        wup.detail
+            .as_deref()
+            .is_some_and(|d| d.contains("--no-decrypt")),
+        "{wup:?}"
+    );
+}
+
 #[tokio::test]
 async fn a_zip_holding_a_3ds_and_a_wii_u_title_is_skipped_and_writes_nothing() {
     let lib = TempDir::new().unwrap();

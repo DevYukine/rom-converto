@@ -86,6 +86,7 @@ impl RunSchemaManifest {
                 bundle: "bool",
                 no_trim: "bool",
                 no_migrate: "bool",
+                no_decrypt: "bool",
                 skip_space_check: "bool",
                 verify_after: "bool",
                 quick: "bool",
@@ -167,6 +168,7 @@ pub struct CommonOptionsSchema {
     pub bundle: &'static str,
     pub no_trim: &'static str,
     pub no_migrate: &'static str,
+    pub no_decrypt: &'static str,
     pub skip_space_check: &'static str,
     pub verify_after: &'static str,
     pub quick: &'static str,
@@ -765,6 +767,11 @@ pub struct RunOptions {
     pub no_trim: Option<bool>,
     /// Organize copies a CHD v1-4, GCZ, or WIA instead of migrating it.
     pub no_migrate: Option<bool>,
+    /// Organize never decrypts: an encrypted 3DS image is compressed as it
+    /// is, a 3DS CDN title becomes an encrypted CIA, an encrypted PS3 ISO or
+    /// a Wii U disc image is copied, and a Wii U CDN title or split WUD set
+    /// is skipped.
+    pub no_decrypt: Option<bool>,
     pub input_exclude: Option<Vec<String>>,
     pub filter_regex: Option<Vec<String>>,
     pub filter_regex_exclude: Option<Vec<String>>,

@@ -307,6 +307,13 @@ they are instead of trimming them to XISO. **Keep old CHD, GCZ, and WIA files as
 they are** (`--no-migrate`) copies CHD v1-4, GameCube GCZ, and Wii GCZ or WIA images
 instead of migrating them to CHD v5 or RVZ. Both are off by default.
 
+**Keep 3DS, PS3, and Wii U dumps encrypted** (`--no-decrypt`) never decrypts:
+encrypted 3DS ROMs are compressed as they are, 3DS CDN titles become encrypted
+`.cia` files, and encrypted PS3 ISOs and Wii U `.wud` or `.wux` images are copied.
+Wii U CDN titles and split `.wud` sets are skipped. It is off by default. Bundles
+need decrypted members, so while it is on **Bundle 3DS updates and DLC** is
+disabled and the run does not bundle.
+
 The remaining options mirror the CLI flags (see [the CLI reference](cli.md#organize)).
 The page shows the common ones first and groups the rest into collapsible
 sections under the same headings as the CLI reference. A section starts open

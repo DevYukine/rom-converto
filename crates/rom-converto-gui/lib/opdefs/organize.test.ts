@@ -40,6 +40,7 @@ describe("organize echo fixture", () => {
 			bundle: true,
 			noTrim: true,
 			noMigrate: true,
+			noDecrypt: true,
 			allowEncrypted: true,
 			maxDepth: 2,
 			keys: "~/prod.keys",
@@ -129,6 +130,7 @@ describe("organize buildArgs", () => {
 		expect(options.bundle).toBe(false);
 		expect(options.no_trim).toBe(false);
 		expect(options.no_migrate).toBe(false);
+		expect(options.no_decrypt).toBe(false);
 		expect(options.allow_encrypted).toBe(false);
 		expect(options.verify_after).toBe(false);
 		expect(options.only_retail).toBe(false);
@@ -170,6 +172,13 @@ describe("organize buildArgs", () => {
 		expect(both.single).toBe(true);
 		expect(both.prefer_verified).toBe(true);
 		expect(both.prefer_revision).toBe("older");
+	});
+
+	it("sends bundle only while no_decrypt is off", () => {
+		expect(payloadOf({ bundle: true }).request.options.bundle).toBe(true);
+		const both = payloadOf({ bundle: true, noDecrypt: true }).request.options;
+		expect(both.bundle).toBe(false);
+		expect(both.no_decrypt).toBe(true);
 	});
 
 	it("gates patch_only on the patch field and sends explicit no-op lists", () => {

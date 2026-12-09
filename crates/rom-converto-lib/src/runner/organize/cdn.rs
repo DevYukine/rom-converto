@@ -34,7 +34,8 @@ pub(crate) struct Target {
     pub(crate) platform: Platform,
     /// The child op a unit converts through.
     pub(crate) op: &'static str,
-    /// The extension organize writes.
+    /// The extension organize writes, unless `no_decrypt` keeps a 3DS title
+    /// an encrypted `.cia`.
     pub(crate) ext: &'static str,
     pub(crate) console: DetectedConsole,
     /// The platform's name in messages.

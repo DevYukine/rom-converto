@@ -59,6 +59,8 @@ const fields: FieldDef[] = [
 		kind: "toggle",
 		key: "bundle",
 		label: "Bundle 3DS updates and DLC",
+		disabled: (s) => !!s.noDecrypt,
+		note: (s) => !!s.noDecrypt && "Bundles need decrypted members. Turn off “Keep 3DS, PS3, and Wii U dumps encrypted” first.",
 		tooltip:
 			"Packs each 3DS base game with its newest update and DLC into one bundle that Azahar loads: .bcci for a cartridge base, .bcia for a CIA base, .bcxi for a CXI base. A newer update or DLC is merged into a bundle already in the output.",
 	},
@@ -74,6 +76,13 @@ const fields: FieldDef[] = [
 		label: "Keep old CHD, GCZ, and WIA files as they are",
 		tooltip:
 			"Copies CHD v1-4, GameCube GCZ, and Wii GCZ or WIA images as they are instead of migrating them to CHD v5 or RVZ.",
+	},
+	{
+		kind: "toggle",
+		key: "noDecrypt",
+		label: "Keep 3DS, PS3, and Wii U dumps encrypted",
+		tooltip:
+			"Never decrypts: encrypted 3DS ROMs are compressed as they are, 3DS CDN titles become encrypted .cia files, and encrypted PS3 ISOs and Wii U .wud or .wux images are copied. Wii U CDN titles and split .wud sets are skipped. Bundling 3DS updates and DLC is off while this is on.",
 	},
 	{
 		kind: "number",
@@ -523,9 +532,11 @@ export const organizeOps: OpDef[] = [
 					move_source: store.moveSource,
 					playlists: store.playlists,
 					multi_disc_dirs: store.multiDiscDirs,
-					bundle: store.bundle,
+					// Bundles need decrypted members, so no_decrypt gates bundle off.
+					bundle: store.bundle && !store.noDecrypt,
 					no_trim: store.noTrim,
 					no_migrate: store.noMigrate,
+					no_decrypt: store.noDecrypt,
 					allow_encrypted: store.allowEncrypted,
 					max_depth: store.maxDepth ?? undefined,
 					keys: store.keys || null,

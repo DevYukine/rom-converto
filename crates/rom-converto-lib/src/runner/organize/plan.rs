@@ -380,9 +380,16 @@ async fn plan_unit(
         // Grouping read this header already, so only a TMD changed since
         // fails here.
         let plan = match platform {
-            Ok(Some((platform, title_id, version))) => {
-                cdn_plan(index, unit, basename, subdir, platform, title_id, version)
-            }
+            Ok(Some((platform, title_id, version))) => cdn_plan(
+                index,
+                unit,
+                basename,
+                subdir,
+                platform,
+                title_id,
+                version,
+                &req.options,
+            ),
             Ok(None) => skip_plan(index, unit, root, &primary, "unrecognized".to_string()),
             Err(err) => {
                 progress.warn(&format!("{}: {err:#}", primary.display()));
@@ -419,6 +426,7 @@ async fn plan_unit(
                         title.platform,
                         title.title_id,
                         title.version,
+                        &req.options,
                     )
                 }
                 Ok(super::cdn::ArchiveProbe::Several) => skip_plan(
@@ -489,6 +497,22 @@ async fn plan_unit(
             return Ok((plan, None));
         }
     };
+    // A copy would place only a split WUD set's first part, while `--move`
+    // releases every part of it.
+    if action == Action::Copy
+        && kind == DetectedConsole::Wup
+        && super::unit_source_files(unit).len() > 1
+    {
+        let plan = skip_plan_with_tokens(
+            index,
+            unit,
+            root,
+            source,
+            info.as_ref(),
+            "a split WUD set cannot be copied as it is; join its parts into one .wud first",
+        );
+        return Ok((plan, None));
+    }
 
     // `link_mode` turns a Copy into a Link at plan time.
     let action = if link_mode.is_some() && action == Action::Copy {
@@ -647,7 +671,9 @@ async fn plan_unit(
 /// decrypted `.zcia`, a Wii U title to a `.wua`, and a Wii title to a
 /// `.wad`, named `basename`: the title folder's name, or the archive's
 /// without its extension. Its tokens carry the TMD's `title_id` and
-/// `version`.
+/// `version`. Under `no_decrypt` a 3DS title becomes an encrypted `.cia`
+/// and a Wii U title is skipped.
+#[allow(clippy::too_many_arguments)]
 fn cdn_plan(
     index: usize,
     unit: &DatUnit,
@@ -656,9 +682,16 @@ fn cdn_plan(
     platform: Platform,
     title_id: u64,
     version: u16,
+    options: &RunOptions,
 ) -> UnitPlan {
     let target = platform.target();
-    let mut tokens = TemplateTokens::new(None, unit.display_path(), target.ext);
+    let no_decrypt = options.no_decrypt == Some(true);
+    let ext = if no_decrypt && platform == Platform::Ctr {
+        "cia"
+    } else {
+        target.ext
+    };
+    let mut tokens = TemplateTokens::new(None, unit.display_path(), ext);
     tokens.basename = basename;
     set_console(&mut tokens, crate::info::console_label(target.console), "");
     tokens.version = Some(version.to_string());
@@ -681,7 +714,7 @@ fn cdn_plan(
         source_ext: String::new(),
         action: Action::Convert {
             op: target.op,
-            ext: target.ext.to_string(),
+            ext: ext.to_string(),
             format: None,
         },
         tokens,
@@ -698,7 +731,14 @@ fn cdn_plan(
         match_error: None,
         member: None,
         desired: None,
-        decision: Decision::Keep,
+        decision: if no_decrypt && platform == Platform::Wup {
+            Decision::Skip(
+                "--no-decrypt cannot keep a Wii U CDN title encrypted; it only converts to WUA"
+                    .to_string(),
+            )
+        } else {
+            Decision::Keep
+        },
     }
 }
 
@@ -833,8 +873,8 @@ pub(super) async fn stage_unit(
 
 /// The action table: maps a detected console plus parsed info to the best
 /// archival action for the unit's source extension, unless `options` keeps
-/// the source format (`no_trim`, `no_migrate`). `Err` carries the skip
-/// reason.
+/// the source format (`no_trim`, `no_migrate`) or its encryption
+/// (`no_decrypt`). `Err` carries the skip reason.
 pub(super) fn classify(
     kind: DetectedConsole,
     info: Option<&InfoResult>,
@@ -844,6 +884,7 @@ pub(super) fn classify(
     let ext = ext_of(source).to_ascii_lowercase();
     let no_trim = options.no_trim == Some(true);
     let no_migrate = options.no_migrate == Some(true);
+    let no_decrypt = options.no_decrypt == Some(true);
     match kind {
         DetectedConsole::Dol => match ext.as_str() {
             "iso" | "gcm" => Ok(dol_rvl_convert("dol.compress")),
@@ -872,17 +913,19 @@ pub(super) fn classify(
                 // AM6: the compressed extension comes from the z3ds map
                 // (cia -> zcia, cci/3ds -> zcci, cxi -> zcxi, 3dsx -> z3dsx).
                 // An encrypted CIA or cartridge image is decrypted into
-                // scratch first and compressed from there (`run_conversion`).
+                // scratch first and compressed from there (`run_conversion`);
+                // under `no_decrypt` it is compressed as it is.
                 let encrypted = matches!(
                     info,
                     Some(InfoResult::Ctr(ctr))
                         if ctr.ncch_encrypted || ctr.cia_contents.iter().any(|c| c.encrypted)
                 );
-                let op = if encrypted && matches!(ext.as_str(), "cia" | "cci" | "3ds") {
-                    "ctr.decrypt"
-                } else {
-                    "ctr.compress"
-                };
+                let op =
+                    if encrypted && !no_decrypt && matches!(ext.as_str(), "cia" | "cci" | "3ds") {
+                        "ctr.decrypt"
+                    } else {
+                        "ctr.compress"
+                    };
                 let compressed = crate::nintendo::ctr::z3ds::derive_compressed_path(source);
                 let ext = compressed
                     .extension()
@@ -917,6 +960,8 @@ pub(super) fn classify(
         // Decrypted Switch archives are never recompressed or DAT-matched.
         DetectedConsole::Nup | DetectedConsole::Nxar => Err("unsupported"),
         DetectedConsole::Wup => match ext.as_str() {
+            // WUA holds decrypted titles only.
+            "wud" | "wux" if no_decrypt => Ok(Action::Copy),
             "wud" | "wux" => Ok(Action::Convert {
                 op: "wup.compress",
                 ext: "wua".to_string(),
@@ -973,11 +1018,13 @@ pub(super) fn classify(
             }),
         },
         DetectedConsole::Ps3 => match info {
-            Some(InfoResult::Ps3(ps3)) if ps3.encrypted == Some(true) => Ok(Action::Convert {
-                op: "ps3.decrypt",
-                ext: "iso".to_string(),
-                format: None,
-            }),
+            Some(InfoResult::Ps3(ps3)) if ps3.encrypted == Some(true) && !no_decrypt => {
+                Ok(Action::Convert {
+                    op: "ps3.decrypt",
+                    ext: "iso".to_string(),
+                    format: None,
+                })
+            }
             _ => Ok(Action::Copy),
         },
         DetectedConsole::LaserDisc => match ext.as_str() {
@@ -1258,6 +1305,7 @@ mod tests {
                 platform,
                 title_id,
                 version,
+                &RunOptions::default(),
             );
             apply_template(
                 "{titleId} {baseTitleId} {contentType} v{version} {displayVersion}.{ext}",
@@ -1277,6 +1325,55 @@ mod tests {
         assert_eq!(
             name(Platform::Rvl, 0x0001_0001_5241_4241, 513),
             PathBuf::from("Title Title  v513 513.wad")
+        );
+    }
+
+    /// Under `no_decrypt` a 3DS CDN title is written as a `.cia` and a Wii U
+    /// one is skipped; a Wii title still becomes a `.wad`.
+    #[test]
+    fn cdn_plan_keeps_titles_encrypted_with_no_decrypt() {
+        let unit = DatUnit::CueSet {
+            cue: PathBuf::from("lib/Title/tmd"),
+            bins: Vec::new(),
+        };
+        let options = RunOptions {
+            no_decrypt: Some(true),
+            ..Default::default()
+        };
+        let plan = |platform, title_id| {
+            cdn_plan(
+                0,
+                &unit,
+                "Title".to_string(),
+                PathBuf::new(),
+                platform,
+                title_id,
+                0,
+                &options,
+            )
+        };
+        let target = |plan: &UnitPlan| match &plan.action {
+            Action::Convert { op, ext, .. } => (*op, ext.clone(), plan.tokens.ext.clone()),
+            other => panic!("expected convert, got {other:?}"),
+        };
+
+        let ctr = plan(Platform::Ctr, 0x0004_0000_0003_0000);
+        assert_eq!(ctr.decision, Decision::Keep);
+        assert_eq!(
+            target(&ctr),
+            ("ctr.cdn_to_cia", "cia".to_string(), "cia".to_string())
+        );
+        let rvl = plan(Platform::Rvl, 0x0001_0001_5241_4241);
+        assert_eq!(rvl.decision, Decision::Keep);
+        assert_eq!(
+            target(&rvl),
+            ("rvl.cdn_to_wad", "wad".to_string(), "wad".to_string())
+        );
+        let wup = plan(Platform::Wup, 0x0005_0000_1010_1000);
+        assert!(
+            matches!(&wup.decision, Decision::Skip(reason) if reason.contains("--no-decrypt")),
+            "{:?}",
+            wup.decision
         );
     }
 
@@ -1505,6 +1602,49 @@ mod tests {
             classify(DetectedConsole::Dol, None, &path("iso"), &no_migrate),
             Ok(dol_rvl_convert("dol.compress"))
         );
+    }
+
+    /// `no_decrypt` copies an encrypted PS3 ISO and a Wii U disc image, and
+    /// compresses an encrypted 3DS image as it is; off, they decrypt.
+    #[test]
+    fn classify_never_decrypts_with_no_decrypt() {
+        let path = |ext: &str| PathBuf::from(format!("game.{ext}"));
+        let ps3 = InfoResult::Ps3(crate::sony::ps3::info::Ps3Info {
+            encrypted: Some(true),
+            ..Default::default()
+        });
+        let ctr = InfoResult::Ctr(crate::nintendo::ctr::info::CtrInfo {
+            ncch_encrypted: true,
+            ..Default::default()
+        });
+        let off = RunOptions {
+            no_decrypt: Some(false),
+            ..Default::default()
+        };
+        let on = RunOptions {
+            no_decrypt: Some(true),
+            ..Default::default()
+        };
+        let op = |kind, info, ext, options| match classify(kind, info, &path(ext), options) {
+            Ok(Action::Convert { op, .. }) => op,
+            Ok(Action::Copy) => "copy",
+            other => panic!("{kind:?} {ext}: {other:?}"),
+        };
+        use DetectedConsole::{Ctr, Ps3, Rvl, Wup};
+        let rows = [
+            (Ps3, Some(&ps3), "iso", "ps3.decrypt", "copy"),
+            (Ctr, Some(&ctr), "cia", "ctr.decrypt", "ctr.compress"),
+            (Ctr, Some(&ctr), "cci", "ctr.decrypt", "ctr.compress"),
+            (Ctr, Some(&ctr), "3ds", "ctr.decrypt", "ctr.compress"),
+            (Ctr, Some(&ctr), "cxi", "ctr.compress", "ctr.compress"),
+            (Wup, None, "wud", "wup.compress", "copy"),
+            (Wup, None, "wux", "wup.compress", "copy"),
+            (Rvl, None, "wbfs", "rvl.compress", "rvl.compress"),
+        ];
+        for (kind, info, ext, decrypting, kept) in rows {
+            assert_eq!(op(kind, info, ext, &off), decrypting, "{kind:?} {ext}");
+            assert_eq!(op(kind, info, ext, &on), kept, "{kind:?} {ext}");
+        }
     }
 
     /// `zip_exclude` demotes a stripped zip to a copy under the headerless
@@ -2045,6 +2185,7 @@ mod tests {
                 Platform::Ctr,
                 0x0004_008C_0003_0600,
                 0,
+                &RunOptions::default(),
             ),
         ];
         borrow_and_resolve(&mut plans, "{title} [{contentType}].{ext}");
