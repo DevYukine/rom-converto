@@ -54,7 +54,7 @@ function outputRows(): OutputRow[] {
 			placeholder: "None",
 			set: (s, v) => { s.outputTemplate = v; },
 			tooltip:
-				"Optional filename pattern built from tokens like {title}, {titleId}, {region}, {console}, {serial}, {ext}, and {basename}. Values come from the file's extracted metadata; a token that can't be resolved falls back to the input's plain filename. Combined with the output directory above.",
+				"Optional filename pattern built from tokens like {title}, {titleId}, {region}, {console}, {serial}, {version}, {displayVersion}, {contentType}, {baseTitleId}, {disc}, {contentId}, {ext}, and {basename}. Values come from the file's extracted metadata; a token that can't be resolved falls back to the input's plain filename. Combined with the output directory above.",
 		},
 	];
 }

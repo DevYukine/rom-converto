@@ -180,6 +180,17 @@ describe("kindModules", () => {
 	}
 });
 
+describe("ctr", () => {
+	it("shows the CIA title version and leaves it out for a cart", () => {
+		const ctr = kindModules.ctr!;
+		const base = { ...fixtures.ctr!, bundled_titles: [], ncsd_partitions: [], cia_contents: [] };
+		const cia = fixture({ ...base, title_version: 1042 });
+		expect(ctr.build(cia).rom).toContainEqual({ label: "Version", value: "v1042" });
+		const cart = fixture({ ...base, format: "ncsd", title_version: null });
+		expect(ctr.build(cart).rom?.map((field) => field.label)).not.toContain("Version");
+	});
+});
+
 describe("discContentRom", () => {
 	it("lists the PS3 disc details of a CHD", () => {
 		const content = {

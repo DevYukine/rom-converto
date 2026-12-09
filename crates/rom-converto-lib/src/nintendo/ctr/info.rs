@@ -11,7 +11,7 @@ use crate::nintendo::ctr::constants::{
     CTR_MEDIA_UNIT_SIZE, NCCH_FLAGS7_SEED_CRYPTO, NCCH_MAGIC, NCCH_MAGIC_OFFSET,
     NCSD_PARTITION_COUNT, NCSD_PARTITION_ENTRY_SIZE, NCSD_PARTITION_TABLE_OFFSET,
     NCSD_TITLE_ID_OFFSET, TICKET_SIG_BODY_OFFSET, TICKET_TITLE_ID_OFFSET, TMD_CONTENT_COUNT_OFFSET,
-    TMD_CONTENT_RECORD_SIZE, TMD_CONTENT_RECORDS_OFFSET,
+    TMD_CONTENT_RECORD_SIZE, TMD_CONTENT_RECORDS_OFFSET, TMD_TITLE_VERSION_OFFSET,
 };
 use crate::nintendo::ctr::decrypt::util::{decrypt_first_ncch_block, derive_title_key_from_ticket};
 use crate::nintendo::ctr::exefs::read_icon_section;
@@ -62,6 +62,9 @@ pub struct CtrInfo {
     /// `title_id`.
     #[serde(default)]
     pub content_kind: Option<ContentKind>,
+    /// TMD title version of a CIA. `None` for other formats.
+    #[serde(default)]
+    pub title_version: Option<u16>,
     pub smdh: Option<CtrSmdhInfo>,
     pub icon: Option<Image>,
     pub small_icon: Option<Image>,
@@ -504,6 +507,8 @@ fn read_cia_info<R: Read + Seek>(reader: &mut R, seeds: &SeedSource) -> Result<C
     let first_chunk = read_first_content_chunk(reader, tmd_start)?;
     let content_encrypted = first_chunk.content_type.is_encrypted();
     let cia_contents = read_cia_contents(reader, tmd_start)?;
+    reader.seek(SeekFrom::Start(tmd_start + TMD_TITLE_VERSION_OFFSET))?;
+    let title_version = reader.read_u16::<BE>()?;
     let ticket_title_id = read_ticket_title_id(reader, ticket_start)?;
     let is_twl = is_twl_title_id(ticket_title_id);
 
@@ -580,6 +585,7 @@ fn read_cia_info<R: Read + Seek>(reader: &mut R, seeds: &SeedSource) -> Result<C
         seed_found,
         seed_keyy,
         content_kind,
+        title_version: Some(title_version),
         smdh: smdh_info,
         icon,
         small_icon,
@@ -652,6 +658,7 @@ fn read_ncsd_info<R: Read + Seek>(reader: &mut R, seeds: &SeedSource) -> Result<
         seed_found,
         seed_keyy,
         content_kind,
+        title_version: None,
         smdh: smdh_info,
         icon,
         small_icon,
@@ -704,6 +711,7 @@ fn read_ncch_info<R: Read + Seek>(reader: &mut R, seeds: &SeedSource) -> Result<
         seed_found,
         seed_keyy,
         content_kind,
+        title_version: None,
         smdh: smdh_info,
         icon,
         small_icon,
@@ -766,6 +774,7 @@ fn read_3dsx_info<R: Read + Seek>(reader: &mut R) -> Result<CtrInfo> {
         seed_found: None,
         seed_keyy: None,
         content_kind: None,
+        title_version: None,
         smdh: smdh_info,
         icon,
         small_icon,
@@ -777,7 +786,7 @@ fn read_3dsx_info<R: Read + Seek>(reader: &mut R) -> Result<CtrInfo> {
 /// Derives the shared Game/Update/DLC classification from the first 8 hex
 /// chars of a CTR title id (title type + category), matching the ids the
 /// title-id-based content routes already use.
-fn content_kind_from_title_id(title_id: &str) -> Option<ContentKind> {
+pub(crate) fn content_kind_from_title_id(title_id: &str) -> Option<ContentKind> {
     let prefix = title_id.get(0..8)?;
     match prefix.to_ascii_lowercase().as_str() {
         "00040000" => Some(ContentKind::Game),
@@ -1428,6 +1437,21 @@ mod tests {
         let info = read_info(&cia_path, &SeedSource::default()).unwrap();
         assert_eq!(info.title_id, "0004000E12345678");
         assert_eq!(info.content_kind, Some(ContentKind::Update));
+    }
+
+    #[test]
+    fn title_version_comes_from_a_cia_tmd_and_is_none_for_a_cart() {
+        use crate::nintendo::ctr::test_fixtures::{make_fake_ncsd, write_synth_cia};
+
+        let dir = tempfile::tempdir().unwrap();
+        let cia = write_synth_cia(dir.path(), "update.cia", 0x0004_000E_0003_0000, 0x0412);
+        let info = read_info(&cia, &SeedSource::default()).unwrap();
+        assert_eq!(info.title_version, Some(0x0412));
+
+        let cci = dir.path().join("game.cci");
+        std::fs::write(&cci, make_fake_ncsd(0x0004_0000_0003_0000)).unwrap();
+        let info = read_info(&cci, &SeedSource::default()).unwrap();
+        assert_eq!(info.title_version, None);
     }
 
     #[test]

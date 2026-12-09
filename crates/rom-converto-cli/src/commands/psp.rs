@@ -54,8 +54,12 @@ pub struct ToIsoCommand {
     /// Output ISO path, defaults to <INPUT>.iso
     #[arg(value_name = "OUTPUT")]
     pub output: Option<PathBuf>,
-    /// Output path template applied per file. Tokens: {title}, {titleId}, {region}, /// {console}, {serial}, {ext}, {basename}. Resolves against extracted metadata};
-    /// missing tokens fall back to the input basename
+    /// Output path template applied per file. Tokens: {title}, {titleId}, {region},
+    /// {console}, {serial}, {version}, {displayVersion}, {contentType}, {baseTitleId},
+    /// {disc}, {contentId}, {ext}, {basename}. Resolves against extracted metadata;
+    /// {title}, {titleId}, and {serial} fall back to the input basename,
+    /// {baseTitleId} to {titleId}, {displayVersion} to {version}, and the other
+    /// tokens to an empty string
     #[arg(
         long = "output-template",
         value_name = "TEMPLATE",

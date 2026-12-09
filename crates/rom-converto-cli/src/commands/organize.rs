@@ -30,13 +30,15 @@ pub struct OrganizeCommand {
     pub output_dir: Option<PathBuf>,
 
     /// Output path template applied per file. Tokens: {title}, {titleId}, {region}
-    /// (prefers the DAT region when matched), {console}, {serial}, {ext}, {basename},
-    /// {language}, {type}, {dat}, {game}, {input_dir}, and frontend directory tokens
-    /// {adam}, {batocera}, {crossmix}, {es}, {funkeyos}, {minui}, {mister}, {miyoocfw},
-    /// {onion}, {pocket}, {retrodeck}, {rocknix}, {romm}, {spruce}, {twmenu}.
-    /// Defaults to {console}/{basename}.{ext}. {title}, {titleId}, and {serial}
-    /// fall back to the input basename; the other tokens resolve to an empty
-    /// string when their value is unknown. Joined under --output-dir
+    /// (prefers the DAT region when matched), {console}, {serial}, {version},
+    /// {displayVersion}, {contentType}, {baseTitleId}, {disc}, {contentId}, {ext},
+    /// {basename}, {language}, {type}, {dat}, {game}, {input_dir}, and frontend
+    /// directory tokens {adam}, {batocera}, {crossmix}, {es}, {funkeyos}, {minui},
+    /// {mister}, {miyoocfw}, {onion}, {pocket}, {retrodeck}, {rocknix}, {romm},
+    /// {spruce}, {twmenu}. Defaults to {console}/{basename}.{ext}. {title},
+    /// {titleId}, and {serial} fall back to the input basename, {baseTitleId} to
+    /// {titleId}, and {displayVersion} to {version}; the other tokens resolve to
+    /// an empty string when their value is unknown. Joined under --output-dir
     #[arg(long = "output-template", value_name = "TEMPLATE")]
     pub output_template: Option<String>,
 

@@ -24,6 +24,12 @@ const SAMPLE: Record<string, string> = {
 	titleId: "0100000000000000",
 	region: "World",
 	serial: "LA-H-AAAAA",
+	version: "0",
+	displayVersion: "1.0.0",
+	contentType: "Game",
+	baseTitleId: "0100000000000000",
+	disc: "1",
+	contentId: "UP0000-CUSA00000_00-EXAMPLE000000000",
 	basename: "Example Game",
 	ext: "nsz",
 };

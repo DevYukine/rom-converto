@@ -147,6 +147,7 @@ pub const TICKET_TITLE_VERSION_OFFSET: u64 = 0xA6;
 
 // TMD structure offsets (relative to start of TMD)
 // Assumes the 0x140 RSA-2048 signature block, like TMD_CONTENT_RECORDS_OFFSET.
+pub const TMD_TITLE_VERSION_OFFSET: u64 = 0x1DC;
 pub const TMD_CONTENT_COUNT_OFFSET: u64 = 0x1DE;
 pub const TMD_CONTENT_RECORDS_OFFSET: u64 = 0xB04;
 pub const TMD_CONTENT_RECORD_SIZE: u64 = 48;

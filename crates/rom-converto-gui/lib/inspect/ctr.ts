@@ -27,6 +27,7 @@ export const ctr: KindModule<"ctr"> = {
 		add(rom, "Title", title?.long_description || info.product_code || info.title_id);
 		add(rom, "Title ID", info.title_id);
 		add(rom, "Content type", info.content_kind ? contentTypeDisplayName(info.content_kind) : info.format.toUpperCase());
+		if (info.title_version != null) add(rom, "Version", `v${info.title_version}`);
 		if (smdh) {
 			add(rom, "Region", smdh.region_names.join(", "));
 			add(rom, "Languages", smdh.titles.map((t) => languageDisplayName(t.language)).join(", "));

@@ -280,7 +280,8 @@ Under **Organize**, drop a library folder and pick a required output directory.
 Every file is detected, optionally renamed through the online Playmatch
 database, filed under `<output>/<console>/` following the layout template
 (default `{console}/{basename}.{ext}`, tokens `{console} {title} {titleId}
-{region} {serial} {basename} {ext} {language} {type} {dat} {game}
+{region} {serial} {version} {displayVersion} {contentType} {baseTitleId}
+{disc} {contentId} {basename} {ext} {language} {type} {dat} {game}
 {input_dir}`, plus the frontend tokens `{adam} {batocera} {crossmix} {es}
 {funkeyos} {minui} {mister} {miyoocfw} {onion} {pocket} {retrodeck}
 {rocknix} {romm} {spruce} {twmenu}`), and converted to the best archival

@@ -352,6 +352,9 @@ fn render_ctr(info: &rom_converto_lib::info::CtrInfo) -> String {
             .map(|k| k.display_name().to_string())
             .unwrap_or_else(|| fmt.to_string()),
     );
+    if let Some(v) = info.title_version {
+        t.push("Title version", format!("{v}"));
+    }
     t.push("Program ID", info.program_id.clone());
     t.push("Product code", info.product_code.clone());
     t.push(
@@ -2915,6 +2918,17 @@ mod tests {
         };
         let out = render_ctr(&info);
         assert!(has_field(&out, "Content type", "Game"));
+    }
+
+    #[test]
+    fn render_ctr_shows_the_cia_title_version() {
+        let info = rom_converto_lib::info::CtrInfo {
+            title_version: Some(1042),
+            ..Default::default()
+        };
+        assert!(has_field(&render_ctr(&info), "Title version", "1042"));
+        let cart = rom_converto_lib::info::CtrInfo::default();
+        assert!(!render_ctr(&cart).contains("Title version"));
     }
 
     #[test]

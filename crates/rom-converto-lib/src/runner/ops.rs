@@ -3020,8 +3020,8 @@ pub(crate) async fn rvl_cdn_to_wad(
                 let Some(picked) = pick_nus_names(&names) else {
                     return Ok(false);
                 };
-                let platform = super::organize::cdn::tmd_platform(&dir.join(picked.tmd))?;
-                Ok(platform == Some(Platform::Rvl))
+                let tmd = super::organize::cdn::tmd_platform(&dir.join(picked.tmd))?;
+                Ok(matches!(tmd, Some((Platform::Rvl, ..))))
             })
             .await?
             .map_err(named)?;
@@ -3070,7 +3070,10 @@ fn wup_title_bytes(dir: &Path) -> Result<Option<u64>> {
         Err(WupError::UnrecognizedTitleDirectory(_)) => return Ok(None),
         Err(err) => return Err(err.into()),
     };
-    if super::organize::cdn::tmd_platform(&layout.tmd_path)? != Some(Platform::Wup) {
+    if !matches!(
+        super::organize::cdn::tmd_platform(&layout.tmd_path)?,
+        Some((Platform::Wup, ..))
+    ) {
         return Ok(None);
     }
     let tmd = crate::nintendo::wup::nus::read_tmd_file(&layout.tmd_path)?;

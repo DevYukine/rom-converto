@@ -115,13 +115,13 @@ pub(super) fn is_cdn(action: &Action) -> bool {
     platform(action).is_some()
 }
 
-/// The platform of the TMD at `path`, from the title ID in its header, read
-/// before anything else so each platform parses only its own TMDs. `None`
-/// for a title of another console.
+/// The platform, title ID, and title version of the TMD at `path`, from its
+/// header, read before anything else so each platform parses only its own
+/// TMDs. `None` for a title of another console.
 ///
 /// # Errors
 /// Errors when the TMD cannot be read or has an unknown signature type.
-pub(crate) fn tmd_platform(path: &Path) -> Result<Option<Platform>> {
+pub(crate) fn tmd_platform(path: &Path) -> Result<Option<(Platform, u64, u16)>> {
     let mut reader = std::io::BufReader::new(std::fs::File::open(path)?);
     let signature = SignatureType::read_be(&mut reader)
         .map_err(|err| anyhow::anyhow!("malformed TMD: {err}"))?;
@@ -130,7 +130,15 @@ pub(crate) fn tmd_platform(path: &Path) -> Result<Option<Platform>> {
     reader.seek_relative(skip as i64)?;
     let mut title_id = [0; 8];
     reader.read_exact(&mut title_id)?;
-    Ok(Platform::of(u64::from_be_bytes(title_id)))
+    let title_id = u64::from_be_bytes(title_id);
+    let Some(platform) = Platform::of(title_id) else {
+        return Ok(None);
+    };
+    // The title version sits at 0x9C in the header, the title ID ended at 0x54.
+    reader.seek_relative(0x48)?;
+    let mut version = [0; 2];
+    reader.read_exact(&mut version)?;
+    Ok(Some((platform, title_id, u16::from_be_bytes(version))))
 }
 
 /// The title folder of a unit [`group_titles`] built. `collect_units` only
@@ -176,7 +184,7 @@ pub(super) fn probe_folder(dir: &Path) -> Result<Option<FolderTitle>> {
     };
     let tmd_path = dir.join(picked.tmd);
     let packed = match tmd_platform(&tmd_path)? {
-        Some(Platform::Ctr) => {
+        Some((Platform::Ctr, ..)) => {
             return Ok(probe_cdn_title(dir)?.map(|title| FolderTitle {
                 tmd_path: title.tmd_path,
                 files: title
@@ -186,8 +194,8 @@ pub(super) fn probe_folder(dir: &Path) -> Result<Option<FolderTitle>> {
                     .collect(),
             }));
         }
-        Some(Platform::Wup) => packed_names(&names, &picked, &read_tmd_file(&tmd_path)?),
-        Some(Platform::Rvl) => wad_names(&names, &picked, &read_wii_tmd(&tmd_path)?),
+        Some((Platform::Wup, ..)) => packed_names(&names, &picked, &read_tmd_file(&tmd_path)?),
+        Some((Platform::Rvl, ..)) => wad_names(&names, &picked, &read_wii_tmd(&tmd_path)?),
         None => None,
     };
     Ok(packed.map(|packed| FolderTitle {
@@ -273,8 +281,8 @@ pub(super) struct ArchivedTitle {
     members: Vec<ArchiveMember>,
     claimed: Vec<usize>,
     pub(super) platform: Platform,
-    title_id: u64,
-    version: u16,
+    pub(super) title_id: u64,
+    pub(super) version: u16,
 }
 
 /// What an archive holds in CDN titles.
@@ -331,7 +339,7 @@ pub(super) fn probe_archive(path: &Path, cancel: &CancelToken) -> Result<Archive
         let tmd_path = staged.path().join(picked.tmd);
         let mut claimed = BTreeSet::from([tmd_index]);
         let (platform, title_id, version) = match tmd_platform(&tmd_path)? {
-            Some(Platform::Ctr) => {
+            Some((Platform::Ctr, ..)) => {
                 let mut reader = std::io::BufReader::new(std::fs::File::open(&tmd_path)?);
                 let Some(tmd_title) = read_tmd_title(&mut reader)? else {
                     continue;
@@ -352,7 +360,7 @@ pub(super) fn probe_archive(path: &Path, cancel: &CancelToken) -> Result<Archive
                 );
                 (Platform::Ctr, tmd_title.title_id, tmd_title.version)
             }
-            Some(Platform::Wup) => {
+            Some((Platform::Wup, ..)) => {
                 let tmd = read_tmd_file(&tmd_path)?;
                 let Some(packed) = packed_names(&names, &picked, &tmd) else {
                     continue;
@@ -361,7 +369,7 @@ pub(super) fn probe_archive(path: &Path, cancel: &CancelToken) -> Result<Archive
                 claimed.extend(packed.into_iter().filter_map(index_of));
                 (Platform::Wup, tmd.title_id, tmd.title_version)
             }
-            Some(Platform::Rvl) => {
+            Some((Platform::Rvl, ..)) => {
                 let tmd = read_wii_tmd(&tmd_path)?;
                 let Some(packed) = wad_names(&names, &picked, &tmd) else {
                     continue;
@@ -502,6 +510,17 @@ mod tests {
         ] {
             assert_eq!(Platform::of(title_id), platform, "{title_id:016x}");
         }
+    }
+
+    #[test]
+    fn tmd_platform_reads_the_title_id_and_version() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("Update");
+        write_cdn_title(&dir, 0x0004_000E_0003_0000);
+        assert_eq!(
+            tmd_platform(&dir.join("tmd")).unwrap(),
+            Some((Platform::Ctr, 0x0004_000E_0003_0000, 0x0100))
+        );
     }
 
     /// A ticket larger than any real one is never read whole later: the

@@ -86,7 +86,7 @@ function outputRows(opts: { template?: boolean; report?: "field" | "static" }): 
 			label: "Template",
 			color: "blue",
 			tooltip:
-				"Output path template applied per file. Available tokens are {title}, {titleId}, {region}, {console}, {serial}, {ext} and {basename}. A missing token falls back to the input's file name.",
+				"Output path template applied per file. Available tokens are {title}, {titleId}, {region}, {console}, {serial}, {version}, {displayVersion}, {contentType}, {baseTitleId}, {disc}, {contentId}, {ext} and {basename}. A missing token falls back to the input's file name.",
 			display: (s) => s.outputTemplate || "",
 			placeholder: "None",
 			set: (s, v) => {

@@ -27,7 +27,7 @@ const fields: FieldDef[] = [
 		label: "Layout",
 		placeholder: OUTPUT_TEMPLATE_DEFAULT,
 		hint: "Blank uses the config file's layout.",
-		tooltip: "Path layout under the output directory. Tokens: {console} {title} {titleId} {region} {serial} {basename} {ext} {language} {type} {dat} {game} {input_dir}, plus frontend tokens {adam} {batocera} {crossmix} {es} {funkeyos} {minui} {mister} {miyoocfw} {onion} {pocket} {retrodeck} {rocknix} {romm} {spruce} {twmenu}.",
+		tooltip: "Path layout under the output directory. Tokens: {console} {title} {titleId} {region} {serial} {version} {displayVersion} {contentType} {baseTitleId} {disc} {contentId} {basename} {ext} {language} {type} {dat} {game} {input_dir}, plus frontend tokens {adam} {batocera} {crossmix} {es} {funkeyos} {minui} {mister} {miyoocfw} {onion} {pocket} {retrodeck} {rocknix} {romm} {spruce} {twmenu}.",
 	},
 	{
 		kind: "toggle",

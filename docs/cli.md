@@ -349,9 +349,16 @@ literally, so `/` in the template creates a subdirectory. The resolved path is j
 | `{serial}` | 3DS product code, GameCube/Wii game id, Wii U product code. Falls back to the basename otherwise |
 | `{ext}` | The output extension for the operation, for example `rvz`, `iso`, `chd`, `nsz` |
 | `{basename}` | The input filename without its extension |
+| `{version}` | Switch title version or firmware version, NUP package version, 3DS CIA or CDN TMD version (empty for carts), Wii U title version or CDN TMD version, Wii disc version or CDN TMD version, GameCube disc version, DS ROM version, the header version of SNES, N64, Game Boy, GBA, Master System, Game Gear, Virtual Boy, WonderSwan, Lynx, Atari 7800, Saturn, and Dreamcast images, PS1/PS2 `VER`, PSP `DISC_VERSION`, PS3 and PS4 `APP_VER` (else `VERSION`), Vita `APP_VER`, PS5 content version, Xbox XBE version, Xbox and Xbox 360 XEX version |
+| `{displayVersion}` | Switch NACP display version, 3DS TMD version as `major.minor.micro`, NUP display version. Otherwise the same as `{version}` |
+| `{contentType}` | `Game`, `Update`, `DLC`, `Demo`, or `System` for 3DS, Wii U, NUP, PS3, PSP, Vita, PS4, and PS5. Switch also names `Delta` and its system title kinds |
+| `{baseTitleId}` | The base game's title id for a Switch, 3DS, or Wii U update or DLC, else the title's own id, written like `{titleId}` |
+| `{disc}` | The disc number counted from 1 for GameCube, Wii, Xbox, and Xbox 360 |
+| `{contentId}` | The content id of a PlayStation `.pkg`, a Vita `.vpk`, and a PS4 or PS5 package |
 
 `{title}`, `{titleId}`, and `{serial}` fall back to the input basename when the metadata is
-missing; `{region}` and `{console}` resolve to an empty string. Each resolved path
+missing, `{baseTitleId}` falls back to what `{titleId}` resolves to, and `{displayVersion}`
+to `{version}`. Every other token resolves to an empty string. Each resolved path
 component is sanitized for cross-platform safety: `< > : " / \ | ? *` become `_`, control
 characters are stripped, trailing dots and spaces are trimmed, components are capped at 200
 bytes on a UTF-8 boundary, and Windows reserved names get a trailing `_`. The template may

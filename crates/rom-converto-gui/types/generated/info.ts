@@ -218,7 +218,11 @@ export type CtrInfo = { format: CtrFormat, physical_bytes: number, title_id: str
  * Normalized Game/Update/DLC/Demo/System classification derived from
  * `title_id`.
  */
-content_kind: ContentKind | null, smdh: CtrSmdhInfo | null, icon: Image | null, small_icon: Image | null, compressed: boolean, 
+content_kind: ContentKind | null, 
+/**
+ * TMD title version of a CIA. `None` for other formats.
+ */
+title_version: number | null, smdh: CtrSmdhInfo | null, icon: Image | null, small_icon: Image | null, compressed: boolean, 
 /**
  * NCSD partition table entries. Empty for non-NCSD inputs.
  */

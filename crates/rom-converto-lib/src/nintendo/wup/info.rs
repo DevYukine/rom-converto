@@ -487,7 +487,7 @@ fn title_type_name(title_id: u64) -> String {
 
 /// Maps a title ID's high word to the shared content vocabulary; `None`
 /// for system titles and any other high word not in this table.
-fn content_kind_from_title_id(title_id: u64) -> Option<ContentKind> {
+pub(crate) fn content_kind_from_title_id(title_id: u64) -> Option<ContentKind> {
     let high = (title_id >> 32) as u32;
     match high {
         0x00050000 => Some(ContentKind::Game),

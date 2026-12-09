@@ -353,7 +353,7 @@ const patchApply: OpDef = {
 			placeholder: "None",
 			set: (store, value) => { store.outputTemplate = value; },
 			tooltip:
-				"Optional filename pattern built from tokens like {title}, {titleId}, {region}, {console}, {serial}, {ext}, and {basename}. The tokens describe the ROM, not the patch, so pair a template with a different Directory: a name that lands on the ROM itself is refused.",
+				"Optional filename pattern built from tokens like {title}, {titleId}, {region}, {console}, {serial}, {version}, {displayVersion}, {contentType}, {baseTitleId}, {disc}, {contentId}, {ext}, and {basename}. The tokens describe the ROM, not the patch, so pair a template with a different Directory: a name that lands on the ROM itself is refused.",
 		},
 	],
 	showConflict: true,

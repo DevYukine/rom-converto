@@ -196,8 +196,11 @@ pub struct OutputArgs {
     pub output_dir: Option<PathBuf>,
 
     /// Output path template applied per file. Tokens: {title}, {titleId}, {region},
-    /// {console}, {serial}, {ext}, {basename}. Resolves against extracted metadata;
-    /// missing tokens fall back to the input basename. Joined under --output-dir
+    /// {console}, {serial}, {version}, {displayVersion}, {contentType}, {baseTitleId},
+    /// {disc}, {contentId}, {ext}, {basename}. Resolves against extracted metadata;
+    /// {title}, {titleId}, and {serial} fall back to the input basename,
+    /// {baseTitleId} to {titleId}, {displayVersion} to {version}, and the other
+    /// tokens to an empty string. Joined under --output-dir
     #[arg(long = "output-template", value_name = "TEMPLATE", conflicts_with_all = ["output", "output_flag"])]
     pub output_template: Option<String>,
 }

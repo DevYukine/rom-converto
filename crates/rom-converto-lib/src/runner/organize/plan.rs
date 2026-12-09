@@ -2,6 +2,7 @@
 //! staging, detecting, classifying, and templating before any global pass
 //! (DAT matching, selection, layout) or execution runs.
 
+use super::cdn::Platform;
 use super::dat_match::StagedDigests;
 use super::ext_of;
 use super::headers;
@@ -13,7 +14,7 @@ use crate::info::{DetectedConsole, InfoOptions, InfoResult, SUPPORTED_INFO_EXTEN
 use crate::microsoft::xdvdfs::PartitionKind;
 use crate::runner::is_cancelled_error;
 use crate::runner::models::RunRequest;
-use crate::util::template::retro_label_for_ext;
+use crate::util::template::{base_title_id, ctr_display_version, retro_label_for_ext};
 use crate::util::{
     CancelToken, Cancelled, ChecksumBounds, ProgressReporter, ResolvedInput, TemplateTokens,
     apply_template,
@@ -378,7 +379,9 @@ async fn plan_unit(
         // Grouping read this header already, so only a TMD changed since
         // fails here.
         let plan = match platform {
-            Ok(Some(platform)) => cdn_plan(index, unit, basename, subdir, platform),
+            Ok(Some((platform, title_id, version))) => {
+                cdn_plan(index, unit, basename, subdir, platform, title_id, version)
+            }
             Ok(None) => skip_plan(index, unit, root, &primary, "unrecognized".to_string()),
             Err(err) => {
                 progress.warn(&format!("{}: {err:#}", primary.display()));
@@ -413,6 +416,8 @@ async fn plan_unit(
                         basename,
                         input_subdir(unit, root),
                         title.platform,
+                        title.title_id,
+                        title.version,
                     )
                 }
                 Ok(super::cdn::ArchiveProbe::Several) => skip_plan(
@@ -640,18 +645,35 @@ async fn plan_unit(
 /// A Keep plan converting a CDN title of `platform`, a 3DS title to a
 /// decrypted `.zcia`, a Wii U title to a `.wua`, and a Wii title to a
 /// `.wad`, named `basename`: the title folder's name, or the archive's
-/// without its extension.
+/// without its extension. Its tokens carry the TMD's `title_id` and
+/// `version`.
 fn cdn_plan(
     index: usize,
     unit: &DatUnit,
     basename: String,
     input_subdir: PathBuf,
-    platform: super::cdn::Platform,
+    platform: Platform,
+    title_id: u64,
+    version: u16,
 ) -> UnitPlan {
     let target = platform.target();
     let mut tokens = TemplateTokens::new(None, unit.display_path(), target.ext);
     tokens.basename = basename;
     set_console(&mut tokens, crate::info::console_label(target.console), "");
+    tokens.version = Some(version.to_string());
+    let content_kind = match platform {
+        Platform::Ctr => {
+            tokens.display_version = Some(ctr_display_version(version));
+            crate::nintendo::ctr::info::content_kind_from_title_id(&format!("{title_id:016X}"))
+        }
+        Platform::Wup => crate::nintendo::wup::info::content_kind_from_title_id(title_id),
+        Platform::Rvl => None,
+    };
+    if platform != Platform::Rvl {
+        tokens.title_id = Some(format!("{title_id:016X}"));
+        tokens.base_title_id = Some(format!("{:016X}", base_title_id(title_id)));
+        tokens.content_type = content_kind.map(|kind| kind.display_name().to_string());
+    }
     UnitPlan {
         index,
         source: unit.display_path().to_path_buf(),
@@ -1074,6 +1096,43 @@ pub(super) fn error_detail(err: &anyhow::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cdn_plan_tokens_come_from_the_tmd() {
+        let name = |platform, title_id, version| {
+            let unit = DatUnit::CueSet {
+                cue: PathBuf::from("lib/Title/tmd"),
+                bins: Vec::new(),
+            };
+            let plan = cdn_plan(
+                0,
+                &unit,
+                "Title".to_string(),
+                PathBuf::new(),
+                platform,
+                title_id,
+                version,
+            );
+            apply_template(
+                "{titleId} {baseTitleId} {contentType} v{version} {displayVersion}.{ext}",
+                &plan.tokens,
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            name(Platform::Ctr, 0x0004_000E_0003_0600, 0x0412),
+            PathBuf::from("0004000E00030600 0004000000030600 Update v1042 1.1.2.zcia")
+        );
+        assert_eq!(
+            name(Platform::Wup, 0x0005_000C_1010_1000, 32),
+            PathBuf::from("0005000C10101000 0005000010101000 DLC v32 32.wua")
+        );
+        // A Wii title fills only its version; the ids fall back to the name.
+        assert_eq!(
+            name(Platform::Rvl, 0x0001_0001_5241_4241, 513),
+            PathBuf::from("Title Title  v513 513.wad")
+        );
+    }
 
     #[test]
     fn classify_maps_every_console_to_its_best_format() {
