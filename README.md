@@ -25,12 +25,9 @@ Turn BIN/CUE and ISO files into CHD, GameCube and Wii games into RVZ, Switch NSP
 |---|---|---|
 | Windows | [Installer](https://github.com/DevYukine/rom-converto/releases/latest/download/rom-converto-gui-windows-x64-setup.exe) · [Portable](https://github.com/DevYukine/rom-converto/releases/latest/download/rom-converto-gui-windows-x64.exe) | [x64](https://github.com/DevYukine/rom-converto/releases/latest/download/rom-converto-cli-windows-x64.exe) |
 | macOS | [Apple Silicon](https://github.com/DevYukine/rom-converto/releases/latest/download/rom-converto-gui-macos-arm64.dmg) · [Intel](https://github.com/DevYukine/rom-converto/releases/latest/download/rom-converto-gui-macos-x64.dmg) | [Apple Silicon](https://github.com/DevYukine/rom-converto/releases/latest/download/rom-converto-cli-macos-arm64) · [Intel](https://github.com/DevYukine/rom-converto/releases/latest/download/rom-converto-cli-macos-x64) |
-| Linux | AppImage [x64](https://github.com/DevYukine/rom-converto/releases/latest/download/rom-converto-gui-linux-x64.AppImage) · [arm64](https://github.com/DevYukine/rom-converto/releases/latest/download/rom-converto-gui-linux-arm64.AppImage)<br>deb [x64](https://github.com/DevYukine/rom-converto/releases/latest/download/rom-converto-gui-linux-x64.deb) · [arm64](https://github.com/DevYukine/rom-converto/releases/latest/download/rom-converto-gui-linux-arm64.deb) | [x64](https://github.com/DevYukine/rom-converto/releases/latest/download/rom-converto-cli-linux-x64) · [arm64](https://github.com/DevYukine/rom-converto/releases/latest/download/rom-converto-cli-linux-arm64) · [ARMv7](https://github.com/DevYukine/rom-converto/releases/latest/download/rom-converto-cli-linux-arm7)<br>musl [x64](https://github.com/DevYukine/rom-converto/releases/latest/download/rom-converto-cli-linux-x64-musl) · [arm64](https://github.com/DevYukine/rom-converto/releases/latest/download/rom-converto-cli-linux-arm64-musl) |
-| FreeBSD | | [x64](https://github.com/DevYukine/rom-converto/releases/latest/download/rom-converto-cli-freebsd-x64) |
+| Linux | AppImage [x64](https://github.com/DevYukine/rom-converto/releases/latest/download/rom-converto-gui-linux-x64.AppImage) · [arm64](https://github.com/DevYukine/rom-converto/releases/latest/download/rom-converto-gui-linux-arm64.AppImage) | [x64](https://github.com/DevYukine/rom-converto/releases/latest/download/rom-converto-cli-linux-x64) · [arm64](https://github.com/DevYukine/rom-converto/releases/latest/download/rom-converto-cli-linux-arm64) |
 
-The desktop app updates itself, and the CLI updates with `rom-converto self-update`. Checksums (`SHA256SUMS`), the C library, and Linux CLI builds without embedded keys are on the [releases page](https://github.com/DevYukine/rom-converto/releases/latest).
-
-The CLI is a single file. Rename it to `rom-converto` (`rom-converto.exe` on Windows) and add its folder to your `PATH`. On Linux and macOS, run `chmod +x rom-converto` first. Some conversions need key files; see [Key files](docs/keys.md).
+The desktop app updates itself, and the CLI updates with `rom-converto self-update`. [Install](docs/install.md) has the deb, musl, ARMv7, and FreeBSD builds, checksums, and how to put the CLI on your `PATH`. Some conversions need [key files](docs/keys.md).
 
 ## Quick start
 
@@ -53,65 +50,50 @@ rom-converto chd verify -R ./chd
 
 | Task | Command |
 |---|---|
-| Convert PS1, Saturn, or Sega CD BIN/CUE to CHD | `rom-converto chd compress game.cue` |
-| Convert a PS2 ISO to CHD | `rom-converto chd compress game.iso` |
-| Convert a Dreamcast GDI to CHD | `rom-converto chd compress game.gdi` |
-| Convert a GameCube ISO to RVZ | `rom-converto dol compress game.iso` |
-| Convert a Wii ISO or WBFS to RVZ | `rom-converto rvl compress game.wbfs` |
-| Turn an RVZ back into an ISO | `rom-converto dol decompress game.rvz` |
-| Compress a Switch NSP to NSZ | `rom-converto nx compress game.nsp --keys prod.keys` |
-| Decrypt a 3DS CIA or .3ds ROM | `rom-converto ctr decrypt game.cia` |
-| Compress a 3DS ROM to Z3DS, decrypting it first if needed | `rom-converto ctr compress --decrypt game.3ds` |
-| Bundle a 3DS game with its update and DLC | `rom-converto ctr bundle game.zcci update.zcia dlc.zcia` |
-| Pack a Wii U game and its update into WUA | `rom-converto wup compress ./game ./update -o game.wua` |
-| Compress a PSP ISO to CSO | `rom-converto cso compress game.iso` |
-| Convert an Xbox ISO to XISO | `rom-converto xbox convert game.iso` |
-| Pack an Xbox 360 ISO into ZAR | `rom-converto xenon compress game.iso` |
-| Turn a PS1 game into a PSP EBOOT | `rom-converto psx to-pbp game.cue` |
-| Apply an IPS, BPS, or xdelta patch | `rom-converto patch apply game.sfc hack.bps` |
+| [Convert PS1, Saturn, or Sega CD BIN/CUE to CHD](docs/consoles/cd-dvd.md#convert-bincue-to-chd) | `rom-converto chd compress game.cue` |
+| [Convert a PS2 ISO or Dreamcast GDI to CHD](docs/consoles/cd-dvd.md#convert-a-ps2-iso-to-chd) | `rom-converto chd compress game.iso` |
+| [Convert a GameCube ISO to RVZ](docs/consoles/gamecube-wii.md#compress-a-gamecube-iso-to-rvz) | `rom-converto dol compress game.iso` |
+| [Convert a Wii ISO or WBFS to RVZ](docs/consoles/gamecube-wii.md#compress-a-wii-iso-or-wbfs-to-rvz) | `rom-converto rvl compress game.wbfs` |
+| [Turn an RVZ back into an ISO](docs/consoles/gamecube-wii.md#restore-an-rvz-to-iso) | `rom-converto dol decompress game.rvz` |
+| [Compress a Switch NSP to NSZ](docs/consoles/switch.md#compress-nsp-or-xci-to-nsz-or-xcz) | `rom-converto nx compress game.nsp --keys prod.keys` |
+| [Decrypt a 3DS CIA or .3ds ROM](docs/consoles/3ds-ds.md#decrypt-a-cia-3ds-or-cci) | `rom-converto ctr decrypt game.cia` |
+| [Compress a 3DS ROM to Z3DS for Azahar](docs/consoles/3ds-ds.md#compress-a-3ds-rom-to-z3ds) | `rom-converto ctr compress --decrypt game.3ds` |
+| [Pack a Wii U game and its update into WUA](docs/consoles/wii-u.md#pack-a-game-with-its-update-and-dlc-into-wua) | `rom-converto wup compress ./game ./update -o game.wua` |
+| [Compress a PSP ISO to CSO](docs/consoles/playstation.md#compress-an-iso-to-cso-or-zso) | `rom-converto cso compress game.iso` |
+| [Pack an Xbox 360 ISO into ZAR](docs/consoles/xbox.md#convert-an-xbox-360-iso-or-folder-to-zar) | `rom-converto xenon compress game.iso` |
+| [Apply an IPS, BPS, or xdelta patch](docs/library-tools.md#apply-an-ips-bps-ups-or-xdelta-patch) | `rom-converto patch apply game.sfc hack.bps` |
 
-Most commands also take `-R` and `--output-dir` to work through a whole folder. Not sure which format to pick? [Recommended formats](docs/formats.md#recommended-formats) names the best one per console for DuckStation, PCSX2, Dolphin, Cemu, Azahar, PPSSPP, Flycast, xemu, and Xenia Canary.
+Not sure which format to pick? [Recommended formats](docs/formats.md#recommended-formats) names the best one per console for DuckStation, PCSX2, Dolphin, Cemu, Azahar, PPSSPP, Flycast, xemu, and Xenia Canary.
 
 ## Supported consoles and formats
 
-| Console or media | Main operations |
+| Console | What rom-converto does |
 |---|---|
-| Nintendo DS | Encrypt and decrypt NDS ROMs |
-| Nintendo 3DS | Encrypt, decrypt, and convert CIA/CCI; compress decrypted ROMs to Z3DS; build CIA from CDN content; bundle a game with its updates and DLC for Azahar |
-| GameCube | Convert ISO/GCM, RVZ, GCZ, and NKit to ISO, GCZ, or RVZ; decompress supported containers to ISO |
-| Wii | Convert ISO, WBFS, RVZ, GCZ, WIA, and NKit to ISO, WBFS, GCZ, WIA, or RVZ; decompress supported containers; build WAD from CDN content |
-| Wii U | Pack NUS, loadiine, WUD, or WUX into WUA; convert WUD to WUX and back; decrypt NUS to a game folder |
-| Nintendo Switch | Compress NSP/XCI to NSZ/XCZ and decompress them; merge or split uncompressed NSP/XCI; decrypt NSP/XCI and firmware dumps for NxEmu; pack NSP/NSZ/XCI/XCZ or RAW dumps into NUP or NX, and unpack or rebuild them |
-| Nintendo Switch 2 | Pack RAW dumps into NUP or NX; convert between them; unpack to a RAW folder |
-| PS1, PS2, Saturn, Sega CD, Dreamcast, and other CD/DVD systems | Compress CUE/BIN, GDI, or ISO to CHD; migrate CHD v1 to v4 into v5; extract CHD; merge CUE/BIN tracks |
-| LaserDisc | Compress AVI to CHD |
-| PSP / PS2 | Compress ISO to CSO/ZSO; decompress CSO/ZSO/DAX; convert between these and CHD |
-| PSP | Extract EBOOT.PBP and PKG; convert supported packages to ISO |
-| PS1 on PSP | Convert CUE/BIN, CHD, or M3U to an EBOOT.PBP for custom firmware |
-| PlayStation 3 | Decrypt disc ISOs; compress decrypted ISOs to CHD |
-| PS Vita | Extract PKG files |
-| Xbox | Convert a disc image or game folder to XISO; extract disc files |
-| Xbox 360 | Pack a disc image or game folder into ZAR; convert a disc ISO to GoD; extract ZAR files |
-| Any ROM | Apply IPS, BPS, UPS, and xdelta patches; hash files; identify and rename them against a DAT database |
+| [PS1, PS2, Saturn, Sega CD, Dreamcast](docs/consoles/cd-dvd.md) | CUE/BIN, GDI, and ISO to CHD; CHD back to CUE/BIN or ISO; merge multi-track CUE/BIN |
+| [GameCube and Wii](docs/consoles/gamecube-wii.md) | ISO, WBFS, GCZ, WIA, and NKit to RVZ, or back to ISO; Wii CDN content to WAD |
+| [Wii U](docs/consoles/wii-u.md) | NUS, loadiine, WUD, and WUX to WUA; WUD to WUX and back |
+| [Nintendo 3DS and DS](docs/consoles/3ds-ds.md) | Decrypt and encrypt CIA, CCI, and NDS; compress to Z3DS; bundles for Azahar; CDN to CIA |
+| [Nintendo Switch and Switch 2](docs/consoles/switch.md) | NSP and XCI to NSZ and XCZ and back; merge, split, and decrypt; NUP and NX |
+| [PSP, PS1 on PSP, PS3, PS Vita](docs/consoles/playstation.md) | ISO to CSO and ZSO; PS1 games to EBOOT.PBP; decrypt PS3 ISOs and compress them to CHD; extract PKG |
+| [Xbox and Xbox 360](docs/consoles/xbox.md) | Disc images to XISO; Xbox 360 ZAR and GoD |
+| LaserDisc | AVI to CHD |
+| [Any ROM](docs/library-tools.md) | IPS, BPS, UPS, and xdelta patches; hashes; identify and rename against a DAT |
 
-`info` also inspects PSP, PS Vita, PS3, PS4, and PS5 packages, and classic cartridge ROMs. Inspection support does not imply conversion support. See [formats and compatibility](docs/formats.md) for extensions, limits, and emulator guidance.
+`info` also inspects PS4 and PS5 packages and classic cartridge ROMs. See [Formats](docs/formats.md) for every input, output, and limit.
 
 ## Organize a ROM library
 
-`organize` sorts a messy ROM library into per-console folders and converts each file to the best format for its console: CHD for PS1, PS2, Saturn, Sega CD, and Dreamcast, RVZ for GameCube and Wii, NSZ for Switch, Z3DS for 3DS, WUA for Wii U, and zipped cartridge ROMs. It can rename files against a DAT database, keep one release per game, write multi-disc playlists, and lay out folders for Batocera, RetroDECK, ROCKNIX, ES-DE, MinUI, Onion, MiSTer, Analogue Pocket, and RomM.
+`organize` sorts a messy library into per-console folders and converts each game to the best format for its console, such as CHD for PS1 and PS2, RVZ for GameCube and Wii, and NSZ for Switch. It can rename files against a DAT, keep one release per game, write multi-disc playlists, and lay out folders for Batocera, RetroDECK, ROCKNIX, ES-DE, MinUI, Onion, MiSTer, Analogue Pocket, and RomM.
 
 ```sh
 # Preview the sorted library
 rom-converto organize ./library --output-dir ./sorted --dry-run
 
-# Keep one release per game, preferring USA, then Europe, in letter folders
-rom-converto organize ./library --output-dir ./sorted --dat --single --prefer-region USA,EUR,JPN --dir-letter
-
 # File every game where Batocera expects it
 rom-converto organize ./library --output-dir /userdata/roms --output-template "{batocera}/{basename}.{ext}"
 ```
 
-The desktop app has the same options on its **Organize** page. See [organize](docs/cli.md#organize) for every option.
+The desktop app has the same options on its **Organize** page. See [Organize a ROM library](docs/organize.md) for every option.
 
 ## Used by
 
@@ -122,30 +104,27 @@ The desktop app has the same options on its **Organize** page. See [organize](do
 
 | Option | Use it to |
 |---|---|
-| `--dry-run` | Preview a conversion, rename, or playlist operation before running it |
-| `-R`, `--recursive` | Process matching files in a folder and its subfolders |
-| `--max-depth 1` | Limit a supported folder scan to the top level |
-| `--output-dir ./converted` | Choose an output folder |
+| `--dry-run` | Preview what would be written |
+| `-R`, `--recursive` | Process a folder and its subfolders |
+| `--output-dir ./converted` | Write outputs to a separate folder |
 | `--on-conflict skip` | Keep existing outputs and skip those files |
-| `-f`, `--force` | Overwrite existing outputs |
 | `--delete-source --verify-after` | Remove each original only after its output passed a check |
-| `--report run.json` | Save results as JSON, CSV, or HTML, based on the extension |
-| `--config settings.toml`, `--preset fast` | Reuse defaults and named settings |
-| `-h`, `--help` | Show options for the selected command |
 
-Options vary by command. Check `rom-converto chd compress --help`, for example. Dry runs can still read inputs, contact services, and write requested logs or reports; see [CLI behavior](docs/cli.md).
+Every command lists its options with `--help`. [Batch conversion](docs/batch-conversion.md) covers folders, reports, and safe deletion.
 
 ## Documentation
 
 | Guide | Contents |
 |---|---|
-| [CLI reference](docs/cli.md) | Every command and option, output paths, batch behavior, reports |
-| [Formats](docs/formats.md) | Supported inputs, outputs, verification, recommended formats per console |
+| [Docs index](docs/README.md) | Every guide, by console and by task |
+| [Install](docs/install.md) | All builds, `PATH` setup, updates, checksums |
+| [CLI reference](docs/cli.md) | Which command to use, global flags, shared options |
+| [Formats](docs/formats.md) | Supported formats, recommended format per console |
+| [Key files](docs/keys.md) | Which keys you need and where to put them |
+| [Desktop app](docs/gui.md) | Queue, settings, updates |
 | [Configuration](docs/configuration.md) | Config files and presets |
-| [Key files](docs/keys.md) | Key file names, formats, search order, disc key lists |
-| [Desktop app](docs/gui.md) | Queues, inspection, settings, updates |
-| [Development](docs/development.md) | Build, test, workspace layout, benchmarks |
 | [C API](docs/ffi.md) | Embed the library in another application |
+| [Benchmarks](benchmark/README.md) | Speed and size against the reference tools |
 
 ## Development
 
@@ -155,22 +134,17 @@ Build the CLI with a current stable Rust toolchain:
 cargo build --release -p rom-converto-cli
 ```
 
-The binary is `target/release/rom-converto` (`rom-converto.exe` on Windows). Desktop development also uses Node.js 22 and pnpm. See [development setup](docs/development.md) for platform dependencies and checks.
+Desktop app development also uses Node.js 22 and pnpm. See [Development](docs/development.md) for platform dependencies and checks.
 
 ### Built with
 
-- **Rust** for conversion logic, a **Clap** CLI, and **Tokio** for asynchronous work.
-- **Tauri 2**, **Nuxt 4 / Vue**, **TypeScript**, **Tailwind CSS**, and **Pinia** for the desktop app.
-- **RustCrypto** crates for encryption and hashing; **Zstandard**, **LZMA**, **zlib**, and other codecs for format-specific compression.
-- A shared Rust library used by the CLI, desktop app, and C API.
-
-### Benchmarks
-
-See results for [3DS](benchmark/3DS.md), [GameCube](benchmark/GameCube.md), [Wii](benchmark/Wii.md), [Switch](benchmark/Switch.md), and [CHD](benchmark/CHD.md). [Development](docs/development.md) covers how to reproduce them.
+- **Rust**, **Clap**, and **Tokio** for the converter, the CLI, and the C API.
+- **Tauri 2**, **Nuxt 4**, **Vue**, and **Tailwind CSS** for the desktop app.
+- **RustCrypto**, **Zstandard**, **LZMA**, and **zlib** for encryption and compression.
 
 ## Contributing
 
-Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) for how to report bugs, request formats, and submit changes; the full code rules are in [AGENTS.md](AGENTS.md). Use [Conventional Commits](https://www.conventionalcommits.org/) for commit subjects and PR titles; releases and the changelog are generated from them.
+Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) before you start. Commit subjects follow [Conventional Commits](https://www.conventionalcommits.org/), which drive releases and the changelog.
 
 ## License
 
@@ -178,12 +152,4 @@ Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) fo
 
 ## Acknowledgments
 
-The original 3DS work builds on these projects and resources:
-
-- [Makerom/Ctrtool](https://github.com/3DSGuy/Project_CTR)
-- [Cia-Unix](https://github.com/shijimasoft/cia-unix)
-- [ctrdecrypt](https://github.com/shijimasoft/ctrdecrypt)
-- [make_cdn_cia](https://github.com/llakssz/make_cdn_cia)
-- [TikGenerator](https://github.com/matiffeder/TikGenerator)
-- [3DSBrew](https://www.3dbrew.org/wiki/Main_Page)
-- [decrypt.py](https://gist.github.com/melvincabatuan/3675deef7c58ce13b28236e61917e577)
+The original 3DS work builds on [Makerom/Ctrtool](https://github.com/3DSGuy/Project_CTR), [Cia-Unix](https://github.com/shijimasoft/cia-unix), [ctrdecrypt](https://github.com/shijimasoft/ctrdecrypt), [make_cdn_cia](https://github.com/llakssz/make_cdn_cia), [TikGenerator](https://github.com/matiffeder/TikGenerator), [3DSBrew](https://www.3dbrew.org/wiki/Main_Page), and [decrypt.py](https://gist.github.com/melvincabatuan/3675deef7c58ce13b28236e61917e577).
