@@ -1584,7 +1584,7 @@ rom-converto patch apply game.sfc hack.bps patched.sfc
 rom-converto organize <INPUT> --output-dir <DIR> [--output-template <TEMPLATE>] [--dat]
 rom-converto organize <INPUT> --output-dir <DIR> [--move] [--playlists] [--multi-disc-dirs] [--max-depth N]
 rom-converto organize <INPUT> --output-dir <DIR> [--on-conflict POLICY | -f] [--report FILE]
-rom-converto organize <INPUT> --output-dir <DIR> [--keys FILE] [--key FILE] [--seeddb FILE] [--allow-encrypted] [--bundle] [--api-base URL]
+rom-converto organize <INPUT> --output-dir <DIR> [--keys FILE] [--key FILE] [--seeddb FILE] [--allow-encrypted] [--bundle] [--no-trim] [--no-migrate] [--api-base URL]
 rom-converto organize <INPUT> --output-dir <DIR> [--dat] [--single] [--prefer-region USA,EUR,JPN] [--dir-letter] [--clean]
 ```
 
@@ -1630,6 +1630,8 @@ also one of its outputs.
 | `--seeddb <FILE>` | Use only this `seeddb.bin` for 3DS seeds, with no CDN fetch. See [Key files](keys.md#3ds-seeds) |
 | `--allow-encrypted` | Compress an encrypted 3DS ROM anyway, still encrypted, even though it barely compresses. Without it, an encrypted `.cia`, `.3ds`, or `.cci` is decrypted first when 3DS keys are available, and refused when they are not |
 | `--bundle` | Pack each 3DS base game with its newest update and newest DLC into one Azahar bundle. Off by default. See [3DS bundles](#3ds-bundles) |
+| `--no-trim` | Copy Xbox full disc images as they are instead of trimming them to XISO. Off by default |
+| `--no-migrate` | Copy CHD v1-4, GameCube GCZ, and Wii GCZ or WIA images as they are instead of migrating them to CHD v5 or RVZ. Off by default |
 | `--api-base <URL>` | Playmatch API base URL for this run. Defaults to the public instance |
 | `--verify-after` | Verify each written archive, copy, or converted output right after writing it: size and CRC32 for archives (zip, 7z, tar, tar.gz) and copies, plus TorrentZip/RVZSTD structure for zips; conversions run the format's own verify. An archive, copy, or conversion whose post-write verification fails fails its row. Conversions whose format has no output check (3DS, Wii U, Xbox, Xbox 360, and PS3) fail as unverified and keep their source. A failed check also drops the output's `--clean` protection (the invalid output is swept as stale by the same or a later `--clean` run), while an output whose check could not run is kept |
 
@@ -1637,17 +1639,17 @@ Per-console targets:
 
 | Console | Target |
 |---|---|
-| GameCube | RVZ |
-| Wii | RVZ. CDN dumps become a `.wad` |
+| GameCube | RVZ. A GCZ is copied as is with `--no-migrate` |
+| Wii | RVZ. CDN dumps become a `.wad`. A GCZ or WIA is copied as is with `--no-migrate` |
 | Nintendo 3DS | Z3DS (`.zcci`, `.zcia`, ...), or an Azahar bundle with `--bundle`. An encrypted ROM is decrypted first when 3DS keys are available, and refused without keys unless `--allow-encrypted`. CDN dumps become a decrypted `.zcia` |
 | Switch | NSZ / XCZ; needs `prod.keys` |
 | Wii U | WUA. CDN dumps become a `.wua` |
 | PS1, PS2, Saturn, Sega CD, Dreamcast (`.cue` or `.gdi`), LaserDisc | CHD |
 | PSP | CSO |
-| Xbox (full disc image) | XISO (the game partition) |
+| Xbox (full disc image) | XISO (the game partition), or copied as is with `--no-trim` |
 | Xbox 360 disc | ZAR |
 | PS3 (encrypted ISO) | decrypted ISO; the disc key comes from `--key`, a sibling `.dkey` or `.key`, `ps3_disc.keys`, or the embedded key database |
-| CHD v1-v4 | CHD v5 |
+| CHD v1-v4 | CHD v5, or copied as is with `--no-migrate` |
 | Cartridge ROMs, Nintendo DS | ZIP (TorrentZip; RVZSTD with `--zip-format rvzstd`), or 7z, tar, tar.gz with `--archive-format` |
 | already in its target format | copied unchanged, or hardlinked, symlinked, or reflinked with `--link-mode` |
 | anything unrecognized | skipped |

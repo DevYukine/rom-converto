@@ -13,6 +13,8 @@ export const useOrganizeStore = defineStore("organize", () => {
   const moveSource = ref(false);
   const playlists = ref(false);
   const bundle = ref(false);
+  const noTrim = ref(false);
+  const noMigrate = ref(false);
   const multiDiscDirs = ref(false);
   const allowEncrypted = ref(false);
   const maxDepth = ref<number | null>(null);
@@ -120,6 +122,8 @@ export const useOrganizeStore = defineStore("organize", () => {
     moveSource.value = false;
     playlists.value = false;
     bundle.value = false;
+    noTrim.value = false;
+    noMigrate.value = false;
     multiDiscDirs.value = false;
     allowEncrypted.value = false;
     maxDepth.value = null;
@@ -172,6 +176,8 @@ export const useOrganizeStore = defineStore("organize", () => {
     moveSource,
     playlists,
     bundle,
+    noTrim,
+    noMigrate,
     multiDiscDirs,
     allowEncrypted,
     maxDepth,

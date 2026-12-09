@@ -706,6 +706,18 @@
       "kind": "bool",
       "explicit_off": true
     },
+    "no_migrate": {
+      "flag": "--no-migrate",
+      "global": false,
+      "kind": "bool",
+      "explicit_off": true
+    },
+    "no_trim": {
+      "flag": "--no-trim",
+      "global": false,
+      "kind": "bool",
+      "explicit_off": true
+    },
     "no_type": {
       "flag": "--no-type",
       "global": false,
@@ -1475,6 +1487,8 @@
       "move_delete_dirs",
       "move_source",
       "multi_disc_dirs",
+      "no_migrate",
+      "no_trim",
       "no_type",
       "on_conflict",
       "only_retail",

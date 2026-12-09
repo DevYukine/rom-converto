@@ -84,6 +84,8 @@ impl RunSchemaManifest {
                 source_root: "path",
                 playlists: "bool",
                 bundle: "bool",
+                no_trim: "bool",
+                no_migrate: "bool",
                 skip_space_check: "bool",
                 verify_after: "bool",
                 quick: "bool",
@@ -163,6 +165,8 @@ pub struct CommonOptionsSchema {
     pub source_root: &'static str,
     pub playlists: &'static str,
     pub bundle: &'static str,
+    pub no_trim: &'static str,
+    pub no_migrate: &'static str,
     pub skip_space_check: &'static str,
     pub verify_after: &'static str,
     pub quick: &'static str,
@@ -756,6 +760,11 @@ pub struct RunOptions {
     pub source_root: Option<PathBuf>,
     pub playlists: Option<bool>,
     pub bundle: Option<bool>,
+    /// Organize copies an Xbox full disc image instead of converting it to
+    /// XISO.
+    pub no_trim: Option<bool>,
+    /// Organize copies a CHD v1-4, GCZ, or WIA instead of migrating it.
+    pub no_migrate: Option<bool>,
     pub input_exclude: Option<Vec<String>>,
     pub filter_regex: Option<Vec<String>>,
     pub filter_regex_exclude: Option<Vec<String>>,

@@ -58,6 +58,14 @@ pub struct OrganizeCommand {
     #[arg(long, require_equals = true, default_missing_value = "true", num_args = 0..=1)]
     pub bundle: Option<bool>,
 
+    /// Copy Xbox full disc images as they are instead of trimming them to XISO. Bare flag or =true enables; =false disables, overriding the config
+    #[arg(long, require_equals = true, default_missing_value = "true", num_args = 0..=1)]
+    pub no_trim: Option<bool>,
+
+    /// Copy CHD v1-4, GameCube GCZ, and Wii GCZ or WIA images as they are instead of migrating them to CHD v5 or RVZ. Bare flag or =true enables; =false disables, overriding the config
+    #[arg(long, require_equals = true, default_missing_value = "true", num_args = 0..=1)]
+    pub no_migrate: Option<bool>,
+
     /// Maximum directory depth. 1 = top level only. Omit for unlimited
     #[arg(long = "max-depth", value_name = "N")]
     pub max_depth: Option<usize>,
@@ -260,6 +268,8 @@ impl OrganizeCommand {
             move_source: self.move_source,
             playlists: self.playlists,
             bundle: self.bundle,
+            no_trim: self.no_trim,
+            no_migrate: self.no_migrate,
             allow_encrypted: self.allow_encrypted.then_some(true),
             input_exclude: explicit_empty(self.input_exclude.clone()),
             filter_regex: explicit_empty(self.filter_regex.clone()),
@@ -508,6 +518,8 @@ mod tests {
         assert_eq!(options.move_source, None);
         assert_eq!(options.playlists, None);
         assert_eq!(options.bundle, None);
+        assert_eq!(options.no_trim, None);
+        assert_eq!(options.no_migrate, None);
         assert_eq!(options.only_retail, None);
         assert_eq!(options.single, None);
         assert_eq!(options.prefer_verified, None);
@@ -605,6 +617,8 @@ mod tests {
             only_type: Some(vec!["bios".to_string()]),
             playlists: Some(flag),
             bundle: Some(flag),
+            no_trim: Some(flag),
+            no_migrate: Some(flag),
             prefer_filename_regex: Some(vec!["Other".to_string()]),
             prefer_game_regex: Some(vec!["Other".to_string()]),
             prefer_good: Some(flag),
@@ -702,6 +716,29 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn no_trim_and_no_migrate_take_explicit_values_over_the_config() {
+        use rom_converto_lib::config::OrganizeDefaults;
+        use rom_converto_lib::runner::defaults::apply_organize_defaults;
+
+        let bare = parse(&["bin", "organize", "./library", "--no-trim"]);
+        assert_eq!(bare.spelled_options().no_trim, Some(true));
+        let off = parse(&["bin", "organize", "./library", "--no-trim=false"]);
+        assert_eq!(off.spelled_options().no_trim, Some(false));
+
+        let config = OrganizeDefaults {
+            no_migrate: Some(true),
+            ..Default::default()
+        };
+        let mut options = parse(&["bin", "organize", "./library"]).spelled_options();
+        apply_organize_defaults(&mut options, None, Some(&config));
+        assert_eq!(options.no_migrate, Some(true));
+        let mut options =
+            parse(&["bin", "organize", "./library", "--no-migrate=false"]).spelled_options();
+        apply_organize_defaults(&mut options, None, Some(&config));
+        assert_eq!(options.no_migrate, Some(false));
     }
 
     #[test]

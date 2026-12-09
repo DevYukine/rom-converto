@@ -14,7 +14,7 @@ use crate::dat::units::DatUnit;
 use crate::info::{DetectedConsole, InfoOptions, InfoResult, SUPPORTED_INFO_EXTENSIONS};
 use crate::microsoft::xdvdfs::PartitionKind;
 use crate::runner::is_cancelled_error;
-use crate::runner::models::RunRequest;
+use crate::runner::models::{RunOptions, RunRequest};
 use crate::util::template::{base_title_id, ctr_display_version, retro_label_for_ext};
 use crate::util::{
     CancelToken, Cancelled, ChecksumBounds, ProgressReporter, ResolvedInput, TemplateTokens,
@@ -481,7 +481,7 @@ async fn plan_unit(
             None,
         ));
     };
-    let action = match classify(kind, info.as_ref(), source) {
+    let action = match classify(kind, info.as_ref(), source, &req.options) {
         Ok(action) => action,
         Err(reason) => {
             // The classify-skip row still carries the console column.
@@ -832,17 +832,22 @@ pub(super) async fn stage_unit(
 }
 
 /// The action table: maps a detected console plus parsed info to the best
-/// archival action for the unit's source extension. `Err` carries the skip
+/// archival action for the unit's source extension, unless `options` keeps
+/// the source format (`no_trim`, `no_migrate`). `Err` carries the skip
 /// reason.
 pub(super) fn classify(
     kind: DetectedConsole,
     info: Option<&InfoResult>,
     source: &Path,
+    options: &RunOptions,
 ) -> Result<Action, &'static str> {
     let ext = ext_of(source).to_ascii_lowercase();
+    let no_trim = options.no_trim == Some(true);
+    let no_migrate = options.no_migrate == Some(true);
     match kind {
         DetectedConsole::Dol => match ext.as_str() {
             "iso" | "gcm" => Ok(dol_rvl_convert("dol.compress")),
+            "gcz" if no_migrate => Ok(Action::Copy),
             "gcz" => Ok(Action::Convert {
                 op: "dol.migrate",
                 ext: "rvz".to_string(),
@@ -853,6 +858,7 @@ pub(super) fn classify(
         },
         DetectedConsole::Rvl => match ext.as_str() {
             "iso" | "wbfs" => Ok(dol_rvl_convert("rvl.compress")),
+            "gcz" | "wia" if no_migrate => Ok(Action::Copy),
             "gcz" | "wia" => Ok(Action::Convert {
                 op: "rvl.migrate",
                 ext: "rvz".to_string(),
@@ -920,7 +926,7 @@ pub(super) fn classify(
             _ => Err("unrecognized"),
         },
         DetectedConsole::Chd => match info {
-            Some(InfoResult::Chd(chd)) if chd.version < 5 => Ok(Action::Convert {
+            Some(InfoResult::Chd(chd)) if chd.version < 5 && !no_migrate => Ok(Action::Convert {
                 op: "chd.migrate",
                 ext: "chd".to_string(),
                 format: None,
@@ -950,6 +956,7 @@ pub(super) fn classify(
                 Some(InfoResult::Xbox(xiso)) if matches!(xiso.kind, PartitionKind::Trimmed) => {
                     Ok(Action::Copy)
                 }
+                _ if no_trim => Ok(Action::Copy),
                 _ => Ok(Action::Convert {
                     op: "xbox.convert",
                     ext: "xiso".to_string(),
@@ -1284,61 +1291,87 @@ mod tests {
             };
         let copy = |action: Result<Action, &'static str>| matches!(action, Ok(Action::Copy));
         let path = |ext: &str| PathBuf::from(format!("game.{ext}"));
+        let opts = RunOptions::default();
         assert_eq!(
-            convert(classify(DetectedConsole::Dol, None, &path("iso"))),
+            convert(classify(DetectedConsole::Dol, None, &path("iso"), &opts)),
             ("dol.compress", "rvz".to_string(), None)
         );
         assert_eq!(
-            convert(classify(DetectedConsole::Dol, None, &path("gcm"))),
+            convert(classify(DetectedConsole::Dol, None, &path("gcm"), &opts)),
             ("dol.compress", "rvz".to_string(), None)
         );
         assert_eq!(
-            convert(classify(DetectedConsole::Dol, None, &path("gcz"))),
+            convert(classify(DetectedConsole::Dol, None, &path("gcz"), &opts)),
             ("dol.migrate", "rvz".to_string(), None)
         );
-        assert!(copy(classify(DetectedConsole::Dol, None, &path("rvz"))));
+        assert!(copy(classify(
+            DetectedConsole::Dol,
+            None,
+            &path("rvz"),
+            &opts
+        )));
         assert_eq!(
-            convert(classify(DetectedConsole::Rvl, None, &path("wia"))),
+            convert(classify(DetectedConsole::Rvl, None, &path("wia"), &opts)),
             ("rvl.migrate", "rvz".to_string(), None)
         );
         assert_eq!(
-            convert(classify(DetectedConsole::Ctr, None, &path("3ds"))),
+            convert(classify(DetectedConsole::Ctr, None, &path("3ds"), &opts)),
             ("ctr.compress", "zcci".to_string(), None)
         );
         assert_eq!(
-            convert(classify(DetectedConsole::Ctr, None, &path("cia"))),
+            convert(classify(DetectedConsole::Ctr, None, &path("cia"), &opts)),
             ("ctr.compress", "zcia".to_string(), None)
         );
-        assert!(copy(classify(DetectedConsole::Ctr, None, &path("zcci"))));
-        assert!(copy(classify(DetectedConsole::Ctr, None, &path("bcci"))));
-        assert!(copy(classify(DetectedConsole::Ctr, None, &path("bcia"))));
+        assert!(copy(classify(
+            DetectedConsole::Ctr,
+            None,
+            &path("zcci"),
+            &opts
+        )));
+        assert!(copy(classify(
+            DetectedConsole::Ctr,
+            None,
+            &path("bcci"),
+            &opts
+        )));
+        assert!(copy(classify(
+            DetectedConsole::Ctr,
+            None,
+            &path("bcia"),
+            &opts
+        )));
         assert_eq!(
-            convert(classify(DetectedConsole::Nx, None, &path("xci"))),
+            convert(classify(DetectedConsole::Nx, None, &path("xci"), &opts)),
             ("nx.compress", "xcz".to_string(), None)
         );
         assert_eq!(
-            convert(classify(DetectedConsole::Nx, None, &path("nsp"))),
+            convert(classify(DetectedConsole::Nx, None, &path("nsp"), &opts)),
             ("nx.compress", "nsz".to_string(), None)
         );
-        assert!(copy(classify(DetectedConsole::Nx, None, &path("nsz"))));
+        assert!(copy(classify(
+            DetectedConsole::Nx,
+            None,
+            &path("nsz"),
+            &opts
+        )));
         assert_eq!(
-            classify(DetectedConsole::Nup, None, &path("nup")),
+            classify(DetectedConsole::Nup, None, &path("nup"), &opts),
             Err("unsupported")
         );
         assert_eq!(
-            classify(DetectedConsole::Nxar, None, &path("nx")),
+            classify(DetectedConsole::Nxar, None, &path("nx"), &opts),
             Err("unsupported")
         );
         assert_eq!(
-            classify(DetectedConsole::Ntr, None, &path("nds")),
+            classify(DetectedConsole::Ntr, None, &path("nds"), &opts),
             Ok(Action::Zip)
         );
         assert_eq!(
-            classify(DetectedConsole::Retro, None, &path("gba")),
+            classify(DetectedConsole::Retro, None, &path("gba"), &opts),
             Ok(Action::Zip)
         );
         assert_eq!(
-            convert(classify(DetectedConsole::Retro, None, &path("gdi"))),
+            convert(classify(DetectedConsole::Retro, None, &path("gdi"), &opts)),
             ("chd.compress", "chd".to_string(), None)
         );
         assert!(copy(classify(
@@ -1347,7 +1380,8 @@ mod tests {
                 version: 5,
                 ..Default::default()
             })),
-            &path("chd")
+            &path("chd"),
+            &opts
         )));
         assert_eq!(
             convert(classify(
@@ -1356,24 +1390,35 @@ mod tests {
                     version: 4,
                     ..Default::default()
                 })),
-                &path("chd")
+                &path("chd"),
+                &opts
             )),
             ("chd.migrate", "chd".to_string(), None)
         );
         assert_eq!(
-            convert(classify(DetectedConsole::Psx, None, &path("cue"))),
+            convert(classify(DetectedConsole::Psx, None, &path("cue"), &opts)),
             ("chd.compress", "chd".to_string(), None)
         );
         assert_eq!(
-            convert(classify(DetectedConsole::Psp, None, &path("iso"))),
+            convert(classify(DetectedConsole::Psp, None, &path("iso"), &opts)),
             ("cso.compress", "cso".to_string(), Some("cso"))
         );
-        assert!(copy(classify(DetectedConsole::Xbox, None, &path("xiso"))));
+        assert!(copy(classify(
+            DetectedConsole::Xbox,
+            None,
+            &path("xiso"),
+            &opts
+        )));
         assert_eq!(
-            convert(classify(DetectedConsole::Xenon, None, &path("iso"))),
+            convert(classify(DetectedConsole::Xenon, None, &path("iso"), &opts)),
             ("xenon.compress", "zar".to_string(), None)
         );
-        assert!(copy(classify(DetectedConsole::Ps3, None, &path("iso"))));
+        assert!(copy(classify(
+            DetectedConsole::Ps3,
+            None,
+            &path("iso"),
+            &opts
+        )));
         assert_eq!(
             convert(classify(
                 DetectedConsole::Ps3,
@@ -1381,18 +1426,85 @@ mod tests {
                     encrypted: Some(true),
                     ..Default::default()
                 })),
-                &path("iso")
+                &path("iso"),
+                &opts
             )),
             ("ps3.decrypt", "iso".to_string(), None)
         );
         assert_eq!(
-            convert(classify(DetectedConsole::LaserDisc, None, &path("avi"))),
+            convert(classify(
+                DetectedConsole::LaserDisc,
+                None,
+                &path("avi"),
+                &opts
+            )),
             ("chd.compress", "chd".to_string(), None)
         );
-        assert!(copy(classify(DetectedConsole::Pbp, None, &path("pbp"))));
+        assert!(copy(classify(
+            DetectedConsole::Pbp,
+            None,
+            &path("pbp"),
+            &opts
+        )));
         // A standalone .bin never gets a console kind, so the detect-failure
         // path decides its skip before classify is reached.
-        assert!(classify(DetectedConsole::Psx, None, &path("bin")).is_err());
+        assert!(classify(DetectedConsole::Psx, None, &path("bin"), &opts).is_err());
+    }
+
+    /// `no_trim` copies an Xbox full disc image and `no_migrate` copies a
+    /// CHD v1-4, GameCube GCZ, and Wii GCZ or WIA; each flag leaves the
+    /// other's rows converting.
+    #[test]
+    fn classify_copies_with_no_trim_and_no_migrate() {
+        let path = |ext: &str| PathBuf::from(format!("game.{ext}"));
+        let chd_v4 = InfoResult::Chd(crate::disc::chd::info::ChdInfo {
+            version: 4,
+            ..Default::default()
+        });
+        let off = RunOptions {
+            no_trim: Some(false),
+            no_migrate: Some(false),
+            ..Default::default()
+        };
+        let no_trim = RunOptions {
+            no_trim: Some(true),
+            ..Default::default()
+        };
+        let no_migrate = RunOptions {
+            no_migrate: Some(true),
+            ..Default::default()
+        };
+        let trim_rows = [(DetectedConsole::Xbox, None, "iso")];
+        let migrate_rows = [
+            (DetectedConsole::Chd, Some(&chd_v4), "chd"),
+            (DetectedConsole::Dol, None, "gcz"),
+            (DetectedConsole::Rvl, None, "gcz"),
+            (DetectedConsole::Rvl, None, "wia"),
+        ];
+        for (rows, keeps, other) in [
+            (&trim_rows[..], &no_trim, &no_migrate),
+            (&migrate_rows[..], &no_migrate, &no_trim),
+        ] {
+            for &(kind, info, ext) in rows {
+                let source = path(ext);
+                let converts = |options| {
+                    matches!(
+                        classify(kind, info, &source, options),
+                        Ok(Action::Convert { .. })
+                    )
+                };
+                assert!(converts(&off) && converts(other), "{kind:?} {ext}");
+                assert_eq!(
+                    classify(kind, info, &source, keeps),
+                    Ok(Action::Copy),
+                    "{kind:?} {ext}"
+                );
+            }
+        }
+        assert_eq!(
+            classify(DetectedConsole::Dol, None, &path("iso"), &no_migrate),
+            Ok(dol_rvl_convert("dol.compress"))
+        );
     }
 
     /// `zip_exclude` demotes a stripped zip to a copy under the headerless

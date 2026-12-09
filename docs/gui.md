@@ -302,6 +302,11 @@ update and DLC into one Azahar bundle (`.bcci`, `.bcia`, or `.bcxi`), and merges
 updates or DLC into a matching bundle already in the output. It is off by default.
 See [3DS bundles](cli.md#3ds-bundles).
 
+**Keep Xbox disc images untrimmed** (`--no-trim`) copies Xbox full disc images as
+they are instead of trimming them to XISO. **Keep old CHD, GCZ, and WIA files as
+they are** (`--no-migrate`) copies CHD v1-4, GameCube GCZ, and Wii GCZ or WIA images
+instead of migrating them to CHD v5 or RVZ. Both are off by default.
+
 The remaining options mirror the CLI flags (see [the CLI reference](cli.md#organize)).
 The page shows the common ones first and groups the rest into collapsible
 sections under the same headings as the CLI reference. A section starts open

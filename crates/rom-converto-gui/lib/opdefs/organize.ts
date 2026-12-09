@@ -63,6 +63,19 @@ const fields: FieldDef[] = [
 			"Packs each 3DS base game with its newest update and DLC into one bundle that Azahar loads: .bcci for a cartridge base, .bcia for a CIA base, .bcxi for a CXI base. A newer update or DLC is merged into a bundle already in the output.",
 	},
 	{
+		kind: "toggle",
+		key: "noTrim",
+		label: "Keep Xbox disc images untrimmed",
+		tooltip: "Copies Xbox full disc images as they are instead of trimming them to XISO.",
+	},
+	{
+		kind: "toggle",
+		key: "noMigrate",
+		label: "Keep old CHD, GCZ, and WIA files as they are",
+		tooltip:
+			"Copies CHD v1-4, GameCube GCZ, and Wii GCZ or WIA images as they are instead of migrating them to CHD v5 or RVZ.",
+	},
+	{
 		kind: "number",
 		key: "maxDepth",
 		label: "Max depth",
@@ -511,6 +524,8 @@ export const organizeOps: OpDef[] = [
 					playlists: store.playlists,
 					multi_disc_dirs: store.multiDiscDirs,
 					bundle: store.bundle,
+					no_trim: store.noTrim,
+					no_migrate: store.noMigrate,
 					allow_encrypted: store.allowEncrypted,
 					max_depth: store.maxDepth ?? undefined,
 					keys: store.keys || null,
