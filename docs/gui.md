@@ -10,6 +10,7 @@ operations use the same `rom-converto-lib` functions as the CLI.
 Choose a format page, add files or folders, set its options, then run the queue.
 Each page shows the equivalent CLI command with the selected options. The
 Inspect page reads supported files through the same path as `rom-converto info`.
+Select its title and values with the mouse to copy them.
 
 Every page adds its jobs to one global queue. Open it from the queue bar under
 the page, or from the Queue page. It keeps running work in Running, pending work

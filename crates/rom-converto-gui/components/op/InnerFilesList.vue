@@ -49,6 +49,7 @@ defineProps<{ title: string; items: InnerFile[] }>();
 	font-size: var(--fs-sm);
 	color: var(--t3);
 	overflow-wrap: anywhere;
+	user-select: text;
 }
 
 .rc-inner-files__detail {
@@ -59,5 +60,6 @@ defineProps<{ title: string; items: InnerFile[] }>();
 	text-overflow: ellipsis;
 	white-space: nowrap;
 	text-align: right;
+	user-select: text;
 }
 </style>

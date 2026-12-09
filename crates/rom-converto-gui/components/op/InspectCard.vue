@@ -283,6 +283,7 @@ async function saveIcon() {
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
+	user-select: text;
 }
 
 .rc-inspect-card__badge {
@@ -316,6 +317,7 @@ async function saveIcon() {
 	color: var(--t4);
 	overflow-wrap: anywhere;
 	text-wrap: pretty;
+	user-select: text;
 }
 
 .rc-inspect-card__stats {
@@ -418,9 +420,11 @@ async function saveIcon() {
 	border-top: 1px solid var(--a06);
 }
 
+/* The app shell turns selection off; Inspect values are meant to be copied. */
 .rc-inspect-card__section :deep(.rc-kv__value) {
 	font-family: inherit;
 	font-variant-numeric: tabular-nums;
+	user-select: text;
 }
 
 .rc-inspect-card__hash-row {
