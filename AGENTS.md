@@ -16,7 +16,7 @@ else contains conversion logic.
 | `crates/rom-converto-gui` | Nuxt 4 + Vue + Pinia frontend. `src-tauri/` is the Tauri 2 shell and the Cargo member. |
 | `crates/rom-converto-ffi` | C ABI (`cdylib`). Header `include/rom_converto.h` is hand-maintained. |
 | `crates/rom-converto-benchmark` | Reference-tool comparison harness. CI compiles and lints it but never runs a benchmark. |
-| `docs/` | User docs: `cli.md`, `gui.md`, `formats.md`, `configuration.md`, `keys.md`, `ffi.md`, `development.md`. |
+| `docs/` | User docs, indexed in `docs/README.md`. `consoles/*.md` has one page per console family; `cli.md`, `formats.md`, `gui.md`, `keys.md`, `install.md`, `batch-conversion.md`, `organize.md`, `library-tools.md`, `configuration.md`, `ffi.md` and `development.md` cover the rest. |
 | `resources/` | Embedded key tables and cert chains. Key files keep the names and formats the key search reads. `docs/development.md` explains how `nds_blowfish.bin` is regenerated. |
 | `benchmark/` | Published benchmark results. |
 
@@ -143,7 +143,7 @@ This rule does not apply to `docs/*.md`, the README, clap help text, UI strings,
 - Reuse the shared groups in `commands/mod.rs`: `OutputArgs`, `ConflictArgs` (`--on-conflict`, `-f/--force`), `BatchArgs` (`--max-depth`, `--report`). Declare `-R/--recursive` per command with help text that names the extensions it scans. Precedence is flag, then preset, then config file, then built-in default.
 - `--dry-run` plans through the same code as a real run and writes no conversion output. Reports and logs that the user asked for are still written.
 - `--report` chooses CSV, JSON, or HTML from the file extension.
-- Document every new flag or subcommand in `docs/cli.md` in the same PR. Keep sibling commands consistent: same flag names, same wording, same grouping.
+- Document every new flag or subcommand in the same PR, in the command reference of its page (`docs/consoles/*.md`, `docs/organize.md` or `docs/library-tools.md`). A flag shared by most commands goes in `docs/cli.md` under Shared behaviors. Keep sibling commands consistent: same flag names, same wording, same grouping.
 
 ## Adding or changing an operation
 
@@ -171,11 +171,11 @@ The desktop app is the CLI with a window. Users must be able to learn one and pr
 
 ### Parity with the CLI
 
-- Map every GUI option to a CLI flag with the same name and meaning. Group options as `docs/cli.md` groups them. Document any default that differs from the CLI in `docs/gui.md`.
+- Map every GUI option to a CLI flag with the same name and meaning. Group options as the command reference groups them. Document any default that differs from the CLI in the Desktop app section of the console page.
 - Each page shows the equivalent CLI command. `buildCliCommand` in `composables/useCliEcho.ts` builds it from the generated `cli_echo` manifest; never assemble command strings by hand.
 - Dry run uses the same planner as `--dry-run` and writes no conversion output.
 - Inspect reads files through the same path as `rom-converto info`.
-- Document a GUI behaviour that differs from the CLI (for example conflict handling on a page, folder scanning that creates one job per file) in `docs/gui.md` in the same PR. Deliberately CLI-only features are listed there too; do not add pages for them without discussion.
+- Document a GUI behaviour that differs from the CLI (for example conflict handling on a page, folder scanning that creates one job per file) in the same PR: in the Desktop app section of the console page, or in `docs/gui.md` when it applies to every page. Deliberately CLI-only features are listed in `docs/gui.md`; do not add pages for them without discussion.
 
 ### Safety
 
@@ -218,7 +218,14 @@ Run `pnpm dev` and open the page in a browser, then `pnpm tauri dev` for the nat
 
 ## Documentation
 
-- Update the docs in the same PR as a user-facing change: `docs/cli.md` for flags, `docs/gui.md` for pages, `docs/formats.md` for inputs, outputs, limits, and emulator notes, `docs/configuration.md` for config keys, `docs/ffi.md` for the C API.
+- Update the docs in the same PR as a user-facing change. Each fact lives on one page; link to it instead of repeating it.
+  - The console page (`docs/consoles/*.md`) for a console's tasks, app pages, format notes, and command reference. `docs/organize.md` and `docs/library-tools.md` hold the tasks and command reference for their commands.
+  - `docs/cli.md` for the command index, behavior shared by most commands, and the utility commands.
+  - `docs/batch-conversion.md` for folder workflows and the full `--delete-source` and `--verify-after` rules.
+  - `docs/formats.md` for the conversion table, recommended formats, inspection support, and memory limits.
+  - `docs/keys.md` for key files, `docs/configuration.md` for config keys, `docs/ffi.md` for the C API, `docs/install.md` for downloads and updates.
+  - A new page goes in the `docs/README.md` index.
+- Console pages share one layout: a summary table, Common tasks, Desktop app, Format notes, Command reference. Task headings name the console, format, or command so each section reads on its own. Flag tables use `Flag | Applies to | Description`.
 - Style: short sentences, simple words, present tense, imperative where it instructs. State what and why, then stop. No hype words, no emoji. No em dashes or en dashes as punctuation; use periods, commas, or parentheses. Hyphens inside compound words are fine.
 - Keep the README compact and in its current section order. Details belong in `docs/`.
 - Prefer tables for options and formats. State limits in one honest sentence instead of hiding them.
