@@ -17,7 +17,7 @@
 //! only written on real runs.
 
 mod bundle;
-mod cdn;
+pub(super) mod cdn;
 mod clean;
 mod dat_match;
 mod headers;
@@ -1452,7 +1452,9 @@ async fn execute_unit(
     let fallback = if archive && staged_member.is_none() && needs_member {
         // A CDN archive extracts its whole title, never a single member.
         let staged = if cdn_title {
-            cdn::stage_archive(&primary, cancel).await.map(Some)
+            cdn::stage_archive(&primary, false, cancel)
+                .await
+                .map(|(staged, _)| Some(staged))
         } else {
             plan::stage_unit(&primary, cancel).await
         };

@@ -199,8 +199,8 @@ fn is_reported_skip(record: &ReportRecord) -> bool {
 }
 
 /// The runner rejects an empty batch input as an invalid argument: "no files
-/// with extensions ... found in ...", or "no title directories found in ..."
-/// for a CDN dump.
+/// with extensions ... found in ...", or "no title directories or archives
+/// found in ..." for a CDN dump.
 fn is_empty_input(err: &anyhow::Error) -> bool {
     let text = err.to_string();
     text.starts_with("no ") && text.contains(" found in ")

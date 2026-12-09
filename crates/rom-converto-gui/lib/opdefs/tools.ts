@@ -21,6 +21,8 @@ import {
 	deriveNxSplitDir,
 	derivePatchedPath,
 	dirName,
+	hasArchiveExt,
+	stripArchiveExt,
 	withOutputDir,
 } from "~/composables/useDerivedPath";
 import type { RunOptions } from "~/types";
@@ -381,10 +383,11 @@ const cdn2cia: OpDef = {
 	resultKind: "text",
 
 	title: "Convert CDN to CIA",
-	subtitle: "Builds an installable .cia file from a Nintendo CDN content directory.",
-	dropText: "Drop a CDN content directory",
+	subtitle: "Builds an installable .cia file from a Nintendo CDN content directory or archive.",
+	dropText: "Drop a CDN content directory or archive",
 	acceptedExts: [],
-	browseDirectory: true,
+	browseAlsoDirectory: true,
+	browseFilters: [{ name: "CDN archive", extensions: ARCHIVE_EXTS }],
 	progressKey: "cdn-to-cia",
 
 	fields: [
@@ -406,19 +409,19 @@ const cdn2cia: OpDef = {
 			kind: "toggle",
 			key: "ensureTicket",
 			label: "Generate ticket",
-			tooltip: "Generates a ticket file in the CDN directory if one is missing. A generated ticket is not official and will not work on a stock 3DS, but works fine on emulators and custom firmware.",
+			tooltip: "Generates a ticket file in the CDN directory if one is missing. An archive is left unchanged; the ticket is generated for the conversion only. A generated ticket is not official and will not work on a stock 3DS, but works fine on emulators and custom firmware.",
 		},
 		{
 			kind: "toggle",
 			key: "recursive",
 			label: "Recursive",
-			tooltip: "Converts every CDN content subdirectory found, not just the top-level one.",
+			tooltip: "Converts each title folder and CDN title archive directly inside the folder.",
 		},
 		{
 			kind: "toggle",
 			key: "cleanup",
 			label: "Cleanup",
-			tooltip: "Deletes the original CDN content files after the CIA is created.",
+			tooltip: "Deletes the original CDN content files after the CIA is created. An archive is removed only when it holds nothing but the title, and a multi-volume rar set is always kept.",
 		},
 	],
 	outputRows: [
@@ -451,10 +454,14 @@ const cdn2cia: OpDef = {
 	// Recursive runs write one CIA per title folder, so neither an explicit
 	// file nor the batch may pin an output path; the directory row is the only
 	// placement control then.
-	deriveOutput: (input, store) =>
-		store.recursive ? "" : withOutputDir(store.output || `${input}.cia`, store.outputDir || dirName(input)),
+	// An archive is always a single title, so Recursive only applies to folders.
+	deriveOutput: (input, store) => {
+		if (hasArchiveExt(input)) return withOutputDir(store.output || `${stripArchiveExt(input)}.cia`, store.outputDir || dirName(input));
+		return store.recursive ? "" : withOutputDir(store.output || `${input}.cia`, store.outputDir || dirName(input));
+	},
 	buildArgs: (store, item, taskId) => {
-		const explicit = !!store.output && !store.recursive;
+		const recursive = store.recursive && !hasArchiveExt(item.path);
+		const explicit = !!store.output && !recursive;
 		return runArgs(
 			"ctr.cdn_to_cia",
 			item.path,
@@ -464,7 +471,7 @@ const cdn2cia: OpDef = {
 				decrypt: store.decrypt,
 				compress: store.compress,
 				cleanup: store.cleanup,
-				recursive: store.recursive,
+				recursive,
 				ensure_ticket_exists: store.ensureTicket,
 				on_conflict: store.onConflict,
 				skip_space_check: store.skipSpaceCheck,

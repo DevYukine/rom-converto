@@ -843,20 +843,29 @@ pub struct TempSpaceShortfall;
 /// Errors on unsupported or corrupt archives, 7z header guard refusals,
 /// or I/O failures while reading their raw entry listings.
 pub fn entry_count(path: &Path) -> Result<usize> {
-    count_entries(path, |_| true)
+    count_entries(path, &crate::util::CancelToken::new(), |_| true)
 }
 
 /// [`entry_count`] without OS junk files, which may go with the archive.
+/// A tar read stops once `cancel` fires.
 ///
 /// # Errors
-/// Same as [`entry_count`].
-pub(crate) fn entry_count_without_junk(path: &Path) -> Result<usize> {
-    count_entries(path, |name| !is_os_junk_file(basename(name)))
+/// Same as [`entry_count`], and [`crate::util::Cancelled`] once `cancel`
+/// fires during a tar read.
+pub(crate) fn entry_count_without_junk(
+    path: &Path,
+    cancel: &crate::util::CancelToken,
+) -> Result<usize> {
+    count_entries(path, cancel, |name| !is_os_junk_file(basename(name)))
 }
 
 /// [`entry_count`] over the entries whose in-archive name `counts` keeps.
 /// An entry whose name cannot be decoded is passed as an empty name.
-fn count_entries(path: &Path, counts: impl Fn(&str) -> bool) -> Result<usize> {
+fn count_entries(
+    path: &Path,
+    cancel: &crate::util::CancelToken,
+    counts: impl Fn(&str) -> bool,
+) -> Result<usize> {
     let kind = kind_of(path).ok_or_else(|| {
         anyhow!(
             "gzip archives without a tar container are not supported, extract the file first: {}",
@@ -895,13 +904,7 @@ fn count_entries(path: &Path, counts: impl Fn(&str) -> bool) -> Result<usize> {
             // `git archive` writes) or another metadata header is no file
             // the archive's removal would destroy.
             let mut count = 0;
-            for entry in open_tar(
-                path,
-                kind == ArchiveKind::TarGz,
-                &crate::util::CancelToken::new(),
-            )?
-            .entries()?
-            {
+            for entry in open_tar(path, kind == ArchiveKind::TarGz, cancel)?.entries()? {
                 let entry = entry?;
                 let kind = entry.header().entry_type();
                 if (kind.is_file()
@@ -960,7 +963,7 @@ pub(crate) fn uses_every_entry(
         let wanted = sheet_track_names(&sheet, &member.name)?;
         used += cue_sidecar_members(path, &members, &member.name, &wanted)?.len();
     }
-    Ok(count_entries(path, |name| !is_os_junk_file(basename(name)))? == used)
+    Ok(entry_count_without_junk(path, cancel)? == used)
 }
 
 /// Extensions a cue or gdi sheet's tracks carry: when a sheet is a candidate

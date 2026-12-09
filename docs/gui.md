@@ -238,6 +238,10 @@ output directory, conflicts, and dry run. Unbundle does not offer Rename because
 its output is a directory. It refuses a bundle with more than 50 members, and an
 existing file at the output path needs Overwrite. Overwrite if invalid acts as Skip.
 
+### Convert CDN to CIA
+
+Under Tools, **Convert CDN to CIA** takes a CDN title folder or an archive (`.zip`, `.7z`, `.rar`, `.tar`, `.tar.gz`, `.tgz`) that holds one title. Each dropped or browsed archive is one job, and a dropped folder is one job too. With **Recursive** on, that job converts every title folder and title archive directly inside the folder.
+
 ### Xbox 360 GoD conversion
 
 **Convert ISO to GoD** takes a disc ISO, plain or inside an archive, and writes

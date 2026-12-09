@@ -36,18 +36,18 @@ pub enum CtrCommands {
 #[derive(Parser, Debug, Clone, Eq, PartialEq)]
 #[command(
     long_about = "Convert CDN content to CIA format\n\nNote: By default the output CIA file is encrypted, if you want to decrypt it after conversion, use the --decrypt flag\nYou can also use the --compress flag to compress the CIA into Z3DS format (.zcia) after conversion, this requires the CIA to be decrypted first",
-    after_long_help = "EXAMPLES:\n  Single file:     rom-converto ctr cdn-to-cia ./cdn-content\n  Explicit output: rom-converto ctr cdn-to-cia ./cdn-content game.cia\n  Whole folder:    rom-converto ctr cdn-to-cia -R ./cdn-dumps --output-dir ./cia\n"
+    after_long_help = "EXAMPLES:\n  Single file:     rom-converto ctr cdn-to-cia ./cdn-content\n  Explicit output: rom-converto ctr cdn-to-cia ./cdn-content game.cia\n  Archive:         rom-converto ctr cdn-to-cia ./game.zip\n  Whole folder:    rom-converto ctr cdn-to-cia -R ./cdn-dumps --output-dir ./cia\n"
 )]
 pub struct CdnToCiaCommand {
-    /// Path to the CDN content directory
+    /// Path to the CDN content directory, or a zip, 7z, tar, or rar archive holding one CDN title
     #[arg(value_name = "CDN_DIR")]
     pub cdn_dir: PathBuf,
 
-    /// Output CIA file path, defaults to the folder name with .cia extension
+    /// Output CIA file path, defaults to the folder or archive name with .cia extension
     #[arg(value_name = "OUTPUT")]
     pub output: Option<PathBuf>,
 
-    /// Output CIA file path, defaults to the folder name with .cia extension
+    /// Output CIA file path, defaults to the folder or archive name with .cia extension
     #[arg(
         short = 'o',
         long = "output",
@@ -60,15 +60,15 @@ pub struct CdnToCiaCommand {
     #[arg(long = "output-dir", value_name = "DIR", conflicts_with_all = ["output", "output_flag"])]
     pub output_dir: Option<PathBuf>,
 
-    /// Clean up after conversion by removing the original CDN files
+    /// Clean up after conversion by removing the original CDN files. An archive is removed only when it holds nothing but the title; a multi-volume rar set is always kept
     #[arg(long, short = 'C', default_value = "false")]
     pub cleanup: bool,
 
-    /// Recursively iterate through all directories in the CDN_DIR directory and convert each to a CIA file
+    /// Convert each title folder and each CDN title archive (zip, 7z, tar, rar) directly inside CDN_DIR to its own CIA file
     #[arg(long, short = 'R', default_value = "false")]
     pub recursive: bool,
 
-    /// Ensure that a Ticket file exists in the CDN_DIR directory, generating one if it does not
+    /// Generate a ticket when the title has none. A folder gets the ticket file; an archive is left unchanged
     #[arg(long, short = 'T', default_value = "false")]
     pub ensure_ticket_exists: bool,
 

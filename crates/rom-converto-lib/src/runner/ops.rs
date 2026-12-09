@@ -421,7 +421,11 @@ pub(crate) static OPS: &[OpSpec] = &[
         batch_output_dir: None,
         writes_output: true,
         required_bytes: None,
-        derive_output: Some(|_, basis: &Path| basis.with_extension("cia")),
+        derive_output: Some(|_, basis: &Path| {
+            let mut name = basis.file_name().unwrap_or_default().to_os_string();
+            name.push(".cia");
+            basis.with_file_name(name)
+        }),
         run: |req, progress, cancel| Box::pin(ctr_cdn_to_cia(req, progress, cancel)),
     },
     OpSpec {
@@ -1257,13 +1261,45 @@ pub(crate) async fn run_batch_request(
         return run_single_request(req, progress, cancel).await;
     }
     // A CDN dump is a tree of title directories, not of files, so its batch
-    // form enumerates the subdirectories instead of scanning for extensions.
+    // form enumerates the subdirectories instead of scanning for extensions,
+    // plus the archives beside them that each hold a title.
     let (files, wanted) = if op.name == "ctr.cdn_to_cia" {
-        let files = immediate_subdirs(&root)?
-            .into_iter()
-            .map(crate::util::CollectedInput::plain)
-            .collect::<Vec<_>>();
-        (files, "title directories".to_string())
+        let scan_root = root.clone();
+        let scan_cancel = cancel.clone();
+        let files = tokio::task::spawn_blocking(move || -> Result<Vec<_>> {
+            let mut files = immediate_subdirs(&scan_root)?
+                .into_iter()
+                .map(crate::util::CollectedInput::plain)
+                .collect::<Vec<_>>();
+            let archives = crate::util::fs::collect_files_with_exts(
+                &scan_root,
+                crate::util::ARCHIVE_EXTS,
+                Some(1),
+                &scan_cancel,
+            )
+            .with_context(|| format!("scanning {}", scan_root.display()))?;
+            // An archive's basis is the folder it stands for, so `Game.zip`
+            // and `Game/` claim the same output.
+            files.extend(
+                archives
+                    .into_iter()
+                    .filter(|path| {
+                        crate::util::archive::kind_of(path).is_some()
+                            && !crate::util::archive::is_rar_continuation(path)
+                    })
+                    .map(|path| crate::util::CollectedInput {
+                        output_basis: path.with_file_name(crate::util::archive::strip_archive_ext(
+                            path.file_name().unwrap_or_default(),
+                        )),
+                        path,
+                        selection: None,
+                        unreadable: None,
+                    }),
+            );
+            Ok(files)
+        })
+        .await??;
+        (files, "title directories or archives".to_string())
     } else if op.name == "nx.merge" {
         // Each game is a folder of its base, updates and DLC, so the batch
         // enumerates game folders; max_depth applies inside each game.
@@ -2774,11 +2810,15 @@ pub(crate) async fn ctr_cdn_to_cia(
         req.options.output_dir = req.options.output_dir_cia.clone();
     }
     let input = required_input(&req)?;
+    let archive = input.is_file() && crate::util::is_archive_path(&input);
     let cia_output = output_or(&req, &input, || {
-        let name = input
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("title");
+        let name = match input.file_name() {
+            Some(name) if archive => crate::util::archive::strip_archive_ext(name),
+            name => name
+                .and_then(|name| name.to_str())
+                .unwrap_or("title")
+                .to_string(),
+        };
         input.with_file_name(format!("{name}.cia"))
     })?;
     let compress = req.options.compress.unwrap_or(false);
@@ -2793,6 +2833,8 @@ pub(crate) async fn ctr_cdn_to_cia(
         key_basis(&req, &input),
         req.options.seeddb.clone(),
     )?;
+    let policy = conflict_policy(&req)?;
+    refuse_overwriting_input(policy, &input, &output)?;
     let plan = prepare_output(
         progress,
         &req,
@@ -2809,8 +2851,20 @@ pub(crate) async fn ctr_cdn_to_cia(
     if let Some(line) = plan.line {
         return Ok(planned(line));
     }
-    let title = if req.ctx.cdn_title_folder {
-        let dir = input.clone();
+    let cleanup = req.options.cleanup.unwrap_or(false);
+    let staged = if archive {
+        Some(super::organize::cdn::stage_archive(&input, cleanup, &cancel).await?)
+    } else {
+        None
+    };
+    let cdn_dir = staged
+        .as_ref()
+        .map_or_else(|| input.clone(), |(staged, _)| staged.path().to_path_buf());
+    // An extracted title is one title folder too, read the way organize
+    // reads one.
+    let title_folder = req.ctx.cdn_title_folder || archive;
+    let title = if title_folder {
+        let dir = cdn_dir.clone();
         let title =
             tokio::task::spawn_blocking(move || crate::nintendo::ctr::probe_cdn_title(&dir))
                 .await??
@@ -2828,11 +2882,11 @@ pub(crate) async fn ctr_cdn_to_cia(
     } else {
         None
     };
-    let policy = conflict_policy(&req)?;
     let opts = crate::nintendo::ctr::CdnToCiaOptions {
-        cdn_dir: input.clone(),
+        cdn_dir,
         output: Some(cia_output),
-        cleanup: req.options.cleanup.unwrap_or(false),
+        // The extraction is a temp folder; the archive goes below instead.
+        cleanup: cleanup && !archive,
         recursive: false,
         ensure_ticket_exists: req.options.ensure_ticket_exists.unwrap_or(false),
         decrypt: req.options.decrypt.unwrap_or(false),
@@ -2840,19 +2894,68 @@ pub(crate) async fn ctr_cdn_to_cia(
         output_dir: req.options.output_dir.clone(),
         seeds,
         // The runner settled the conflict already; `overwrite-invalid` would
-        // make the conversion skip the rewrite the plan just approved.
+        // make the conversion skip the rewrite the plan just approved, and a
+        // `skip` there would succeed without writing and let cleanup go on.
         on_conflict: match policy {
             ConflictPolicy::OverwriteInvalid => ConflictPolicy::Overwrite,
+            ConflictPolicy::Skip => ConflictPolicy::Error,
             other => other,
         },
         tmd_path: title.as_ref().map(|title| title.tmd_path.clone()),
         ticket_path: title.and_then(|title| title.ticket_path),
-        forge_ticket_in_scratch: req.ctx.cdn_title_folder,
+        forge_ticket_in_scratch: title_folder,
     };
-    run_file_op(&input, &resolved, operation, file_len, || async {
-        crate::nintendo::ctr::convert_cdn_to_cia(opts, progress, progress, cancel).await
+    let response = run_file_op(&input, &resolved, operation, file_len, || async {
+        let converted =
+            crate::nintendo::ctr::convert_cdn_to_cia(opts, progress, progress, cancel).await;
+        // The library names the temp extraction, so lead with the archive.
+        match converted {
+            Err(err) if archive => {
+                let context = format!("{}: {err:#}", input.display());
+                Err(err.context(context))
+            }
+            converted => converted,
+        }
     })
-    .await
+    .await?;
+    if let Some((_, claims_every_entry)) = staged
+        && cleanup
+    {
+        let kept = split_rar_note(&input).or_else(|| {
+            (claims_every_entry != Some(true)).then(|| {
+                format!(
+                    "kept {}: it holds entries outside its CDN title",
+                    input.display()
+                )
+            })
+        });
+        match kept {
+            Some(note) => progress.warn(&note),
+            None => {
+                tokio::fs::remove_file(&input).await?;
+                // The output is the only copy of the title now, so no later
+                // job may write over it.
+                if let Some(claim) = plan.claim {
+                    claim.commit();
+                }
+            }
+        }
+    }
+    Ok(response)
+}
+
+/// Why cleanup keeps the archive `input` whatever it holds: it is one
+/// volume of a split rar set, and only a single-file archive is deleted.
+fn split_rar_note(input: &Path) -> Option<String> {
+    use crate::util::archive::{has_old_rar_volumes, is_rar_continuation, rar_volumes};
+    let split =
+        is_rar_continuation(input) || has_old_rar_volumes(input) || rar_volumes(input).len() > 1;
+    split.then(|| {
+        format!(
+            "kept {}: it is part of a multi-volume rar set",
+            input.display()
+        )
+    })
 }
 
 pub(crate) async fn ctr_generate_cdn_ticket(
@@ -3453,6 +3556,29 @@ pub(crate) struct ConvertTarget<'a> {
     pub skip_if_already: Option<DiscFormat>,
 }
 
+/// Refuses an overwrite whose `output` is the `input` file itself, which
+/// would destroy the source before it was read.
+///
+/// # Errors
+/// An invalid-argument error when `policy` overwrites and `output` is
+/// `input`.
+fn refuse_overwriting_input(policy: ConflictPolicy, input: &Path, output: &Path) -> Result<()> {
+    if matches!(
+        policy,
+        ConflictPolicy::Overwrite | ConflictPolicy::OverwriteInvalid
+    ) && output.is_file()
+        && FileIdentity::probe(input).is_ok_and(|input_identity| {
+            FileIdentity::probe(output).is_ok_and(|identity| identity == input_identity)
+        })
+    {
+        return Err(invalid_arg(format!(
+            "{} is the input file; writing the output there would replace it",
+            output.display()
+        )));
+    }
+    Ok(())
+}
+
 pub(crate) async fn convert_op<F, Fut>(
     progress: &dyn ProgressReporter,
     req: &RunRequest,
@@ -3530,19 +3656,7 @@ where
     } else {
         desired
     };
-    if matches!(
-        conflict_policy(req)?,
-        ConflictPolicy::Overwrite | ConflictPolicy::OverwriteInvalid
-    ) && desired.is_file()
-        && FileIdentity::probe(input).is_ok_and(|input_identity| {
-            FileIdentity::probe(&desired).is_ok_and(|identity| identity == input_identity)
-        })
-    {
-        return Err(invalid_arg(format!(
-            "{} is the input file; writing the output there would replace it",
-            desired.display()
-        )));
-    }
+    refuse_overwriting_input(conflict_policy(req)?, input, &desired)?;
     let mut plan = prepare_output(
         progress,
         req,
@@ -8162,5 +8276,392 @@ mod tests {
                 .any(|warning| warning.ends_with("no output check for this format")),
             "{res:?}"
         );
+    }
+
+    /// Zip the flat files of each `(folder, dir)` under that folder (an empty
+    /// folder puts them at the archive root), plus loose `(name, bytes)` entries.
+    #[cfg(feature = "embedded-keys")]
+    fn zip_cdn(zip_path: &Path, titles: &[(&str, &Path)], extra: &[(&str, &[u8])]) {
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(zip_path).unwrap());
+        let opts: zip::write::SimpleFileOptions =
+            zip::write::FileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        for (folder, dir) in titles {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let entry = entry.unwrap();
+                let name = entry.file_name().to_string_lossy().into_owned();
+                let name = if folder.is_empty() {
+                    name
+                } else {
+                    format!("{folder}/{name}")
+                };
+                zip.start_file(name, opts).unwrap();
+                zip.write_all(&std::fs::read(entry.path()).unwrap())
+                    .unwrap();
+            }
+        }
+        for (name, bytes) in extra {
+            zip.start_file(*name, opts).unwrap();
+            zip.write_all(bytes).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    fn cdn_title_zip(zip_path: &Path, title_id: u64, extra: &[(&str, &[u8])]) {
+        let src = tempfile::tempdir().unwrap();
+        crate::nintendo::ctr::test_fixtures::write_encrypted_cdn_title(
+            src.path(),
+            title_id,
+            0,
+            true,
+        );
+        zip_cdn(zip_path, &[("", src.path())], extra);
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    async fn run_cdn_to_cia(
+        input: &Path,
+        dry_run: bool,
+        options: serde_json::Value,
+    ) -> RunResponse {
+        let req = json!({
+            "operation": "ctr.cdn_to_cia",
+            "input": input,
+            "dry_run": dry_run,
+            "options": options
+        });
+        run_json(&req.to_string(), CancelToken::new()).await
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn cdn_to_cia_converts_the_title_in_an_archive() {
+        let dir = tempfile::tempdir().unwrap();
+        let zip = dir.path().join("Cool Game.zip");
+        cdn_title_zip(&zip, 0x0004_0000_0001_1100, &[]);
+
+        let res = run_cdn_to_cia(&zip, false, json!({})).await;
+        assert!(res.ok, "{res:?}");
+        let cia = dir.path().join("Cool Game.cia");
+        assert!(std::fs::metadata(&cia).unwrap().len() > 0);
+        assert!(zip.exists());
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn cdn_to_cia_archive_with_decrypt_and_compress_writes_a_zcia() {
+        let dir = tempfile::tempdir().unwrap();
+        let zip = dir.path().join("Cool Game.zip");
+        cdn_title_zip(&zip, 0x0004_0000_0001_1200, &[]);
+
+        let res = run_cdn_to_cia(&zip, false, json!({ "decrypt": true, "compress": true })).await;
+        assert!(res.ok, "{res:?}");
+        assert!(dir.path().join("Cool Game.zcia").exists());
+        assert!(!dir.path().join("Cool Game.cia").exists());
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn cdn_to_cia_archive_with_two_titles_fails_naming_the_archive() {
+        use crate::nintendo::ctr::test_fixtures::write_encrypted_cdn_title;
+
+        let dir = tempfile::tempdir().unwrap();
+        let src = tempfile::tempdir().unwrap();
+        let (a, b) = (src.path().join("a"), src.path().join("b"));
+        write_encrypted_cdn_title(&a, 0x0004_0000_0001_1300, 0, true);
+        write_encrypted_cdn_title(&b, 0x0004_0000_0001_1400, 0, true);
+        let zip = dir.path().join("Two Titles.zip");
+        zip_cdn(&zip, &[("A", &a), ("B", &b)], &[]);
+
+        let res = run_cdn_to_cia(&zip, false, json!({})).await;
+        assert!(!res.ok, "{res:?}");
+        assert!(res.message.contains("Two Titles.zip"), "{res:?}");
+        assert!(!dir.path().join("Two Titles.cia").exists());
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn cdn_to_cia_archive_without_a_title_fails_naming_the_archive() {
+        let dir = tempfile::tempdir().unwrap();
+        let zip = dir.path().join("Not A Title.zip");
+        zip_cdn(&zip, &[], &[("readme.txt", b"hello")]);
+
+        let res = run_cdn_to_cia(&zip, false, json!({})).await;
+        assert!(!res.ok, "{res:?}");
+        assert!(res.message.contains("Not A Title.zip"), "{res:?}");
+        assert!(!dir.path().join("Not A Title.cia").exists());
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn cdn_to_cia_recursive_converts_folders_and_archives_and_records_a_bad_archive() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::nintendo::ctr::test_fixtures::write_encrypted_cdn_title(
+            &dir.path().join("A"),
+            0x0004_0000_0001_1500,
+            0,
+            true,
+        );
+        cdn_title_zip(&dir.path().join("B.zip"), 0x0004_0000_0001_1600, &[]);
+        zip_cdn(
+            &dir.path().join("junk.zip"),
+            &[],
+            &[("readme.txt", b"hello")],
+        );
+
+        let res = run_cdn_to_cia(dir.path(), false, json!({ "recursive": true })).await;
+        for stem in ["A", "B"] {
+            let cia = dir.path().join(format!("{stem}.cia"));
+            assert!(
+                std::fs::metadata(&cia).is_ok_and(|meta| meta.len() > 0),
+                "{stem}: {res:?}"
+            );
+        }
+        assert!(!dir.path().join("junk.cia").exists());
+        let failed: Vec<_> = res
+            .records
+            .iter()
+            .filter(|record| record.status == FileStatus::Failed)
+            .collect();
+        assert_eq!(failed.len(), 1, "{:?}", res.records);
+        assert!(failed[0].input_path.ends_with("junk.zip"), "{failed:?}");
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn cdn_to_cia_cleanup_removes_an_archive_holding_only_the_title() {
+        let dir = tempfile::tempdir().unwrap();
+        let zip = dir.path().join("Cool Game.zip");
+        cdn_title_zip(&zip, 0x0004_0000_0001_1700, &[]);
+
+        let res = run_cdn_to_cia(&zip, false, json!({ "cleanup": true })).await;
+        assert!(res.ok, "{res:?}");
+        assert!(dir.path().join("Cool Game.cia").exists());
+        assert!(!zip.exists());
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn cdn_to_cia_cleanup_keeps_an_archive_with_extra_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let zip = dir.path().join("Cool Game.zip");
+        cdn_title_zip(&zip, 0x0004_0000_0001_1800, &[("readme.txt", b"hello")]);
+
+        let res = run_cdn_to_cia(&zip, false, json!({ "cleanup": true })).await;
+        assert!(res.ok, "{res:?}");
+        assert!(dir.path().join("Cool Game.cia").exists());
+        assert!(zip.exists());
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn cdn_to_cia_archive_dry_run_plans_the_stem_output_and_writes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let zip = dir.path().join("Cool Game.zip");
+        cdn_title_zip(&zip, 0x0004_0000_0001_1900, &[]);
+
+        let res = run_cdn_to_cia(&zip, true, json!({})).await;
+        assert!(res.ok, "{res:?}");
+        let data = serde_json::to_value(res.data.unwrap()).unwrap();
+        assert_eq!(
+            data["output"].as_str(),
+            dir.path().join("Cool Game.cia").to_str()
+        );
+        assert!(!dir.path().join("Cool Game.cia").exists());
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn cdn_to_cia_converts_a_tar_gz_archive() {
+        use crate::nintendo::ctr::test_fixtures::write_encrypted_cdn_title;
+
+        let dir = tempfile::tempdir().unwrap();
+        let src = tempfile::tempdir().unwrap();
+        write_encrypted_cdn_title(src.path(), 0x0004_0000_0001_2000, 0, true);
+        let files: Vec<(String, Vec<u8>)> = std::fs::read_dir(src.path())
+            .unwrap()
+            .map(|entry| {
+                let entry = entry.unwrap();
+                (
+                    entry.file_name().to_string_lossy().into_owned(),
+                    std::fs::read(entry.path()).unwrap(),
+                )
+            })
+            .collect();
+        let entries: Vec<(&str, &[u8])> = files
+            .iter()
+            .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
+            .collect();
+        let archive = dir.path().join("Game.tar.gz");
+        write_tar(&archive, true, &entries);
+
+        let res = run_cdn_to_cia(&archive, false, json!({})).await;
+        assert!(res.ok, "{res:?}");
+        let cia = dir.path().join("Game.cia");
+        assert!(std::fs::metadata(&cia).is_ok_and(|meta| meta.len() > 0));
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn cdn_to_cia_recursive_converts_one_of_a_folder_and_archive_with_the_same_output() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::nintendo::ctr::test_fixtures::write_encrypted_cdn_title(
+            &dir.path().join("Game"),
+            0x0004_0000_0001_2100,
+            0,
+            true,
+        );
+        cdn_title_zip(&dir.path().join("Game.zip"), 0x0004_0000_0001_2200, &[]);
+
+        let res = run_cdn_to_cia(dir.path(), false, json!({ "recursive": true })).await;
+        assert!(res.ok, "{res:?}");
+        assert!(
+            std::fs::metadata(dir.path().join("Game.cia")).is_ok_and(|meta| meta.len() > 0),
+            "{res:?}"
+        );
+        assert_eq!(res.records.len(), 2, "{res:?}");
+        let skipped: Vec<_> = res
+            .records
+            .iter()
+            .filter(|record| record.status == FileStatus::Skipped)
+            .collect();
+        assert_eq!(skipped.len(), 1, "{res:?}");
+        assert!(
+            skipped[0]
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("same output")),
+            "{res:?}"
+        );
+        assert_eq!(
+            res.records
+                .iter()
+                .filter(|record| record.status == FileStatus::Ok)
+                .count(),
+            1,
+            "{res:?}"
+        );
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn cdn_to_cia_forges_a_missing_ticket_for_an_archive_and_leaves_it_untouched() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = tempfile::tempdir().unwrap();
+        crate::nintendo::ctr::test_fixtures::write_encrypted_cdn_title(
+            src.path(),
+            0x0004_0000_0001_2300,
+            0,
+            false,
+        );
+        let zip = dir.path().join("No Ticket.zip");
+        zip_cdn(&zip, &[("", src.path())], &[]);
+        let before = std::fs::read(&zip).unwrap();
+
+        let res = run_cdn_to_cia(&zip, false, json!({ "ensure_ticket_exists": true })).await;
+        assert!(res.ok, "{res:?}");
+        let cia = dir.path().join("No Ticket.cia");
+        assert!(std::fs::metadata(&cia).is_ok_and(|meta| meta.len() > 0));
+        assert_eq!(std::fs::read(&zip).unwrap(), before);
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn cdn_to_cia_archive_honours_output_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let zip = dir.path().join("Cool Game.zip");
+        cdn_title_zip(&zip, 0x0004_0000_0001_2400, &[]);
+        let out = dir.path().join("out");
+
+        let res = run_cdn_to_cia(&zip, false, json!({ "output_dir": out })).await;
+        assert!(res.ok, "{res:?}");
+        assert!(std::fs::metadata(out.join("Cool Game.cia")).is_ok_and(|meta| meta.len() > 0));
+        assert!(!dir.path().join("Cool Game.cia").exists());
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn cdn_to_cia_recursive_cleanup_removes_only_title_only_archives() {
+        let dir = tempfile::tempdir().unwrap();
+        let only = dir.path().join("A.zip");
+        let more = dir.path().join("B.zip");
+        cdn_title_zip(&only, 0x0004_0000_0001_2500, &[]);
+        cdn_title_zip(&more, 0x0004_0000_0001_2600, &[("readme.txt", b"hello")]);
+
+        let res = run_cdn_to_cia(
+            dir.path(),
+            false,
+            json!({ "recursive": true, "cleanup": true }),
+        )
+        .await;
+        assert!(res.ok, "{res:?}");
+        assert!(dir.path().join("A.cia").exists());
+        assert!(dir.path().join("B.cia").exists());
+        assert!(!only.exists());
+        assert!(more.exists());
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn cdn_to_cia_cleanup_keeps_the_archive_when_the_conversion_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = tempfile::tempdir().unwrap();
+        crate::nintendo::ctr::test_fixtures::write_encrypted_cdn_title(
+            src.path(),
+            0x0004_0000_0001_2700,
+            0,
+            false,
+        );
+        let zip = dir.path().join("No Ticket.zip");
+        zip_cdn(&zip, &[("", src.path())], &[]);
+
+        let res = run_cdn_to_cia(&zip, false, json!({ "cleanup": true })).await;
+        assert!(!res.ok, "{res:?}");
+        assert!(res.message.contains("No Ticket.zip"), "{res:?}");
+        assert!(zip.exists());
+        assert!(!dir.path().join("No Ticket.cia").exists());
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn cdn_to_cia_refuses_to_write_over_its_input_archive() {
+        let dir = tempfile::tempdir().unwrap();
+        let zip = dir.path().join("Cool Game.zip");
+        cdn_title_zip(&zip, 0x0004_0000_0001_2800, &[]);
+        let before = std::fs::read(&zip).unwrap();
+
+        let req = json!({
+            "operation": "ctr.cdn_to_cia",
+            "input": zip,
+            "output": zip,
+            "options": { "cleanup": true, "on_conflict": "overwrite" }
+        });
+        let res = run_json(&req.to_string(), CancelToken::new()).await;
+        assert!(!res.ok, "{res:?}");
+        assert_eq!(std::fs::read(&zip).unwrap(), before);
+    }
+
+    /// No multi-volume rar holding a CDN title can be built here, so the
+    /// keep decision is checked on the names that make a set.
+    #[test]
+    fn cdn_cleanup_keeps_every_multi_volume_rar() {
+        let dir = tempfile::tempdir().unwrap();
+        let touch = |name: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, b"x").unwrap();
+            path
+        };
+        let first = touch("set.part1.rar");
+        let later = touch("set.part2.rar");
+        let old = touch("old.rar");
+        touch("old.r00");
+        let single = touch("single.rar");
+        let zip = touch("game.zip");
+
+        for kept in [&first, &later, &old] {
+            assert!(split_rar_note(kept).is_some(), "{}", kept.display());
+        }
+        assert!(split_rar_note(&single).is_none());
+        assert!(split_rar_note(&zip).is_none());
     }
 }

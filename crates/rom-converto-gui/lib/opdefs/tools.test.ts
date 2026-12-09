@@ -392,3 +392,41 @@ describe("nx extract", () => {
 		expect(def.browseFilters?.[0]?.extensions).toEqual(def.acceptedExts);
 	});
 });
+
+describe("cdn to cia page archive input", () => {
+	const cdn = defByStoreId["ctr-cdn-to-cia"]!;
+
+	it("offers archives in the browse filters but keeps a dropped folder one item", () => {
+		const extensions = (cdn.browseFilters ?? []).flatMap((filter) => filter.extensions);
+		expect(extensions).toEqual(expect.arrayContaining(["zip", "7z", "rar", "tar"]));
+		expect(cdn.acceptedExts).toEqual([]);
+	});
+
+	it("sends an archive as a single title even with Recursive on", () => {
+		const payload = argsFor("ctr-cdn-to-cia", "/lib/Game.zip", (s) => {
+			s.recursive = true;
+		});
+		expect(payload.request.operation).toBe("ctr.cdn_to_cia");
+		expect(payload.request.input).toBe("/lib/Game.zip");
+		expect(payload.request.options.recursive).toBe(false);
+	});
+
+	it("derives the archive stem output even with Recursive on", () => {
+		const store = cdn.useStore();
+		store.recursive = true;
+		expect(cdn.deriveOutput!("/lib/Game.zip", store)).toMatch(/\/lib\/Game\.cia$/);
+	});
+
+	it("keeps Recursive for a folder", () => {
+		const payload = argsFor("ctr-cdn-to-cia", "/lib/titles", (s) => {
+			s.recursive = true;
+		});
+		expect(payload.request.options.recursive).toBe(true);
+	});
+
+	it("names the output after the archive stem", () => {
+		const store = cdn.useStore();
+		store.recursive = false;
+		expect(cdn.deriveOutput!("/lib/Game.zip", store)).toMatch(/\/lib\/Game\.cia$/);
+	});
+});

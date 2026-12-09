@@ -228,17 +228,35 @@ pub(super) fn unit_title(unit: &DatUnit, cancel: &CancelToken) -> Result<(u64, u
 }
 
 /// Extracts the one CDN title of the archive at `path` flat into a temp
-/// folder the conversion reads, removed when the result drops.
+/// folder the conversion reads, removed when the result drops. With
+/// `count`, also says whether the title claims every entry, as
+/// [`claims_every_entry`] does.
 ///
 /// # Errors
-/// Errors when the archive no longer holds exactly one title, and as
-/// [`probe_archive`] and [`extract_flat`] do.
-pub(super) async fn stage_archive(path: &Path, cancel: &CancelToken) -> Result<ResolvedInput> {
+/// Errors naming the archive when it holds no 3DS CDN title or several
+/// titles, and as [`probe_archive`], [`extract_flat`], and
+/// [`entry_count_without_junk`] do.
+pub(crate) async fn stage_archive(
+    path: &Path,
+    count: bool,
+    cancel: &CancelToken,
+) -> Result<(ResolvedInput, Option<bool>)> {
     let path = path.to_path_buf();
     let token = cancel.clone();
-    tokio::task::spawn_blocking(move || match probe_archive(&path, &token)? {
-        ArchiveProbe::One(title) => extract_flat(&path, &title.members, &title.claimed, &token),
-        _ => bail!("{} no longer holds one 3DS CDN title", path.display()),
+    tokio::task::spawn_blocking(move || {
+        let title = match probe_archive(&path, &token)? {
+            ArchiveProbe::One(title) => title,
+            ArchiveProbe::NotCdn => bail!("{} holds no 3DS CDN title", path.display()),
+            ArchiveProbe::Several => bail!(
+                "{} holds several CDN titles; an archive converts only one",
+                path.display()
+            ),
+        };
+        let staged = extract_flat(&path, &title.members, &title.claimed, &token)?;
+        let claims = count
+            .then(|| title.claims_every_entry(&path, &token))
+            .transpose()?;
+        Ok((staged, claims))
     })
     .await?
     .map_err(|err| crate::util::archive::cancelled_or(err, cancel))
@@ -246,15 +264,24 @@ pub(super) async fn stage_archive(path: &Path, cancel: &CancelToken) -> Result<R
 
 /// Whether the CDN title in the archive at `path` claims every entry apart
 /// from directories and OS junk, so removing the archive loses nothing else.
-/// The claimed entries are distinct, so matching the count matches the set.
 ///
 /// # Errors
 /// As [`probe_archive`] and [`entry_count_without_junk`].
 pub(super) fn claims_every_entry(path: &Path) -> Result<bool> {
-    let ArchiveProbe::One(title) = probe_archive(path, &CancelToken::new())? else {
+    let cancel = CancelToken::new();
+    let ArchiveProbe::One(title) = probe_archive(path, &cancel)? else {
         return Ok(false);
     };
-    Ok(entry_count_without_junk(path)? == title.claimed.len())
+    title.claims_every_entry(path, &cancel)
+}
+
+impl ArchivedTitle {
+    /// Whether this title claims every entry of its archive at `path` apart
+    /// from directories and OS junk. The claimed entries are distinct, so
+    /// matching the count matches the set.
+    fn claims_every_entry(&self, path: &Path, cancel: &CancelToken) -> Result<bool> {
+        Ok(entry_count_without_junk(path, cancel)? == self.claimed.len())
+    }
 }
 
 #[cfg(test)]

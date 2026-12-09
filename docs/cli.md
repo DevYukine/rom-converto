@@ -241,8 +241,9 @@ Every command that takes one input file can read `.zip`, `.7z`, `.rar`, `.tar`, 
 and `.tgz` archives: conversion, extraction, verification, and info under `ctr`, `dol`,
 `rvl`, `nx`, `nx2`, `chd`, `cso`, `wup`, `ntr`, `cue`, `ps3`, `psp`, `psx`, `vita`, `xbox`, and `xenon`,
 including `nx merge`, `nx split`, `nx extract`, and `xenon convert`, plus `hash`, `info`, `dat verify`,
-and `dat identify`. Commands that take a directory, such as `wup decrypt` and
-`ctr cdn-to-cia`, cannot. `ctr bundle`, `patch apply`, `nx pack`, and `nx2 pack` require
+and `dat identify`. Commands that take a directory, such as `wup decrypt`, cannot.
+`ctr cdn-to-cia` is the exception: it also reads an archive holding one CDN title (see
+[ctr](#ctr-nintendo-3ds)). `ctr bundle`, `patch apply`, `nx pack`, and `nx2 pack` require
 plain files or folders and do not open archives.
 
 The first matching member in name order is extracted to a temporary directory, with a cue
@@ -412,7 +413,7 @@ rom-converto ctr <SUBCOMMAND> <INPUT> [OUTPUT]
 
 | Subcommand | Description |
 |---|---|
-| `cdn-to-cia <CDN_DIR> [OUTPUT]` | Convert a CDN directory to `.cia` |
+| `cdn-to-cia <CDN_DIR> [OUTPUT]` | Convert a CDN directory or single-title archive to `.cia` |
 | `generate-cdn-ticket <CDN_DIR> [OUTPUT]` | Generate a `.tik` ticket from CDN content |
 | `decrypt <INPUT> [OUTPUT]` | Decrypt an encrypted ROM for emulator use |
 | `encrypt <INPUT> [OUTPUT]` | Encrypt a decrypted `.cia`, `.3ds`, `.cci`, or `.cxi` |
@@ -432,8 +433,8 @@ in [Shared behaviors](#shared-behaviors)):
 | `--output-dir <DIR>` | `cdn-to-cia`, `decrypt`, `encrypt`, `compress`, `decompress`, `convert` | Write outputs under this directory instead of beside each input |
 | `-o, --output <FILE>` | `bundle` | Output bundle file path. Defaults to `<main ROM name>.bcci`, `.bcxi`, or `.bcia` next to the main ROM |
 | `--output-dir <DIR>` | `unbundle` | Directory to extract members into. Defaults to `<input name>_unbundled` next to the input |
-| `-C, --cleanup` | `cdn-to-cia` | Remove original CDN files after conversion |
-| `-T, --ensure-ticket-exists` | `cdn-to-cia` | Generate a ticket file if one is not found. The generated key is checked against the content, and the conversion fails with a clear error when it cannot decrypt instead of writing a broken CIA |
+| `-C, --cleanup` | `cdn-to-cia` | Remove original CDN files after conversion. On an archive, delete it only after the CIA was written, and only when it holds nothing but the title. Otherwise keep the archive. A multi-volume rar set is always kept |
+| `-T, --ensure-ticket-exists` | `cdn-to-cia` | Generate a ticket file if one is not found. The generated key is checked against the content, and the conversion fails with a clear error when it cannot decrypt instead of writing a broken CIA. On an archive, the ticket is generated for that conversion only, and the archive is never changed |
 | `-D, --decrypt` | `cdn-to-cia` | Also decrypt the CIA after creation |
 | `-Z, --compress` | `cdn-to-cia` | Also compress the CIA to `.zcia` after creation. Needs `--decrypt`, because an encrypted CIA is refused |
 | `-l, --level <LEVEL>` | `compress` | Zstd compression level 0..=22 (0 = library default, 22 = maximum ratio) |
@@ -445,6 +446,8 @@ in [Shared behaviors](#shared-behaviors)):
 | `--full` | `verify` | Also verify content hashes against the TMD (CIA only, slower). `--verify-content` is an alias |
 | `--keys <FILE>` | `cdn-to-cia`, `generate-cdn-ticket`, `compress` (with `--decrypt`), `decrypt`, `encrypt`, `verify`, `convert`, `info` | `aes_keys.txt` or another console key file. See [Key files](keys.md) |
 | `--seeddb <FILE>` | `cdn-to-cia`, `compress`, `decrypt`, `encrypt`, `info` | Use only this `seeddb.bin` for seeds, with no CDN fetch. Needs `--decrypt` on `compress`. See [Key files](keys.md#3ds-seeds) |
+
+`CDN_DIR` can also be a `.zip`, `.7z`, `.rar`, `.tar`, `.tar.gz`, or `.tgz` archive. It must hold exactly one 3DS CDN title, at its root or in one folder. The CIA is named after the archive without its extension, so `Game.zip` and `Game.tar.gz` both give `Game.cia`. An archive with no title or with several titles fails with an error that names it. With `-R`, `cdn-to-cia` converts every title folder and every such archive directly inside `CDN_DIR`. Deeper folders are not scanned. If a title folder and an archive would write the same output, the second one is skipped. An archive that is not a single CDN title fails on its own, and the rest of the batch still converts.
 
 Generated tickets from `generate-cdn-ticket` use placeholder values and only work on modded
 consoles and emulators. `cdn-to-cia` checks a generated ticket's key against the content and
