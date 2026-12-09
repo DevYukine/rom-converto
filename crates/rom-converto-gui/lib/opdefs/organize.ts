@@ -91,7 +91,7 @@ const fields: FieldDef[] = [
 		key: "noCompress",
 		label: "Keep files in their current format",
 		tooltip:
-			"Copies files as they are instead of compressing them: NSP stays NSP, cartridge ROMs stay unzipped, and Wii U .wud or .wux images are copied. Encrypted 3DS ROMs are only decrypted, and 3DS CDN titles become .cia files. Wii U CDN titles and split .wud sets are skipped. Cue and gdi sets still convert to CHD. Bundling 3DS updates and DLC is off while this is on.",
+			"Copies files as they are instead of compressing them: NSP stays NSP, cartridge ROMs stay unzipped, Wii U .wud or .wux images are copied, and cue or gdi sets are copied with their tracks renamed to match the sheet. Files inside archives are extracted and copied uncompressed. Encrypted 3DS ROMs are only decrypted, and 3DS CDN titles become .cia files. Wii U CDN titles and split .wud sets are skipped. Bundling 3DS updates and DLC is off while this is on.",
 	},
 	{
 		kind: "number",

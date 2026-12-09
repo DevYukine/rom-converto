@@ -1068,6 +1068,7 @@ mod tests {
             basis,
             digests: Some(digests),
             crc: None,
+            tracks: Vec::new(),
         });
     }
 

@@ -19,6 +19,7 @@
 mod bundle;
 pub(super) mod cdn;
 mod clean;
+mod cue_set;
 mod dat_match;
 mod headers;
 mod input;
@@ -58,7 +59,7 @@ use tokio::io::AsyncReadExt;
 const DEFAULT_OUTPUT_TEMPLATE: &str = "{console}/{basename}.{ext}";
 
 /// Output extensions that count as disc images for playlist grouping.
-const PLAYLIST_DISC_EXTS: &[&str] = &["chd", "cue", "iso", "cso", "zso", "rvz"];
+const PLAYLIST_DISC_EXTS: &[&str] = &["chd", "cue", "gdi", "iso", "cso", "zso", "rvz"];
 
 /// Longest existing `.m3u` held for the byte-identical comparison, matching
 /// the bounded-line cap used for sheets; anything larger warns and counts as
@@ -675,6 +676,9 @@ pub(crate) async fn organize(
             && let Some(output) = &row.output
         {
             guards.realized(output);
+            for track in cue_set::track_outputs(plan, unit, output) {
+                guards.realized(&track);
+            }
             if let Some(dir) = output.parent()
                 && PLAYLIST_DISC_EXTS.contains(&ext_of(output))
             {
@@ -708,11 +712,15 @@ pub(crate) async fn organize(
             // in both cases the unit's own original must stay.
             if move_source && keep_count > 0 && ok_rows == keep_count && !base_lost {
                 let state = &unit_rows[plan.index];
-                let outputs: Vec<PathBuf> = state
-                    .2
-                    .iter()
-                    .filter_map(|&(index, _)| rows[index].output.clone())
-                    .collect();
+                // Rows follow plans one to one, so a row's plan shares its
+                // index; a copied set's tracks are outputs too.
+                let mut outputs: Vec<PathBuf> = Vec::new();
+                for &(index, _) in &state.2 {
+                    if let Some(output) = &rows[index].output {
+                        outputs.extend(cue_set::track_outputs(&plans[index], unit, output));
+                        outputs.push(output.clone());
+                    }
+                }
                 // Child records can claim success without the output landing
                 // on disk; never delete sources for an output that is not
                 // there (a link is checked by its own path).
@@ -858,7 +866,7 @@ pub(crate) async fn organize(
     // scan's sources. The playlist additions below join `clean`'s copy only:
     // a planned playlist is keep-eligible just until it stops being derived,
     // so a stale one must stay deletable.
-    let mut unit_keep = clean_keep_set(&plans, &rows);
+    let mut unit_keep = clean_keep_set(&plans, &rows, &units);
     unit_keep.extend(scanned_sources.iter().cloned());
     unit_keep.extend(groups.iter().flat_map(|group| group.keep.iter().cloned()));
     // A grouped plan's output from before grouping stays while no bundle
@@ -1099,6 +1107,7 @@ pub(crate) async fn organize(
 
 fn dry_run_needs_member(
     plan: &UnitPlan,
+    unit: &DatUnit,
     policy: ConflictPolicy,
     desired: &Path,
     guards: &WriteGuards<'_>,
@@ -1107,7 +1116,7 @@ fn dry_run_needs_member(
         Action::Convert { op, .. } => matches!(*op, "dol.migrate" | "rvl.migrate"),
         Action::Zip | Action::Copy | Action::Link => {
             policy == ConflictPolicy::OverwriteInvalid
-                && desired.exists()
+                && cue_set::output_exists(plan, unit, desired)
                 && !guards.is_released(desired)
         }
     };
@@ -1465,7 +1474,7 @@ async fn execute_unit(
     let archive = crate::util::is_archive_path(&primary);
     let cdn_platform = cdn::platform(&plan.action);
     let needs_member =
-        !dry_run || !archive || dry_run_needs_member(plan, guards.policy, desired, guards);
+        !dry_run || !archive || dry_run_needs_member(plan, unit, guards.policy, desired, guards);
     let fallback = if archive && staged_member.is_none() && needs_member {
         // A CDN archive extracts its whole title, never a single member.
         let staged = match cdn_platform {
@@ -1589,13 +1598,16 @@ async fn execute_unit(
     // Linked sources must be plain files: retained or fallback archive
     // members and patched ROMs live in temp directories. A link also cannot
     // carry a rewritten payload, so a header strip or trim pad places as a
-    // copy too. Without 3DS keys, `allow_encrypted` copies an image
-    // `no_compress` only decrypts as it is.
+    // copy too, and so does a cue or gdi set, whose sheet is rewritten.
+    // Without 3DS keys, `allow_encrypted` copies an image `no_compress` only
+    // decrypts as it is.
     let demote_reason = if matches!(plan.action, Action::Link) {
         if plan.strip > 0 || plan.pad > 0 {
             Some("copied: link cannot carry a stripped/padded payload")
         } else if plan.member.is_some() || plan.patch.is_some() {
             Some("copied: linked sources must be plain files")
+        } else if cue_set::copied_set(plan, unit).is_some() {
+            Some("copied: link cannot carry a rewritten sheet")
         } else {
             None
         }
@@ -2085,19 +2097,28 @@ fn keep_satisfied(row: &OrganizeRow, action: &Action) -> bool {
 /// source removal failed survives. The exception is a verify-failed row:
 /// its output is invalid, so only the desired path is kept when it differs
 /// from the written output (an `on_conflict rename` slot from an earlier
-/// run), and the invalid write itself stays swept as stale.
-fn clean_keep_set(plans: &[UnitPlan], rows: &[OrganizeRow]) -> BTreeSet<PathBuf> {
+/// run), and the invalid write itself stays swept as stale. A copied set's
+/// tracks share its sheet's fate.
+fn clean_keep_set(
+    plans: &[UnitPlan],
+    rows: &[OrganizeRow],
+    units: &[DatUnit],
+) -> BTreeSet<PathBuf> {
     let mut keep = BTreeSet::new();
     for (plan, row) in plans.iter().zip(rows) {
+        let mut keep_output = |output: &Path| {
+            keep.extend(cue_set::track_outputs(plan, &units[plan.index], output));
+            keep.insert(output.to_path_buf());
+        };
         let verify_failed = row.verify == Some(VerifyVerdict::Failed);
         if matches!(plan.decision, Decision::Keep)
             && let Some(desired) = &plan.desired
             && !(verify_failed && row.output.as_ref() == Some(desired))
         {
-            keep.insert(desired.clone());
+            keep_output(desired);
         }
         if !verify_failed && let Some(output) = &row.output {
-            keep.insert(output.clone());
+            keep_output(output);
         }
     }
     keep
@@ -3167,10 +3188,20 @@ impl WriteGuards<'_> {
     /// this run's earlier output, another scanned unit's source file, or
     /// an existing file whose own location is under the input root.
     fn would_refuse_cause(&self, plan: &UnitPlan, own_sources: &[PathBuf]) -> Option<RefusalCause> {
+        self.would_refuse_at(plan, plan.desired.as_ref()?, own_sources)
+    }
+
+    /// [`Self::would_refuse_cause`] for a write to `desired`, one of the
+    /// plan's outputs.
+    fn would_refuse_at(
+        &self,
+        plan: &UnitPlan,
+        desired: &Path,
+        own_sources: &[PathBuf],
+    ) -> Option<RefusalCause> {
         if !matches!(plan.decision, Decision::Keep) {
             return None;
         }
-        let desired = plan.desired.as_ref()?;
         if own_sources.iter().any(|path| same_location(path, desired)) {
             return None;
         }
@@ -3266,14 +3297,33 @@ impl WriteGuards<'_> {
         started: Instant,
         dry_run: bool,
     ) -> Option<OrganizeRow> {
+        self.refuse_at(
+            plan,
+            plan.desired.as_ref()?,
+            own_sources,
+            input_bytes,
+            started,
+            dry_run,
+        )
+    }
+
+    /// [`Self::refuse`] for a write to `desired`, one of the plan's outputs.
+    fn refuse_at(
+        &self,
+        plan: &UnitPlan,
+        desired: &Path,
+        own_sources: &[PathBuf],
+        input_bytes: u64,
+        started: Instant,
+        dry_run: bool,
+    ) -> Option<OrganizeRow> {
         if !matches!(
             self.policy,
             ConflictPolicy::Overwrite | ConflictPolicy::OverwriteInvalid
         ) {
             return None;
         }
-        let cause = self.would_refuse_cause(plan, own_sources)?;
-        let desired = plan.desired.as_ref()?;
+        let cause = self.would_refuse_at(plan, desired, own_sources)?;
         Some(self.refusal(
             plan,
             Self::refusal_detail(&cause, desired),
@@ -5571,14 +5621,16 @@ mod tests {
         };
         // A failed row whose source removal failed keeps its output.
         let plans = vec![plan("/out/Game.zip")];
-        let keep = clean_keep_set(&plans, &[row("/out/Game.zip", None, None)]);
+        let units = [DatUnit::File(PathBuf::from("src"))];
+        let keep = clean_keep_set(&plans, &[row("/out/Game.zip", None, None)], &units);
         assert!(keep.contains(Path::new("/out/Game.zip")));
         // A verify-failed row whose output sits at the desired path sweeps
         // the path as stale.
         assert!(
             clean_keep_set(
                 &plans,
-                &[row("/out/Game.zip", Some(VerifyVerdict::Failed), None)]
+                &[row("/out/Game.zip", Some(VerifyVerdict::Failed), None)],
+                &units
             )
             .is_empty()
         );
@@ -5588,6 +5640,7 @@ mod tests {
         let keep = clean_keep_set(
             &plans,
             &[row("/out/Game (1).zip", Some(VerifyVerdict::Failed), None)],
+            &units,
         );
         assert!(keep.contains(Path::new("/out/Game.zip")));
         assert!(!keep.contains(Path::new("/out/Game (1).zip")));
@@ -5601,6 +5654,7 @@ mod tests {
                 None,
                 Some("verify failed: crc mismatch"),
             )],
+            &units,
         );
         assert!(keep.contains(Path::new("/out/Game.zip")));
         // ...and a verify that could not run is a transient error, not a
@@ -5608,6 +5662,7 @@ mod tests {
         let keep = clean_keep_set(
             &plans,
             &[row("/out/Game.zip", Some(VerifyVerdict::Unverified), None)],
+            &units,
         );
         assert!(keep.contains(Path::new("/out/Game.zip")));
     }
@@ -10445,6 +10500,38 @@ mod tests {
         );
     }
 
+    /// Under `no_compress` a zipped cartridge is extracted: it lands as the
+    /// bare ROM, and the zip stays.
+    #[tokio::test]
+    async fn no_compress_extracts_a_zipped_cart() {
+        let lib = TempDir::new().unwrap();
+        let out = TempDir::new().unwrap();
+        let archive = lib.path().join("Test Game.zip");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&archive).unwrap());
+        let options: zip::write::SimpleFileOptions = zip::write::FileOptions::default();
+        zip.start_file("Test Game.gba", options).unwrap();
+        zip.write_all(&gba_bytes()).unwrap();
+        zip.finish().unwrap();
+        let mut req = organize_request(lib.path(), Some(out.path()), false);
+        req.options.no_compress = Some(true);
+
+        let response = organize(req, &RecordingProgress::default(), CancelToken::new())
+            .await
+            .unwrap();
+        let Some(RunData::Organize(data)) = response.data else {
+            panic!("expected organize data");
+        };
+
+        let row = row_for(&data, "Test Game.zip");
+        assert_eq!(row.status, FileStatus::Ok, "{:?}", row.detail);
+        assert_eq!(row.action, "copy");
+        let output = out.path().join("Game Boy Advance").join("Test Game.gba");
+        assert_eq!(row.output.as_deref(), Some(output.as_path()));
+        assert_eq!(std::fs::read(&output).unwrap(), gba_bytes());
+        assert!(archive.exists());
+    }
+
+    mod copied_sets;
     mod ctr_bundle;
     #[cfg(feature = "embedded-keys")]
     mod rvl_cdn;

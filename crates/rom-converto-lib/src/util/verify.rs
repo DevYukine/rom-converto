@@ -17,7 +17,9 @@ use std::path::Path;
 /// overwrite-invalid migrates between the two) plus the one member it must
 /// hold (name plus the source payload's CRC-32 and size); `Archive` pins the
 /// same one member for a 7z, tar or tar.gz output, which has no structured
-/// flavour; `Raw` pins a plain file's CRC-32 and size.
+/// flavour; `Raw` pins a plain file's CRC-32 and size, and `Files` pins
+/// every file of a set written together (a copied cue sheet and its tracks)
+/// the same way, the checked path among them.
 #[derive(Clone)]
 pub enum OutputVerify {
     Chd,
@@ -40,6 +42,7 @@ pub enum OutputVerify {
         crc: u32,
         size: u64,
     },
+    Files(Vec<(std::path::PathBuf, u32, u64)>),
     None,
 }
 
@@ -362,6 +365,25 @@ pub async fn verify_existing_output(
                 tokio::task::spawn_blocking(move || raw_matches(&path, crc, size, &cancel)).await,
             )
         }
+        OutputVerify::Files(files) => {
+            let cancel = cancel.clone();
+            blocking_outcome(
+                tokio::task::spawn_blocking(move || {
+                    for (path, crc, size) in &files {
+                        // A set missing one of its files is broken, not
+                        // unreadable.
+                        if std::fs::symlink_metadata(path)
+                            .is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound)
+                            || !raw_matches(path, *crc, *size, &cancel)?
+                        {
+                            return Ok(false);
+                        }
+                    }
+                    Ok(true)
+                })
+                .await,
+            )
+        }
         OutputVerify::None => {
             log::debug!(
                 "overwrite-invalid: no integrity check for {}, keeping existing output",
@@ -485,6 +507,7 @@ fn verify_label(target: &OutputVerify) -> Option<&'static str> {
         | OutputVerify::Zip { .. }
         | OutputVerify::Archive { .. }
         | OutputVerify::Raw { .. }
+        | OutputVerify::Files(_)
         | OutputVerify::None => None,
     }
 }

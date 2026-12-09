@@ -4305,7 +4305,10 @@ async fn run_comparison_verify(
                 Err(e) => could_not(e.to_string()),
             }
         }
-        OutputVerify::Zip { .. } | OutputVerify::Archive { .. } | OutputVerify::Raw { .. } => {
+        OutputVerify::Zip { .. }
+        | OutputVerify::Archive { .. }
+        | OutputVerify::Raw { .. }
+        | OutputVerify::Files(_) => {
             match verify_existing_output(progress, output, target, cancel.clone()).await {
                 Ok(VerifyOutcome::Valid) => report(true, false),
                 Ok(VerifyOutcome::Invalid) => report(false, false),
@@ -4505,7 +4508,16 @@ pub(crate) async fn prepare_output(
     cancel: &CancelToken,
 ) -> Result<PreparedOutput> {
     prepare_output_inner(
-        progress, req, input, desired, operation, verify, cancel, false, false,
+        progress,
+        req,
+        input,
+        desired,
+        operation,
+        verify,
+        cancel,
+        false,
+        false,
+        &|_| Vec::new(),
     )
     .await
 }
@@ -4514,6 +4526,8 @@ pub(crate) async fn prepare_output(
 /// logs it only after its write guards pass. `released` is a dry run's
 /// mirror of a source this run frees: the desired path still exists on
 /// disk, but a real run finds it gone, so the dry run plans it as new.
+/// `sidecars` names the files written beside an output path (a copied
+/// set's tracks), which conflict and rename together with it.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn prepare_output_quiet(
     progress: &dyn ProgressReporter,
@@ -4524,9 +4538,10 @@ pub(crate) async fn prepare_output_quiet(
     verify: OutputVerify,
     cancel: &CancelToken,
     released: bool,
+    sidecars: &dyn Fn(&Path) -> Vec<PathBuf>,
 ) -> Result<PreparedOutput> {
     prepare_output_inner(
-        progress, req, input, desired, operation, verify, cancel, true, released,
+        progress, req, input, desired, operation, verify, cancel, true, released, sidecars,
     )
     .await
 }
@@ -4558,13 +4573,22 @@ async fn prepare_output_inner(
     cancel: &CancelToken,
     quiet_rewrite: bool,
     released: bool,
+    sidecars: &dyn Fn(&Path) -> Vec<PathBuf>,
 ) -> Result<PreparedOutput> {
     let policy = conflict_policy(req)?;
     let absent = req.dry_run && released;
+    let occupant = |path: &Path| {
+        output_occupant(operation, path)
+            .or_else(|| sidecars(path).into_iter().find(|sidecar| sidecar.exists()))
+    };
+    // A set with its sheet gone but a stale sidecar left is verified (and
+    // found broken) like one whose sheet is still there.
+    let verifiable = policy == ConflictPolicy::OverwriteInvalid
+        && (desired.exists() || sidecars(desired).iter().any(|sidecar| sidecar.exists()));
     let resolution = if absent {
         ConflictResolution::Write(desired.to_path_buf())
     } else {
-        resolve_conflict_by(desired, policy, |path| output_occupant(operation, path))?
+        resolve_conflict_by(desired, policy, occupant)?
     };
     if req.dry_run {
         let output = match &resolution {
@@ -4573,7 +4597,7 @@ async fn prepare_output_inner(
         };
         let decision = if absent {
             crate::util::PlanDecision::New
-        } else if policy == ConflictPolicy::OverwriteInvalid && desired.exists() {
+        } else if verifiable {
             match verify_existing(req, progress, desired, verify, cancel).await? {
                 VerifyOutcome::Valid => crate::util::PlanDecision::KeepValid,
                 VerifyOutcome::Invalid => crate::util::PlanDecision::RewriteInvalid,
@@ -4582,7 +4606,7 @@ async fn prepare_output_inner(
                 VerifyOutcome::Unverified(_) => crate::util::PlanDecision::Skip,
             }
         } else if matches!(&resolution, ConflictResolution::Write(p) if p == desired)
-            && output_occupant(operation, desired).is_some()
+            && occupant(desired).is_some()
         {
             crate::util::PlanDecision::Overwrite
         } else {
@@ -4621,9 +4645,7 @@ async fn prepare_output_inner(
             kept_valid: false,
             rewrite_invalid: false,
         }),
-        ConflictResolution::Skip
-            if policy == ConflictPolicy::OverwriteInvalid && desired.exists() =>
-        {
+        ConflictResolution::Skip if verifiable => {
             match verify_existing(req, progress, desired, verify, cancel).await? {
                 VerifyOutcome::Valid => {
                     log::info!("Kept, output verified valid: {}", desired.display());
@@ -4663,7 +4685,7 @@ async fn prepare_output_inner(
             }
         }
         ConflictResolution::Skip => {
-            let existing = output_occupant(operation, desired);
+            let existing = occupant(desired);
             log::info!(
                 "Skipped, output exists: {}",
                 existing.as_deref().unwrap_or(desired).display()
@@ -6059,6 +6081,7 @@ mod tests {
                 verify(),
                 &CancelToken::new(),
                 false,
+                &|_| Vec::new(),
             )
             .await
             .unwrap()

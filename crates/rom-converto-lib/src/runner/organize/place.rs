@@ -3,6 +3,7 @@
 
 #[cfg(test)]
 use super::WriteGuards;
+use super::cue_set::SheetSet;
 use super::ext_of;
 use super::plan::{Action, UnitPlan, action_label};
 use super::skip_row;
@@ -15,7 +16,8 @@ use crate::util::archive_write::{sole_member, split_name};
 use crate::util::{
     ArchiveFormat, CancelToken, Cancelled, ConflictPolicy, FileStatus, OutputExists, OutputVerify,
     PlanDecision, ProgressReporter, VerifyOutcome, ZipFormat, ZipMember, atomic_write,
-    scratch_output_path, validate_torrentzip, verify_existing_output, write_archive,
+    publish_temp, scratch_output_file, scratch_output_path, validate_torrentzip,
+    verify_existing_output, write_archive,
 };
 use anyhow::{Context, Result};
 use std::path::{Component, Path, PathBuf};
@@ -127,33 +129,64 @@ pub(super) async fn run_place(
     // unreleased output will be compared; real runs keep the existing behavior.
     let verify_after = !dry_run && req.options.verify_after == Some(true);
     let conflict_digest = policy == ConflictPolicy::OverwriteInvalid
-        && (!dry_run || (desired.exists() && !guards.is_released(desired)));
+        && (!dry_run
+            || (super::cue_set::output_exists(plan, unit, desired)
+                && !guards.is_released(desired)));
     let needs_digest = match action {
         Action::Link => conflict_digest,
         _ => verify_after || conflict_digest,
     };
-    let (source_crc, source_size) = if needs_digest {
-        match source_digest(source, plan.strip, plan.pad, plan.pad_fill, cancel).await {
-            Ok((crc, size)) => (Some(crc), Some(size)),
-            Err(err) if is_cancelled_error(&err) => return Err(err),
-            Err(err) => {
-                return Ok(super::failed_row(
-                    &primary,
-                    console,
-                    action_str,
-                    super::plan::error_detail(&err),
-                    input_bytes,
-                    unit_started,
-                    dry_run,
-                ));
+    // A cue or gdi set copies every track with its sheet. A dry run reads
+    // an archive's set only to verify an existing output, the one case it
+    // stages the archive for.
+    let set = if dry_run && !needs_digest && plan.member.is_some() {
+        Ok(None)
+    } else {
+        SheetSet::load(plan, unit, source).await
+    };
+    let set = match set {
+        Ok(set) => set,
+        Err(err) => {
+            return Ok(super::failed_row(
+                &primary,
+                console,
+                action_str,
+                super::plan::error_detail(&err),
+                input_bytes,
+                unit_started,
+                dry_run,
+            ));
+        }
+    };
+    // One digest per payload file: the source, or each track of a set.
+    let mut digests = Vec::new();
+    if needs_digest {
+        let payload: Vec<&Path> = match &set {
+            Some(set) => set.tracks.iter().map(PathBuf::as_path).collect(),
+            None => vec![source],
+        };
+        for path in payload {
+            match source_digest(path, plan.strip, plan.pad, plan.pad_fill, cancel).await {
+                Ok(digest) => digests.push(digest),
+                Err(err) if is_cancelled_error(&err) => return Err(err),
+                Err(err) => {
+                    return Ok(super::failed_row(
+                        &primary,
+                        console,
+                        action_str,
+                        super::plan::error_detail(&err),
+                        input_bytes,
+                        unit_started,
+                        dry_run,
+                    ));
+                }
             }
         }
-    } else {
-        (None, None)
-    };
-    let verify_target = match (action, source_crc, source_size) {
-        (_, None, _) | (_, _, None) => OutputVerify::None,
-        (Action::Zip, Some(crc), Some(size)) => match archive_format {
+    }
+    let verify_target = match (&set, action, digests.first()) {
+        (_, _, None) => OutputVerify::None,
+        (Some(set), _, Some(_)) => set.verify_target(desired, &digests),
+        (None, Action::Zip, Some(&(crc, size))) => match archive_format {
             ArchiveFormat::Zip(format) => OutputVerify::Zip {
                 format,
                 crc,
@@ -167,7 +200,23 @@ pub(super) async fn run_place(
                 member: zip_member_name(plan, desired),
             },
         },
-        (_, Some(crc), Some(size)) => OutputVerify::Raw { crc, size },
+        (None, _, Some(&(crc, size))) => OutputVerify::Raw { crc, size },
+    };
+    // Each written track's own guard check; a track already at its output
+    // is its own source, in place, and never refused.
+    let refuse_tracks = || {
+        super::cue_set::written_tracks(plan, unit, desired)
+            .iter()
+            .find_map(|track| {
+                guards.refuse_at(plan, track, &[], input_bytes, unit_started, dry_run)
+            })
+    };
+    let output_bytes = |output: &Path| {
+        let tracks = set.as_ref().map_or(Vec::new(), |set| set.outputs(output));
+        std::iter::once(output)
+            .chain(tracks.iter().map(PathBuf::as_path))
+            .map(crate::util::fs::file_len)
+            .sum::<u64>()
     };
 
     // `prepare_output` owns the conflict handling end to end: under
@@ -184,6 +233,7 @@ pub(super) async fn run_place(
         verify_target.clone(),
         cancel,
         guards.is_released(desired),
+        &|sheet| super::cue_set::written_tracks(plan, unit, sheet),
     )
     .await;
     let prepared = match prepared {
@@ -216,12 +266,14 @@ pub(super) async fn run_place(
     if let Some(mut line) = prepared.line {
         // A dry run shows the refusal the real run would make: a write the
         // guards would refuse (a corrupt foreign file under the input, a
-        // path this run already realized) previews as the failure, never
-        // as a rewrite or a new file.
+        // path this run already realized, a set's track) previews as the
+        // failure, never as a write.
         if matches!(
             line.decision,
-            PlanDecision::RewriteInvalid | PlanDecision::New
-        ) && let Some(row) = guards.refuse(plan, own_sources, input_bytes, unit_started, dry_run)
+            PlanDecision::RewriteInvalid | PlanDecision::New | PlanDecision::Overwrite
+        ) && let Some(row) = guards
+            .refuse(plan, own_sources, input_bytes, unit_started, dry_run)
+            .or_else(refuse_tracks)
         {
             return Ok(row);
         }
@@ -268,7 +320,10 @@ pub(super) async fn run_place(
     // Under `overwrite-invalid` a valid existing output was kept above, so
     // a write this far down is a rewrite of an invalid or unrelated file:
     // the write guards still get the final say before it lands.
-    if let Some(row) = guards.refuse(plan, own_sources, input_bytes, unit_started, dry_run) {
+    if let Some(row) = guards
+        .refuse(plan, own_sources, input_bytes, unit_started, dry_run)
+        .or_else(refuse_tracks)
+    {
         return Ok(row);
     }
     // The guards passed: announce the rewrite the quiet `prepare_output`
@@ -282,13 +337,17 @@ pub(super) async fn run_place(
     // Conversions and copies can inflate a file well past its input size;
     // refuse the write when the output volume lacks room, per unit, unless
     // the run skipped the check. The payload is what lands: the source's
-    // size minus a stripped header plus trim padding. Links write nothing.
+    // size minus a stripped header plus trim padding, or a whole set. Links
+    // write nothing.
     if *action != Action::Link && req.options.skip_space_check != Some(true) {
-        let payload_bytes = std::fs::metadata(source)
-            .map(|meta| meta.len())
-            .unwrap_or(input_bytes)
-            .saturating_sub(plan.strip)
-            .saturating_add(plan.pad);
+        let payload_bytes = match &set {
+            Some(set) => set.size(),
+            None => std::fs::metadata(source)
+                .map(|meta| meta.len())
+                .unwrap_or(input_bytes)
+                .saturating_sub(plan.strip)
+                .saturating_add(plan.pad),
+        };
         if let Err(err) = preflight_space(output.parent().unwrap_or(&output), payload_bytes) {
             return Ok(super::failed_row(
                 &primary,
@@ -325,12 +384,13 @@ pub(super) async fn run_place(
                 .await
             }
         }
-        Action::Copy if consume_source && plan.strip == 0 && plan.pad == 0 => {
-            move_output(source, &output, cancel).await
-        }
-        Action::Copy => {
-            copy_output(source, &output, plan.strip, plan.pad, plan.pad_fill, cancel).await
-        }
+        Action::Copy => match &set {
+            Some(set) => copy_set(set, &output, cancel).await,
+            None if consume_source && plan.strip == 0 && plan.pad == 0 => {
+                move_output(source, &output, cancel).await
+            }
+            None => copy_output(source, &output, plan.strip, plan.pad, plan.pad_fill, cancel).await,
+        },
         Action::Link => {
             let mode = link_mode.expect("Link plans imply a parsed link_mode");
             link_output(source, &output, mode).await
@@ -353,8 +413,13 @@ pub(super) async fn run_place(
     }
     // `verify_after` re-checks the freshly written output with the same
     // integrity check `overwrite-invalid` uses; a mismatch fails the row.
-    // Links write nothing of their own, so there is nothing to verify.
+    // Links write nothing of their own, so there is nothing to verify. A
+    // set's sheet and tracks are named after where it landed.
     if verify_after && !matches!(action, Action::Link) {
+        let verify_target = match &set {
+            Some(set) => set.verify_target(&output, &digests),
+            None => verify_target,
+        };
         match verify_existing_output(progress, &output, verify_target, cancel.clone()).await {
             Ok(VerifyOutcome::Valid) => {}
             Ok(VerifyOutcome::Invalid) => {
@@ -371,7 +436,7 @@ pub(super) async fn run_place(
                         super::VERIFY_FAILED_PREFIX
                     )),
                     input_bytes,
-                    output_bytes: crate::util::fs::file_len(&output),
+                    output_bytes: output_bytes(&output),
                     elapsed_ms: elapsed_ms(unit_started),
                 });
             }
@@ -389,7 +454,7 @@ pub(super) async fn run_place(
                     verify: Some(VerifyVerdict::Unverified),
                     detail: Some(format!("verify error: {cause}")),
                     input_bytes,
-                    output_bytes: crate::util::fs::file_len(&output),
+                    output_bytes: output_bytes(&output),
                     elapsed_ms: elapsed_ms(unit_started),
                 });
             }
@@ -407,7 +472,7 @@ pub(super) async fn run_place(
                     // output, so the path keeps its clean protection.
                     detail: Some(format!("verify error: {err:#}")),
                     input_bytes,
-                    output_bytes: crate::util::fs::file_len(&output),
+                    output_bytes: output_bytes(&output),
                     elapsed_ms: elapsed_ms(unit_started),
                 });
             }
@@ -437,7 +502,7 @@ pub(super) async fn run_place(
             .then_some(VerifyVerdict::Verified),
         detail,
         input_bytes,
-        output_bytes: crate::util::fs::file_len(&output),
+        output_bytes: output_bytes(&output),
         elapsed_ms: elapsed_ms(unit_started),
     })
 }
@@ -633,6 +698,77 @@ async fn copy_output(
     })
     .await
     .context("copying output")??;
+    Ok(())
+}
+
+/// Copies a cue or gdi set with its sheet landing at `output`. Every track
+/// is staged into a scratch sibling of its output first, so a failure or
+/// cancellation while copying leaves every existing output as it was. The
+/// staged tracks are then published and the rewritten sheet written last;
+/// a failure there removes only the published tracks that did not exist
+/// before. A track already at its output is its own source, so it is
+/// neither written nor removed.
+async fn copy_set(set: &SheetSet<'_>, output: &Path, cancel: &CancelToken) -> Result<()> {
+    let mut staged = Vec::new();
+    for (source, track) in set.tracks.iter().zip(set.outputs(output)) {
+        if cancel.is_cancelled() {
+            return Err(Cancelled.into());
+        }
+        if super::same_location(source, &track) {
+            continue;
+        }
+        let src = source.clone();
+        let scratch = track.clone();
+        let cancel = cancel.clone();
+        let temp = tokio::task::spawn_blocking(move || {
+            let (mut file, temp) = scratch_output_file(&scratch)?.into_parts();
+            let mut input = std::fs::File::open(&src)?;
+            crate::util::hash::pump_skip_pad(
+                &mut input,
+                &mut WriterSink(&mut file),
+                0,
+                0,
+                0,
+                &crate::util::NoProgress,
+                &cancel,
+            )?;
+            Ok::<_, std::io::Error>(temp)
+        })
+        .await
+        .context("copying a track")?
+        .with_context(|| format!("copying {}", source.display()))?;
+        staged.push((temp, track));
+    }
+    if cancel.is_cancelled() {
+        return Err(Cancelled.into());
+    }
+    let sheet = set.rewrite(output);
+    let dst = output.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        let mut created = Vec::new();
+        let placed = staged
+            .into_iter()
+            .try_for_each(|(temp, track)| {
+                let existed = std::fs::symlink_metadata(&track).is_ok();
+                publish_temp(temp, &track, true)?;
+                if !existed {
+                    created.push(track);
+                }
+                Ok(())
+            })
+            .and_then(|()| {
+                atomic_write(&dst, true, |file| std::io::Write::write_all(file, &sheet))
+            });
+        if placed.is_err() {
+            for track in &created {
+                let _ = std::fs::remove_file(track);
+            }
+        }
+        placed
+    })
+    .await
+    .context("writing the set")?
+    .context("writing the set")?;
     Ok(())
 }
 

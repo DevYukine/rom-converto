@@ -70,7 +70,7 @@ pub struct OrganizeCommand {
     #[arg(long, require_equals = true, default_missing_value = "true", num_args = 0..=1)]
     pub no_decrypt: Option<bool>,
 
-    /// Copy files in their current format instead of compressing them (NSP stays NSP, carts stay unzipped). An encrypted 3DS ROM is only decrypted, a 3DS CDN title becomes a .cia, and Wii U CDN titles are skipped. Cue and gdi sets still convert to CHD. Cannot be combined with --bundle. Bare flag or =true enables; =false disables, overriding the config
+    /// Copy files in their current format instead of compressing them (NSP stays NSP, carts stay unzipped, a cue or gdi set is copied with its tracks renamed to match the sheet). Files inside archives are extracted and copied uncompressed. An encrypted 3DS ROM is only decrypted, a 3DS CDN title becomes a .cia, and Wii U CDN titles are skipped. Cannot be combined with --bundle. Bare flag or =true enables; =false disables, overriding the config
     #[arg(long, require_equals = true, default_missing_value = "true", num_args = 0..=1)]
     pub no_compress: Option<bool>,
 

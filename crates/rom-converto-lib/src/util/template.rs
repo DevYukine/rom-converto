@@ -35,7 +35,7 @@ use crate::util::frontends;
 use anyhow::{Result, bail};
 use std::path::{Path, PathBuf};
 
-const MAX_COMPONENT_BYTES: usize = 200;
+pub(crate) const MAX_COMPONENT_BYTES: usize = 200;
 
 const WINDOWS_RESERVED: &[&str] = &[
     "CON", "PRN", "AUX", "NUL", "COM0", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7",

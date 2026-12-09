@@ -315,10 +315,12 @@ need decrypted members, so while it is on **Bundle 3DS updates and DLC** is
 disabled and the run does not bundle.
 
 **Keep files in their current format** (`--no-compress`) copies files as they
-are instead of compressing them: NSP stays NSP, cartridge ROMs stay unzipped, and
-Wii U `.wud` or `.wux` images are copied. Encrypted 3DS ROMs are only decrypted,
-and 3DS CDN titles become `.cia` files. Wii U CDN titles and split `.wud` sets
-are skipped. Cue and gdi sets still convert to CHD. It is off by default. Bundles
+are instead of compressing them: NSP stays NSP, cartridge ROMs stay unzipped,
+Wii U `.wud` or `.wux` images are copied, and cue or gdi sets are copied with
+their tracks renamed to match the sheet. Files inside archives are extracted
+and copied uncompressed, so a zipped `.gba` lands as a bare `.gba`. Encrypted
+3DS ROMs are only decrypted, and 3DS CDN titles become `.cia` files. Wii U CDN
+titles and split `.wud` sets are skipped. It is off by default. Bundles
 need compressed members, so while it is on **Bundle 3DS updates and DLC** is
 disabled and the run does not bundle.
 

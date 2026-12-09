@@ -775,9 +775,10 @@ pub struct RunOptions {
     /// is skipped.
     pub no_decrypt: Option<bool>,
     /// Organize copies a file in its current format instead of compressing
-    /// it: an encrypted 3DS image is only decrypted, a 3DS CDN title becomes
-    /// a decrypted CIA, and a Wii U CDN title or split WUD set is skipped.
-    /// Cue and gdi sets still convert to CHD.
+    /// it, and a cue or gdi set with its tracks renamed to match the sheet;
+    /// a file inside an archive is extracted and copied uncompressed. An
+    /// encrypted 3DS image is only decrypted, a 3DS CDN title becomes a
+    /// decrypted CIA, and a Wii U CDN title or a split WUD set is skipped.
     pub no_compress: Option<bool>,
     pub input_exclude: Option<Vec<String>>,
     pub filter_regex: Option<Vec<String>>,

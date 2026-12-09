@@ -176,6 +176,7 @@ fn patched_variant(plan: &UnitPlan, patch_path: PathBuf) -> UnitPlan {
             basis: member.basis.clone(),
             digests: None,
             crc: member.crc,
+            tracks: member.tracks.clone(),
         }),
         desired: plan.desired.clone(),
         decision: Decision::Keep,

@@ -11,6 +11,7 @@ use super::select::path_key;
 use super::trim;
 use crate::dat::tags::GameTags;
 use crate::dat::units::DatUnit;
+use crate::disc::cd::MAX_TRACKS;
 use crate::info::{DetectedConsole, InfoOptions, InfoResult, SUPPORTED_INFO_EXTENSIONS};
 use crate::microsoft::xdvdfs::PartitionKind;
 use crate::runner::is_cancelled_error;
@@ -80,6 +81,10 @@ pub(super) struct MemberFacts {
     pub basis: PathBuf,
     pub digests: Option<StagedDigests>,
     pub crc: Option<u32>,
+    /// A copied cue or gdi sheet's tracks in sheet order, resolved beside
+    /// `basis` like a scanned set's; empty for any other member. Its outputs
+    /// are handled long after the staging is gone.
+    pub tracks: Vec<PathBuf>,
 }
 
 /// One unit's plan: its action, naming tokens, header/trim facts, and
@@ -523,6 +528,41 @@ async fn plan_unit(
         );
         return Ok((plan, None));
     }
+    // Only `no_compress` copies a sheet. One staged out of an archive is
+    // copied as a set with the tracks staged beside it, read while the
+    // staging lives.
+    let tracks = match &resolved {
+        Some(resolved)
+            if action == Action::Copy && matches!(source_ext.as_str(), "cue" | "gdi") =>
+        {
+            match super::cue_set::staged_tracks(resolved.path(), resolved.output_basis()).await {
+                Ok(tracks) => tracks,
+                Err(err) => {
+                    progress.warn(&format!("{}: {err:#}", primary.display()));
+                    let detail = error_detail(&err);
+                    let mut plan = skip_plan(index, unit, root, &primary, detail.clone());
+                    plan.staging_error = Some(detail);
+                    return Ok((plan, None));
+                }
+            }
+        }
+        _ => Vec::new(),
+    };
+    let set_tracks = match unit {
+        DatUnit::CueSet { bins, .. } => bins.len(),
+        _ => tracks.len(),
+    };
+    if action == Action::Copy && set_tracks > MAX_TRACKS {
+        let plan = skip_plan_with_tokens(
+            index,
+            unit,
+            root,
+            source,
+            info.as_ref(),
+            &format!("a cue or gdi set with more than {MAX_TRACKS} tracks cannot be copied"),
+        );
+        return Ok((plan, None));
+    }
 
     // `link_mode` turns a Copy into a Link at plan time.
     let action = if link_mode.is_some() && action == Action::Copy {
@@ -647,6 +687,7 @@ async fn plan_unit(
             basis,
             digests,
             crc,
+            tracks,
         })
     } else {
         None
@@ -800,7 +841,7 @@ fn skip_plan_with_tokens(
     root: &Path,
     source: &Path,
     info: Option<&InfoResult>,
-    reason: &'static str,
+    reason: &str,
 ) -> UnitPlan {
     let mut tokens = TemplateTokens::new(info, source, "");
     if tokens.console.is_none() {
@@ -1014,9 +1055,8 @@ pub(super) fn classify(
         },
         DetectedConsole::Cso => Ok(Action::Copy),
         DetectedConsole::Psx => match ext.as_str() {
-            // A cue set still converts under `no_compress`: a copy would
-            // place only its sheet while `--move` releases every track.
-            "iso" if no_compress => Ok(Action::Copy),
+            // A cue set copies as a set: every track with its sheet.
+            "cue" | "iso" if no_compress => Ok(Action::Copy),
             "cue" | "iso" => Ok(Action::Convert {
                 op: "chd.compress",
                 ext: "chd".to_string(),
@@ -1081,9 +1121,10 @@ pub(super) fn classify(
             _ => Err("unrecognized"),
         },
         DetectedConsole::Retro => match ext.as_str() {
-            // A .gdi sheet converts together with its track files, so it
-            // must stay ahead of the generic extension guard below. Like a
-            // .cue set, it still converts under `no_compress`.
+            // A .gdi sheet converts (or copies) together with its track
+            // files, so it must stay ahead of the generic extension guard
+            // below.
+            "gdi" if no_compress => Ok(Action::Copy),
             "gdi" => Ok(Action::Convert {
                 op: "chd.compress",
                 ext: "chd".to_string(),
@@ -1094,7 +1135,7 @@ pub(super) fn classify(
             } else {
                 Action::Zip
             }),
-            _ if no_compress && ext != "cue" => Ok(Action::Copy),
+            _ if no_compress => Ok(Action::Copy),
             // Sega disc images (Saturn, Sega CD, Dreamcast) compress to CHD.
             _ => Ok(Action::Convert {
                 op: "chd.compress",
@@ -1754,9 +1795,9 @@ mod tests {
         }
     }
 
-    /// `no_compress` copies every single file a row would compress or zip,
-    /// and only decrypts an encrypted 3DS image, to its own extension. Cue
-    /// and gdi sets and the migrate, trim, and decrypt rows still convert.
+    /// `no_compress` copies every file or cue or gdi set a row would
+    /// compress or zip, and only decrypts an encrypted 3DS image, to its own
+    /// extension. The migrate, trim, and decrypt rows still convert.
     #[test]
     fn classify_copies_with_no_compress() {
         let path = |ext: &str| PathBuf::from(format!("game.{ext}"));
@@ -1834,9 +1875,9 @@ mod tests {
             (Ntr, None, "dsi", "zip", "copy"),
             (Retro, None, "gba", "zip", "copy"),
             (Retro, None, "smc", "zip", "copy"),
-            (Psx, None, "cue", "chd.compress chd", "chd.compress chd"),
-            (Retro, None, "cue", "chd.compress chd", "chd.compress chd"),
-            (Retro, None, "gdi", "chd.compress chd", "chd.compress chd"),
+            (Psx, None, "cue", "chd.compress chd", "copy"),
+            (Retro, None, "cue", "chd.compress chd", "copy"),
+            (Retro, None, "gdi", "chd.compress chd", "copy"),
             (Dol, None, "gcz", "dol.migrate rvz", "dol.migrate rvz"),
             (Rvl, None, "wia", "rvl.migrate rvz", "rvl.migrate rvz"),
             (
