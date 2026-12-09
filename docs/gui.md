@@ -246,6 +246,10 @@ Under Tools, **Convert CDN to CIA** takes a CDN title folder or an archive (`.zi
 
 Under Tools, **Convert CDN to WUA** takes a Wii U CDN title folder or an archive (`.zip`, `.7z`, `.rar`, `.tar`, `.tar.gz`, `.tgz`) that holds one title. Each dropped or browsed archive is one job, and a dropped folder is one job too. With **Recursive** on, that job converts every title folder and title archive directly inside the folder.
 
+### Convert CDN to WAD
+
+Under Tools, **Convert CDN to WAD** takes a Wii CDN title folder or an archive (`.zip`, `.7z`, `.rar`, `.tar`, `.tar.gz`, `.tgz`) that holds one title. Each dropped or browsed archive is one job, and a dropped folder is one job too. With **Recursive** on, that job converts every title folder and title archive directly inside the folder.
+
 ### Xbox 360 GoD conversion
 
 **Convert ISO to GoD** takes a disc ISO, plain or inside an archive, and writes

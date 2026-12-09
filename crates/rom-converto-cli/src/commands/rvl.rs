@@ -22,6 +22,7 @@ use rom_converto_lib::util::{CancelToken, oversized_rvz_chunk};
 #[derive(Subcommand, Debug, Eq, PartialEq)]
 pub enum RvlCommands {
     Compress(CompressDiscCommand),
+    CdnToWad(CdnToWadCommand),
     Convert(ConvertDiscCommand),
     Migrate(MigrateDiscCommand),
     Decompress(DecompressDiscCommand),
@@ -182,6 +183,49 @@ pub struct CompressDiscCommand {
     pub keys: KeysArgs,
 }
 
+/// Convert a Wii CDN title to an installable .wad
+#[derive(Parser, Debug, Clone, Eq, PartialEq)]
+#[command(
+    long_about = "Convert a Wii CDN title to an installable .wad\n\nThe input is a folder holding the title's TMD (tmd or tmd.<N>), an optional ticket (cetk or cetk.<N>) and its encrypted contents, or a zip, 7z, tar, or rar archive holding one such title. Every title needs the Wii common key, either embedded in the build or given with --keys. A title without a cetk gets a generated, fakesigned ticket.",
+    after_long_help = "EXAMPLES:\n  Single folder:   rom-converto rvl cdn-to-wad ./cdn-content\n  Explicit output: rom-converto rvl cdn-to-wad ./cdn-content game.wad\n  Archive:         rom-converto rvl cdn-to-wad ./game.zip\n  Whole folder:    rom-converto rvl cdn-to-wad -R ./cdn-dumps --output-dir ./wad\n"
+)]
+pub struct CdnToWadCommand {
+    /// Path to the CDN title folder, or a zip, 7z, tar, or rar archive holding one CDN title
+    #[arg(value_name = "CDN_DIR")]
+    pub cdn_dir: PathBuf,
+
+    /// Output .wad file path, defaults to the folder or archive name with .wad extension
+    #[arg(value_name = "OUTPUT")]
+    pub output: Option<PathBuf>,
+
+    /// Output .wad file path, defaults to the folder or archive name with .wad extension
+    #[arg(
+        short = 'o',
+        long = "output",
+        value_name = "OUTPUT",
+        conflicts_with = "output"
+    )]
+    pub output_flag: Option<PathBuf>,
+
+    /// Write output into this directory using the derived filename. Created if missing. Works with --recursive
+    #[arg(long = "output-dir", value_name = "DIR", conflicts_with_all = ["output", "output_flag"])]
+    pub output_dir: Option<PathBuf>,
+
+    /// Clean up after conversion by removing the original CDN files. A folder or archive is removed only when it holds nothing but the title; a multi-volume rar set is always kept
+    #[arg(long, short = 'C', default_value = "false")]
+    pub cleanup: bool,
+
+    /// Convert each title folder and each CDN title archive (zip, 7z, tar, rar) directly inside CDN_DIR to its own .wad file
+    #[arg(long, short = 'R', default_value = "false")]
+    pub recursive: bool,
+
+    #[command(flatten)]
+    pub conflict: ConflictArgs,
+
+    #[command(flatten)]
+    pub keys: KeysArgs,
+}
+
 /// Convert a Wii disc image to ISO, WBFS, GCZ, WIA, or RVZ
 #[derive(Parser, Debug, Clone, Eq, PartialEq)]
 #[command(
@@ -319,6 +363,33 @@ pub async fn run(command: RvlCommands, ctx: DispatchCtx<'_>) -> Result<()> {
         dry_run,
     };
     match command {
+        RvlCommands::CdnToWad(cmd) => {
+            let eff = &effective.rvl;
+            require_input(&cmd.cdn_dir, cmd.recursive)?;
+            let mut options = RunOptions::from(batch::Common {
+                recursive: cmd.recursive,
+                output_dir: cmd.output_dir,
+                output_template: None,
+                max_depth: None,
+                report: None,
+                policy: resolve_policy(
+                    cmd.conflict.on_conflict,
+                    cmd.conflict.force,
+                    config::policy_fallback(&eff.on_conflict)?,
+                ),
+                skip_space_check,
+            });
+            options.cleanup = Some(cmd.cleanup);
+            options.keys = cmd.keys.keys;
+            batch::run(
+                &run,
+                "rvl.cdn_to_wad",
+                cmd.cdn_dir,
+                cmd.output_flag.or(cmd.output),
+                options,
+            )
+            .await?;
+        }
         RvlCommands::Convert(cmd) => {
             let eff = &effective.rvl;
             require_input(&cmd.input, cmd.recursive)?;
@@ -551,6 +622,8 @@ pub async fn run(command: RvlCommands, ctx: DispatchCtx<'_>) -> Result<()> {
 mod tests {
     use super::*;
 
+    use crate::commands::ConflictPolicyArg;
+
     #[derive(Parser, Debug)]
     struct Harness {
         #[command(subcommand)]
@@ -672,5 +745,56 @@ mod tests {
             panic!("expected Compress");
         };
         assert!(c.conflict.on_conflict.is_none());
+    }
+
+    #[test]
+    fn parses_cdn_to_wad_recursive_on_conflict() {
+        let h = Harness::parse_from(["bin", "cdn-to-wad", "-R", "./cdn", "--on-conflict", "skip"]);
+        let RvlCommands::CdnToWad(c) = h.cmd else {
+            panic!("expected CdnToWad");
+        };
+        assert_eq!(c.cdn_dir, PathBuf::from("./cdn"));
+        assert!(c.recursive);
+        assert!(!c.cleanup);
+        assert_eq!(c.conflict.on_conflict, Some(ConflictPolicyArg::Skip));
+    }
+
+    #[test]
+    fn parses_cdn_to_wad_cleanup_and_output_dir() {
+        let h = Harness::parse_from(["bin", "cdn-to-wad", "-C", "--output-dir", "out", "game.zip"]);
+        let RvlCommands::CdnToWad(c) = h.cmd else {
+            panic!("expected CdnToWad");
+        };
+        assert!(c.cleanup);
+        assert!(!c.recursive);
+        assert_eq!(c.output_dir, Some(PathBuf::from("out")));
+    }
+
+    #[test]
+    fn cdn_to_wad_force_conflicts_with_on_conflict() {
+        let h = Harness::parse_from(["bin", "cdn-to-wad", "game.zip", "-f"]);
+        let RvlCommands::CdnToWad(c) = h.cmd else {
+            panic!("expected CdnToWad");
+        };
+        assert!(c.conflict.force);
+
+        let result = Harness::try_parse_from([
+            "bin",
+            "cdn-to-wad",
+            "game.zip",
+            "-f",
+            "--on-conflict",
+            "skip",
+        ]);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn parses_cdn_to_wad_keys() {
+        let h = Harness::parse_from(["bin", "cdn-to-wad", "game.zip", "--keys", "wii.keys"]);
+        let RvlCommands::CdnToWad(c) = h.cmd else {
+            panic!("expected CdnToWad");
+        };
+        assert_eq!(c.keys.keys, Some(PathBuf::from("wii.keys")));
     }
 }

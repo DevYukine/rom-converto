@@ -15,6 +15,7 @@ use crate::dat::units::{DatUnit, collect_units};
 use crate::disc::cue::CueParser;
 use crate::keys::disc_list::parse_disc_keys;
 use crate::keys::search::read_capped;
+use crate::nintendo::rvl::wad::{read_wii_tmd, wad_names};
 use crate::nintendo::wup::disc::sector_stream::split_part_number;
 use crate::nintendo::wup::error::WupError;
 use crate::nintendo::wup::loadiine::ALLOWED_TOP_LEVEL;
@@ -978,7 +979,7 @@ async fn whole_tracks(sheet: &Path) -> std::result::Result<Vec<PathBuf>, String>
 
 /// Deletes a folder input whole, never one holding an output of this run,
 /// the current folder, or the home folder, and never a filesystem root, nor
-/// a Wii U title folder that holds an entry its WUA does not.
+/// a Wii U or Wii title folder that holds an entry its WUA or WAD does not.
 pub(crate) async fn release_folder(
     dir: &Path,
     operation: &str,
@@ -1013,8 +1014,13 @@ pub(crate) async fn release_folder(
         ));
         return removal;
     }
-    if matches!(operation, "wup.compress" | "wup.cdn_to_wua") {
-        let reason = match unpacked_wup_entry(dir) {
+    let unpacked = match operation {
+        "wup.compress" | "wup.cdn_to_wua" => Some(unpacked_wup_entry(dir)),
+        "rvl.cdn_to_wad" => Some(unpacked_rvl_entry(dir)),
+        _ => None,
+    };
+    if let Some(unpacked) = unpacked {
+        let reason = match unpacked {
             Ok(None) => None,
             Ok(Some(name)) => Some(format!(
                 "it holds {}, which the output does not include",
@@ -1067,12 +1073,43 @@ fn unpacked_wup_entry(dir: &Path) -> Result<Option<OsString>> {
                 .map(OsString::from),
         );
     }
+    first_unpacked_entry(dir, &packed, loadiine)
+}
+
+/// The first entry of the Wii title folder `dir` its WAD does not hold. The
+/// WAD reads what [`wad_names`] names: its chosen TMD and ticket and the
+/// contents that TMD lists; an older `tmd.<N>`, the unread `{id}.app` twin
+/// of an `{id}`, any other file and any subfolder stay. OS junk files do
+/// not count.
+fn unpacked_rvl_entry(dir: &Path) -> Result<Option<OsString>> {
+    let names = file_names(dir)?;
+    let Some(picked) = pick_nus_names(&names) else {
+        bail!("{} holds no TMD", dir.display());
+    };
+    let tmd = read_wii_tmd(&dir.join(picked.tmd))?;
+    // A title with none of its contents reads nothing.
+    let packed: HashSet<OsString> = wad_names(&names, &picked, &tmd)
+        .into_iter()
+        .flatten()
+        .map(OsString::from)
+        .collect();
+    first_unpacked_entry(dir, &packed, false)
+}
+
+/// The lowest-named entry of `dir` that is neither OS junk nor in `packed`.
+/// A `packed` name counts only as a folder when `packed_dirs` is set, and
+/// only as a non-folder otherwise.
+fn first_unpacked_entry(
+    dir: &Path,
+    packed: &HashSet<OsString>,
+    packed_dirs: bool,
+) -> Result<Option<OsString>> {
     let mut first: Option<OsString> = None;
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
         let name = entry.file_name();
         let junk = entry.file_type()?.is_file() && name.to_str().is_some_and(is_os_junk_file);
-        let included = packed.contains(&name) && entry.path().is_dir() == loadiine;
+        let included = packed.contains(&name) && entry.path().is_dir() == packed_dirs;
         if !junk && !included && first.as_ref().is_none_or(|first| name < *first) {
             first = Some(name);
         }

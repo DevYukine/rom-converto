@@ -627,6 +627,21 @@ pub(crate) static OPS: &[OpSpec] = &[
         run: |req, progress, cancel| Box::pin(wup_cdn_to_wua(req, progress, cancel)),
     },
     OpSpec {
+        name: "rvl.cdn_to_wad",
+        aliases: &["rvl.cdn-to-wad"],
+        batch_exts: None,
+        input_exts: None,
+        batch_output_dir: None,
+        writes_output: true,
+        required_bytes: None,
+        derive_output: Some(|_, basis: &Path| {
+            let mut name = basis.file_name().unwrap_or_default().to_os_string();
+            name.push(".wad");
+            basis.with_file_name(name)
+        }),
+        run: |req, progress, cancel| Box::pin(rvl_cdn_to_wad(req, progress, cancel)),
+    },
+    OpSpec {
         name: "wup.decrypt",
         aliases: &[],
         batch_exts: None,
@@ -1873,8 +1888,9 @@ pub(crate) async fn run_batch_request(
 }
 
 /// Every immediate subdirectory of `root` that is not OS junk, sorted: the
-/// CDN title directories of a recursive `ctr.cdn_to_cia` or `wup.cdn_to_wua`
-/// run and the game folder candidates of a recursive `nx.merge` run.
+/// CDN title directories of a recursive `ctr.cdn_to_cia`, `wup.cdn_to_wua`
+/// or `rvl.cdn_to_wad` run and the game folder candidates of a recursive
+/// `nx.merge` run.
 fn immediate_subdirs(root: &Path) -> Result<Vec<PathBuf>> {
     let mut dirs = std::fs::read_dir(root)
         .with_context(|| format!("scanning {}", root.display()))?
@@ -2970,6 +2986,78 @@ pub(crate) async fn wup_cdn_to_wua(
     .await
 }
 
+pub(crate) async fn rvl_cdn_to_wad(
+    req: RunRequest,
+    progress: &dyn ProgressReporter,
+    cancel: CancelToken,
+) -> Result<RunResponse> {
+    let input = required_input(&req)?;
+    let input = input.as_path();
+    let req = &req;
+    cdn_to_file(
+        req,
+        input,
+        Platform::Rvl,
+        "wad",
+        Path::to_path_buf,
+        progress,
+        &cancel,
+        |job| async move {
+            // cdn_to_file names an archive itself.
+            let archive = job.archive;
+            let named = |err: anyhow::Error| {
+                if archive {
+                    err
+                } else {
+                    let context = format!("{}: {err:#}", input.display());
+                    err.context(context)
+                }
+            };
+            let dir = job.dir.clone();
+            let wii = tokio::task::spawn_blocking(move || -> Result<bool> {
+                use crate::nintendo::wup::nus::layout::{file_names, pick_nus_names};
+                let names = file_names(&dir)?;
+                let Some(picked) = pick_nus_names(&names) else {
+                    return Ok(false);
+                };
+                let platform = super::organize::cdn::tmd_platform(&dir.join(picked.tmd))?;
+                Ok(platform == Some(Platform::Rvl))
+            })
+            .await?
+            .map_err(named)?;
+            if !wii {
+                return Err(Platform::Rvl.no_title(input));
+            }
+            if !req.options.skip_space_check.unwrap_or(false) {
+                let dir = job.dir.clone();
+                let wad_bytes =
+                    tokio::task::spawn_blocking(move || crate::nintendo::rvl::wad::wad_size(&dir))
+                        .await?
+                        .map_err(named)?;
+                preflight_space(job.output.parent().unwrap_or(&job.output), wad_bytes)?;
+            }
+            // The plan settled the conflict already: an `overwrite-invalid`
+            // that reached here approved rewriting the output.
+            let overwrite = matches!(
+                job.policy,
+                ConflictPolicy::Overwrite | ConflictPolicy::OverwriteInvalid
+            );
+            let CdnJob {
+                dir,
+                output,
+                cancel,
+                ..
+            } = job;
+            crate::util::spawn_blocking_with_progress(progress, move |progress| {
+                crate::nintendo::rvl::wad::cdn_to_wad(&dir, &output, overwrite, progress, &cancel)
+            })
+            .await
+            .map_err(named)
+        },
+    )
+    .await
+}
+
 /// The content bytes the TMD in `dir` lists, or `None` when `dir` holds no
 /// Wii U NUS title. The NUS loader skips a file that runs past a short
 /// content, so a content missing or shorter than its TMD size fails here
@@ -3027,8 +3115,8 @@ struct CdnJob {
 /// name, or the archive's without its extension), mapped by `written` to
 /// the path `convert` writes. An archive is checked and staged only once
 /// the plan writes. With `cleanup`, an archive goes when it holds nothing
-/// but the title and is no split rar volume, and a Wii U folder goes the
-/// way `delete_source` deletes one; either removal commits the output
+/// but the title and is no split rar volume, and a Wii U or Wii folder goes
+/// the way `delete_source` deletes one; either removal commits the output
 /// claim, and a failed one fails the record.
 #[allow(clippy::too_many_arguments)]
 async fn cdn_to_file<F, Fut>(
@@ -3130,7 +3218,7 @@ where
         }
         // The 3DS conversion removes its folder itself.
         (None, Platform::Ctr) => (false, None),
-        (None, Platform::Wup) => {
+        (None, Platform::Wup | Platform::Rvl) => {
             let (_, failures, kept) =
                 super::release::release_folder(input, operation, &[resolved], false).await;
             for note in &kept {
@@ -7171,13 +7259,17 @@ mod tests {
 
     /// A writing operation that recurses must say which output a child
     /// claims, or duplicate detection silently skips it. `cue.merge` writes
-    /// to an explicit output only; `ctr.cdn_to_cia`, `wup.cdn_to_wua`, and
-    /// `nx.merge` recurse through their own directory walks.
+    /// to an explicit output only; `ctr.cdn_to_cia`, `wup.cdn_to_wua`,
+    /// `rvl.cdn_to_wad`, and `nx.merge` recurse through their own directory
+    /// walks.
     #[test]
     fn recursive_writing_rows_declare_their_output() {
         for op in OPS {
             let recurses = op.batch_exts.is_some()
-                || matches!(op.name, "ctr.cdn_to_cia" | "wup.cdn_to_wua" | "nx.merge");
+                || matches!(
+                    op.name,
+                    "ctr.cdn_to_cia" | "wup.cdn_to_wua" | "rvl.cdn_to_wad" | "nx.merge"
+                );
             if op.writes_output && recurses && op.name != "cue.merge" {
                 assert!(
                     op.derive_output.is_some() || op.batch_output_dir.is_some(),

@@ -287,6 +287,9 @@ mod tests {
     use crate::util::{ChecksumBounds, FileStatus, HashAlgo};
     use serde_json::{Value, json};
 
+    #[cfg(feature = "embedded-keys")]
+    mod rvl_cdn_to_wad;
+
     #[test]
     fn status_codes_are_stable() {
         assert_eq!(RunStatus::Ok.as_i32(), 0);

@@ -10164,6 +10164,8 @@ mod tests {
 
     mod ctr_bundle;
     #[cfg(feature = "embedded-keys")]
+    mod rvl_cdn;
+    #[cfg(feature = "embedded-keys")]
     mod wup_cdn;
     #[cfg(feature = "embedded-keys")]
     mod wup_cdn_move;

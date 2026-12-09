@@ -79,7 +79,7 @@ Most commands also take `-R` and `--output-dir` to work through a whole folder. 
 | Nintendo DS | Encrypt and decrypt NDS ROMs |
 | Nintendo 3DS | Encrypt, decrypt, and convert CIA/CCI; compress decrypted ROMs to Z3DS; build CIA from CDN content; bundle a game with its updates and DLC for Azahar |
 | GameCube | Convert ISO/GCM, RVZ, GCZ, and NKit to ISO, GCZ, or RVZ; decompress supported containers to ISO |
-| Wii | Convert ISO, WBFS, RVZ, GCZ, WIA, and NKit to ISO, WBFS, GCZ, WIA, or RVZ; decompress supported containers |
+| Wii | Convert ISO, WBFS, RVZ, GCZ, WIA, and NKit to ISO, WBFS, GCZ, WIA, or RVZ; decompress supported containers; build WAD from CDN content |
 | Wii U | Pack NUS, loadiine, WUD, or WUX into WUA; convert WUD to WUX and back; decrypt NUS to a game folder |
 | Nintendo Switch | Compress NSP/XCI to NSZ/XCZ and decompress them; merge or split uncompressed NSP/XCI; decrypt NSP/XCI and firmware dumps for NxEmu; pack NSP/NSZ/XCI/XCZ or RAW dumps into NUP or NX, and unpack or rebuild them |
 | Nintendo Switch 2 | Pack RAW dumps into NUP or NX; convert between them; unpack to a RAW folder |

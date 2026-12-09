@@ -481,3 +481,54 @@ describe("cdn to wua page", () => {
 		expect(payload.request.options.recursive).toBe(true);
 	});
 });
+
+describe("cdn to wad page", () => {
+	const wad = defByStoreId["rvl-cdn-to-wad"]!;
+
+	it("offers archives in the browse filters but keeps a dropped folder one item", () => {
+		const extensions = (wad.browseFilters ?? []).flatMap((filter) => filter.extensions);
+		expect(extensions).toEqual(expect.arrayContaining(["zip", "7z", "rar", "tar"]));
+		expect(wad.acceptedExts).toEqual([]);
+	});
+
+	it("sends an archive as a single title even with Recursive on", () => {
+		const payload = argsFor("rvl-cdn-to-wad", "/lib/Game.zip", (s) => {
+			s.recursive = true;
+		});
+		expect(payload.request.operation).toBe("rvl.cdn_to_wad");
+		expect(payload.request.input).toBe("/lib/Game.zip");
+		expect(payload.request.options.recursive).toBe(false);
+	});
+
+	it("names the output after the archive stem even with Recursive on", () => {
+		const store = wad.useStore();
+		store.recursive = true;
+		expect(wad.deriveOutput!("/lib/Game.zip", store)).toMatch(/\/lib\/Game\.wad$/);
+	});
+
+	it("echoes the rvl cdn-to-wad command with the flags that are set", () => {
+		const folder = buildCliCommand(argsFor("rvl-cdn-to-wad", "/lib/titles", (s) => {
+			s.recursive = true;
+			s.cleanup = true;
+			s.outputDir = "/out";
+		}));
+		expect(folder).toContain("rom-converto rvl cdn-to-wad");
+		expect(folder).toMatch(/ (-R|--recursive)( |$)/);
+		expect(folder).toMatch(/ (-C|--cleanup)( |$)/);
+		expect(folder).toContain("--output-dir /out");
+
+		const archive = buildCliCommand(argsFor("rvl-cdn-to-wad", "/lib/Game.zip", (s) => {
+			s.recursive = true;
+		}));
+		expect(archive).toContain("rom-converto rvl cdn-to-wad");
+		expect(archive).not.toMatch(/ (-R|--recursive)( |$)/);
+	});
+
+	it("keeps Recursive for a folder", () => {
+		const payload = argsFor("rvl-cdn-to-wad", "/lib/titles", (s) => {
+			s.recursive = true;
+		});
+		expect(payload.request.operation).toBe("rvl.cdn_to_wad");
+		expect(payload.request.options.recursive).toBe(true);
+	});
+});

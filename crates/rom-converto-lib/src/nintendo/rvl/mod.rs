@@ -15,6 +15,7 @@ pub mod models;
 pub mod partition;
 pub mod partition_reader;
 pub mod verify;
+pub(crate) mod wad;
 
 #[cfg(test)]
 pub mod test_fixtures;

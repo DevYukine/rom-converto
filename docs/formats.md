@@ -10,7 +10,7 @@ and `info` extensions in the installed build.
 |---|---|---|---|
 | Nintendo 3DS (`ctr`) | `.cia`, `.3ds`/`.cci`, `.cxi`, `.3dsx`; CDN content folder or single-title archive; Azahar bundles `.bcia`, `.bcci`, `.bcxi` | Z3DS: `.zcia`, `.zcci`, `.zcxi`, `.z3dsx`; encrypted/decrypted ROMs; CIA/CCI; Azahar bundles `.bcia`, `.bcci`, `.bcxi` | compress, decompress, encrypt, decrypt, CIA/CCI conversion, CDN to CIA, bundle/unbundle |
 | GameCube (`dol`) | `.iso`, `.gcm`, `.rvz`, `.gcz`, `.nkit.iso`, `.nkit.gcz` | `.iso`, `.gcz`, `.rvz` | convert, compress, migrate, decompress |
-| Wii (`rvl`) | `.iso`, `.wbfs`, `.rvz`, `.gcz`, `.wia`, `.nkit.iso`, `.nkit.gcz` | `.iso`, `.wbfs`, `.gcz`, `.wia`, `.rvz` | convert, compress, migrate, decompress |
+| Wii (`rvl`) | `.iso`, `.wbfs`, `.rvz`, `.gcz`, `.wia`, `.nkit.iso`, `.nkit.gcz`; CDN content folder or single-title archive | `.iso`, `.wbfs`, `.gcz`, `.wia`, `.rvz`; `.wad` | convert, compress, migrate, decompress, CDN to WAD |
 | Wii U (`wup`) | NUS or loadiine title directory, `.wud`, `.wux`; CDN content folder or single-title archive | `.wua`; `.wux` or `.wud` | compress, to-wux, to-wud, decrypt NUS to loadiine, CDN to WUA |
 | Switch (`nx`) | `.nsp`, `.xci`, `.nsz`, `.xcz`, `.dnsp`, `.dxci`, RAW dump folders, `.nup`, `.nx`; firmware folder or `.zip` | `.nsz`, `.xcz`, merged NSP/XCI, per-title NSPs, `.dnsp`/`.dxci`, firmware `.dnsp`, `.nup`, `.nx`, RAW dump folders | compress, decompress, decrypt, decrypt firmware, merge, split, extract, pack, unpack, rebuild |
 | Switch 2 (`nx2`) | RAW dump folders, `.nup`, `.nx` | `.nup`, `.nx`, RAW dump folders | pack, unpack, verify, info |

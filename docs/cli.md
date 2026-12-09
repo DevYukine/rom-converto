@@ -89,7 +89,7 @@ full rules are in [Key files](keys.md).
 
 | Flag | Takes | Commands |
 |---|---|---|
-| `--keys <FILE>` | `prod.keys` for `nx` and Switch inputs, a console key file for the rest | All `nx` commands except `unpack` and `rebuild`; `ctr` `cdn-to-cia`, `generate-cdn-ticket`, `compress`, `decrypt`, `encrypt`, `verify`, `convert`; `ntr encrypt`, `ntr decrypt`; `dol` and `rvl` `compress`, `convert`, `migrate`, `decompress`, `verify`; `wup compress`, `cdn-to-wua`, `decrypt`, `verify`; `psp to-iso`; `psx to-pbp`; `vita extract`; `xenon convert`; every `dat` command; `hash`; `organize`; every `info` |
+| `--keys <FILE>` | `prod.keys` for `nx` and Switch inputs, a console key file for the rest | All `nx` commands except `unpack` and `rebuild`; `ctr` `cdn-to-cia`, `generate-cdn-ticket`, `compress`, `decrypt`, `encrypt`, `verify`, `convert`; `ntr encrypt`, `ntr decrypt`; `dol` and `rvl` `compress`, `convert`, `migrate`, `decompress`, `verify`; `rvl cdn-to-wad`; `wup compress`, `cdn-to-wua`, `decrypt`, `verify`; `psp to-iso`; `psx to-pbp`; `vita extract`; `xenon convert`; every `dat` command; `hash`; `organize`; every `info` |
 | `--key <FILE>` | A disc key or a disc key list | `ps3 decrypt`, `chd compress` (PS3 `--decrypt`), `wup compress`, `wup verify`, `organize`, every `info` |
 | `--seeddb <FILE>` | A 3DS `seeddb.bin` | `ctr cdn-to-cia`, `ctr compress` (with `--decrypt`), `ctr decrypt`, `ctr encrypt`, `organize`, every `info` |
 
@@ -242,8 +242,8 @@ and `.tgz` archives: conversion, extraction, verification, and info under `ctr`,
 `rvl`, `nx`, `nx2`, `chd`, `cso`, `wup`, `ntr`, `cue`, `ps3`, `psp`, `psx`, `vita`, `xbox`, and `xenon`,
 including `nx merge`, `nx split`, `nx extract`, and `xenon convert`, plus `hash`, `info`, `dat verify`,
 and `dat identify`. Commands that take a directory, such as `wup decrypt`, cannot.
-`ctr cdn-to-cia` and `wup cdn-to-wua` are the exceptions: they also read an archive holding one
-CDN title (see [ctr](#ctr-nintendo-3ds) and [wup](#wup-wii-u)). `ctr bundle`, `patch apply`,
+`ctr cdn-to-cia`, `wup cdn-to-wua`, and `rvl cdn-to-wad` are the exceptions: they also read an archive
+holding one CDN title (see [ctr](#ctr-nintendo-3ds), [wup](#wup-wii-u), and [rvl](#rvl-wii)). `ctr bundle`, `patch apply`,
 `nx pack`, and `nx2 pack` require plain files or folders and do not open archives.
 
 The first matching member in name order is extracted to a temporary directory, with a cue
@@ -582,6 +582,7 @@ rom-converto rvl <SUBCOMMAND> <INPUT> [OUTPUT]
 | Subcommand | Description |
 |---|---|
 | `compress <INPUT> [OUTPUT]` | Compress a `.iso`/`.wbfs` to Dolphin's `.rvz` |
+| `cdn-to-wad <CDN_DIR> [OUTPUT]` | Convert a Wii CDN directory or single-title archive to `.wad` |
 | `convert <INPUT> [OUTPUT]` | Convert ISO, WBFS, RVZ, GCZ, WIA, or NKit to ISO, WBFS, GCZ, WIA, or RVZ |
 | `migrate <INPUT> [OUTPUT]` | Migrate a legacy `.wia`, `.gcz`, `.nkit.iso`, or `.nkit.gcz` to `.rvz` with an integrity check first |
 | `decompress <INPUT> [OUTPUT]` | Restore RVZ, GCZ, WIA, WBFS, or NKit GCZ to `.iso`, or `.wbfs` when the output name ends in `.wbfs`. Use `convert` for NKit ISO input |
@@ -603,7 +604,12 @@ Flags match the `dol` commands, with these Wii additions:
 | `--deep` | `migrate` | Decode every WIA group during verification instead of only the SHA-1 header chain |
 | `--delete-source` | `compress`, `decompress` | Delete the input after its output was written. See [Delete sources after conversion](#delete-sources-after-conversion) |
 | `--verify-after` | `compress`, `decompress` | Delete a source only after its output passed its check. Needs `--delete-source`. See [Delete sources after conversion](#delete-sources-after-conversion) |
-| `--keys <FILE>` | `compress`, `convert`, `migrate`, `decompress`, `verify`, `info` | `wii.keys`, `common-key.bin`, or another console key file for the Wii common keys. See [Key files](keys.md) |
+| `--keys <FILE>` | `compress`, `cdn-to-wad`, `convert`, `migrate`, `decompress`, `verify`, `info` | `wii.keys`, `common-key.bin`, or another console key file for the Wii common keys. See [Key files](keys.md) |
+| `-o, --output <FILE>` | `cdn-to-wad` | Output `.wad` path. Defaults to the folder or archive name with `.wad` |
+| `--output-dir <DIR>` | `cdn-to-wad` | Write the `.wad` into this directory under its derived name. Created if missing. Conflicts with an explicit output |
+| `-R, --recursive` | `cdn-to-wad` | Convert each title folder and each title archive directly inside `CDN_DIR` to its own `.wad` |
+| `-C, --cleanup` | `cdn-to-wad` | Remove the original CDN files after the `.wad` is written. A folder or archive is removed only when it holds nothing but the title. A multi-volume rar set is always kept |
+| `--on-conflict <POLICY>`, `-f, --force` | `cdn-to-wad` | The [conflict policies](#conflict-policy). Without `--on-conflict`, `[rvl] on_conflict` applies, else `error` |
 
 `rvl convert -R` scans `.iso`, `.wbfs`, `.rvz`, `.gcz`, and `.wia`.
 `rvl decompress -R` scans `.rvz`, `.gcz`, `.wia`, and `.wbfs`. Use `rvl convert`
@@ -616,6 +622,34 @@ GCZ and NKit integrity checks are already exhaustive, so `--deep` applies to WIA
 input only. `--full` on `rvl verify` decrypts every partition cluster and recomputes
 the H0/H1/H2 hash tree. `dol` and `rvl` share one RVZ pipeline, and RVZ output is
 byte-identical to Dolphin on both consoles.
+
+`cdn-to-wad` takes a Wii CDN title folder, holding its TMD, an optional ticket, and the encrypted
+contents, or a zip, 7z, tar, or rar archive holding one title. The TMD is `tmd`, `tmd.<N>`, or
+`title.tmd`. The ticket is `cetk`, `cetk.<N>`, or `title.tik`. Each content is named `{id}` or
+`{id}.app`, where `{id}` is the content ID in eight lowercase hex digits. When both names exist, the
+bare name is used, because some tools write the decrypted content as `.app`. The `.wad` is named after
+the folder or archive, without its extension, and written beside it. A folder or archive with no Wii
+title, such as a Wii U or 3DS title, fails with an error that names it. With `-R`, `cdn-to-wad`
+converts every title folder and every title archive directly inside `CDN_DIR`. Deeper folders are not
+scanned. If a title folder and an archive would write the same output, the second one is skipped. An
+archive that is not a single title fails on its own, and the rest of the batch still converts.
+
+`cdn-to-wad` checks every content the TMD lists against its size and SHA-1 before the `.wad` is
+published. A missing, short, oversized, or corrupt content fails the title with an error naming the content, and
+no `.wad` is left behind.
+
+Every title needs the Wii common key, embedded in release builds or given with `--keys`. A title
+without a ticket gets its title key from the same derivation as Wii U. In a build without embedded
+keys, that needs `wiiu_title_key_secret` and `wiiu_title_key_password` from a key file (see
+[Key files](keys.md)). A file given with `--keys` replaces the key search, so it must hold
+`wii_common_key` and both of those keys. Otherwise the command fails, and the error says the title has no ticket and no
+embedded keys to derive its title key. The derived key is checked against a content hash. If it does
+not decrypt the content, the error says the title has no ticket and the key derived from the title ID
+does not decrypt it. Supply the `cetk` for such a title to convert it with its own ticket.
+
+A title without a ticket gets a fakesigned ticket, and its `.wad` holds only the CA and CP
+certificates, with no XS certificate. Dolphin installs that `.wad`. A console WAD manager may refuse
+it.
 
 ## wup (Wii U)
 
@@ -1549,8 +1583,8 @@ its console. A `.cue` file and the `.bin` tracks it lists are one item, and zip,
 while the archive itself is what the row reports. Only the first member, by
 name, with a supported extension is organized per archive; any other
 members stay in the archive, and with `--move` such an archive keeps its source.
-An archive holding one 3DS or Wii U CDN title is the exception (see [3DS CDN dumps](#3ds-cdn-dumps)
-and [Wii U CDN dumps](#wii-u-cdn-dumps)).
+An archive holding one 3DS, Wii U, or Wii CDN title is the exception (see [3DS CDN dumps](#3ds-cdn-dumps),
+[Wii U CDN dumps](#wii-u-cdn-dumps), and [Wii CDN dumps](#wii-cdn-dumps)).
 Detection needs the member, so
 a dry run extracts each archive to the temp directory just like the real run.
 Files whose console or target cannot be determined, including archives without a
@@ -1574,7 +1608,7 @@ also one of its outputs.
 | `--output-dir <DIR>` | Root of the organized library. Required unless the config file or a preset supplies `organize.output_dir` |
 | `--output-template <TEMPLATE>` | Layout inside `--output-dir`, with the same tokens as `--output-template` elsewhere. Defaults to `{console}/{basename}.{ext}` |
 | `--dat` | Rename files to their No-Intro/Redump names using the Playmatch DAT service (online) |
-| `--move` | Delete each source after it was organized successfully. Skipped and failed files keep their sources. Sources also kept: an archive that holds more than one entry (only single-entry archives and archives whose entries all belong to one 3DS or Wii U CDN title are released, so sidecars survive), a run with `--patch-only` (the unpatched original always stays), with `--verify-after` a conversion whose format has no output check, and under `--on-conflict overwrite-invalid` an existing output that cannot be verified. The release exception: under `--on-conflict overwrite-invalid`, an existing archive, copy, or hardlink (never a symlink) that was checked and verified valid counts as organized and its source is deleted. A conversion never deletes its source when the output already existed: its check only proves the container is self-consistent, not that this source produced it |
+| `--move` | Delete each source after it was organized successfully. Skipped and failed files keep their sources. Sources also kept: an archive that holds more than one entry (only single-entry archives and archives whose entries all belong to one 3DS, Wii U, or Wii CDN title are released, so sidecars survive), a run with `--patch-only` (the unpatched original always stays), with `--verify-after` a conversion whose format has no output check, and under `--on-conflict overwrite-invalid` an existing output that cannot be verified. The release exception: under `--on-conflict overwrite-invalid`, an existing archive, copy, or hardlink (never a symlink) that was checked and verified valid counts as organized and its source is deleted. A conversion never deletes its source when the output already existed: its check only proves the container is self-consistent, not that this source produced it |
 | `--playlists` | Write `.m3u` playlists for multi-disc sets in the output folders. The playlists this run derives (one per multi-disc set, named after the set's base title) are derived data: planned before cleaning, so they are kept and never cleaned, and rewritten after cleaning only when their contents changed (with a `rewrote playlist that differed` row detail) regardless of `--on-conflict`; a playlist whose contents did not change is reported as already current, and one whose disc set was cleaned away is removed with it. An existing `.m3u` whose own location is under INPUT (including through a symlinked output folder) is never deleted, and is rewritten only when it is the tool's own output for the discs it lists (bare disc-file names of the playlist's title in planner order); anything else (comments, reordering, foreign lines) is kept with a `playlist is under the input directory` skip row, and a read-only `.m3u` is refused with a warning. Any other `.m3u` in a cleaned folder is deleted like any stale file unless `--clean-exclude` protects it, and a symlinked `.m3u` is never written through. A dry run lists playlists only for disc folders that already exist on disk and never writes them |
 | `--max-depth <N>` | Limit the library scan depth. `1` = top level only. Omit for unlimited |
 | `--on-conflict <POLICY>`, `-f` | What to do when an output already exists. See [Conflict policy](#conflict-policy) |
@@ -1591,7 +1625,8 @@ Per-console targets:
 
 | Console | Target |
 |---|---|
-| GameCube, Wii | RVZ |
+| GameCube | RVZ |
+| Wii | RVZ. CDN dumps become a `.wad` |
 | Nintendo 3DS | Z3DS (`.zcci`, `.zcia`, ...), or an Azahar bundle with `--bundle`. An encrypted ROM is decrypted first when 3DS keys are available, and refused without keys unless `--allow-encrypted`. CDN dumps become a decrypted `.zcia` |
 | Switch | NSZ / XCZ; needs `prod.keys` |
 | Wii U | WUA. CDN dumps become a `.wua` |
@@ -1634,7 +1669,7 @@ the container is self-consistent, not that this source produced it.
 `organize` recognizes a 3DS CDN title folder without any flag. Its direct children are a `tmd` file (`tmd` or `tmd.<n>`), the content files (`00000000`, ...), and optionally a `cetk` or `.tik` ticket. A zip, 7z, tar, or rar archive that holds exactly one such title, at its root or in one folder, is recognized too. Each title becomes one decrypted `.zcia` in the 3DS output folder, named after the folder or archive.
 
 - A title without a ticket gets one forged from the title ID and checked against the content hash. Nothing is ever written into the input folder.
-- An archive that holds several CDN titles is skipped with a reason. A folder whose TMD is neither a 3DS nor a Wii U title is left alone.
+- An archive that holds several CDN titles is skipped with a reason. A folder whose TMD is neither a 3DS, a Wii U, nor a Wii title is left alone.
 - With `--move`, the title's files are deleted after the `.zcia` was written. An archive is deleted when every entry belonged to the title.
 - Excluding any file of a title with `--input-exclude` skips the whole title.
 - CDN dumps are not DAT-matched.
@@ -1647,6 +1682,17 @@ title, the same way `wup cdn-to-wua` reads it (see [wup](#wup-wii-u)). Each titl
 
 - A title without a ticket derives its key the same way `wup cdn-to-wua` does.
 - With `--move`, the title's files are deleted after the `.wua` was written. Files the `.wua` does not hold, such as an older `tmd.<N>` or a `notes.txt`, stay. An archive is deleted only when every entry went into the `.wua`.
+- CDN dumps are not DAT-matched.
+
+### Wii CDN dumps
+
+`organize` recognizes a Wii CDN title folder, or a zip, 7z, tar, or rar archive that holds one
+title, the same way `rvl cdn-to-wad` reads it (see [rvl](#rvl-wii)). Each title becomes one `.wad`
+in the Wii output folder, `Wii/<name>.wad`, named after the folder or archive.
+
+- A title needs the Wii common key, from the build or `--keys`, as with `rvl cdn-to-wad`.
+- A title without a ticket derives its key and gets a fakesigned ticket the same way `rvl cdn-to-wad` does. A console WAD manager may refuse that `.wad`.
+- With `--move`, the title's files are deleted after the `.wad` was written. Files the `.wad` does not hold, such as an older `tmd.<N>` or a `notes.txt`, stay. An archive is deleted only when every entry went into the `.wad`.
 - CDN dumps are not DAT-matched.
 
 ### 3DS bundles

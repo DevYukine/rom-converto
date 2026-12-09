@@ -116,6 +116,7 @@ const CONSOLES: Record<string, ConsoleRow[]> = {
 		{ id: "patch", name: "Apply patch", hint: "IPS/BPS/UPS/xdelta" },
 		{ id: "cdn2cia", name: "CDN → CIA", hint: "" },
 		{ id: "cdn2wua", name: "CDN → WUA", hint: "" },
+		{ id: "cdn2wad", name: "CDN → WAD", hint: "" },
 		{ id: "ticket", name: "Generate ticket", hint: "" },
 		{ id: "nx-merge", name: "Merge Switch NSP/XCI", hint: "→ super NSP/XCI" },
 		{ id: "nx-split", name: "Split Switch NSP/XCI", hint: "per-title" },

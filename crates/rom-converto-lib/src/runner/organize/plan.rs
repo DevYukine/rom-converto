@@ -638,8 +638,9 @@ async fn plan_unit(
 }
 
 /// A Keep plan converting a CDN title of `platform`, a 3DS title to a
-/// decrypted `.zcia` and a Wii U title to a `.wua`, named `basename`: the
-/// title folder's name, or the archive's without its extension.
+/// decrypted `.zcia`, a Wii U title to a `.wua`, and a Wii title to a
+/// `.wad`, named `basename`: the title folder's name, or the archive's
+/// without its extension.
 fn cdn_plan(
     index: usize,
     unit: &DatUnit,

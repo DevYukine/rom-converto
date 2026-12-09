@@ -293,3 +293,243 @@ pub fn make_fake_wii_iso_with_partition(n_clusters: usize) -> Vec<u8> {
 
     data
 }
+
+#[cfg(feature = "embedded-keys")]
+pub(crate) use wii_cdn::{WiiCdnContent, WiiCdnTitle, WiiTicketMode, write_wii_cdn_title};
+
+/// Synthetic Wii CDN (NUS) title folders: a `tmd` and `cetk` with the certs
+/// NUS appends, and encrypted contents named `{id:08x}`.
+#[cfg(feature = "embedded-keys")]
+mod wii_cdn {
+    use crate::nintendo::rvl::common_keys::common_key;
+    use crate::nintendo::wup::title_key_derive::derive_title_key;
+    use aes::{
+        Aes128,
+        cipher::{BlockModeEncrypt, KeyIvInit},
+    };
+    use block_padding::NoPadding;
+    use cbc::Encryptor;
+    use sha1::{Digest, Sha1};
+    use std::path::Path;
+
+    pub(crate) const TEST_VERSION: u16 = 0x0203;
+    const TICKET_TITLE_KEY: [u8; 16] = [
+        0xC0, 0xDE, 0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF, 0x10, 0x32, 0x54, 0x76, 0x98,
+        0xBA,
+    ];
+    const OTHER_TITLE_KEY: [u8; 16] = [0x5A; 16];
+    const TICKET_SIZE: usize = 0x2A4;
+    const TMD_HEADER_SIZE: usize = 0x1E4;
+    const TMD_RECORD_SIZE: usize = 0x24;
+    /// `(content id, index, size)`: ids differ from indexes, and the sizes
+    /// leave the encrypted file and the 0x40 slot at different lengths.
+    const CONTENTS: [(u32, u16, usize); 3] =
+        [(0x0000_0000, 0, 69), (0x0000_000a, 1, 4147), (3, 2, 48)];
+
+    #[derive(Clone, Copy)]
+    pub(crate) enum WiiTicketMode {
+        /// A `cetk` carrying the title key under common key 0.
+        Ticket,
+        /// No `cetk`; contents are encrypted under `derive_title_key(title_id)`.
+        NoTicketDerivedKey,
+        /// No `cetk`; contents are encrypted under a key nothing derives.
+        NoTicketOtherKey,
+    }
+
+    /// One content as the dump holds it.
+    pub(crate) struct WiiCdnContent {
+        pub id: u32,
+        /// The TMD size: the plaintext length.
+        pub size: usize,
+        /// The file bytes, `round_up(size, 16)` long.
+        pub encrypted: Vec<u8>,
+    }
+
+    /// The bytes a conversion of the written title must carry through.
+    pub(crate) struct WiiCdnTitle {
+        pub title_id: u64,
+        pub version: u16,
+        /// The TMD body, `0x1E4 + 0x24 * n` bytes, as the head of the `tmd` file.
+        pub tmd: Vec<u8>,
+        /// The 0x2A4 ticket at the head of `cetk`; empty without a ticket.
+        pub ticket: Vec<u8>,
+        /// CA00000001, 0x400 bytes.
+        pub ca_cert: Vec<u8>,
+        /// CP00000004, 0x300 bytes.
+        pub cp_cert: Vec<u8>,
+        /// XS00000003, 0x300 bytes; empty without a ticket.
+        pub xs_cert: Vec<u8>,
+        pub contents: Vec<WiiCdnContent>,
+    }
+
+    fn encrypt_in_place(key: &[u8; 16], iv: &[u8; 16], data: &mut [u8]) {
+        Encryptor::<Aes128>::new_from_slices(key, iv)
+            .unwrap()
+            .encrypt_padded::<NoPadding>(data, data.len())
+            .unwrap();
+    }
+
+    fn put(buf: &mut [u8], at: usize, bytes: &[u8]) {
+        buf[at..at + bytes.len()].copy_from_slice(bytes);
+    }
+
+    /// A certificate: signature type, signature, padding, issuer, key type,
+    /// name, key id, key, exponent, padding. `fill` makes the signature and
+    /// key bytes tell the certs apart. CA00000001 is signed RSA-4096 by
+    /// Root (0x400 bytes), the others RSA-2048 by the CA (0x300 bytes).
+    fn cert(issuer: &str, name: &str, fill: u8) -> Vec<u8> {
+        let (sig_type, sig_len): (u32, usize) = if issuer == "Root" {
+            (0x0001_0000, 0x200)
+        } else {
+            (0x0001_0001, 0x100)
+        };
+        let mut out = Vec::new();
+        out.extend_from_slice(&sig_type.to_be_bytes());
+        out.extend(std::iter::repeat_n(fill, sig_len));
+        out.resize(out.len() + 0x3C, 0);
+        let mut issuer_field = [0u8; 0x40];
+        put(&mut issuer_field, 0, issuer.as_bytes());
+        out.extend_from_slice(&issuer_field);
+        out.extend_from_slice(&1u32.to_be_bytes());
+        let mut name_field = [0u8; 0x40];
+        put(&mut name_field, 0, name.as_bytes());
+        out.extend_from_slice(&name_field);
+        out.extend_from_slice(&u32::from(fill).to_be_bytes());
+        out.extend(std::iter::repeat_n(fill ^ 0xFF, 0x100));
+        out.extend_from_slice(&0x0001_0001u32.to_be_bytes());
+        out.resize(out.len() + 0x34, 0);
+        out
+    }
+
+    fn content_plaintext(id: u32, size: usize) -> Vec<u8> {
+        (0..size)
+            .map(|i| (i as u8).wrapping_mul(7).wrapping_add(id as u8) ^ 0x3C)
+            .collect()
+    }
+
+    /// Write a small Wii CDN title into `dir` (created if missing) with the
+    /// raw CDN names `tmd`, `cetk` (ticket mode only) and `{id:08x}`.
+    pub(crate) fn write_wii_cdn_title(
+        dir: &Path,
+        title_id: u64,
+        mode: WiiTicketMode,
+    ) -> WiiCdnTitle {
+        std::fs::create_dir_all(dir).unwrap();
+        let title_key = match mode {
+            WiiTicketMode::Ticket => TICKET_TITLE_KEY,
+            WiiTicketMode::NoTicketDerivedKey => derive_title_key(title_id).unwrap(),
+            WiiTicketMode::NoTicketOtherKey => OTHER_TITLE_KEY,
+        };
+
+        let ca_cert = cert("Root", "CA00000001", 0xA1);
+        let cp_cert = cert("Root-CA00000001", "CP00000004", 0xC2);
+        let xs_cert = cert("Root-CA00000001", "XS00000003", 0x53);
+        assert_eq!(
+            (ca_cert.len(), cp_cert.len(), xs_cert.len()),
+            (0x400, 0x300, 0x300)
+        );
+
+        let mut tmd = vec![0u8; TMD_HEADER_SIZE + CONTENTS.len() * TMD_RECORD_SIZE];
+        tmd[0..4].copy_from_slice(&0x0001_0001u32.to_be_bytes());
+        tmd[4..0x104].fill(0x66);
+        put(&mut tmd, 0x140, b"Root-CA00000001-CP00000004");
+        put(&mut tmd, 0x184, &0x0000_0001_0000_0023u64.to_be_bytes());
+        tmd[0x18C..0x194].copy_from_slice(&title_id.to_be_bytes());
+        put(&mut tmd, 0x19C, &1u16.to_be_bytes());
+        tmd[0x1DC..0x1DE].copy_from_slice(&TEST_VERSION.to_be_bytes());
+        tmd[0x1DE..0x1E0].copy_from_slice(&(CONTENTS.len() as u16).to_be_bytes());
+
+        let mut contents = Vec::new();
+        for (slot, &(id, index, size)) in CONTENTS.iter().enumerate() {
+            let plain = content_plaintext(id, size);
+            let digest: [u8; 20] = Sha1::digest(&plain).into();
+            let at = TMD_HEADER_SIZE + slot * TMD_RECORD_SIZE;
+            tmd[at..at + 4].copy_from_slice(&id.to_be_bytes());
+            tmd[at + 4..at + 6].copy_from_slice(&index.to_be_bytes());
+            tmd[at + 6..at + 8].copy_from_slice(&1u16.to_be_bytes());
+            tmd[at + 8..at + 16].copy_from_slice(&(size as u64).to_be_bytes());
+            tmd[at + 16..at + 36].copy_from_slice(&digest);
+
+            let mut encrypted = plain;
+            encrypted.resize(size.next_multiple_of(16), 0);
+            let mut iv = [0u8; 16];
+            iv[..2].copy_from_slice(&index.to_be_bytes());
+            encrypt_in_place(&title_key, &iv, &mut encrypted);
+            std::fs::write(dir.join(format!("{id:08x}")), &encrypted).unwrap();
+            contents.push(WiiCdnContent {
+                id,
+                size,
+                encrypted,
+            });
+        }
+        let mut tmd_file = tmd.clone();
+        tmd_file.extend_from_slice(&cp_cert);
+        tmd_file.extend_from_slice(&ca_cert);
+        std::fs::write(dir.join("tmd"), tmd_file).unwrap();
+
+        let (ticket, xs_cert) = if matches!(mode, WiiTicketMode::Ticket) {
+            let mut ticket = vec![0u8; TICKET_SIZE];
+            ticket[0..4].copy_from_slice(&0x0001_0001u32.to_be_bytes());
+            ticket[4..0x104].fill(0x77);
+            put(&mut ticket, 0x140, b"Root-CA00000001-XS00000003");
+            ticket[0x180..0x1BC].fill(0x21);
+            let mut iv = [0u8; 16];
+            iv[..8].copy_from_slice(&title_id.to_be_bytes());
+            let mut encrypted_key = title_key;
+            encrypt_in_place(&common_key(0).unwrap().unwrap(), &iv, &mut encrypted_key);
+            put(&mut ticket, 0x1BF, &encrypted_key);
+            put(&mut ticket, 0x1D0, &0x1122_3344_5566_7788u64.to_be_bytes());
+            put(&mut ticket, 0x1D8, &0x0BAD_CAFEu32.to_be_bytes());
+            put(&mut ticket, 0x1DC, &title_id.to_be_bytes());
+            put(&mut ticket, 0x1E4, &0xFFFFu16.to_be_bytes());
+            put(&mut ticket, 0x1E6, &TEST_VERSION.to_be_bytes());
+            ticket[0x222..0x262].fill(0xFF);
+            let mut cetk = ticket.clone();
+            cetk.extend_from_slice(&xs_cert);
+            cetk.extend_from_slice(&ca_cert);
+            std::fs::write(dir.join("cetk"), cetk).unwrap();
+            (ticket, xs_cert)
+        } else {
+            (Vec::new(), Vec::new())
+        };
+
+        WiiCdnTitle {
+            title_id,
+            version: TEST_VERSION,
+            tmd,
+            ticket,
+            ca_cert,
+            cp_cert,
+            xs_cert,
+            contents,
+        }
+    }
+
+    #[test]
+    fn the_fixture_writes_what_a_wii_cdn_dump_holds() {
+        let dir = tempfile::tempdir().unwrap();
+        let title = write_wii_cdn_title(dir.path(), 0x0001_0001_5241_4241, WiiTicketMode::Ticket);
+        let parsed = crate::nintendo::rvl::models::tmd::WiiTmd::parse(&title.tmd).unwrap();
+        assert_eq!(parsed.title_id, title.title_id);
+        assert_eq!(parsed.title_version, TEST_VERSION);
+        let sizes: Vec<_> = parsed
+            .contents
+            .iter()
+            .map(|c| (c.content_id, c.index, c.size))
+            .collect();
+        assert_eq!(sizes, [(0, 0, 69), (0xa, 1, 4147), (3, 2, 48)]);
+        assert_eq!(
+            std::fs::read(dir.path().join("tmd")).unwrap().len(),
+            title.tmd.len() + 0x700
+        );
+        assert_eq!(
+            std::fs::read(dir.path().join("cetk")).unwrap().len(),
+            0x2A4 + 0x700
+        );
+        for content in &title.contents {
+            let file = std::fs::read(dir.path().join(format!("{:08x}", content.id))).unwrap();
+            assert_eq!(file, content.encrypted);
+            assert_eq!(file.len(), content.size.next_multiple_of(16));
+        }
+    }
+}

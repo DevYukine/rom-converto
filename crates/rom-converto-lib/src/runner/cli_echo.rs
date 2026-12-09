@@ -776,6 +776,10 @@ const PATH_FLAGS: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "rvl cdn-to-wad",
+        &["cleanup", "keys", "on_conflict", "output_dir", "recursive"],
+    ),
+    (
         "rvl compress",
         &[
             "chunk_size",

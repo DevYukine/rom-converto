@@ -8,6 +8,7 @@ use crate::dat::units::DatUnit;
 use crate::info::DetectedConsole;
 use crate::nintendo::ctr::models::signature::SignatureType;
 use crate::nintendo::ctr::{check_metadata_size, is_ticket_file, probe_cdn_title, read_tmd_title};
+use crate::nintendo::rvl::wad::{read_wii_tmd, wad_names};
 use crate::nintendo::wup::nus::layout::{file_names, packed_names, pick_nus_names};
 use crate::nintendo::wup::nus::read_tmd_file;
 use crate::util::archive::{
@@ -25,6 +26,7 @@ use std::path::{Path, PathBuf};
 pub(crate) enum Platform {
     Ctr,
     Wup,
+    Rvl,
 }
 
 /// How the titles of one [`Platform`] convert.
@@ -54,14 +56,23 @@ const TARGETS: &[Target] = &[
         console: DetectedConsole::Wup,
         name: "Wii U",
     },
+    Target {
+        platform: Platform::Rvl,
+        op: "rvl.cdn_to_wad",
+        ext: "wad",
+        console: DetectedConsole::Rvl,
+        name: "Wii",
+    },
 ];
 
 impl Platform {
-    /// The platform of a title ID, by its high 16 bits.
+    /// The platform of a title ID, by its high 16 bits, or its high 32 for
+    /// the Wii and vWii system titles.
     fn of(title_id: u64) -> Option<Self> {
-        match title_id >> 48 {
-            0x0004 => Some(Self::Ctr),
-            0x0005 => Some(Self::Wup),
+        match (title_id >> 48, title_id >> 32) {
+            (0x0004, _) => Some(Self::Ctr),
+            (0x0005, _) => Some(Self::Wup),
+            (0x0001, _) | (_, 0x0000_0001 | 0x0000_0007) => Some(Self::Rvl),
             _ => None,
         }
     }
@@ -148,11 +159,12 @@ pub(super) struct FolderTitle {
 }
 
 /// Probes the direct children of `dir` for a CDN title. The Wii U picker
-/// takes the TMD, its names holding the 3DS ones, and the title ID in its
-/// header picks the platform: a 3DS title is read as the 3DS conversion
-/// reads it, and a Wii U title claims exactly what its `.wua` packs.
-/// `None` when no file is a TMD, its title is for another console, or a
-/// Wii U title's first content is missing.
+/// takes the TMD, its names holding the 3DS and Wii ones, and the title ID
+/// in its header picks the platform: a 3DS title is read as the 3DS
+/// conversion reads it, a Wii U title claims exactly what its `.wua` packs,
+/// and a Wii title exactly what its `.wad` reads. `None` when no file is a
+/// TMD, its title is for another console, a Wii U title's first content is
+/// missing, or a Wii title has none of its contents.
 ///
 /// # Errors
 /// Errors when `dir` cannot be listed or the TMD or ticket cannot be read,
@@ -163,32 +175,33 @@ pub(super) fn probe_folder(dir: &Path) -> Result<Option<FolderTitle>> {
         return Ok(None);
     };
     let tmd_path = dir.join(picked.tmd);
-    Ok(match tmd_platform(&tmd_path)? {
-        Some(Platform::Ctr) => probe_cdn_title(dir)?.map(|title| FolderTitle {
-            tmd_path: title.tmd_path,
-            files: title
-                .ticket_path
-                .into_iter()
-                .chain(title.content_paths)
-                .collect(),
-        }),
-        Some(Platform::Wup) => {
-            let tmd = read_tmd_file(&tmd_path)?;
-            packed_names(&names, &picked, &tmd).map(|packed| FolderTitle {
-                files: packed
+    let packed = match tmd_platform(&tmd_path)? {
+        Some(Platform::Ctr) => {
+            return Ok(probe_cdn_title(dir)?.map(|title| FolderTitle {
+                tmd_path: title.tmd_path,
+                files: title
+                    .ticket_path
                     .into_iter()
-                    .filter(|&name| name != picked.tmd)
-                    .map(|name| dir.join(name))
+                    .chain(title.content_paths)
                     .collect(),
-                tmd_path,
-            })
+            }));
         }
+        Some(Platform::Wup) => packed_names(&names, &picked, &read_tmd_file(&tmd_path)?),
+        Some(Platform::Rvl) => wad_names(&names, &picked, &read_wii_tmd(&tmd_path)?),
         None => None,
-    })
+    };
+    Ok(packed.map(|packed| FolderTitle {
+        files: packed
+            .into_iter()
+            .filter(|&name| name != picked.tmd)
+            .map(|name| dir.join(name))
+            .collect(),
+        tmd_path,
+    }))
 }
 
 /// Replaces the files of each CDN title folder (a folder whose direct
-/// children hold a 3DS or Wii U TMD) with one unit at the position of its
+/// children hold a 3DS, Wii U, or Wii TMD) with one unit at the position of its
 /// first file, claiming exactly the files [`probe_folder`] says the
 /// conversion reads. Other folders keep their files as they were. Returns the
 /// warnings for folders whose TMD could not be read or whose metadata is
@@ -266,7 +279,7 @@ pub(super) struct ArchivedTitle {
 
 /// What an archive holds in CDN titles.
 pub(super) enum ArchiveProbe {
-    /// No 3DS or Wii U title among the first two TMDs.
+    /// No 3DS, Wii U, or Wii title among the first two TMDs.
     NotCdn,
     One(ArchivedTitle),
     /// A title next to another title of any console; one archive converts
@@ -281,8 +294,8 @@ pub(super) enum ArchiveProbe {
 /// whatever console its title is for.
 ///
 /// # Errors
-/// Errors when the archive cannot be listed, a TMD or 3DS ticket entry is
-/// oversized, a TMD cannot be extracted or parsed, or `cancel` fires.
+/// Errors when the archive cannot be listed, a TMD or 3DS or Wii ticket
+/// entry is oversized, a TMD cannot be extracted or parsed, or `cancel` fires.
 pub(super) fn probe_archive(path: &Path, cancel: &CancelToken) -> Result<ArchiveProbe> {
     let members = list_members_with(path, cancel)?;
     let mut folders: BTreeMap<&str, Vec<(&str, usize)>> = BTreeMap::new();
@@ -347,6 +360,17 @@ pub(super) fn probe_archive(path: &Path, cancel: &CancelToken) -> Result<Archive
                 // A name the archive holds twice is read once; its twin stays.
                 claimed.extend(packed.into_iter().filter_map(index_of));
                 (Platform::Wup, tmd.title_id, tmd.title_version)
+            }
+            Some(Platform::Rvl) => {
+                let tmd = read_wii_tmd(&tmd_path)?;
+                let Some(packed) = wad_names(&names, &picked, &tmd) else {
+                    continue;
+                };
+                if let Some(ticket) = picked.ticket.and_then(&index_of) {
+                    check_metadata_size(Path::new(&members[ticket].name), members[ticket].size)?;
+                }
+                claimed.extend(packed.into_iter().filter_map(index_of));
+                (Platform::Rvl, tmd.title_id, tmd.title_version)
             }
             None => continue,
         };
@@ -462,6 +486,22 @@ mod tests {
             .collect();
         files.sort();
         files.into_iter().map(DatUnit::File).collect()
+    }
+
+    #[test]
+    fn title_ids_pick_their_platform() {
+        for (title_id, platform) in [
+            (0x0001_0001_5241_4241, Some(Platform::Rvl)),
+            (0x0000_0001_0000_0002, Some(Platform::Rvl)),
+            (0x0000_0007_0000_0002, Some(Platform::Rvl)),
+            (BASE_TID, Some(Platform::Ctr)),
+            (0x0005_0000_1010_1000, Some(Platform::Wup)),
+            (0x0003_0004_4B42_4F41, None),
+            (0x0000_0000_0000_0000, None),
+            (0x0000_0002_0000_0001, None),
+        ] {
+            assert_eq!(Platform::of(title_id), platform, "{title_id:016x}");
+        }
     }
 
     /// A ticket larger than any real one is never read whole later: the

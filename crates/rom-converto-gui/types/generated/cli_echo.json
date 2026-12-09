@@ -270,6 +270,14 @@
       "psx",
       "to-pbp"
     ],
+    "rvl.cdn-to-wad": [
+      "rvl",
+      "cdn-to-wad"
+    ],
+    "rvl.cdn_to_wad": [
+      "rvl",
+      "cdn-to-wad"
+    ],
     "rvl.compress": [
       "rvl",
       "compress"
@@ -1561,6 +1569,20 @@
       "splash",
       "title"
     ],
+    "rvl.cdn-to-wad": [
+      "cleanup",
+      "keys",
+      "on_conflict",
+      "output_dir",
+      "recursive"
+    ],
+    "rvl.cdn_to_wad": [
+      "cleanup",
+      "keys",
+      "on_conflict",
+      "output_dir",
+      "recursive"
+    ],
     "rvl.compress": [
       "chunk_size",
       "delete_source",
@@ -1817,6 +1839,8 @@
     "psp.to_iso": "positional",
     "psx.to-pbp": "positional",
     "psx.to_pbp": "positional",
+    "rvl.cdn-to-wad": "positional",
+    "rvl.cdn_to_wad": "positional",
     "rvl.compress": "positional",
     "rvl.convert": "positional",
     "rvl.decompress": "positional",
