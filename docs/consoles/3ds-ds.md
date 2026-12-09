@@ -1,0 +1,331 @@
+# Nintendo 3DS and DS: CIA, CCI, Z3DS, bundles and NDS
+
+rom-converto decrypts, encrypts, converts, compresses and verifies Nintendo 3DS ROMs with the `ctr` command. It reads `.cia`, `.3ds`/`.cci`, `.cxi` and `.3dsx` files and CDN content, writes Z3DS archives, and packs a game with its update and DLC into one Azahar bundle. The `ntr` command encrypts and decrypts the KEY1 secure area of Nintendo DS ROMs.
+
+| | |
+|---|---|
+| Recommended format | A `.bcci` bundle of Z3DS members, for Azahar. See [Recommended formats](../formats.md#recommended-formats). |
+| Key files | None in normal builds, which embed the 3DS and DS keys. Keyless builds need `aes_keys.txt` (3DS) or a Blowfish table file (DS). Seeds come from `seeddb.bin`, then the CDN. See [Files by console](../keys.md#files-by-console) and [3DS seeds](../keys.md#3ds-seeds). |
+| CLI commands | [`ctr`](#ctr-command), [`ntr`](#ntr-command) |
+| In the app | 3DS: Compress, Extract, Verify, Decrypt, Encrypt, Convert. Nintendo DS: Decrypt, Encrypt. Tools: Bundle 3DS ROM (Azahar), Unbundle 3DS ROM, CDN to CIA, Generate ticket. |
+
+- [Decrypt a CIA, .3ds or CCI](#decrypt-a-cia-3ds-or-cci)
+- [Encrypt a decrypted CIA, .3ds, CCI or CXI](#encrypt-a-decrypted-cia-3ds-cci-or-cxi)
+- [Convert CIA to CCI and back](#convert-cia-to-cci-and-back)
+- [Compress a 3DS ROM to Z3DS](#compress-a-3ds-rom-to-z3ds)
+- [Decompress Z3DS](#decompress-z3ds)
+- [Bundle a game with its update and DLC for Azahar](#bundle-a-game-with-its-update-and-dlc-for-azahar)
+- [Unbundle an Azahar bundle](#unbundle-an-azahar-bundle)
+- [Convert CDN content to CIA](#convert-cdn-content-to-cia)
+- [Verify and inspect a 3DS ROM](#verify-and-inspect-a-3ds-rom)
+- [Decrypt or encrypt a Nintendo DS ROM](#decrypt-or-encrypt-a-nintendo-ds-rom)
+
+## Common tasks
+
+### Decrypt a CIA, .3ds or CCI
+
+`ctr decrypt` decrypts an encrypted `.cia`, `.3ds`, `.cci` or `.cxi` for emulator use. The format is detected automatically. Seeds come from every `seeddb.bin` in the search folders, otherwise from Nintendo's API. Pass `--seeddb` to use only one file and skip the fetch.
+
+```sh
+# Decrypt an encrypted CIA
+rom-converto ctr decrypt game.cia
+
+# Decrypt a .3ds ROM with an explicit seed database
+rom-converto ctr decrypt game.3ds --seeddb seeddb.bin
+```
+
+### Encrypt a decrypted CIA, .3ds, CCI or CXI
+
+`ctr encrypt` is the inverse of the decrypted output. See the [`ctr` notes](#ctr-command) for what it rewrites.
+
+```sh
+# Encrypt a decrypted ROM
+rom-converto ctr encrypt game.cia
+```
+
+### Convert CIA to CCI and back
+
+`ctr convert` converts between `.cia` and `.cci`/`.3ds`. The direction is detected from the input. A CIA output is unsigned with a zero title key: it works on CFW and in emulators, not on stock hardware. A `.3ds` output is padded to the next cartridge size. Pass `--trim` to end it after the last partition.
+
+```sh
+# CIA to CCI
+rom-converto ctr convert game.cia
+
+# CCI to CIA
+rom-converto ctr convert game.cci
+
+# CIA to a trimmed CCI
+rom-converto ctr convert game.cia --trim
+```
+
+### Compress a 3DS ROM to Z3DS
+
+`ctr compress` writes a Z3DS file (seekable zstd). An encrypted ROM is refused by default. Pass `--decrypt` to decrypt and compress in one run.
+
+```sh
+# Compress a decrypted ROM
+rom-converto ctr compress game.3ds
+
+# Decrypt and compress an encrypted ROM in one run
+rom-converto ctr compress game.cia --decrypt
+
+# Use the maximum zstd level
+rom-converto ctr compress game.3ds --level 22
+```
+
+### Decompress Z3DS
+
+`ctr decompress` restores the original ROM from a Z3DS file (`.zcia`, `.zcci`, `.zcxi`, `.z3dsx`).
+
+```sh
+# Restore the original ROM
+rom-converto ctr decompress game.zcci
+```
+
+### Bundle a game with its update and DLC for Azahar
+
+`ctr bundle` packs a main ROM and CIA files into one Azahar bundle, so the game, update and DLC load from a single file. Every member must be decrypted. The recommended set is a `.zcci` main with `.zcia` update and DLC, which gives a `.bcci`. See [Bundles](#bundles) for the rules. To build bundles from a whole library, see [3DS bundles](../organize.md#3ds-bundles).
+
+```sh
+# Bundle a game with its update and DLC
+rom-converto ctr bundle game.cci update.cia dlc.cia
+
+# Bundle Z3DS members into a named .bcci
+rom-converto ctr bundle game.zcci update.zcia -o game.bcci
+
+# Bundle CIAs only, which gives a .bcia
+rom-converto ctr bundle update.cia dlc.cia
+```
+
+### Unbundle an Azahar bundle
+
+`ctr unbundle` extracts every member of a `.bcia`, `.bcci` or `.bcxi` into a directory.
+
+```sh
+# Extract all members
+rom-converto ctr unbundle game.bcci --output-dir ./members
+```
+
+### Convert CDN content to CIA
+
+`ctr cdn-to-cia` builds a `.cia` from a CDN title folder or a single-title archive. Add `--ensure-ticket-exists` when the folder has no ticket. `ctr generate-cdn-ticket` writes only the `.tik` file. To handle CDN dumps in a whole library, see [3DS CDN dumps](../organize.md#3ds-cdn-dumps).
+
+```sh
+# Convert a CDN title folder to CIA
+rom-converto ctr cdn-to-cia ./cdn_title
+
+# Convert, forge a missing ticket, then decrypt the CIA
+rom-converto ctr cdn-to-cia ./cdn_title --ensure-ticket-exists --decrypt
+
+# Convert every title folder and archive inside a folder
+rom-converto ctr cdn-to-cia ./cdn_titles -R --output-dir ./cia
+```
+
+### Verify and inspect a 3DS ROM
+
+`ctr verify` checks `.cia` legitimacy or `.3ds`/`.cci` NCCH integrity. Add `--full` to also check content hashes against the TMD (CIA only, slower). `ctr info` prints 3DS metadata. See [`info`](../library-tools.md#info-command).
+
+```sh
+# Verify a ROM
+rom-converto ctr verify game.cia
+
+# Also verify content hashes
+rom-converto ctr verify game.cia --full
+
+# Inspect metadata
+rom-converto ctr info game.cia
+```
+
+### Decrypt or encrypt a Nintendo DS ROM
+
+`ntr decrypt` and `ntr encrypt` process the KEY1 secure area of a `.nds` ROM. Normal builds embed the DS keys. A keyless build needs a file that holds the Blowfish table, given with `--keys`. See [`ntr` command](#ntr-command) for details.
+
+```sh
+# Decrypt a DS ROM
+rom-converto ntr decrypt game.nds
+
+# Encrypt a decrypted DS ROM
+rom-converto ntr encrypt game.nds
+
+# Decrypt every .nds in a folder
+rom-converto ntr decrypt ./roms -R --output-dir ./decrypted
+
+# Decrypt in a keyless build, with the Blowfish table from a BIOS dump
+rom-converto ntr decrypt game.nds --keys bios7.bin
+```
+
+For batch runs on many files, see [Batch conversion](../batch-conversion.md).
+
+## Desktop app
+
+### Bundle and unbundle 3DS ROMs
+
+**Bundle 3DS ROM (Azahar)** stages every selected file into one job and packs them
+into an Azahar bundle: one CCI/3DS or CXI main (or the Z3DS variants `.zcci`/`.zcxi`)
+plus CIA/ZCIA titles such as updates and DLC. Members must be decrypted; encrypted members are refused. The bundle is written to the chosen directory, or next
+to the main ROM as `<main ROM name>.bcci` (`.bcxi` with a CXI main, `.bcia` with
+none) when no directory is set. A filename chosen in the File row must end in the
+bundle extension the members produce. See [Bundle ROMs](#bundle-roms) for the member limit and Azahar version.
+
+**Unbundle 3DS ROM** extracts every member of a `.bcia`/`.bcci`/`.bcxi` file into a
+directory, defaulting to `<stem>_unbundled` beside the input. It also reads a bundle
+inside an archive. Both pages support
+output directory, conflicts, and dry run. Unbundle does not offer Rename because
+its output is a directory. It refuses a bundle with more than 50 members, and an
+existing file at the output path needs Overwrite. Overwrite if invalid acts as Skip.
+
+### Convert CDN to CIA
+
+Under Tools, **Convert CDN to CIA** takes a CDN title folder or an archive (`.zip`, `.7z`, `.rar`, `.tar`, `.tar.gz`, `.tgz`) that holds one title. Each dropped or browsed archive is one job, and a dropped folder is one job too. With **Recursive** on, that job converts every title folder and title archive directly inside the folder.
+
+## Format notes
+
+### Z3DS
+
+Z3DS uses seekable zstd around a 3DS ROM. See [Compress a 3DS ROM to Z3DS](#compress-a-3ds-rom-to-z3ds) and the [`ctr` notes](#ctr-command) for the encryption rules.
+`ctr decompress`, `ctr encrypt`, and `ctr decrypt` use the matching ROM extension.
+A trimmed `.3ds` still carries the full card size in its header, so
+`ctr info` reports the padded size rather than the file size. Z3DS files end with a
+seek table; `ctr info` reads only the frames it needs through that table and rejects a
+payload without one.
+
+`organize` differs from `ctr compress` on encrypted input: it decrypts an encrypted
+`.cia`, `.3ds`, or `.cci` first when 3DS keys are available, and refuses it without keys
+unless `--allow-encrypted`. It also turns a CDN title (a folder or a single-title archive
+with a `tmd`, content files, and an optional ticket) into a decrypted `.zcia`, forging a
+missing ticket from the title ID (see [3DS CDN dumps](../organize.md#3ds-cdn-dumps)). A Wii U CDN title
+becomes a `.wua` (see [Wii U CDN dumps](../organize.md#wii-u-cdn-dumps)).
+
+### Bundle ROMs
+
+`.bcia`, `.bcci`, and `.bcxi` are Azahar bundle containers: a plain uncompressed tar
+of decrypted ROM members. A bundle holds one bootable main (CCI/3DS or CXI, or the
+Z3DS variants `.zcci`/`.zcxi`) plus CIA/ZCIA titles such as updates, DLC, or
+system content, 50 members in total (49 CIAs plus a main, or 50 in a `.bcia`). The
+extension follows the main ROM and is `.bcia` when there is none. Azahar boots the
+main ROM and simulates the bundled CIAs as installed, so a game and its extra titles
+load from one file without installing anything, also in Azahar's libretro core. A `.bcia` has no main; Azahar installs
+its CIAs in one step. Bundles load in
+[Azahar 2127.0](https://github.com/azahar-emu/azahar/releases/tag/2127.0) or later; the
+layout is described in [Azahar PR #2369](https://github.com/azahar-emu/azahar/pull/2369).
+A bundle of Z3DS members is the recommended way to keep a 3DS game for emulation (see
+[Recommended formats](../formats.md#recommended-formats)). Bundles are emulator-only: a real 3DS
+cannot load them. `ctr bundle` packs members into a bundle and `ctr unbundle` extracts
+them. `organize --bundle` builds bundles from a library: a base game with its newest
+update and DLC, one bundle per base, and it merges newer updates or DLC into a bundle
+already in the output (see [3DS bundles](../organize.md#3ds-bundles)).
+
+## Command reference
+
+### `ctr` command
+
+```sh
+rom-converto ctr <SUBCOMMAND> <INPUT> [OUTPUT]
+```
+
+| Subcommand | Description |
+|---|---|
+| `cdn-to-cia <CDN_DIR> [OUTPUT]` | Convert a CDN directory or single-title archive to `.cia` |
+| `generate-cdn-ticket <CDN_DIR> [OUTPUT]` | Generate a `.tik` ticket from CDN content |
+| `decrypt <INPUT> [OUTPUT]` | Decrypt an encrypted ROM for emulator use |
+| `encrypt <INPUT> [OUTPUT]` | Encrypt a decrypted `.cia`, `.3ds`, `.cci`, or `.cxi` |
+| `compress <INPUT> [OUTPUT]` | Compress a ROM to Z3DS; with `--decrypt`, an encrypted ROM too |
+| `decompress <INPUT> [OUTPUT]` | Decompress a Z3DS file back to the original ROM |
+| `convert <INPUT> [OUTPUT]` | Convert between `.cia` and `.cci`/`.3ds`, direction auto-detected |
+| `bundle <INPUT>... [-o OUTPUT]` | Pack ROM members into one Azahar `.bcia`/`.bcci`/`.bcxi` bundle |
+| `unbundle <INPUT> [--output-dir DIR]` | Extract every member of a bundle into a directory |
+| `verify <INPUT>` | Verify `.cia` legitimacy or `.3ds`/`.cci` NCCH integrity |
+| `info <INPUT>` | Inspect 3DS metadata. See [`info`](../library-tools.md#info-command) |
+
+Format-specific flags. The shared conflict, recursion, template and report flags are covered in [Common output and batch flags](../cli.md#common-output-and-batch-flags).
+
+| Flag | Applies to | Description |
+|---|---|---|
+| `--output-dir <DIR>` | `cdn-to-cia`, `decrypt`, `encrypt`, `compress`, `decompress`, `convert` | Write outputs under this directory instead of beside each input |
+| `-o, --output <FILE>` | `bundle` | Output bundle file path. Defaults to `<main ROM name>.bcci`, `.bcxi`, or `.bcia` next to the main ROM |
+| `--output-dir <DIR>` | `unbundle` | Directory to extract members into. Defaults to `<input name>_unbundled` next to the input |
+| `-C, --cleanup` | `cdn-to-cia` | Remove original CDN files after conversion. See the notes below |
+| `-T, --ensure-ticket-exists` | `cdn-to-cia` | Generate a ticket file if one is not found. See the notes below |
+| `-D, --decrypt` | `cdn-to-cia` | Also decrypt the CIA after creation |
+| `-Z, --compress` | `cdn-to-cia` | Also compress the CIA to `.zcia` after creation. Needs `--decrypt`, because an encrypted CIA is refused |
+| `-l, --level <LEVEL>` | `compress` | Zstd compression level 0..=22 (0 = library default, 22 = maximum ratio) |
+| `--decrypt` | `compress` | Decrypt an encrypted ROM, then compress it. See the notes below |
+| `--allow-encrypted` | `compress` | Compress even if the input ROM appears encrypted. See the notes below |
+| `--trim` | `convert` | End the `.3ds`/`.cci` output after the last partition. See the notes below |
+| `--delete-source` | `compress`, `decompress` | Delete the input after its output was written. See [Delete sources after conversion](../batch-conversion.md#delete-sources-after-conversion) |
+| `--verify-after` | `compress`, `decompress` | Delete a source only after its output passed its check. Needs `--delete-source`. See [Delete sources after conversion](../batch-conversion.md#delete-sources-after-conversion) |
+| `--full` | `verify` | Also verify content hashes against the TMD (CIA only, slower). `--verify-content` is an alias |
+| `--keys <FILE>` | `cdn-to-cia`, `generate-cdn-ticket`, `compress` (with `--decrypt`), `decrypt`, `encrypt`, `verify`, `convert`, `info` | `aes_keys.txt` or another console key file. See [Key files](../keys.md#the---keys-flag) |
+| `--seeddb <FILE>` | `cdn-to-cia`, `compress`, `decrypt`, `encrypt`, `info` | Use only this `seeddb.bin` for seeds, with no CDN fetch. Needs `--decrypt` on `compress`. See [3DS seeds](../keys.md#3ds-seeds) |
+
+**Notes**
+
+- `--cleanup` on an archive deletes it only after the CIA was written, and only when it holds nothing but the title. Otherwise the archive is kept. A multi-volume rar set is always kept.
+- `--ensure-ticket-exists` checks the generated key against the content. The conversion fails with a clear error when it cannot decrypt, instead of writing a broken CIA. On an archive, the ticket is generated for that conversion only, and the archive is never changed.
+- `--decrypt` on `compress` gives the same output as `ctr decrypt` then `ctr compress`. The decrypted copy goes into a private `.rom-converto-*` folder next to the output, so it needs free space for about one more copy of the ROM, which the free-space check counts. The folder is removed on success, error, and cancel. A ROM that is already decrypted, and `.3dsx`, compress directly with no temp file.
+- `--allow-encrypted` on `compress`: by default an encrypted ROM is refused. Pass `--decrypt` or run `ctr decrypt` first. A DSiWare CIA has no NCCH, so its encryption state cannot be detected and it needs this flag, together with `--decrypt` when it is still encrypted.
+- `--trim` on `convert` ends the `.3ds`/`.cci` output after the last partition instead of padding it with `0xFF` to the next cartridge size. The header keeps the full card size, so emulators and loaders still accept the file. It is ignored for CIA output.
+- `CDN_DIR` can also be a `.zip`, `.7z`, `.rar`, `.tar`, `.tar.gz`, or `.tgz` archive. It must hold exactly one 3DS CDN title, at its root or in one folder. The CIA is named after the archive without its extension, so `Game.zip` and `Game.tar.gz` both give `Game.cia`. An archive with no title or with several titles fails with an error that names it.
+- With `-R`, `cdn-to-cia` converts every title folder and every such archive directly inside `CDN_DIR`. Deeper folders are not scanned. If a title folder and an archive would write the same output, the second one is skipped. An archive that is not a single CDN title fails on its own, and the rest of the batch still converts.
+- Generated tickets from `generate-cdn-ticket` use placeholder values and only work on modded consoles and emulators. `cdn-to-cia` checks a generated ticket's key against the content and fails with a clear error when it cannot decrypt, so supply the real ticket (cetk) for titles whose key is not derivable.
+- `decrypt` and `encrypt` support `.cia`, `.3ds`, `.cci`, and `.cxi`, with the format detected automatically. Every `seeddb.bin` in the search folders resolves seeds locally, otherwise the seed is fetched from Nintendo's API.
+- `encrypt` is the inverse of the tool's decrypted output. It rewrites CIA TMD hashes and content flags as it wraps content with the ticket title key, so encrypted CIA bytes may differ from an original source even when decrypting back to the same plaintext.
+- `decrypt` sets the NoCrypto flag and clears the fixed-key and seed flags, keeping every other NCCH flag such as ManualDisclosure. A `.3ds` or `.cci` decrypted by this version therefore encrypts back byte for byte unless it uses seed or fixed-key crypto. A `.cxi` does too, except for bytes past its last section, which decrypt drops.
+- `compress` inspects the crypto flags and refuses an input that still looks encrypted, pointing you to `--decrypt` or `ctr decrypt`, unless you pass `--allow-encrypted`. With `--decrypt`, cancel stops both the decrypt and the compress stage, including the initial copy of a `.3ds` or `.cci`.
+- `convert` produces an unsigned CIA with a zero title key, compatible with CFW and emulators but not installable on stock hardware.
+
+#### Bundles
+
+`ctr bundle` packs ROM members into one bundle: `.bcci` for a CCI/3DS main, `.bcxi` for a
+CXI main, `.bcia` when there is no main. See [Bundle ROMs](#bundle-roms) for the member
+limit, the Azahar version and what bundles are for. Every member must be decrypted; an
+encrypted member is refused, so run `ctr decrypt` first. Keep the CIA or `.3ds` for real hardware.
+
+Default outputs:
+
+- Bundle: `<main ROM name>.bcci` (or `.bcxi`/`.bcia`) beside the main ROM.
+- Unbundle: a `<input name>_unbundled` directory beside the input.
+- An explicit `-o` (bundle) or `--output-dir` (unbundle) overrides both. A bundle `-o`
+  must end in the bundle extension the member set produces (`.bcci`, `.bcxi`, or
+  `.bcia`); any other output is rejected.
+
+`ctr unbundle` writes every member under its own name into the output directory. Neither
+command supports recursion, reports, output templates, or a positional output. Unbundle
+rejects `rename` when its output directory already holds files, because the members
+have no numbered names to move to. An existing file at the output path needs
+`overwrite`, which refuses an output path that is the input itself as an invalid argument.
+Unbundle refuses a bundle with more than 50 members. `overwrite-invalid`
+acts as `skip` because these commands do not verify existing outputs. With `overwrite`, unbundle writes
+into a non-empty directory, replacing members under their own names and leaving
+unrelated files in place. `ctr info` reports the bundle kind, the primary member, and
+the bundled titles, listed up to the 50-member cap.
+
+### `ntr` command
+
+```sh
+rom-converto ntr <SUBCOMMAND> <INPUT> [OUTPUT]
+```
+
+`nds` still works as an alias for `ntr`.
+
+| Subcommand | Description |
+|---|---|
+| `encrypt <INPUT> [OUTPUT]` | Encrypt a decrypted Nintendo DS ROM's KEY1 secure area |
+| `decrypt <INPUT> [OUTPUT]` | Decrypt an encrypted Nintendo DS ROM's KEY1 secure area |
+| `info <INPUT>` | Report the header fields, header CRC16, secure-area encryption state, banner titles, and 32x32 icon of a `.nds`/`.dsi` ROM. See [`info`](../library-tools.md#info-command) |
+
+| Flag | Applies to | Description |
+|---|---|---|
+| `--output-dir <DIR>` | `encrypt`, `decrypt` | Write outputs under this directory instead of beside each input |
+| `--output-template <TEMPLATE>` | `encrypt`, `decrypt` | Output path template applied per file. See [Output path templates](../cli.md#output-path-templates) |
+| `-R, --recursive` | `encrypt`, `decrypt` | Process every `.nds` found in `INPUT` and its subdirectories |
+| `--max-depth <N>` | `encrypt`, `decrypt` | Maximum directory depth under `--recursive`. 1 = top level only |
+| `--report <FILE>` | `encrypt`, `decrypt` | Write a run report. See [Run reports](../cli.md#run-reports) |
+| `--keys <FILE>` | `encrypt`, `decrypt` | `bios7.bin`, `biosnds7.rom`, `nds_blowfish.bin`, or another console key file that holds the Blowfish table. See [Key files](../keys.md#the---keys-flag) |
+
+**Notes**
+
+- Both commands auto-detect whether the ROM's secure area is already in the requested state and rewrite only the first 0x800 bytes of the KEY1 secure area at offset 0x4000.
+- A homebrew ROM with no secure area, and a ROM already in the requested state, are skipped rather than treated as an error.
+- The few retail carts mastered with a nonstandard secure-area id, such as Dragon Quest V, are recognized and keep that id through a decrypt and encrypt round trip.
+- DSi-enhanced carts get their KEY1 secure area processed the same way. The DSi modcrypt region is left untouched.
