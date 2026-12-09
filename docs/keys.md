@@ -2,11 +2,25 @@
 
 Switch, 3DS, DS, Wii, Wii U, PSP, PS1-on-PSP, Vita, PS3 and Xbox 360 operations need
 keys, and 3DS decryption also needs seeds. Normal builds embed the console keys, so those
-operations work without files. Keyless builds read the same keys from files. `prod.keys`
-always comes from a file. Disc keys come from files, then the embedded databases (files
-only in a keyless build). Seeds come from `seeddb.bin` files, then the CDN when decrypting (never with `--seeddb`). Every
-operation that uses a key or seed takes a flag that names the file: `--keys` for console
-key files, `--key` for a disc key or disc key list, and `--seeddb` for 3DS seeds.
+operations work without files. Keyless builds read the same keys from files.
+
+- `prod.keys` always comes from a file.
+- Disc keys come from files, then the embedded databases (files only in a keyless build).
+- Seeds come from `seeddb.bin` files, then the CDN when decrypting (never with `--seeddb`).
+
+Every operation that uses a key or seed takes a flag that names the file: `--keys` for
+console key files, `--key` for a disc key or disc key list, and `--seeddb` for 3DS seeds.
+
+## What you need
+
+Normal builds embed the console keys, so only `prod.keys` (Switch) must always come from a file. Disc keys and 3DS seeds have fallbacks. A [keyless build](#builds-without-embedded-keys) needs every console key file and the disc key files. Put a file in the [search path](#search-order) or pass it with the flag. See [Files by console](#files-by-console) for formats and flags.
+
+| File | Normal build | Keyless build |
+|---|---|---|
+| `prod.keys` (Switch) | Required | Required |
+| Console key files: `aes_keys.txt` (3DS), `bios7.bin`, `biosnds7.rom` or `nds_blowfish.bin` (DS), `wii.keys` or `common-key.bin` (Wii), `wiiu.keys` or `common.key` (Wii U), `psp.keys`, `vita.keys`, `ps3.keys`, `xbox360.keys` | Not needed | Required |
+| Disc keys: `<disc>.key`, `game.key`, `wiiu_disc.keys` or `keys.txt` (Wii U), `<disc>.dkey`, `<disc>.key` or `ps3_disc.keys` (PS3) | Optional, the embedded database is the fallback | Required |
+| `seeddb.bin` (3DS seeds) | Optional, the CDN is the fallback | Optional, the CDN is the fallback |
 
 ## Search order
 
@@ -94,9 +108,78 @@ wii_common_key = 00112233445566778899aabbccddeeff
 Every key is checked against the retail value, and a key with another value is rejected.
 Dev-unit keys are not supported.
 
+The key names rom-converto reads are listed under [Key names](#key-names).
+
+### 3DS aes_keys.txt
+
+`common0` to `common5` are KeyY values for slot 0x3D, as GodMode9 and Azahar write them.
+rom-converto derives each normal common key from `slot0x3DKeyX`, the `commonN` value and
+the scrambler constant `generator`, then checks the result. `slot0x3DKeyX` is only used for
+this. If `generator` is missing from the file, the stored or embedded one is used. A
+`commonN` line without `slot0x3DKeyX` is an error.
+
+### Binary dumps
+
+| File | Content |
+|---|---|
+| `bios7.bin`, `biosnds7.rom` | The 16 KiB (16384 bytes) DS ARM7 BIOS. rom-converto reads the Blowfish table at 0x30 to 0x1078 and checks it |
+| `nds_blowfish.bin` | The DS Blowfish table alone: the 4168 bytes at 0x30 to 0x1078 of the ARM7 BIOS. It is checked the same way |
+| `common-key.bin`, `common.key` | The Wii or Wii U common key as 16 raw bytes |
+
+A 16-byte file is matched against every known 16-byte key, so a renamed file still works.
+A file that matches none is an error.
+
+### Which commands take a key flag
+
+| Flag | Takes |
+|---|---|
+| `--keys <FILE>` | `prod.keys` for `nx` and Switch inputs, a console key file for the rest |
+| `--key <FILE>` | A disc key or a disc key list |
+| `--seeddb <FILE>` | A 3DS `seeddb.bin` |
+
+- `--keys`: all `nx` commands except `unpack` and `rebuild`; `ctr` `cdn-to-cia`,
+  `generate-cdn-ticket`, `compress`, `decrypt`, `encrypt`, `verify`, `convert`; `ntr encrypt`,
+  `ntr decrypt`; `dol` and `rvl` `compress`, `convert`, `migrate`, `decompress`, `verify`;
+  `rvl cdn-to-wad`; `wup compress`, `cdn-to-wua`, `decrypt`, `verify`; `psp to-iso`;
+  `psx to-pbp`; `vita extract`; `xenon convert`; every `dat` command; `hash`; `organize`;
+  every `info`.
+- `--key`: `ps3 decrypt`, `chd compress` (PS3 `--decrypt`), `wup compress`, `wup verify`,
+  `organize`, every `info`.
+- `--seeddb`: `ctr cdn-to-cia`, `ctr compress` (with `--decrypt`), `ctr decrypt`,
+  `ctr encrypt`, `organize`, every `info`.
+- Other commands take none, for example `ctr bundle`, `wup to-wux`, `chd extract`,
+  `xbox extract`, and `xenon extract`. `--help` on a command shows which of the three it
+  accepts.
+- `organize` passes `--key` and `--seeddb` to every conversion it runs.
+- Commands that load `prod.keys` log which file they use.
+
+### The `--keys` flag
+
+- A missing file is an error.
+- A file counts as a Switch key file when it holds a Switch key name (`header_key`,
+  `master_key_*`, `titlekek_*`, `key_area_key_*`).
+- On `info`, `ps3 info`, and `wup info`, a disc key given with `--keys` still works but is
+  deprecated. It prints `--keys with a disc key is deprecated; use --key`. Use `--key`.
+- Outside `nx` and `nx2`, a readable file that holds no keys for the command's console is
+  ignored with a warning, and the search goes on as if no file was given. A run warns
+  once, however many files it reads. A missing, unreadable, too large, or malformed file
+  is still an error.
+- On `info`, `organize` and `dat`, `--keys` can be `prod.keys` or any key file. It counts
+  as `prod.keys` only when it holds a Switch key name. Otherwise it supplies console keys
+  and `prod.keys` is searched as usual.
+- On `info`, `organize` and `dat`, a file that holds only Switch keys supplies no console
+  keys, so console key files are still searched as usual.
+- `organize` passes the file to a conversion only when it holds keys for that console, or
+  a Switch key for a Switch conversion. Every other conversion searches for its keys.
+- A wrong value is an error that names the file and the key.
+- A key the file does not hold comes from the embedded keys in a normal build. A keyless
+  build fails and says no key file supplied it.
+
+### Key names
+
 | Name | Bytes | Console |
 |---|---|---|
-| `common0` to `common5` | 16 | 3DS (KeyY, see below) |
+| `common0` to `common5` | 16 | 3DS (KeyY, see [3DS aes_keys.txt](#3ds-aes_keystxt)) |
 | `slot0x2CKeyX` | 16 | 3DS |
 | `slot0x25KeyX` | 16 | 3DS |
 | `slot0x18KeyX` | 16 | 3DS |
@@ -127,47 +210,6 @@ Dev-unit keys are not supported.
 | `vita_pfs_hmac_key` | 20 | Vita |
 | `vita_pfs_contract_key` | 16 | Vita |
 | `xbox360_xex_retail_key` | 16 | Xbox 360 |
-
-### 3DS aes_keys.txt
-
-`common0` to `common5` are KeyY values for slot 0x3D, as GodMode9 and Azahar write them.
-rom-converto derives each normal common key from `slot0x3DKeyX`, the `commonN` value and
-the scrambler constant `generator`, then checks the result. `slot0x3DKeyX` is only used for
-this. If `generator` is missing from the file, the stored or embedded one is used. A
-`commonN` line without `slot0x3DKeyX` is an error.
-
-### Binary dumps
-
-| File | Content |
-|---|---|
-| `bios7.bin`, `biosnds7.rom` | The 16 KiB (16384 bytes) DS ARM7 BIOS. rom-converto reads the Blowfish table at 0x30 to 0x1078 and checks it |
-| `nds_blowfish.bin` | The DS Blowfish table alone: the 4168 bytes at 0x30 to 0x1078 of the ARM7 BIOS. It is checked the same way |
-| `common-key.bin`, `common.key` | The Wii or Wii U common key as 16 raw bytes |
-
-A 16-byte file is matched against every known 16-byte key, so a renamed file still works.
-A file that matches none is an error.
-
-### The `--keys` flag
-
-- A missing file is an error.
-- A file counts as a Switch key file when it holds a Switch key name (`header_key`,
-  `master_key_*`, `titlekek_*`, `key_area_key_*`).
-- On `info`, `ps3 info`, and `wup info`, a disc key given with `--keys` still works but is
-  deprecated. It prints `--keys with a disc key is deprecated; use --key`. Use `--key`.
-- Outside `nx` and `nx2`, a readable file that holds no keys for the command's console is
-  ignored with a warning, and the search goes on as if no file was given. A run warns
-  once, however many files it reads. A missing, unreadable, too large, or malformed file
-  is still an error.
-- On `info`, `organize` and `dat`, `--keys` can be `prod.keys` or any key file. It counts
-  as `prod.keys` only when it holds a Switch key name. Otherwise it supplies console keys
-  and `prod.keys` is searched as usual.
-- On `info`, `organize` and `dat`, a file that holds only Switch keys supplies no console
-  keys, so console key files are still searched as usual.
-- `organize` passes the file to a conversion only when it holds keys for that console, or
-  a Switch key for a Switch conversion. Every other conversion searches for its keys.
-- A wrong value is an error that names the file and the key.
-- A key the file does not hold comes from the embedded keys in a normal build. A keyless
-  build fails and says no key file supplied it.
 
 ## Disc key lists
 
@@ -289,8 +331,53 @@ and stays offline.
 ## Builds without embedded keys
 
 A keyless build has no embedded console keys, disc key databases or PS1 multi-disc table.
-It reads console keys from the files above, so a 3DS, DS, Wii, Wii U, PSP, Vita or Xbox 360
-operation works once its key file sits in the search path or is passed with `--keys`. A
-disc key comes from a file only. If no file has a key, the operation fails and says so.
-See [Builds without embedded keys](development.md#builds-without-embedded-keys) for what
-still works and what does not.
+It reads console keys, disc keys, `prod.keys` and `seeddb.bin` from the files described on
+this page. A 3DS, DS, Wii, Wii U, PSP, Vita or Xbox 360 operation works once its key file
+sits in the search path or is passed with `--keys`. If no file has a console key, the
+operation fails and says "this build has no embedded console keys". A disc key comes from a
+file only. A missing PS3 disc key fails with "no PS3 disc key found...".
+`rom-converto capabilities` reports `"embedded_keys": false` for such a build. To build one,
+see [Builds without embedded keys](development.md#builds-without-embedded-keys).
+
+These operations fail when no key file supplies the key. Everything else works as in the
+default build.
+
+- **3DS**
+  - `decrypt`, `encrypt` and `generate-cdn-ticket` fail.
+  - `ctr compress --decrypt` fails on an encrypted ROM.
+  - `cdn-to-cia` fails with `--decrypt` or `--compress`, or with `--ensure-ticket-exists` when no ticket is on disk.
+  - `convert` works for decrypted content and fails for encrypted content.
+  - `info` fails for a CIA with encrypted content and leaves out the SMDH title and icon of an encrypted NCCH.
+  - `verify --full` fails for a CIA with encrypted content.
+  - `cdn-to-cia` cannot check whether a ticket Nintendo did not sign is a forged one with a wrong key, so it warns and packs it as is.
+- **Wii**
+  - Every operation that reads an NKit Wii image fails: `info`, `verify`, conversion, migration, decompression and hashing.
+  - For other images, compress and migrate to RVZ, conversion to WIA or RVZ, and `verify --full` fail, and `info` leaves out the TMD and banner.
+  - ISO to WBFS keeps every cluster instead of scrubbing.
+  - RVZ and WIA decompression, GCZ, and WBFS to ISO work.
+- **Wii U**
+  - NUS and disc input fail for compress, decrypt, info and verify unless `wiiu.keys` or `common.key` supplies the common key.
+  - Loadiine input compresses.
+  - Disc input also needs a disc key file (`.key`, `game.key`, `wiiu_disc.keys` or `keys.txt`). A disc without one reports the missing disc key first.
+- **DS**
+  - Secure-area encrypt and decrypt fail.
+- **Xbox 360**
+  - `info` and GoD conversion leave out the title and icon of a retail-encrypted XEX.
+  - Unencrypted and devkit XEX keep them as in the default build.
+- **PSP, Vita, PSN**
+  - `psp to-iso` and `vita extract` fail.
+  - `info` leaves out PKG items and Vita artwork.
+- **PS3**
+  - Decrypt needs a disc key file (`.dkey`, `.key`, `ps3_disc.keys` or `--key`), since the built-in database is empty.
+  - Without one, `info` cannot tell whether the disc is encrypted.
+  - `chd compress --decrypt` fails without a disc key file.
+- **PS1**
+  - A multi-disc set becomes one EBOOT per disc, sharing one memory card, without **Switch Discs**.
+- **DAT, hash, organize**
+  - Hashing NKit Wii images fails.
+  - `organize` loses the naming tokens `info` cannot read, and its conversions that need a key fail.
+
+Each release also ships the CLI built this way for Linux as
+`rom-converto-cli-keyless-linux-x64-musl` and `rom-converto-cli-keyless-linux-arm64-musl`.
+`self-update` and the desktop app's updater install the regular build, which has embedded
+keys, so update a keyless build by downloading or building it again.
