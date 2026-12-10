@@ -27,4 +27,13 @@ skipped: number,
 /**
  * Files that returned an error during conversion.
  */
-failed: number, total_input_bytes: number, total_output_bytes: number, elapsed_ms: number, };
+failed: number, 
+/**
+ * Input bytes of the `ok` files. Skipped and failed rows keep their own
+ * size but wrote nothing, so they are left out of both byte totals.
+ */
+total_input_bytes: number, 
+/**
+ * Output bytes of the `ok` files.
+ */
+total_output_bytes: number, elapsed_ms: number, };

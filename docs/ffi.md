@@ -307,7 +307,7 @@ Responses include `schema`, `ok`, numeric `status`, string `code`, `message`, an
 
 Records:
 
-- Every file that ran, was skipped, or was planned produces a record in `records`. `totals` sums them.
+- Every file that ran, was skipped, or was planned produces a record in `records`. `totals` counts them, and its byte sums cover `ok` records only (see [Run reports](cli.md#run-reports)).
 - Single-file requests produce records too, so `options.report` writes a report for them.
 - A record's `operation` is the short verb of the operation name. `cso.compress` gives `compress`, and `cso.to_chd` gives `to-chd`. Under `dry_run`, ` (dry run)` is appended.
 - Dry-run records carry the planned `output_path` and `output_bytes` 0. Their `status` is `skipped` (reason in `error`) when the plan keeps an existing output, and `ok` otherwise.

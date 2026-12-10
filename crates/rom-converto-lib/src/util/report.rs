@@ -43,7 +43,10 @@ pub struct ReportTotals {
     pub skipped: usize,
     /// Files that returned an error during conversion.
     pub failed: usize,
+    /// Input bytes of the `ok` files. Skipped and failed rows keep their own
+    /// size but wrote nothing, so they are left out of both byte totals.
     pub total_input_bytes: u64,
+    /// Output bytes of the `ok` files.
     pub total_output_bytes: u64,
     pub elapsed_ms: u64,
 }
