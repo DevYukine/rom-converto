@@ -1,5 +1,6 @@
 //! PS1 disc images (`.cue`, CD-mode `.chd`, `.m3u`) to `EBOOT.PBP` files
-//! for the PSP's built-in PS1 emulator; the layout is in `docs/formats.md`.
+//! for the PSP's built-in PS1 emulator; `docs/consoles/playstation.md`
+//! describes what the output holds.
 
 mod blocks;
 mod disc;
