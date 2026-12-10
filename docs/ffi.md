@@ -6,26 +6,28 @@
 cargo build --release -p rom-converto-ffi
 ```
 
-The crate builds a `cdylib`: `rom_converto_ffi.dll` on Windows,
-`librom_converto_ffi.so` on Linux and FreeBSD, and
-`librom_converto_ffi.dylib` on macOS. Release archives include the library,
-`include/rom_converto.h`, and `LICENSE`. Windows also includes
-`rom_converto_ffi.dll.lib` for link time.
+The crate builds a `cdylib`:
 
-Archives are named `rom-converto-ffi-<target>`, as `.zip` on Windows and
-`.tar.gz` elsewhere. The targets are `linux-x64`, `linux-arm7`, `linux-arm64`,
-`freebsd-x64`, `windows-x64`, `macos-x64`, and `macos-arm64`. Each archive holds
-one folder of the same name, with the header in `include/`. Add
-`--no-default-features` to build without embedded keys; see
-[Builds without embedded keys](development.md#builds-without-embedded-keys).
+| Platform | Library |
+|---|---|
+| Windows | `rom_converto_ffi.dll` |
+| Linux and FreeBSD | `librom_converto_ffi.so` |
+| macOS | `librom_converto_ffi.dylib` |
 
-Include `rom_converto.h` and bind only its seven declared functions. ABI version
-1 is reported by `rom_converto_version_json`; it also reports the library version,
-the `rom-converto.run.v1` runner manifest, supported operations, and status codes.
-Treat unknown JSON fields, status codes, and progress kinds as forward-compatible
-extensions. ABI v1 is independent of the Rust package version and changes only
-add optional data; existing declarations, required request fields, and meanings
-remain the contract.
+Release archives hold the library, `include/rom_converto.h`, and `LICENSE`. Windows also includes `rom_converto_ffi.dll.lib` for link time.
+
+Archives are named `rom-converto-ffi-<target>`. They are `.zip` on Windows and `.tar.gz` elsewhere. The targets are `linux-x64`, `linux-arm7`, `linux-arm64`, `freebsd-x64`, `windows-x64`, `macos-x64`, and `macos-arm64`. Each archive holds one folder of the same name, with the header in `include/`.
+
+Add `--no-default-features` to build without embedded keys. See [Builds without embedded keys](development.md#builds-without-embedded-keys).
+
+## ABI contract
+
+Include `rom_converto.h` and bind only its seven declared functions.
+
+- `rom_converto_version_json` reports ABI version 1. It also reports the library version, the `rom-converto.run.v1` runner manifest, the supported operations, and the status codes.
+- ABI v1 is independent of the Rust package version.
+- Changes to v1 only add optional data. Existing declarations, required request fields, and meanings stay the contract.
+- Treat unknown JSON fields, status codes, and progress kinds as forward-compatible extensions.
 
 ## Lifetime and calls
 
@@ -38,42 +40,41 @@ rom_converto_string_free(response);
 rom_converto_context_free(ctx);
 ```
 
-`request_json` is borrowed, NUL-terminated UTF-8. `response_json_out` may be
-null when the response is not needed. A non-null response is owned
-by the caller and must be released exactly once with `rom_converto_string_free`.
-The string returned by `rom_converto_version_json` follows the same rule. Both
-free functions accept null.
+- `request_json` is borrowed, NUL-terminated UTF-8.
+- `response_json_out` may be null when you do not need the response.
+- The caller owns a non-null response. Release it exactly once with `rom_converto_string_free`.
+- The string from `rom_converto_version_json` follows the same rule.
+- Both free functions accept null.
 
-Use one context for one active `rom_converto_run_json` call. A second concurrent
-run returns `ROM_CONVERTO_INVALID_ARGUMENT`; reuse the context only after the
-first call returns. `rom_converto_context_cancel` is safe from another thread and
-requests cancellation without waiting. `rom_converto_context_free` cancels and
-waits for an active run.
+Context rules:
+
+- Use one context for one active `rom_converto_run_json` call.
+- A second concurrent run returns `ROM_CONVERTO_INVALID_ARGUMENT`. Reuse the context only after the first call returns.
+- `rom_converto_context_cancel` is safe from another thread. It requests cancellation and does not wait.
+- `rom_converto_context_free` cancels and waits for an active run.
 
 ## Progress callbacks
 
-Register a callback before running:
+Register a callback before you run:
 
 ```c
 rom_converto_context_set_progress(ctx, on_progress, user_data);
 ```
 
-The callback receives borrowed UTF-8 event JSON that is valid only for that call.
-Copy it if it must outlive the callback. Keep the callback and `user_data` valid
-until replacing or clearing the registration returns, or until the context is
-freed. The callback can run on an implementation thread. It must not unwind
-across the C boundary or call `rom_converto_context_set_progress` or
-`rom_converto_context_free` for the same context.
+- The callback receives borrowed UTF-8 event JSON. It is valid only during that call. Copy it to keep it.
+- Keep the callback and `user_data` valid until replacing or clearing the registration returns, or until the context is freed.
+- The callback can run on an implementation thread.
+- The callback must not unwind across the C boundary.
+- The callback must not call `rom_converto_context_set_progress` or `rom_converto_context_free` for the same context.
 
-Progress events currently use `start`, `advance`, `phase`, `warn`, and `finish`
-kinds. `advance` also carries a cumulative `fraction` (0.0 to 1.0) when the total is known.
+Progress events use the kinds `start`, `advance`, `phase`, `warn`, and `finish`. `advance` also carries a cumulative `fraction` (0.0 to 1.0) when the total is known.
 
 ## JSON runner
 
-Send a UTF-8 JSON request with an `operation`. Send
-`"schema":"rom-converto.run.v1"` in production. The schema field is optional
-for compatibility, but if supplied it must match. `op` and `command` are aliases
-for `operation`.
+Send a UTF-8 JSON request with an `operation`.
+
+- `op` and `command` are aliases for `operation`.
+- Send `"schema":"rom-converto.run.v1"` in production. The field is optional for compatibility, but a supplied value must match.
 
 ```json
 {
@@ -85,23 +86,25 @@ for `operation`.
 }
 ```
 
-`rom_converto_version_json` is the source of truth for operation names and their
-options: `runner_schema.operations` lists every name and alias, and
-`runner_schema.common_options` the options shared across operations. Common
-options include `on_conflict`, `recursive`, `output_dir`, `output_template`,
-`max_depth`, `report`, `skip_space_check`, `verify_after`, `quick`,
-`skip_probe`, `media_patch`, `title`, `dat`, `move_source`, `delete_source`,
-`source_root`, and `playlists`. The key options are `keys` (`prod.keys`
-for `nx` operations, a console key file for the rest, either one for `info`, `organize`
-and `dat`), `key` (a disc key or disc key list), and
-`seeddb` (a 3DS `seeddb.bin`). Each names one file and replaces the search; see
-[Key files](keys.md). Outside `nx` and `nx2` operations, a readable `keys` file that holds no keys for the operation's console is ignored with a warning. `ps3.decrypt` with `skip_probe` and `delete_source`, or with `skip_probe`, `recursive`, and `key`, returns `invalid_argument`. `output` and
-`options.output_template` cannot both be set. `dry_run: true` returns the plan
-without writing files.
+`rom_converto_version_json` is the source of truth for operation names and options. `runner_schema.operations` lists every name and alias. `runner_schema.common_options` lists the options shared across operations. They include:
 
-Request fields the runner reads from process state (a shared hash cache, a
-frontend's default conflict policy) are not part of the JSON and cannot be
-set through the C ABI.
+`on_conflict`, `recursive`, `output_dir`, `output_template`, `max_depth`, `report`, `skip_space_check`, `verify_after`, `quick`, `skip_probe`, `media_patch`, `title`, `dat`, `move_source`, `delete_source`, `source_root`, and `playlists`.
+
+Key options each name one file and replace the search. See [Key files](keys.md).
+
+| Option | Value |
+|---|---|
+| `keys` | `prod.keys` for `nx` operations. A console key file for the rest. Either one for `info`, `organize`, and `dat`. |
+| `key` | A disc key or a disc key list. |
+| `seeddb` | A 3DS `seeddb.bin`. |
+
+Request rules:
+
+- Outside `nx` and `nx2` operations, a readable `keys` file with no keys for the operation's console is ignored with a warning.
+- `output` and `options.output_template` cannot both be set.
+- `ps3.decrypt` returns `invalid_argument` with `skip_probe` and `delete_source`, or with `skip_probe`, `recursive`, and `key`.
+- `dry_run: true` returns the plan without writing files.
+- Some request fields come from process state: a shared hash cache and a frontend's default conflict policy. They are not part of the JSON, so the C ABI cannot set them.
 
 ### Operations
 
@@ -140,38 +143,45 @@ Operations added since the first ABI v1 release:
 - An input already in the target format returns a `skipped` record.
 - NKit input is restored to a full image. NKit output is not supported.
 - Both take the common output, conflict, recursive, depth, and report options.
-- `dol.decompress` and `rvl.decompress` accept the same containers and integrity-skip option, but write ISO (or WBFS for Wii when `output` ends in `.wbfs`).
+- `dol.decompress` and `rvl.decompress` accept the same containers and integrity-skip option. They write ISO, or WBFS for Wii when `output` ends in `.wbfs`.
 
 #### `nx` and `nx2` operations
 
-- `nx.merge` takes its containers in `options.inputs` (the first names the record) and its format in `options.format` (`nsp`, default, or `xci`). Each input may be an archive holding an NSP or XCI.
+- `nx.merge` takes its containers in `options.inputs`. The first names the record. The format is `options.format` (`nsp`, default, or `xci`). Each input may be an archive holding an NSP or XCI.
 - `nx.extract`:
-  - Takes its containers (NSP, XCI, NSZ, XCZ, or an archive holding one) in `options.inputs`, the first naming the records.
-  - Writes `<TITLE ID>/romfs` and `<TITLE ID>/exefs` under `output` or `options.output_dir`, defaulting to a directory named after the first input.
+  - Takes its containers (NSP, XCI, NSZ, XCZ, or an archive holding one) in `options.inputs`. The first names the records.
+  - Writes `<TITLE ID>/romfs` and `<TITLE ID>/exefs` under `output` or `options.output_dir`. The default is a directory named after the first input.
   - `options.romfs` and `options.exefs` select one filesystem. Neither or both writes both.
   - Also takes `options.keys`, `on_conflict`, and `skip_space_check`.
   - A dry run returns a `plans` list with one line per target directory and writes nothing.
-- `nx.decrypt` writes a single output file, `<name>.dnsp` or `<name>.dxci`, and takes the same options as `nx.decompress`. It needs `prod.keys`, and the output loads only in NxEmu.
-- `nx.decrypt_firmware` takes a firmware dump folder or `.zip` as `input` and writes one `<name>.dnsp` for NxEmu's firmware install. It takes `options.keys`, `output_dir`, `on_conflict`, and `skip_space_check`, and its `message` names the firmware version and NCA count.
+- `nx.decrypt` writes one output file, `<name>.dnsp` or `<name>.dxci`. It takes the same options as `nx.decompress` and needs `prod.keys`. The output loads only in NxEmu.
+- `nx.decrypt_firmware`:
+  - Takes a firmware dump folder or `.zip` as `input`.
+  - Writes one `<name>.dnsp` for NxEmu's firmware install.
+  - Takes `options.keys`, `output_dir`, `on_conflict`, and `skip_space_check`.
+  - Its `message` names the firmware version and NCA count.
 - `nx.split`:
-  - Writes into `output` or `options.output_dir`, defaulting to a `<name>_split` directory next to the input.
-  - A plain single-title NSP is a `skipped` record: the request returns `ok` with no output, and the plan's warnings are logged first, so a key problem shows up instead of hiding behind the skip.
-  - An archive holding one is staged before the title count is read, and its dry run plans a write.
+  - Writes into `output` or `options.output_dir`. The default is a `<name>_split` directory next to the input.
+  - A plain single-title NSP is a `skipped` record. The request returns `ok` with no output. The plan's warnings are logged first, so a key problem shows up instead of hiding behind the skip.
+  - An archive holding one is staged before the title count is read. Its dry run plans a write.
   - A single-title XCI converts to one NSP.
 - `nx.pack` and `nx2.pack`:
   - Write one `.nup` or `.nx`.
-  - `options.format` (`nup` or `nx`) is required, and `level` is the zstd level 1 to 22 (default 3).
-  - `nx.pack` takes several Switch 1 files in `options.inputs` (the first names the record) and needs `prod.keys` only for encrypted containers (DNSP, DXCI and RAW dumps need none).
+  - `options.format` (`nup` or `nx`) is required. `level` is the zstd level 1 to 22 (default 3).
+  - `nx.pack` takes several Switch 1 files in `options.inputs` (the first names the record). It needs `prod.keys` only for encrypted containers. DNSP, DXCI and RAW dumps need none.
   - `nx2.pack` takes one input.
   - Each refuses the other platform's content and writes nothing.
-- `nx.unpack` and `nx2.unpack` write a RAW dump folder named after the input, next to it. `output` is that folder itself. `options.output_dir` is the parent that gets `<name>` under it, and an overwrite never touches its other files.
-- `nx.rebuild` writes the `<name>.dnsp` or `<name>.dxci` files of a `.nx` into `output` or `options.output_dir`, defaulting to the input's folder.
+- `nx.unpack` and `nx2.unpack` write a RAW dump folder named after the input, next to it.
+  - `output` is that folder itself.
+  - `options.output_dir` is the parent that gets `<name>` under it.
+  - An overwrite never touches the other files in that parent folder.
+- `nx.rebuild` writes the `<name>.dnsp` or `<name>.dxci` files of a `.nx` into `output` or `options.output_dir`. The default is the input's folder.
 - `nx.verify` also takes `.nup` and `.nx`. `nx2.verify` takes only those.
 
 #### `ctr.bundle` and `ctr.unbundle`
 
-- `ctr.bundle` takes its member ROM paths in `options.inputs` (the first names the record). An explicit `output` must end in the bundle extension the member set produces (`.bcci`, `.bcxi`, or `.bcia`).
-- `ctr.unbundle` writes into `output` or `options.output_dir`, defaulting to a `<name>_unbundled` directory next to the input.
+- `ctr.bundle` takes its member ROM paths in `options.inputs`. The first names the record. An explicit `output` must end in the bundle extension the member set produces (`.bcci`, `.bcxi`, or `.bcia`).
+- `ctr.unbundle` writes into `output` or `options.output_dir`. The default is a `<name>_unbundled` directory next to the input.
 
 #### Directory-output operations
 
@@ -184,27 +194,28 @@ Operations added since the first ABI v1 release:
 
 - Takes the ROM in `input` and the patch in `options.patch_file`.
 - `output`, `options.output_dir` and `options.output_template` are optional. Template tokens describe the ROM.
-- The default output is `<patch stem>.<ROM extension>` beside the ROM, or `<patch stem> (patched).<ROM extension>` when that name equals the ROM's file name ignoring case.
-- An archive input and an output path that is the ROM or the patch file are refused with `invalid_argument`.
+- The default output is `<patch stem>.<ROM extension>` beside the ROM. When that name equals the ROM's file name ignoring case, it is `<patch stem> (patched).<ROM extension>`.
+- An archive input is refused with `invalid_argument`. So is an output path that is the ROM or the patch file.
 - `on_conflict` applies.
 
 #### `xenon.convert`
 
-- Writes a Games on Demand container and returns `data` with `title_id`, `media_id`, `part_count`, and `total_bytes`.
+- Writes a Games on Demand container.
+- Returns `data` with `title_id`, `media_id`, `part_count`, and `total_bytes`.
 - `options.title` cannot be combined with `options.recursive`.
 
 #### `chd.migrate`
 
 - Upgrades legacy CHDs to v5.
-- Behaves like every other conversion: `output` names a single file, otherwise the output is `<name>.v5.chd` next to the input, re-rooted by `options.output_dir` or shaped by `options.output_template`.
+- Behaves like every other conversion. `output` names a single file. Otherwise the output is `<name>.v5.chd` next to the input, re-rooted by `options.output_dir` or shaped by `options.output_template`.
 - Recursive runs, per-file conflict policies, and reports all apply.
 
 #### `psx.to_pbp`
 
 - Input is a `.cue`, a CD-mode `.chd`, or an `.m3u` of either.
-- Output is one game folder per EBOOT, written into `output` or `options.output_dir`, defaulting to `<INPUT>_psp` next to the input.
+- Output is one game folder per EBOOT, written into `output` or `options.output_dir`. The default is `<INPUT>_psp` next to the input.
 - An `output` (or `options.output_dir`) ending in `.pbp` that is not a folder is written as that one file instead. A set that needs one EBOOT per disc is then refused with `invalid_argument`.
-- `options.disc_id` (such as `SLUS-99999`) sets the disc ID. It applies when `SYSTEM.CNF` names none and overrides the ID it names.
+- `options.disc_id` (such as `SLUS-99999`) sets the disc ID. It applies when `SYSTEM.CNF` names none, and it overrides the ID that file names.
 - `options.splash` (480x272), `options.icon0` (144x80), and `options.pic1` (480x272) take PNG or JPEG paths.
 - `options.compression` is `deflate` (default) or `stored`.
 - `on_conflict` applies to this game's EBOOT, not to an output folder:
@@ -216,105 +227,98 @@ Operations added since the first ABI v1 release:
 
 ### Recursive runs
 
-`options.recursive: true` walks `input` for the extensions the operation
-handles (`ctr.cdn_to_cia`, `wup.cdn_to_wua`, and `rvl.cdn_to_wad` enumerate title directories instead) and processes
-each file as its own child request. Archives (`zip`, `7z`, `rar`, `tar`,
-`tar.gz`, `tgz`) are inputs too when the member picked by name order carries
-one of those extensions; the record names the archive. A member with an
-extension the operation does not scan can win that pick, which leaves such an
-archive out. `options.output_dir` mirrors the source
-tree under itself; for `nx.split` and `xenon.convert` it is the root under
-which each child writes its own `<name>_split` or `<name>_god` directory,
-whereas a non-recursive request treats it as the output directory itself.
-When `input` is a single file, the request runs as a single-file request
-instead of failing; `nx.split` and `xenon.convert` still name their output
-directory the batch way (`<name>_split`, `<name>_god`, under `output_dir`
-when set) unless `output` is set. Read-only operations (`hash` and the `*.verify` operations) skip
-the free-space preflight and open archives as well. `chd.verify` with
-`options.fix: true` rewrites the header SHA-1s only on a real run: under
-`dry_run` it verifies read-only and never writes. `fix` rejects an archive
-input (`invalid_arg`, "fix needs a plain .chd"), and a recursive fix run walks
-plain files only, dry run or not.
+`options.recursive: true` walks `input` for the extensions the operation handles. It processes each file as its own child request. `ctr.cdn_to_cia`, `wup.cdn_to_wua`, and `rvl.cdn_to_wad` enumerate title directories instead.
 
-A single `hash` of an archive returns the digests of the member inside it
-when the archive holds a known image (any format `info` reads except `cue`
-and `gdi`, plus `nca`, `ncz`, and `nkit`), and of the archive bytes
-otherwise. A recursive `hash` walks every file under `input`, like the CLI,
-and applies the same rule to each archive; an archive that cannot be listed
-is hashed as raw bytes. Rows carry the walked path, not the member name.
+Input rules:
 
-A write operation leaves out an archive whose member also sits unpacked beside
-it, in a folder named after the archive, or at the member's own path, in favor
-of the plain file; this is logged and produces no record. A recursive run
-reports an archive it cannot read as a `skipped` record for write operations
-and a `failed` record for verify operations, with the reason in `error`.
-An archive whose own name carries one of the walked extensions (for example
-`game.iso.zip`) is a `failed` record in every run.
+- Archives (`zip`, `7z`, `rar`, `tar`, `tar.gz`, `tgz`) are inputs too. The member picked by name order must carry one of the walked extensions. The record names the archive.
+- A member with an extension the operation does not scan can win that pick. That leaves the archive out.
+- When `input` is a single file, the request runs as a single-file request instead of failing.
 
-When two other children of a recursive run would write the same output (two
-archives holding the same member name, a plain file and an archive member
-that share an output, or names that differ only in case), the first one that
-succeeds keeps the output and each later one is a `skipped` record naming it;
-a plain file is decided before an archive. With `on_conflict: "overwrite"`, a
-child whose output is another input of the run waits until that input's own
-child has finished before replacing it; records follow that order. A walked input
-is only replaced by an output with the same extension (`ctr decrypt -R -f`
-regenerating `game.decrypted.cia` from `game.cia`); a conversion into another format
-never overwrites a walked input and is skipped. A same-extension writer whose
-destination input was never read is skipped too.
-The check uses the mirrored path when `output_dir` is set. Other policies keep or verify an
-existing output themselves. Names compare without regard to case, but
-not to Unicode normalization. `on_conflict: "rename"` turns both checks off,
-since each child gets its own output, and so does an `output_template`: the
-rendered paths are not known in advance, and a collision between them follows
-`on_conflict`.
+Output rules:
 
-A `*.migrate` request whose input is a zip, 7z, or tar archive reads the
-member's header before staging it: `chd.migrate` fails on a v5 or newer CHD
-and on a member that is not a CHD, and the other `*.migrate` operations fail
-on a member that is not a legacy container, in a dry run too, instead of
-extracting it. A RAR member cannot be read partially, so it is checked after
-staging.
+- `options.output_dir` mirrors the source tree under itself.
+- For `nx.split` and `xenon.convert`, `options.output_dir` is the root under which each child writes its own `<name>_split` or `<name>_god` directory. A non-recursive request treats it as the output directory itself.
+- With a single-file input, `nx.split` and `xenon.convert` still name their output directory the batch way: `<name>_split` or `<name>_god`, under `output_dir` when set. Setting `output` overrides this.
 
-Under `on_conflict: "error"`, a child whose output already exists is not a
-failure: the run stays `ok` with status 0, and that file's record is
-`skipped` with the refusal in its `error` field. Any other child error is a
-`failed` record and the run ends with `partial_failure` (or `failed` when
-nothing succeeded).
+Read-only and verify runs:
+
+- Read-only operations (`hash` and the `*.verify` operations) skip the free-space preflight. They open archives as well.
+- `chd.verify` with `options.fix: true` rewrites the header SHA-1s only on a real run. Under `dry_run` it verifies read-only and never writes.
+- `fix` rejects an archive input with `invalid_argument` ("fix needs a plain .chd, not an archive").
+- A recursive fix run walks plain files only, dry run or not.
+
+#### Hashing
+
+- A single `hash` of an archive returns the digests of the member inside it when the archive holds a known image. That means any format `info` reads except `cue` and `gdi`, plus `nca`, `ncz`, and `nkit`. Otherwise it returns the digests of the archive bytes.
+- A recursive `hash` walks every file under `input`, like the CLI. It applies the same rule to each archive. An archive that cannot be listed is hashed as raw bytes.
+- Rows carry the walked path, not the member name.
+
+#### Archives in write runs
+
+- A write operation leaves out an archive whose member also sits unpacked beside it. The member is in a folder named after the archive, or at the member's own path. The plain file wins. This is logged and produces no record.
+- A recursive run reports an archive it cannot read as a `skipped` record for write operations and a `failed` record for verify operations. The reason is in `error`.
+- An archive whose own name carries one of the walked extensions (for example `game.iso.zip`) is a `failed` record in every run.
+
+#### Output collisions
+
+Two children of a recursive run can write the same output. Examples are two archives holding the same member name, a plain file and an archive member that share an output, and names that differ only in case.
+
+- The first child that succeeds keeps the output. Each later one is a `skipped` record naming it.
+- A plain file is decided before an archive.
+- Names compare without regard to case, but not to Unicode normalization.
+
+With `on_conflict: "overwrite"`:
+
+- A child whose output is another input of the run waits until that input's own child has finished before replacing it. Records follow that order.
+- A walked input is replaced only by an output with the same extension. For example, `ctr decrypt -R -f` regenerates `game.decrypted.cia` from `game.cia`.
+- A conversion into another format never overwrites a walked input. It is skipped.
+- A same-extension writer whose destination input was never read is skipped too.
+- The check uses the mirrored path when `output_dir` is set.
+
+Other policies keep or verify an existing output themselves. `on_conflict: "rename"` turns both checks off, since each child gets its own output. An `output_template` does too. The rendered paths are not known in advance, so a collision between them follows `on_conflict`.
+
+#### Migrate runs
+
+A `*.migrate` request whose input is a zip, 7z, or tar archive reads the member's header before staging it, in a dry run too. A member that fails the check is rejected before extraction.
+
+- `chd.migrate` fails on a v5 or newer CHD and on a member that is not a CHD.
+- The other `*.migrate` operations fail on a member that is not a legacy container.
+- A RAR member cannot be read partially, so it is checked after staging.
+
+#### Existing outputs
+
+Under `on_conflict: "error"`, a child whose output already exists is not a failure. The run stays `ok` with status 0. That file's record is `skipped`, with the refusal in its `error` field.
+
+Any other child error is a `failed` record. The run ends with `partial_failure`, or `failed` when nothing succeeded.
 
 ### Responses
 
-Responses include `schema`, `ok`, numeric `status`, string `code`, `message`,
-and optional `details`, `totals`, `records`, `events`, and operation-specific
-`data`. Show `message` to users; retain `details` and record errors for
-diagnostics.
+Responses include `schema`, `ok`, numeric `status`, string `code`, `message`, and optional `details`, `totals`, `records`, `events`, and operation-specific `data`. Show `message` to users. Keep `details` and record errors for diagnostics.
 
-`message` is short and stable in shape: `Wrote <path>` for a conversion,
-`Skipped existing <path>` for a conflict skip, `Dry run planned.` for a
-single-file dry run, and for a batch either `<n> files completed (<ok> ok,
-<skipped> skipped).` or `<failed> of <n> files failed.`
+`message` is short and stable in shape:
 
-Every file that ran, was skipped, or was planned produces a record in
-`records`, and `totals` sums them. A record's `operation` is the short verb of
-the operation name (`compress` for `cso.compress`, `to-chd` for `cso.to_chd`)
-with ` (dry run)` appended under `dry_run`. Dry-run records carry the planned
-`output_path`, `status` `skipped` (with the reason in `error`) when the plan
-keeps an existing output, `ok` otherwise, and `output_bytes` 0. Single-file
-requests produce records too, so `options.report` writes a report for them.
+| Case | Message |
+|---|---|
+| Conversion | `Wrote <path>` |
+| Conflict skip | `Skipped existing <path>` |
+| Single-file dry run | `Dry run planned.` |
+| Batch | `<n> files completed (<ok> ok, <skipped> skipped).` or `<failed> of <n> files failed.` |
+
+Records:
+
+- Every file that ran, was skipped, or was planned produces a record in `records`. `totals` sums them.
+- Single-file requests produce records too, so `options.report` writes a report for them.
+- A record's `operation` is the short verb of the operation name. `cso.compress` gives `compress`, and `cso.to_chd` gives `to-chd`. Under `dry_run`, ` (dry run)` is appended.
+- Dry-run records carry the planned `output_path` and `output_bytes` 0. Their `status` is `skipped` (reason in `error`) when the plan keeps an existing output, and `ok` otherwise.
 
 `data` depends on the operation:
 
-- A dry run returns a plan line (`operation`, `input`, `output`, `decision`,
-  `media`, `missing_keys`) for every operation that writes one output,
-  `wup.decrypt`, `wup.cdn_to_wua`, `rvl.cdn_to_wad`, `ctr.cdn_to_cia`, and `ctr.generate_cdn_ticket` included.
-  Recursive dry runs return `{ "plans": [...] }`.
-- A conversion returns `{ "comparison": { ... } }` with `input_bytes`,
-  `output_bytes`, `ratio_pct`, `input_format`, and `output_format`. With
-  `options.verify_after: true` it also carries `output_sha1` and a `verify`
-  report (`ok`, `round_trip`, `message`); a cancel during that pass ends the
-  run as `cancelled`.
-- `hash` returns the digests; a recursive `hash` returns an array of
-  `{ "path", "digests" }` rows.
+- A dry run returns a plan line (`operation`, `input`, `output`, `decision`, `media`, `missing_keys`) for every operation that writes one output. That includes `wup.decrypt`, `wup.cdn_to_wua`, `rvl.cdn_to_wad`, `ctr.cdn_to_cia`, and `ctr.generate_cdn_ticket`. Recursive dry runs return `{ "plans": [...] }`.
+- A conversion returns `{ "comparison": { ... } }` with `input_bytes`, `output_bytes`, `ratio_pct`, `input_format`, and `output_format`.
+  - With `options.verify_after: true` it also carries `output_sha1` and a `verify` report (`ok`, `round_trip`, `message`).
+  - A cancel during that pass ends the run as `cancelled`.
+- `hash` returns the digests. A recursive `hash` returns an array of `{ "path", "digests" }` rows.
 - Verify, info, playlist, and `dat.*` operations return their own structures.
 
 | Status | Code |
@@ -328,9 +332,13 @@ requests produce records too, so `options.report` writes a report for them.
 
 ## CLI echo
 
-`runner_schema.cli` maps every operation to its CLI spelling, for hosts that
-show the equivalent command line: `ops` gives the subcommand path,
-`flags` the flag for each option field (with `global` for flags parsed before
-the subcommand and `kind` for how the value is passed), `op_flags` the option
-fields each subcommand accepts, and `output` where each subcommand takes its
-output path. Fields without a CLI equivalent are absent from `flags`.
+`runner_schema.cli` maps every operation to its CLI spelling. Hosts use it to show the equivalent command line.
+
+| Field | Holds |
+|---|---|
+| `ops` | The subcommand path. |
+| `flags` | The flag for each option field. `global` marks flags parsed before the subcommand. `kind` says how the value is passed. |
+| `op_flags` | The option fields each subcommand accepts. |
+| `output` | Where each subcommand takes its output path. |
+
+Fields without a CLI equivalent are absent from `flags`.

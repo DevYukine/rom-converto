@@ -3,21 +3,21 @@
 ## Requirements
 
 - Current stable Rust, installed with [rustup](https://rustup.rs/).
-- Node.js 22 and pnpm 11 for the desktop app.
+- [Node.js](https://nodejs.org/) 22 and [pnpm](https://pnpm.io/) 11 for the desktop app.
 
-For the desktop app, follow the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform, including Windows build tools or macOS Xcode tools. Ubuntu CI installs:
+For the desktop app, also follow the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform. They include the Windows build tools or the macOS Xcode tools. Ubuntu CI installs:
 
 ```sh
 sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev xdg-utils
 ```
 
-This is a Rust 2024 Cargo workspace:
+The project is a Rust 2024 Cargo workspace:
 
 | Crate | Purpose |
 | --- | --- |
 | `rom-converto-lib` | Conversion, verification, configuration, and JSON runner code. |
 | `rom-converto-cli` | Command-line application. |
-| `rom-converto-gui` | Tauri 2 desktop application with a Nuxt 4, Vue and Pinia frontend in `crates/rom-converto-gui`. Styling is scoped component CSS plus design tokens. Tailwind is used only for its preflight reset. |
+| `rom-converto-gui` | Desktop app built with Tauri 2. The frontend uses [Nuxt](https://nuxt.com/) 4, Vue and Pinia, and lives in `crates/rom-converto-gui`. Styling is scoped component CSS plus design tokens. Tailwind is used only for its preflight reset. |
 | `rom-converto-ffi` | C ABI embedding library. |
 | `rom-converto-benchmark` | Reference-tool comparison harness. |
 
@@ -48,32 +48,25 @@ cd crates/rom-converto-gui
 pnpm tauri build
 ```
 
-The CLI is `target/release/rom-converto` (`rom-converto.exe` on Windows). The FFI build produces a `cdylib` in
-`target/release`; see [FFI](ffi.md). Development builds display `dev-<git short
-hash>` in the CLI and the desktop app. Set `ROM_CONVERTO_RELEASE=1` to display the
-semantic version, as release automation does.
+The CLI is `target/release/rom-converto` (`rom-converto.exe` on Windows). The FFI build produces a `cdylib` in `target/release`. See [FFI](ffi.md).
+
+Development builds show `dev-<git short hash>` as the version in the CLI and the desktop app. Set `ROM_CONVERTO_RELEASE=1` to show the semantic version, as release automation does.
 
 ### Builds without embedded keys
 
-The `embedded-keys` feature, on by default, compiles in the console keys, the
-Wii U and PS3 disc-key databases, and the PS1 multi-disc table. Distributors who
-cannot ship key material can build without it:
+The `embedded-keys` feature is on by default. It compiles in the console keys, the Wii U and PS3 disc-key databases, and the PS1 multi-disc table. Distributors who cannot ship key material can build without it:
 
 ```sh
 cargo build --release -p rom-converto-cli --no-default-features
 ```
 
-The FFI and the desktop app forward the same feature. For what a keyless build can and
-cannot do, which key files it reads and the Linux keyless release binaries, see
-[Builds without embedded keys](keys.md#builds-without-embedded-keys) in the key files guide.
+The FFI and the desktop app forward the same feature. The key files guide covers what a keyless build can and cannot do, which key files it reads, and the Linux keyless release binaries. See [Builds without embedded keys](keys.md#builds-without-embedded-keys).
 
-The key files in `resources/` carry the names and formats the key search reads:
-`nds_blowfish.bin`, `ps3_disc.keys` and `wiiu_disc.keys`. A keyless build reads a
-copy placed in one of the search folders.
+The key files in `resources/` use the names and formats the key search reads: `nds_blowfish.bin`, `ps3_disc.keys` and `wiiu_disc.keys`. A keyless build reads a copy placed in one of the search folders.
 
 ## Checks
 
-The GitHub workflow runs these Rust checks:
+CI runs these Rust checks:
 
 ```sh
 cargo fmt --all -- --check
@@ -82,14 +75,13 @@ cargo test -p rom-converto-lib -p rom-converto-cli -p rom-converto-benchmark -p 
 cargo clippy -p rom-converto-lib -p rom-converto-cli -p rom-converto-benchmark -p rom-converto-ffi -p rom-converto-gui -- -W clippy::unwrap-used -D warnings
 ```
 
-It also regenerates the TypeScript bindings and fails when the committed files
-differ, so run this after changing an exported type or a `cli_echo` table:
+CI also regenerates the TypeScript bindings and fails when the committed files differ. Run this after you change an exported type or a `cli_echo` table:
 
 ```sh
 cargo test -p rom-converto-gui --features ts-export ts_export
 ```
 
-Frontend unit tests use Vitest, and CI also typechecks the frontend:
+Frontend unit tests use [Vitest](https://vitest.dev/). CI also typechecks the frontend:
 
 ```sh
 cd crates/rom-converto-gui
@@ -98,12 +90,11 @@ pnpm test
 pnpm typecheck
 ```
 
-`pnpm build` generates the Nuxt static frontend. CI packages the GUI with Tauri
-on Windows, macOS, and Linux.
+`pnpm build` generates the Nuxt static frontend. CI packages the app with Tauri on Windows, macOS, and Linux.
 
 ## Reference-tool tests and benchmarks
 
-Optional parity tests need the reference program:
+Optional parity tests need the reference program. These are [chdman](https://docs.mamedev.org/tools/chdman.html) from [MAME](https://www.mamedev.org/), [maxcso](https://github.com/unknownbrackets/maxcso), and DolphinTool from [Dolphin](https://dolphin-emu.org/):
 
 ```sh
 ROMCONVERTO_CHDMAN=$(which chdman) cargo test -p rom-converto-lib chdman
@@ -111,7 +102,7 @@ ROMCONVERTO_MAXCSO=$(which maxcso) cargo test -p rom-converto-lib maxcso
 ROM_CONVERTO_DOLPHIN_TOOL=$(which DolphinTool) ROM_CONVERTO_DOLPHIN_PARITY_ISO=game.iso cargo test -p rom-converto-lib dolphin_parity
 ```
 
-`ROM_CONVERTO_DOLPHIN_PARITY_WII_ISO` adds a Wii image. Each test returns early when its variable is unset.
+`ROM_CONVERTO_DOLPHIN_PARITY_WII_ISO` adds a Wii image. A test returns early when its variable is unset.
 
 Run a benchmark after a release CLI build:
 
@@ -120,28 +111,21 @@ cargo build --release -p rom-converto-cli
 cargo run -p rom-converto-benchmark -- <platform> [inputs]
 ```
 
-Supported platforms are `switch`, `wii`, `gamecube`, `chd`, and `ctr` (`3ds` is
-an alias). Reference tools must be on `PATH` or next to the CLI. Inputs can come
-from command options or `ROMCONVERTO_BENCH_*` variables; `all` runs each platform
-whose variables are set.
+Supported platforms are `switch`, `wii`, `gamecube`, `chd`, and `ctr` (`3ds` is an alias).
+
+- Reference tools must be on `PATH` or next to the CLI.
+- Inputs come from command options or `ROMCONVERTO_BENCH_*` variables.
+- `all` runs each platform whose variables are set.
 
 ## Embedded DS key table
 
-`resources/nds_blowfish.bin` is the 4,168-byte Nintendo DS KEY1 table embedded in
-the binary. Regenerate it from the `encr_data` literals in devkitPro
-[ndstool](https://github.com/devkitPro/ndstool) `source/encryption.cpp` at blob
-`0de8f088b79a0e73bc31601f767ee674fa31badb`, preserving byte order. Its SHA-256 is
-`bedd20bd7f9cac742ad760e2448d4043e0d37121b67a1be3a6b8afbb8a34f08e`.
+`resources/nds_blowfish.bin` is the 4,168-byte Nintendo DS KEY1 table embedded in the binary. Regenerate it from the `encr_data` literals in `source/encryption.cpp` of devkitPro [ndstool](https://github.com/devkitPro/ndstool), at blob `0de8f088b79a0e73bc31601f767ee674fa31badb`. Keep the byte order. Its SHA-256 is `bedd20bd7f9cac742ad760e2448d4043e0d37121b67a1be3a6b8afbb8a34f08e`.
 
 ## Embedded PS1 EBOOT assets
 
 `psx to-pbp` embeds two files from `resources/psx/`:
 
-- `DATA.PSP` is the loader every PS1 EBOOT starts: a 2,186-byte PSP module that asks the
-  firmware to start the PS1 emulator on its own EBOOT. Its source is in
-  `resources/psx/data_psp/`. Rebuild it from the repository root in the pinned pspdev image
-  (needs Docker); the build is reproducible, and its SHA-256 is
-  `30c0517dd5463dcb43ce768485fc8e9d756b41b7b7e831966dfcadf5bef94db3`:
+- `DATA.PSP` is the loader every PS1 EBOOT starts. It is a 2,186-byte PSP module that asks the firmware to start the PS1 emulator on its own EBOOT. Its source is in `resources/psx/data_psp/`. Rebuild it from the repository root in the pinned [pspdev](https://github.com/pspdev/pspdev) image (needs [Docker](https://www.docker.com/)). The build is reproducible. Its SHA-256 is `30c0517dd5463dcb43ce768485fc8e9d756b41b7b7e831966dfcadf5bef94db3`:
 
   ```sh
   docker run --rm --platform linux/amd64 --user "$(id -u):$(id -g)" -v "$PWD/resources/psx:/psx" \
@@ -149,34 +133,26 @@ the binary. Regenerate it from the `encr_data` literals in devkitPro
     sh -c 'cp -R /psx/data_psp /tmp/build && make -s -C /tmp/build && cp /tmp/build/DATA.prx /psx/DATA.PSP'
   ```
 
-- `startdat.png` is the boot image shown while a game starts: `startdat.svg` rendered at
-  480x272 as 8-bit greyscale with resvg, using the OFL fonts Space Grotesk and JetBrains Mono.
-  Any 480x272 PNG works in its place. Its SHA-256 is
-  `048ae127729352dd099faff77cc32efb7421c5afc022081894e9d2193004a73b`.
+- `startdat.png` is the boot image shown while a game starts. It is `startdat.svg` rendered at 480x272 as 8-bit greyscale with [resvg](https://github.com/linebender/resvg), using the OFL fonts Space Grotesk and JetBrains Mono. Any 480x272 PNG works in its place. Its SHA-256 is `048ae127729352dd099faff77cc32efb7421c5afc022081894e9d2193004a73b`.
 
 ### Multi-disc table
 
-A PS1 EBOOT with two or more discs needs a 64-byte table at PSTITLEIMG+0x28C. The PSP's PS1
-emulator uses it as the key to the disc-switch menu text it carries in every system language;
-without a valid table the game freezes at boot, and with it the HOME menu offers **Switch
-Discs**. The table is the same for every game and PSP model, but it is derived from Sony's
-firmware (Sony's scrambled strings combined with Sony's text), and no working table can be
-made from facts about the format alone. Builds without the `embedded-keys` feature leave it out
-and write one EBOOT per disc.
+A PS1 EBOOT with two or more discs needs a 64-byte table at PSTITLEIMG+0x28C. The PSP's PS1 emulator uses it as the key to the disc-switch menu text it carries in every system language.
 
-It is the `POPS_MULTIDISC_TABLE` static in `crates/rom-converto-lib/src/sony/psx/pbp/format.rs`,
-read from a reference two-disc EBOOT whose 128-byte slot has the SHA-256 the
-[POPS reference](https://github.com/chiva/skiff/blob/main/docs/development/pops.md#how-pops-uses-it)
-publishes, `70c0b99a16396068390533fa061a52493396596dca414a89a45cef8f63fb56b7`; the table is that
-slot's first 64 bytes, SHA-256 `246a68a915cdb6b329de09ce51e340a985c1b49065a5f685f1b28c958ea7ec38`.
+- Without a valid table, the game freezes at boot. With it, the HOME menu offers **Switch Discs**.
+- The table is the same for every game and PSP model.
+- It is derived from Sony's firmware (Sony's scrambled strings combined with Sony's text). No working table can be made from facts about the format alone.
+- Builds without the `embedded-keys` feature leave it out and write one EBOOT per disc.
+
+The table is the `POPS_MULTIDISC_TABLE` static in `crates/rom-converto-lib/src/sony/psx/pbp/format.rs`. It was read from a reference two-disc EBOOT. That EBOOT's 128-byte slot has the SHA-256 the [POPS reference](https://github.com/chiva/skiff/blob/main/docs/development/pops.md#how-pops-uses-it) publishes, `70c0b99a16396068390533fa061a52493396596dca414a89a45cef8f63fb56b7`. The table is that slot's first 64 bytes, SHA-256 `246a68a915cdb6b329de09ce51e340a985c1b49065a5f685f1b28c958ea7ec38`.
 
 ## Documentation and releases
 
-Public `rom-converto-lib` APIs need Rust documentation. Start modules with a
-short `//!` description, use a one-line third-person summary for public items,
-and add `# Errors`, `# Panics`, or `# Safety` when applicable. Prefer intra-doc
-links.
+Public `rom-converto-lib` APIs need Rust documentation.
 
-Use Conventional Commit messages. Release automation derives the version,
-GitHub release, and `CHANGELOG.md` from commit history, so do not edit the
-changelog by hand.
+- Start modules with a short `//!` description.
+- Give public items a one-line third-person summary.
+- Add `# Errors`, `# Panics`, or `# Safety` when they apply.
+- Prefer intra-doc links.
+
+Use Conventional Commit messages. Release automation derives the version, the GitHub release, and `CHANGELOG.md` from the commit history. Do not edit the changelog by hand.
