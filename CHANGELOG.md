@@ -1,3 +1,30 @@
+# [0.28.0](https://github.com/DevYukine/rom-converto/compare/v0.27.0...v0.28.0) (2026-12-10)
+
+
+### Bug Fixes
+
+* **dol,rvl:** accept negative -l on compress and migrate ([d0169e1](https://github.com/DevYukine/rom-converto/commit/d0169e11d247a253323c13aed920fd2799c8119d))
+* **gui:** move css.devSourcemap to dev.sourcemap.css ([77f7837](https://github.com/DevYukine/rom-converto/commit/77f7837f4d1ae3ec9659872f1cfb99b1802a94ec))
+
+
+### Features
+
+* add version, content type and id template tokens ([0f3439c](https://github.com/DevYukine/rom-converto/commit/0f3439c1ebcffdbd57efaf502f82b10cb8a422d7))
+* **ctr:** accept cdn title archives in cdn-to-cia ([fa3bca1](https://github.com/DevYukine/rom-converto/commit/fa3bca1c513f88f08d7ec27a16e93d8231b1460b))
+* **ctr:** decrypt encrypted roms before compressing with compress --decrypt in cli and gui ([f2e878c](https://github.com/DevYukine/rom-converto/commit/f2e878c1a70eb726cb99d7435fe4d33312333d17))
+* fill title and id tokens for xbox, carts, chd and nup ([89f2d08](https://github.com/DevYukine/rom-converto/commit/89f2d0862dd641e560f797f51f5745857f217e2d))
+* **gui:** make inspect values selectable ([075b6b0](https://github.com/DevYukine/rom-converto/commit/075b6b013019b147d59c8fb502022ca17360e9ad))
+* **organize,ctr:** convert cdn dumps and bundle updates and dlc ([e2458ca](https://github.com/DevYukine/rom-converto/commit/e2458ca84e4aac6320cb9c4d507d4a650d362f6c))
+* **organize:** add --no-compress ([4ad3ab5](https://github.com/DevYukine/rom-converto/commit/4ad3ab59c4b36767545fe04d17b944896efd773d))
+* **organize:** add --no-decrypt ([6759832](https://github.com/DevYukine/rom-converto/commit/6759832a4e3607487cd3c57900b007bebf7e172d))
+* **organize:** add --no-trim and --no-migrate ([3408cda](https://github.com/DevYukine/rom-converto/commit/3408cda405175995b495cf9822997315b0d732de))
+* **organize:** copy cue and gdi sets with --no-compress ([c9d5ed0](https://github.com/DevYukine/rom-converto/commit/c9d5ed060ca1f70db09289dc63d13228fbd6444b))
+* **organize:** name updates and dlc after their base game ([d42a924](https://github.com/DevYukine/rom-converto/commit/d42a92480da681a5d7487d8e2cd3adcea10bb0bb))
+* **rvl:** convert cdn dumps to wad in cli, gui and organize ([de36e33](https://github.com/DevYukine/rom-converto/commit/de36e336dc0cc4c173d4e2117498acbfb55d5904))
+* **wup:** convert cdn dumps to wua in cli, gui and organize ([be0fa43](https://github.com/DevYukine/rom-converto/commit/be0fa4354f2323fea5236c02c3412f9179c7f581))
+
+
+
 # [0.27.0](https://github.com/DevYukine/rom-converto/compare/v0.26.0...v0.27.0) (2026-12-07)
 
 
@@ -146,15 +173,6 @@
 * **nx:** decrypt nsp and xci into nxemu dnsp and dxci across lib, cli and gui ([4c26447](https://github.com/DevYukine/rom-converto/commit/4c264475a8098bd44c3a333a1dd31db188d99dba))
 * open archives in recursive batch runs and add -R to nx split and xenon convert ([d4fdc75](https://github.com/DevYukine/rom-converto/commit/d4fdc75c750ec3c461277f07ef18b65093cda6b9))
 * **organize:** place multi-disc sets in per-game folders with --multi-disc-dirs ([25411a6](https://github.com/DevYukine/rom-converto/commit/25411a63a6a8ec1a7a16ac64888ab7a2e3a9b786))
-
-
-
-## [0.23.2](https://github.com/DevYukine/rom-converto/compare/v0.23.1...v0.23.2) (2026-10-02)
-
-
-### Bug Fixes
-
-* **chd:** extract CD images to one bin per track ([97b8ae3](https://github.com/DevYukine/rom-converto/commit/97b8ae3d01c6b63c0d9d032221524a286f7b3dd9))
 
 
 
