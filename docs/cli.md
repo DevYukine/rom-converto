@@ -1,6 +1,6 @@
 # CLI reference
 
-This page is the hub for the `rom-converto` command line tool. It lists every command, the global flags, and the behaviors every command shares. Built-in help is the fastest way to a flag: run `rom-converto --help`, `rom-converto <command> --help`, or `rom-converto <command> <subcommand> --help`. Per-console commands live on the console pages. See the [README](../README.md) for a quick start and [Formats](formats.md) for format details.
+This page lists every `rom-converto` command, the global flags, and the behavior most commands share. For any flag, run `rom-converto --help`, `rom-converto <command> --help`, or `rom-converto <command> <subcommand> --help`. Per-console commands live on the console pages. See the [README](../README.md) for a quick start and [Formats](formats.md) for format details.
 
 ## Commands
 
@@ -18,9 +18,9 @@ Find your console or task, then follow the command link to its page. To convert 
 | GameCube | [`dol`](consoles/gamecube-wii.md#dol-command) | Convert, compress, decompress, migrate, and verify GameCube disc images (ISO/GCZ/RVZ) |
 | Wii | [`rvl`](consoles/gamecube-wii.md#rvl-command) | Convert, compress, decompress, migrate, and verify Wii disc images (ISO/WBFS/GCZ/WIA/RVZ) |
 | Wii U | [`wup`](consoles/wii-u.md#wup-command) | Bundle and decrypt Wii U titles (WUA); convert WUD and WUX disc images |
-| 3DS | [`ctr`](consoles/3ds-ds.md#ctr-command) | Convert, decrypt, compress, and verify Nintendo 3DS ROMs; bundle members for Azahar |
+| 3DS | [`ctr`](consoles/3ds-ds.md#ctr-command) | Convert, decrypt, compress, and verify Nintendo 3DS ROMs; bundle members for [Azahar](https://azahar-emu.org/) |
 | DS | [`ntr`](consoles/3ds-ds.md#ntr-command) | Encrypt, decrypt, and inspect Nintendo DS ROMs |
-| Switch | [`nx`](consoles/switch.md#nx-command) | Compress NSP/XCI to NSZ/XCZ and back; verify and inspect; merge, split, extract, and decrypt NSP/XCI for NxEmu; pack, unpack, and rebuild `.nup` and `.nx` |
+| Switch | [`nx`](consoles/switch.md#nx-command) | Compress NSP/XCI to NSZ/XCZ and back; verify and inspect; merge, split, extract, and decrypt NSP/XCI for [NxEmu](https://www.nxemu.com/); pack, unpack, and rebuild `.nup` and `.nx` |
 | Switch 2 | [`nx2`](consoles/switch.md#nx2-command) | Pack, unpack, verify, and inspect Switch 2 `.nup` and `.nx` archives |
 | Xbox | [`xbox`](consoles/xbox.md#xbox-command) | Convert, extract, and inspect Original Xbox disc images (XISO) |
 | Xbox 360 | [`xenon`](consoles/xbox.md#xenon-command) | Compress Xbox 360 images to ZAR, convert ISO to GoD, extract, verify, and inspect |
@@ -102,7 +102,7 @@ Exceptions:
 
 - `wup decrypt` cannot rename an output directory, so `rename` acts as `error`.
 - For `cue merge`, the policy applies to the main path and its sidecars.
-- For CD `chd extract`, the cue and every bin name it can write (`<name>.bin` or any `<name> (Track N).bin`) are checked together, so any existing one occupies the slot.
+- For CD `chd extract`, the cue and every bin name it can write (`<name>.bin` or any `<name> (Track N).bin`) are checked together. Any one that exists occupies the slot.
 
 `overwrite-invalid` runs the same integrity check the `verify` command does before
 deciding. What it checks depends on the format:
@@ -133,7 +133,7 @@ Details:
 
 - With `overwrite-invalid`, the preview reads and verifies an existing output before showing `keep (valid)`, `rewrite (invalid)`, or `skip` when the output cannot be verified.
 - Recursive `ctr` batches show resolved output paths. Recursive `ctr cdn-to-cia` also shows each conflict decision.
-- A conversion dry run lists an archive without extracting it, with three exceptions: `chd extract`, `nx extract`, and any run with an output template read the member to plan the output, so they extract it to a temporary directory that is removed afterward.
+- A conversion dry run lists an archive without extracting it. Three exceptions read the member to plan the output: `chd extract`, `nx extract`, and any run with an output template. They extract it to a temporary directory that is removed afterward.
 - Verification, `hash`, and `info` have no plan to make, so they run normally and extract under `--dry-run` too.
 - A `dol`, `rvl`, or `chd` `migrate` dry run reads only the header of a zip, 7z, or tar member. `chd migrate` refuses a v5 or newer CHD and a member that is not a CHD. The others refuse a member that is not a GCZ, WIA, or NKit image.
 - A RAR member cannot be read partially, so its check runs after staging and a dry run plans it.
@@ -142,10 +142,10 @@ Details:
 ### Delete sources after conversion
 
 `--delete-source` removes each input once its output is written. `--verify-after` deletes a
-source only after its output passed its check. The full rules, the list of commands that
-accept them, and what stays on disk are in
-[Delete sources after conversion](batch-conversion.md#delete-sources-after-conversion).
-`organize` keeps its own `--move` flag.
+source only after its output passed its check. The commands that accept them are in
+[Delete sources after conversion](batch-conversion.md#delete-sources-after-conversion), and
+what stays on disk is in [Source deletion](technical.md#source-deletion). `organize` keeps
+its own `--move` flag.
 
 ### Verbosity
 
@@ -165,15 +165,18 @@ disable it.
 `hash -R`, DAT commands, and `overwrite-invalid` checks cache digests and verification
 results in `<config dir>/rom-converto/hash-cache.json.gz`. Entries are invalidated when file
 size or modification time changes. DAT commands still query the remote database.
-`--no-cache` ignores the cache. `--rebuild-cache` deletes it first and repopulates it.
+`--no-cache` ignores the cache. `--rebuild-cache` deletes it first and repopulates it. See
+[Hash cache limits](technical.md#hash-cache-limits) for its size limits.
 
 ### Archive input
 
 Every command that takes one input file can read `.zip`, `.7z`, `.rar`, `.tar`, `.tar.gz`,
-and `.tgz` archives. This covers conversion, extraction, verification, and info under `ctr`,
-`dol`, `rvl`, `nx`, `nx2`, `chd`, `cso`, `wup`, `ntr`, `cue`, `ps3`, `psp`, `psx`, `vita`,
-`xbox`, and `xenon`, including `nx merge`, `nx split`, `nx extract`, and `xenon convert`. It
-also covers `hash`, `info`, `dat verify`, and `dat identify`.
+and `.tgz` archives. That covers:
+
+- conversion, extraction, verification, and info under `ctr`, `dol`, `rvl`, `nx`, `nx2`,
+  `chd`, `cso`, `wup`, `ntr`, `cue`, `ps3`, `psp`, `psx`, `vita`, `xbox`, and `xenon`,
+  including `nx merge`, `nx split`, `nx extract`, and `xenon convert`
+- `hash`, `info`, `dat verify`, and `dat identify`
 
 Not supported as archives:
 
@@ -186,60 +189,8 @@ rule: they also read an archive holding one CDN title. See
 [`ctr`](consoles/3ds-ds.md#ctr-command), [`wup`](consoles/wii-u.md#wup-command), and
 [`rvl`](consoles/gamecube-wii.md#rvl-command).
 
-#### Which member is read
-
-- The first matching member in name order is extracted to a temporary directory, with a cue or gdi sheet first and a `.md` member last.
-- Cue and GDI track files are extracted with their sheet.
-- Output is named after the member and written next to the archive unless another output path is set.
-- Directory outputs (`nx split`, `nx extract`, `xenon convert`, `ctr unbundle`) and `nx merge` are named after the archive.
-- An archive holding several matching members converts only the first and logs a warning, also for the archives a recursive run keeps.
-- `nx merge` opens each of its inputs.
-- `hash` hashes the member of an archive that holds a known image (cue and gdi sheets do not count) and the archive bytes otherwise. `hash -R` does the same for every file it walks.
-- `chd verify --fix` needs a plain `.chd`. A recursive `--fix` run walks plain files only, with or without `--dry-run`, and a single archive input is rejected.
-
-#### Limits
-
-- Encrypted archives and plain `.gz` files are unsupported.
-- RAR input is read only.
-- The temp filesystem needs room for the unpacked input.
-- The batch disk-space preflight counts an archive at its packed size. The per-file check before each write uses the extracted member.
-- A 7z is refused when its decoders would need more than 1536 MiB, its header exceeds 4 MiB (roughly 30,000 members), its start header is blank or points past the end of the file, or it chains more than 4 coders.
-- BCJ2 (multiple packed streams per block), Brotli, Deflate64, and AES encryption are refused too, as are unsupported coder layouts.
-- 7z members decode on one thread, which is slower than multithreaded decoding on archives written with multithreaded LZMA2.
-
-#### Recursive runs
-
-Recursive runs (`-R`, `info --batch`) open archives too.
-
-- An archive counts as an input when the member picked by name order carries one of the extensions the command scans. The report row names the archive.
-- A member with an extension the command does not scan can win that pick, so an archive holding `a.avi` and `b.iso` is left out of `chd compress -R`.
-- Archives without such a member, and `.part2.rar` and later volumes of a split set, are skipped. The exception is `hash -R`, which hashes them as raw bytes.
-- A conversion reports an archive it cannot read as a skipped row with the reason. A verify run and `info --batch` list it as a failed entry. Under `hash -R` an unreadable archive is hashed as raw bytes.
-- An archive whose own name carries one of the scanned extensions (for example `game.iso.zip`) fails as its own row in every run.
-
-#### Unpacked twins
-
-A conversion leaves out an archive whose member also sits unpacked beside it, in a folder
-named after the archive, or at the member's own path below it, in favor of the plain file.
-This is logged but has no report row, and it also applies under `--on-conflict rename` and
-`--output-template`. Verification, `hash`, and `info` keep both the archive and its unpacked
-twin.
-
-#### Inputs that write the same output
-
-A conversion also skips an input that would write the same output as another one, with a
-report row that names that input.
-
-- The first one that succeeds keeps the output, and a plain file is decided before an archive.
-- With `--on-conflict overwrite`, an input whose output is another input of the run waits until that input was processed before replacing it.
-- A walked input is only replaced by an output with the same extension (`ctr decrypt -R -f` regenerating `game.decrypted.cia` from `game.cia`). A conversion into another format never overwrites a walked input and is skipped.
-- A same-extension writer whose destination input was never read is skipped too.
-- `ctr convert -R` over `game.3ds` and `game.cia` skips both, since each would produce the other. It also skips a `game.cci` whose output is that `game.cia`.
-- An input counts as read once its own conversion ran, even if it failed or was skipped as already done.
-- With `--output-dir`, the comparison uses the mirrored output path.
-- Other policies keep or verify an existing output themselves.
-- Output names compare without regard to case, but not to Unicode normalization.
-- `--on-conflict rename` turns both checks off, since each input gets its own name. So does an `--output-template`: the rendered paths are not known in advance, and a collision between them follows `--on-conflict`.
+See [Archives](technical.md#archives) for which member is read, archive limits, recursive
+runs, and inputs that write the same output.
 
 ### Run reports
 
@@ -272,9 +223,9 @@ DAT reports use `path`, `verdict`, `game_name`, `game_id`, `platform`, `signatur
 
 ### Output-path templates
 
-`--output-template <STRING>` builds each output path from tokens filled by the metadata
-rom-converto already reads (the same data the `info` command shows). It turns a flat folder
-of ROMs into a sorted tree in one recursive run and uses only in-tool metadata, never an
+`--output-template <STRING>` builds each output path from tokens. rom-converto fills them
+from the metadata it already reads, the same data the `info` command shows. One recursive
+run turns a flat folder of ROMs into a sorted tree. It uses only in-tool metadata, never an
 external DAT.
 
 ```sh
@@ -308,19 +259,29 @@ Where each token reads from:
 - `{titleId}`: 3DS title id, GameCube/Wii game id, Wii TMD title id (hex), Wii U title id (hex), Switch application id (hex), NUP program id (hex), Xbox XBE or Xbox 360 XEX title id, cartridge game or product codes, Sega disc product numbers, and the PlayStation title id inside a CHD or CSO.
 - `{region}`: 3DS SMDH region, GameCube/Wii region, Wii U region list, Xbox and Xbox 360 region list, cartridge and Sega disc header regions, and the PlayStation region inside a CHD or CSO. Empty for Switch.
 - `{serial}`: 3DS product code, GameCube/Wii game id, Wii U product code, Xbox and Xbox 360 title id, cartridge game or product codes, Sega disc product numbers, and the PlayStation serial inside a CHD or CSO.
-- `{version}`: Switch title version or firmware version, NUP package version, 3DS CIA or CDN TMD version (empty for carts), Wii U title version or CDN TMD version, Wii disc version or CDN TMD version, GameCube disc version, DS ROM version, the header version of SNES, N64, Game Boy, GBA, Master System, Game Gear, Virtual Boy, WonderSwan, Lynx, Atari 7800, Saturn, and Dreamcast images, PS1/PS2 `VER`, PSP `DISC_VERSION`, PS3 and PS4 `APP_VER` (else `VERSION`), Vita `APP_VER`, PS5 content version, Xbox XBE version, Xbox and Xbox 360 XEX version.
+- `{version}`:
+  - Switch title version or firmware version, NUP package version
+  - 3DS CIA or CDN TMD version (empty for carts), Wii U title version or CDN TMD version, Wii disc version or CDN TMD version, GameCube disc version, DS ROM version
+  - the header version of SNES, N64, Game Boy, GBA, Master System, Game Gear, Virtual Boy, WonderSwan, Lynx, Atari 7800, Saturn, and Dreamcast images
+  - PS1/PS2 `VER`, PSP `DISC_VERSION`, PS3 and PS4 `APP_VER` (else `VERSION`), Vita `APP_VER`, PS5 content version
+  - Xbox XBE version, Xbox and Xbox 360 XEX version
 - `{contentType}`: set for 3DS, Wii U, NUP, PS3, PSP, Vita, PS4, and PS5. Switch also names `Delta` and its system title kinds.
 
 Fallbacks and naming rules:
 
 - `{title}`, `{titleId}`, and `{serial}` fall back to the input basename when the metadata is missing. `{baseTitleId}` falls back to what `{titleId}` resolves to, and `{displayVersion}` to `{version}`. Every other token resolves to an empty string.
-- In `organize`, a Switch, 3DS, or Wii U update or DLC without a title of its own takes the title of its game, or of an update of it, from the same run. It keeps its file name when the borrowed name would land on another output in the same run, or when the template rejects it.
+- In `organize`, a Switch, 3DS, or Wii U update or DLC without a title of its own borrows one from the same run. It takes the title of its game, or of an update of that game. It keeps its file name when the borrowed name would land on another output in the same run, or when the template rejects it.
 - Add `{titleId}` and `{version}`, or `{basename}`, to the layout so every update and DLC keeps a name of its own across runs too.
-- Each resolved path component is sanitized for cross-platform safety: `< > : " / \ | ? *` become `_`, control characters are stripped, trailing dots and spaces are trimmed, components are capped at 200 bytes on a UTF-8 boundary, and Windows reserved names get a trailing `_`.
+- Each resolved path component is sanitized so it works on every platform:
+  - `< > : " / \ | ? *` become `_`
+  - control characters are stripped
+  - trailing dots and spaces are trimmed
+  - components are capped at 200 bytes on a UTF-8 boundary
+  - Windows reserved names get a trailing `_`
 - The template may not escape the output root: a leading separator, a drive prefix, or any `..` component is rejected.
 
-`--output-template` conflicts with an explicit `OUTPUT` positional or `-o`/`--output`, and
-is command-line only (not read from the config file), except `organize`, which
+`--output-template` conflicts with an explicit `OUTPUT` positional or `-o`/`--output`. It is
+command-line only and not read from the config file. The exception is `organize`, which
 reads `[organize] output_template`. Recursive runs apply it to each file.
 
 These commands accept it:
@@ -340,14 +301,14 @@ These commands accept it:
 ### Cancellation
 
 Pressing Ctrl-C stops the current operation cleanly. The running conversion aborts mid-file
-at the next safe point, the partial output is removed, a `Cancelled` message is printed, and
-the process exits with code 130. This covers every decrypt, encrypt, compress, and
-decompress operation across all consoles.
+at the next safe point and removes the partial output. It prints a `Cancelled` message and
+exits with code 130. This covers every decrypt, encrypt, compress, and decompress operation
+across all consoles.
 
-- A pre-existing file chosen for overwrite is left untouched, since the conversion writes to a temporary sibling and only renames it into place once it finishes.
+- An existing file chosen for overwrite is left untouched. The conversion writes to a temporary sibling and renames it into place only once it finishes.
 - In a batch run the file in progress is cancelled and the loop stops. Files already converted are kept.
 - A cancelled run is reported with its own status rather than as a failure.
-- On Linux, macOS, and FreeBSD, SIGTERM and SIGHUP cancel the same way, and a cancelled run exits with 128 plus the signal number: 130 for Ctrl-C, 143 for SIGTERM, 129 for SIGHUP. A run started with `nohup` keeps ignoring SIGHUP.
+- On Linux, macOS, and FreeBSD, SIGTERM and SIGHUP cancel the same way. A cancelled run exits with 128 plus the signal number: 130 for Ctrl-C, 143 for SIGTERM, 129 for SIGHUP. A run started with `nohup` keeps ignoring SIGHUP.
 - On Windows, Ctrl-Break and closing the console cancel the same way and exit with 149 and 129. Windows ends the process a few seconds after its console closes, so cleanup has that long.
 - The run stops at its next safe point. Extracting an archive member stops within one chunk, except a RAR member, which finishes first.
 - Further signals change nothing. `kill -9` stops it at once, without cleanup.
@@ -358,14 +319,17 @@ Use a new output directory to retain an existing copy.
 
 ### Progress
 
-A recursive `-R` run shows two bars: an overall one pinned on top with files done/total,
-total size processed, and an ETA for the whole batch, and the per-file bar below it with
-that file's throughput and remaining time. Single-file runs only show the per-file bar.
+A recursive `-R` run shows two bars:
+
+- The overall bar, pinned on top, shows files done/total, total size processed, and an ETA for the whole batch.
+- The per-file bar below it shows that file's throughput and remaining time.
+
+Single-file runs only show the per-file bar.
 
 ### Summaries
 
-After `compress`, `decompress`, and `convert` operations the tool prints a closing summary
-of bytes processed and space saved or expanded, for example
+After `compress`, `decompress`, and `convert` operations the tool prints a closing summary.
+It shows bytes processed and space saved or expanded, for example
 `12 files: 12.4 GiB -> 4.1 GiB, saved 8.3 GiB (67%) in 2m14s`. Verify and extract operations
 print a file count and elapsed time instead.
 
@@ -380,12 +344,11 @@ GoD conversion prints a count summary rather than compression savings.
 rom-converto capabilities
 ```
 
-Print the operations and info extensions the installed binary supports as JSON, for
-frontends and scripts that need to know what this build can do before calling it. The
-payload carries the supported operations, the full `info` extension list, and the JSON
-runner schema. `embedded_keys` is `false` for a build without embedded console keys,
-where operations that need one fail; see
-[Builds without embedded keys](keys.md#builds-without-embedded-keys).
+Print the operations and info extensions the installed binary supports as JSON. Frontends
+and scripts use it to learn what this build can do before they call it. The payload carries
+the supported operations, the full `info` extension list, and the JSON runner schema.
+`embedded_keys` is `false` for a build without embedded console keys, where operations that
+need one fail. See [Builds without embedded keys](keys.md#builds-without-embedded-keys).
 
 ### shell-completions
 

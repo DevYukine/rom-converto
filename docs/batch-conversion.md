@@ -1,6 +1,6 @@
 # Convert whole folders safely
 
-This page shows how to convert many ROMs at once with the CLI or the app: pick the input, choose an output folder, preview, handle existing files, optionally delete sources, and save a report. The examples use `chd compress`. The same flags work on most conversion commands. Each command's `--help` shows the exact set it accepts. The full flag reference is in [Common output and batch flags](cli.md#common-output-and-batch-flags).
+This page shows how to convert many ROMs at once with the CLI or the app. It covers the input, the output folder, previews, existing files, source deletion, and reports. The examples use `chd compress`. The same flags work on most conversion commands. Each command's `--help` shows the exact set it accepts. The full flag reference is in [Common output and batch flags](cli.md#common-output-and-batch-flags).
 
 ## Pick the input
 
@@ -14,7 +14,7 @@ rom-converto chd compress -R ./ps1 --output-dir ./chd
 rom-converto chd compress -R --max-depth 1 ./ps1 --output-dir ./chd
 ```
 
-Recursive runs open archives too: a `.zip`, `.7z`, `.rar`, `.tar`, `.tar.gz`, or `.tgz` counts as an input when its first matching member has a scanned extension. See [Archive input](cli.md#archive-input) for the member rules, limits, and what a recursive run skips.
+Recursive runs open archives too. See [Archive input](cli.md#archive-input) for the archive types and the commands that read them, and [Recursive runs](technical.md#recursive-runs) for which archives count.
 
 ## Choose an output folder
 
@@ -83,56 +83,17 @@ rom-converto --dry-run chd compress -R ./ps1 --output-dir ./chd --delete-source
 rom-converto chd compress -R ./ps1 --output-dir ./chd --delete-source --verify-after
 ```
 
-### When a source is kept
+What stays on disk:
 
-A source stays when:
+- A source stays when:
+  - the file failed or was skipped
+  - the output already existed and was kept, which includes `--on-conflict skip` and `overwrite-invalid` with a valid output (`overwrite`, `-f`, and `rename` replace or avoid the existing file, so the source goes)
+  - a Wii U title folder or a Wii CDN folder holds files the WUA or WAD does not include
+  - another sheet still uses its tracks
+- `--verify-after` keeps the source of a format that has no output check.
+- Each deletion prints `Deleted source: <path>`. A dry run prints `Would delete <path>` for each file and deletes nothing. A kept source prints a warning with the reason.
 
-- the file failed or was skipped;
-- the output already existed, also under `--on-conflict skip` or `overwrite-invalid` when it kept a valid output;
-- the file is already in the target format;
-- the source is outside the input folder;
-- the folder is a symlink;
-- a Wii U title folder holds something the WUA does not include. For a loadiine title that is anything beside `meta`, `code` and `content`. For a NUS title it is an older `tmd.<N>`, a content file the chosen TMD does not list, or any subfolder. The run reports `kept <dir>: it holds <name>, which the output does not include`, and `--dry-run` reports the same;
-- a track is reached through a linked folder, or a folder that could hold another sheet naming it cannot be listed;
-- the folder input is the current folder or one of its parents, your home folder or a folder holding it, or a drive root;
-- another input in the same run already wrote that output and had its source deleted (the item fails, so `--on-conflict overwrite` never replaces the only copy of a game).
-
-With `--verify-after`, the source goes only after the output passed its check. Formats without an output check (3DS, Wii U, Xbox, Xbox 360, PS3, and decompressed or extracted outputs: `cso`, `dol`/`rvl`, and `nx decompress`) fail as unverified and keep their source. A source that cannot be removed fails its row. The output stays.
-
-### What counts as the source
-
-| Input | Deleted with it |
-|---|---|
-| Plain file | The file |
-| `.cue` or `.gdi` | Every track it lists. See below |
-| Split `game_partN.wud` set | All parts, or none |
-| `.wbfs` | The `.wbf1` to `.wbf9` parts beside it |
-| `ps3 decrypt` `.iso` | The `.iso` and its key file. See below |
-| `wup compress` | Every input of the bundle and the key file a disc was read with. See below |
-| `wup to-wux`, `wup to-wud` | The image only. Key files stay, because the output is still encrypted |
-| Folder (Wii U title folder, extracted Xbox or Xbox 360 tree) | The whole folder, unless the output was written inside it. A Wii U title folder stays when it holds anything the WUA does not include (see [When a source is kept](#when-a-source-is-kept)) |
-| Archive | The archive, when the conversion used every entry in it. See below |
-
-Details for the rows above:
-
-- `.cue` or `.gdi`: a track another sheet still uses stays until the last of those sheets is converted. The whole set stays when it lists a file that is not read as whole tracks.
-- `ps3 decrypt` `.iso`: the `<name>.dkey` or `<name>.key` beside it goes too, only when the disc's key came from that file and it holds one key. A sibling the probe rejected stays, and so do a list file such as `ps3_disc.keys`, the `--key` file, and an archive member's key when another file in the folder has the member's name. `--dry-run` lists both siblings, because a dry run resolves no key.
-- `wup compress`: the key file goes when it holds one key: its `<name>.key`, or `game.key` beside `game.wud` or `game_part1.wud`. A key stays while another `.wud` or `.wux` in that folder, or a disc in an archive there, may still read it (every disc reads its own `<name>.key`, then `game.key`). It also stays when the folder, or an archive in it, cannot be read. With `--key`, every key file stays.
-- Archive: a zip with a cue and its bins counts as fully used. OS junk entries do not count. Otherwise the archive stays. A split `name.part1.rar` goes with all its volumes. A set using the old `.rNN` volume names stays.
-
-### Tracks shared by several sheets
-
-A track is kept while any other sheet still names it. rom-converto looks for those sheets in the track's folder and every folder above it, and in a `-R` run also in every sheet the run collected. A sheet elsewhere that reaches the track only through a symbolic link is not seen.
-
-### Empty folders and messages
-
-After the deletion, each folder left empty, or holding only OS junk (`.DS_Store`, `Thumbs.db`, `desktop.ini`, `._` files), is removed with its junk, walking up.
-
-- The folder you passed to `-R`, the folder of an output, and any folder that still holds another file stay, and a warning names that file.
-- For a single file run, only the file's own folder can go.
-- Your home folder and the folders directly in it (such as Downloads or Desktop) always stay.
-
-Each deletion prints `Deleted source: <path>`. A dry run prints `Would delete <path>` for each file and deletes nothing. A kept source prints a warning with the reason.
+See [Source deletion](technical.md#source-deletion) for the full rules: what counts as the source, shared tracks, key files, and empty folders.
 
 ## Save a report
 

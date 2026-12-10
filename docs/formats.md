@@ -21,11 +21,11 @@ rom-converto's compression and disc-conversion targets. Every row and link was c
 | PSP | CSO | [PPSSPP](https://www.ppsspp.org/docs/getting-started/dumping-games/) and custom firmware on a real PSP load CSO. PPSSPP 1.17+ also loads DVD-mode CHD. |
 | Saturn | CHD | [Beetle Saturn](https://docs.libretro.com/library/beetle_saturn/) loads CHD. Convert from the CUE sheet to keep the track layout. |
 | Dreamcast | CHD | [Flycast](https://github.com/flyinghead/flycast/blob/master/core/imgread/chd.cpp) loads GD-ROM CHDs. Convert from the `.gdi` set and keep it; extracting gives back a CUE sheet, not a GDI. |
-| Xbox | XISO (`.iso`) | [xemu](https://github.com/xemu-project/xemu-website/blob/master/docs/docs/disc-images.md) needs the game partition, not a full Redump ISO. XISO trims the image but does not compress it. |
+| Xbox | XISO (`.iso`) | [xemu](https://github.com/xemu-project/xemu-website/blob/master/docs/docs/disc-images.md) needs the game partition, not a full [Redump](http://redump.org/) ISO. XISO trims the image but does not compress it. |
 | Xbox 360 | ZAR | [Xenia Canary](https://github.com/xenia-canary/xenia-canary/blob/canary_experimental/src/xenia/emulator.cc) loads ZAR; upstream Xenia does not. |
 | LaserDisc | CHD | [MAME](https://docs.mamedev.org/tools/chdman.html) loads LaserDisc CHDs made from a supported AVI. |
 
-PS3 ISOs compress to CHD, but no RPCS3 release loads CHD yet ([PR 19459](https://github.com/RPCS3/rpcs3/pull/19459)), so `organize` and the GUI best-format conversion keep PS3 games as decrypted ISOs. DS and Vita operations do not produce compressed formats.
+PS3 ISOs compress to CHD, but no [RPCS3](https://rpcs3.net/) release loads CHD yet ([PR 19459](https://github.com/RPCS3/rpcs3/pull/19459)). So `organize` and the app's best-format conversion keep PS3 games as decrypted ISOs. DS and Vita operations do not produce compressed formats.
 
 ## Conversion formats
 
@@ -54,7 +54,7 @@ Each console links to its page.
 Notes on the table:
 
 - `.dax` is a legacy, decode-only input for CSO commands. It cannot be created.
-- CHD extraction recreates a `.cue` plus one `.bin` per track for CD media and an `.iso` for DVD media, so its reverse operation is named `extract`.
+- CHD extraction recreates a `.cue` plus one `.bin` per track for CD media, and an `.iso` for DVD media. That is why its reverse operation is named `extract`.
 - CUE to ISO, CSO, or ZSO keeps 2048 bytes per sector. Mode 2 Form 2 sectors (PlayStation XA audio and video) hold 2324 bytes, so the rest is cut and those streams break. Keep the `.cue`/`.bin`, or compress a 2352-byte image to CHD, to keep them.
 - BPS and UPS patches check the source CRC32 before writing, `.rup` checks the MD5, and APS and PPF 2.0 check the source size. IPS has no source check.
 
@@ -71,71 +71,11 @@ PS4 and PS5 packages are inspect-only (see [PS4 and PS5 PKG files](#ps4-and-ps5-
 
 ### PS4 and PS5 PKG files
 
-PS4 and PS5 `.pkg` files are inspect-only. `info` reads the header, entry table, `param.sfo` or `param.json`, and the icon and background art, none of which is encrypted, so no keys are needed. Extraction is not offered: the file system inside these packages is encrypted with per-package keys that the tool does not embed.
+PS4 and PS5 `.pkg` files are inspect-only. `info` reads the header, entry table, `param.sfo` or `param.json`, and the icon and background art. None of these is encrypted, so no keys are needed. Extraction is not offered, because the file system inside these packages is encrypted with per-package keys the tool does not embed.
 
 ## Large files and memory
 
-Payload memory does not grow with the size of the input file. Every operation reads and writes in fixed-size blocks, and `info` reads only headers and the metadata it reports. Block index tables (CHD maps, CSO indexes, RVZ and WIA group tables) are kept in memory and take a few bytes per block.
-
-| Topic | Detail |
-|---|---|
-| Demand decoding | `info` on Z3DS, NCZ, RVZ, WIA, GCZ, CHD, CSO, ZSO, DAX, ZAR, WUA and XEX decodes only the frames, blocks or hunks that hold the requested bytes. |
-| WUX dedup table | `wup to-wux` keeps a dedup entry per unique 32 KiB sector, tens of MiB for a full disc. Its sector hashers share the 512 MiB worker working set (see [Worker memory](#worker-memory)). |
-| Worker memory | Worker pools are sized against a 512 MiB working set per operation. See [Worker memory](#worker-memory). |
-| Size checks | Declared sizes and counts are checked against the file before allocation. See [Size checks](#size-checks). |
-| Sheets | CUE and GDI sheets are parsed line by line. See [Sheets](#sheets). |
-| Organize and patch | Digests, torrentzip, tar, tar.gz and patch application stream in fixed chunks. A 7z output uses about 100 MiB per item. See [Organize and patch](#organize-and-patch). |
-| Validation scope | `info` validates only the ranges it reads. `verify` checks structure and stored hashes; with `--full` (RVZ, CSO, Z3DS) it decodes every byte. Full conversions always decode every byte. |
-| Hash cache | The persistent hash cache keeps up to 250,000 entries. See [Hash cache limits](#hash-cache-limits). |
-
-### Worker memory
-
-Decoders whose unit size comes from the file (CHD, CSO, Z3DS, RVZ, NCZ blocks) and the ZAR, Z3DS and NCZ block compressors size their worker pools against a 512 MiB working set per operation. The budget counts codec contexts, queued units and the writer queue.
-
-- Default unit sizes keep full parallelism. Only user-chosen unit sizes far above the defaults (for example NCZ blocks of 256 MiB) shrink the pool.
-- A unit that does not fit the working set on its own is never rejected. It is decoded on one worker with at most two units live (one decoding, one being written).
-- Formats whose codec streams (Z3DS frames, plain and packed RVZ chunks, NCZ) stream a unit that does not fit in 4 MiB pieces instead of holding it whole.
-- The legacy GCZ, WIA and NKit readers used by `migrate` and `verify` are capped at one worker per core and about 128 MiB of groups in flight (`in_flight_cap`), so large blocks or chunks reduce the worker count.
-- Memory for the GCZ, WIA and NKit readers is the file's block or chunk size times the worker count plus, for WIA LZMA files, the dictionary per worker. Files declaring a dictionary above 256 MiB are rejected.
-- WIA groups and CHD hunks are held whole because the format compresses each as one stream. RVZ chunks, Z3DS frames and NCZ blocks stream in 4 MiB pieces.
-- Solid NSZ and XCZ compression uses zstd's multithreaded mode with one job per core. Its memory depends on the level and the core count, not on the input size.
-- The desktop app can run up to eight operations at once, each with its own budget.
-
-### Hash cache limits
-
-The persistent hash cache evicts entries least recently written or used in a run that stores the cache. A cache file that decodes to more than 256 MiB is ignored and rebuilt.
-
-### Size checks
-
-Sizes and counts declared inside a file are checked against the file before anything is allocated, so metadata memory scales with what is actually stored on disk, not with a declared value. For RVZ, the checks reject:
-
-- chunk sizes that are neither a power of two of at least 32 KiB nor a multiple of 2 MiB
-- any group with stored bytes past the end of the file
-- raw regions that under-declare the groups their span needs
-- partition data entries whose second entry does not continue the first on a chunk boundary
-- group and raw-data tables whose stored size exceeds zstd's worst-case expansion for the declared entry count
-- table streams that decode past the declared entry count
-- groups whose stored bytes or declared packed record stream exceed the chunk's worst-case size
-- stored packed groups whose size differs from their declared record stream
-- ISO sizes above 64 GiB
-
-A partitioned RVZ whose chunk size exceeds 2 MiB is refused by `info` and conversion and reported as unverifiable by `verify`. `info` retains only the entries it reports (for example PKG artwork and SFO items, CHD metadata tags without their payloads).
-
-### Sheets
-
-CUE and GDI sheets are parsed line by line. A single line is kept up to 16 MiB, far beyond any directive, so a bogus multi-gigabyte sheet never loads whole. CUE FILE names and GDI track file names must stay inside the sheet's folder. These are refused:
-
-- absolute paths
-- `..` that climbs above the sheet's folder
-- a `\` in a name on Linux and macOS
-- a `:` in a name on Windows
-
-### Organize and patch
-
-- Per-unit digests (the patch CRC pass and DAT matching) stream in 4 MiB chunks.
-- Torrentzip, tar, tar.gz, and patch application stream in fixed chunks.
-- A 7z output uses about 100 MiB per item at the normal preset (single-threaded per item).
-- An existing `.m3u` playlist is compared under a 16 MiB cap. Anything larger warns and counts as differing.
+Payload memory does not grow with file size. Every operation reads and writes in fixed-size blocks, and index tables take a few bytes per block. See [Memory and large files](technical.md#memory-and-large-files) for the exact limits.
 
 ## Format notes
 

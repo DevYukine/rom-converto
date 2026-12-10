@@ -1,60 +1,41 @@
 # Desktop app
 
-The desktop app runs on Windows, macOS, and Linux. Its operations use the same `rom-converto-lib` functions as the CLI. See [Install rom-converto](install.md) to get it, and [Development](development.md) for how it is built.
+The desktop app runs on Windows, macOS, and Linux. It uses the same `rom-converto-lib` functions as the CLI. See [Install rom-converto](install.md) to get it, and [Development](development.md) for how it is built.
 
-Choose a format page, add files or folders, set its options, then run the queue. Each page shows the equivalent CLI command with the selected options.
+Choose a page, add files or folders, set the options, then run the queue. Each page shows the CLI command that matches the options you picked.
 
 ## Queue
 
-Every page adds its jobs to one global queue. Open it from the queue bar under the page, or from the Queue page.
+Every page adds its jobs to one shared queue. Open it from the queue bar under the page, or from the Queue page.
 
-- Running work is in **Running**, pending work in **Up next**, and finished or failed items in **Finished this session**.
+- **Running** shows work in progress, **Up next** shows pending work, and **Finished this session** shows finished and failed items.
 - Failed items stay in Finished this session. Each row has a Retry button, and the Retry failed button runs them all again.
 - Drag pending work to reorder it.
-- Remove an item with its per-row Remove button.
+- Remove an item with its Remove button.
 - Cancel one job or all of them.
 - Choose 1 to 8 concurrent jobs (default 2).
 - Each Wii U bundle is one job.
 
-Cancel stops current work and removes its partial output. Completed files remain completed. Batch completion can send an OS notification and update the taskbar or dock where the desktop supports it.
+Cancel stops current work and removes its partial output. Completed files stay. When a batch finishes, the app can send an OS notification and update the taskbar or dock, where the desktop supports it.
 
 ## Dropping folders and archives
 
-Dropping a folder queues matching input files. Recursive scanning and its maximum depth use the same library walker as the CLI.
+Dropping a folder queues the matching files in it. Recursive scanning and its maximum depth use the same library walker as the CLI.
 
-Archives:
-
-- Pages with archive support accept `.zip`, `.7z`, `.rar`, `.tar`, `.tar.gz`, and `.tgz` archives.
-- A folder scan queues an archive only when it holds a matching member. The match uses the extensions the page accepts, which match what the job later extracts with.
-- The app extracts the first matching member to a temporary directory and removes it after the job.
-- The same [7z decoder limits](cli.md#archive-input) apply to GUI jobs.
-- On pages that write output, an archive whose member also sits unpacked beside it is left out in favor of the plain file. This covers a member in a folder named after the archive, or at the member's own path. Verify pages queue both.
-- CLI conversions report an unlistable archive as a skipped row. The GUI queues it and the job fails with the reason.
-
-Page-specific cases:
-
-- Wii U conversion scans both `.wud` and `.wux` whichever direction is set. An archive holding only the other kind is queued and then fails with "no matching image".
-- **PSP / PS2** under Convert takes `.iso` as well as `.cso`, `.zso`, and `.dax`. A plain `.iso` runs `chd compress`, and everything else runs `cso to-chd`. The CLI echo and the Dry run command show the first queued file's command.
-- An archive on the PSP / PS2 page is decoded as CSO/ZSO/DAX, so one holding only an `.iso` fails with "no matching image". Queue it on **CD / DVD** under Compress instead.
-- CHD verify with **Fix SHA-1** needs a plain `.chd`. An archive job fails with that message, while the CLI `-R --fix` walks plain files only.
+Pages with archive support accept `.zip`, `.7z`, `.rar`, `.tar`, `.tar.gz`, and `.tgz` archives. The app extracts the first matching member to a temporary folder and removes it after the job. See [In the desktop app](technical.md#in-the-desktop-app) for which archives a folder scan queues and the archive limits.
 
 ## Queued files that share an output
 
-The app does not compare the outputs of queued files. With On conflict set to Overwrite, these replace each other:
-
-- two files that name the same output, such as the same game as `.zip` and `.7z`, a `.cso` and an `.iso` of the same game, or a `.cue` and an archive holding its `.iso`
-- a file whose output is another queued input (converting `game.3ds` replaces a queued `game.cia`)
-
-Use Skip, Rename, or Error for such folders. The CLI's `-R` skips duplicates. Same-extension outputs only replace inputs already read. Cross-format outputs that would replace a walked input are always skipped.
+The app does not check whether two queued files write the same output. With On conflict set to Overwrite, one replaces the other, so use Skip, Rename, or Error for mixed folders. See [Queued files in the app](technical.md#queued-files-in-the-app) for examples.
 
 ## Inspect and Hash
 
-- The Inspect page reads supported files through the same path as `rom-converto info`. Select its title and values with the mouse to copy them.
-- The Hash page hashes the file inside an archive that holds a known image, and the archive's own bytes otherwise, like `rom-converto hash`. With Recursive on, dropping a folder hashes every file in it.
+- The Inspect page reads supported files the same way as `rom-converto info`. Select its title and values with the mouse to copy them.
+- The Hash page works like `rom-converto hash`. It hashes the file inside an archive that holds a known image, and the archive's own bytes otherwise. With Recursive on, dropping a folder hashes every file in it.
 
 ## Pages
 
-The sidebar groups pages by task: Compress, Extract, Verify, Decrypt, Encrypt, Convert, Organize, DAT, and Tools. Inspect, Queue, and Settings are separate pages. Each console page documents its options under "Desktop app".
+The sidebar groups pages by task: Compress, Extract, Verify, Decrypt, Encrypt, Convert, Organize, DAT, and Tools. Inspect, Queue, and Settings are separate pages. Each console page explains its options under "Desktop app".
 
 | Console | App pages | Details |
 |---|---|---|
@@ -73,39 +54,32 @@ The sidebar groups pages by task: Compress, Extract, Verify, Decrypt, Encrypt, C
 
 ## Key files
 
-The app uses the same key search as the CLI. See [Key files](keys.md). Put key files beside the input or in the config folder. The app's own folder and working directory are not useful on macOS.
+The app finds key files the same way as the CLI. See [Key files](keys.md). Put key files beside the input or in the config folder. On macOS, the app's own folder and working directory are not useful places for them.
 
 - The PS3 key picker accepts `.dkey`, `.key`, and `.keys` files.
-- Inspect has one key picker. A `prod.keys` or console key file goes in as `keys`. Any other file, such as a `.dkey` or `wiiu_disc.keys`, goes in as the disc key.
+- Inspect has one key picker. It treats a `prod.keys` or console key file as a key file and any other file (such as a `.dkey` or `wiiu_disc.keys`) as a disc key.
 - A `keys` file that holds no keys for the console is ignored, and the search runs as usual. A job shows a warning about it. Inspect only writes it to the log.
-- Bundles send the Wii U disc key as `key`.
-- On PS3 decrypt, **Skip verification probe** cannot be combined with **Delete originals after success**, or with Recursive and a key file. The job fails with an error.
 
 ## Output and safety controls
 
 > [!WARNING]
-> Switch split and GoD conversion overwrite multiple files directly. Use a separate output directory if you need to retain the previous output after a failed or cancelled run.
+> Switch split and GoD conversion overwrite multiple files directly. Use a separate output directory if you need to keep the previous output after a failed or cancelled run.
 
 **On conflict.** Write pages provide `On conflict`: Overwrite, Skip, Rename, Error, and Overwrite if invalid.
 
 - Skip and Error leave an existing target unchanged.
-- Overwrite if invalid verifies supported outputs before choosing whether to retain or replace them.
+- Overwrite if invalid verifies supported outputs before it keeps or replaces them.
 - Organize always starts at Error, regardless of the default policy setting.
-- The GUI default is Overwrite, changeable in Settings. The CLI default is Error.
+- The app default is Overwrite, changeable in Settings. The CLI default is Error.
 - The command shown on each page carries `--on-conflict`, so it reproduces the job as configured.
 
 **Dry run and free space.**
 
-- Most write pages provide Dry run. It uses the same planning logic as CLI `--dry-run`, writes no conversion output, and lists every planned row in a scrollable modal.
-- An archive dry run may extract a file into a temporary directory, which is cleaned up afterward.
-- The app checks available space before a write, using the input size plus 256 MiB as a conservative floor. The **Skip free-space check** toggle skips it.
+- Most write pages provide Dry run. It uses the same planning as CLI `--dry-run`, writes no conversion output, and lists every planned row in a scrollable dialog.
+- An archive dry run may extract a file into a temporary folder, which is cleaned up afterward.
+- The app checks free space before a write. It needs the input size plus 256 MiB, a conservative floor. The **Skip free-space check** toggle skips the check.
 
-**Organize and Move files.** Organize's Move files option deletes source files only after their organized copies were written successfully.
-
-- Skipped or failed files keep their sources.
-- The exception is On conflict set to Overwrite if invalid. An existing archive, copy, or hardlink (never a symlink) that verifies valid, meaning it holds this source's data, counts as written and its source is deleted.
-- Any item whose planned output path is its own source file is left untouched as already in place. This also holds through a symlinked folder, a bind mount, or a letter-case variant of the path.
-- Union filesystems such as mergerfs or Unraid's `/mnt/user` are not detected. Use the same folder spelling for input and output there.
+**Organize and Move files.** Move files deletes a source only after its organized copy was written. Skipped or failed files keep their sources. See [Move instead of copy](organize.md#move-instead-of-copy).
 
 ## Settings
 
@@ -123,7 +97,7 @@ The Settings page keeps these in the app, not in `rom-converto.toml`:
 
 ## Shared configuration
 
-The app reads and writes the CLI `rom-converto.toml` preset file. Presets for GameCube, Wii, Switch, CHD, CSO/ZSO, and the covered Wii U compression options can be selected and saved from their pages. The Settings page lists, edits, and deletes presets. A GUI edit rewrites only the edited preset table, so comments within that table are lost. See [Configuration](configuration.md).
+The app reads and writes the CLI preset file, `rom-converto.toml`. You can pick and save presets from these pages: GameCube, Wii, Switch, CHD, CSO/ZSO, and the covered Wii U compression options. The Settings page lists, edits, and deletes presets. An edit in the app rewrites only the edited preset table, so comments within that table are lost. See [Configuration](configuration.md).
 
 ## Updates
 
@@ -131,8 +105,8 @@ The app checks for updates on its own and offers to install them. In Settings, *
 
 ## CLI-only features
 
-The app does not expose these:
+The app does not offer these:
 
 - shell completions, `self-update`, terminal verbosity flags, `--config`, `--preset`, `--no-update-check`, or `info --json`
-- `dat identify`, `dat fixdat`, `dol migrate`, or `rvl migrate` as dedicated pages. The GameCube and Wii Convert pages accept supported legacy inputs and restore them through their normal conversion flow. Organize still selects RVZ for both consoles.
+- `dat identify`, `dat fixdat`, `dol migrate`, or `rvl migrate` as dedicated pages. The GameCube and Wii Convert pages accept supported legacy inputs and restore them through their normal conversion flow. Organize still picks RVZ for both consoles.
 - `nx split -R` (recursive split with `--output-dir`). The Split page takes one container.

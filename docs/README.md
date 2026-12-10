@@ -31,11 +31,12 @@ Each console page has the same parts: common tasks with commands, the desktop ap
 
 | Page | Contents |
 |---|---|
-| [CLI reference](cli.md) | Which command to use, global flags, and behavior every command shares: conflicts, dry runs, archives, output templates, reports, cancellation |
-| [Formats](formats.md) | Recommended formats, every supported conversion, inspection support, memory limits |
+| [CLI reference](cli.md) | Which command to use, global flags, and behavior most commands share: conflicts, dry runs, archives, output templates, reports, cancellation |
+| [Formats](formats.md) | Recommended formats, every supported conversion, inspection support |
 | [Desktop app](gui.md) | The queue, every page, safety controls, settings, CLI-only features |
 | [Key files](keys.md) | What you need, search order, file formats, disc keys, builds without embedded keys |
 | [Configuration](configuration.md) | The config file and presets |
+| [Technical details](technical.md) | Exact rules for archives, source deletion, and memory and size limits |
 | [C API](ffi.md) | Embed the library in another application |
 
 ## For contributors
