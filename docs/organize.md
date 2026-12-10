@@ -4,7 +4,14 @@
 
 Each console gets its default compressed format: CHD for PS1, PS2, Saturn, Sega CD, and Dreamcast, RVZ for GameCube and Wii, NSZ or XCZ for Switch, Z3DS for 3DS, WUA for Wii U, CSO for PSP, and zipped cartridge ROMs. See [Targets by console](#targets-by-console) for the full list.
 
-Organize can also rename files against a DAT database, keep one release per game, write multi-disc playlists, and lay out folders for Batocera, RetroDECK, ROCKNIX, ES-DE, MinUI, Onion, MiSTer, Analogue Pocket, and RomM. Files already in their target format are copied unchanged, and unrecognized files are skipped. Running `organize` again on an organized library only fills the gaps.
+Organize can also:
+
+- Rename files against a DAT database.
+- Keep one release per game.
+- Write multi-disc playlists.
+- Lay out folders for [Batocera](https://batocera.org/), [RetroDECK](https://retrodeck.net/), [ROCKNIX](https://rocknix.org/), [ES-DE](https://es-de.org/), [MinUI](https://github.com/shauninman/MinUI), [Onion](https://github.com/OnionUI/Onion), [MiSTer](https://github.com/MiSTer-devel/Main_MiSTer), [Analogue Pocket](https://www.analogue.co/pocket), and [RomM](https://github.com/rommapp/romm).
+
+Files already in their target format are copied unchanged, and unrecognized files are skipped. Running `organize` again on an organized library only fills the gaps.
 
 ## Quick start
 
@@ -37,7 +44,7 @@ rom-converto organize ./library --output-dir /roms --output-template "{onion}/{b
 
 ### Rename against a DAT
 
-`--dat` hashes every file and matches it against the online Playmatch database. A hash-verified match renames the file to its canonical No-Intro or Redump name. Everything else keeps its own name, and a failed match only prints a warning.
+`--dat` hashes every file and matches it against the online Playmatch database. A hash-verified match renames the file to its canonical [No-Intro](https://no-intro.org/) or [Redump](http://redump.org/) name. Everything else keeps its own name, and a failed match only prints a warning.
 
 ```sh
 # Preview the renames
@@ -47,8 +54,7 @@ rom-converto organize ./library --output-dir ./sorted --dat --dry-run
 - A dry run still hashes every file and queries the API, so previewing costs the same lookups as the real run.
 - The `{basename}` token becomes the DAT canonical name when `--dat` renames a file. The `{game}` and `{dat}` tokens expose the matched game name and DAT name.
 - Local DAT files are not read. Use `--api-base` to point a run at a different Playmatch instance.
-- CDN dumps are not DAT-matched.
-- With `--dat`, a file that matches the DAT only once its header is removed is written headerless, even when `--remove-headers=none`.
+- A file that matches only once its header is removed is written headerless. See [Headers, trimming, and patching](#headers-trimming-and-patching).
 
 To rename files in place without sorting them, see [`dat rename`](library-tools.md#dat-command).
 
@@ -65,11 +71,14 @@ See [One release per game](#one-release-per-game) for the full list of preferenc
 
 ### Skip compression or decryption
 
-Both flags are off by default, and neither can be combined with `--bundle`.
+All of these flags are off by default.
 
 - `--no-compress` copies files in their current format instead of compressing them. An NSP stays an NSP and cartridge ROMs stay unzipped.
 - `--no-decrypt` never decrypts. It keeps 3DS, PS3, and Wii U dumps encrypted. An encrypted 3DS ROM is still compressed, as it is.
-- `--no-trim` and `--no-migrate` are the same idea for Xbox disc images and for old CHD, GCZ, and WIA files. Only `--no-decrypt` and `--no-compress` conflict with `--bundle`.
+- `--no-trim` leaves Xbox disc images untrimmed.
+- `--no-migrate` leaves old CHD, GCZ, and WIA files as they are.
+
+`--no-decrypt` and `--no-compress` cannot be combined with `--bundle`. `--no-trim` and `--no-migrate` can.
 
 ```sh
 # Copy files as they are, without compressing
@@ -79,7 +88,7 @@ rom-converto organize ./library --output-dir ./sorted --no-compress
 rom-converto organize ./library --output-dir ./sorted --no-decrypt
 ```
 
-Both flags change what happens to CDN dumps and split `.wud` sets. See the [flag notes](#no-decrypt-and-no-compress-notes) for every case.
+`--no-decrypt` and `--no-compress` also change how CDN dumps and split `.wud` sets are handled. See the [flag notes](#no-decrypt-and-no-compress-notes) for every case.
 
 ### Move instead of copy
 
@@ -92,15 +101,20 @@ rom-converto organize ./library --output-dir ./sorted --move
 
 These sources are kept even with `--move`:
 
-- An archive that holds more than one entry. Only single-entry archives, and archives whose entries all belong to one 3DS, Wii U, or Wii CDN title, are released, so sidecars survive.
+- An archive that holds more than one entry. Only single-entry archives are released, plus archives whose entries all belong to one 3DS, Wii U, or Wii CDN title. This keeps sidecar files.
 - Every source of a run with `--patch-only`. The unpatched original always stays.
 - With `--verify-after`, a conversion whose format has no output check.
 - Under `--on-conflict overwrite-invalid`, an existing output that cannot be verified.
-- A source that is also one of the run's outputs. `--move` never deletes it.
+- A source file that is also one of the run's outputs, such as a bin, track, or split part. `--move` never deletes it.
+- Any item whose planned output path is its own source file. It is left untouched as already in place. This also holds through a symlinked folder, a bind mount, or a letter-case variant of the path.
 
-The one exception, shared with other ROM managers: under `--on-conflict overwrite-invalid`, an existing archive, copy, or hardlink (never a symlink) that was checked and verified valid counts as organized, and its source is deleted. For an archive or copy, valid means it holds this source's data, so an existing output of a different dump with the same name is rewritten. A conversion whose existing output verifies valid keeps its source: the check only proves the container is self-consistent, not that this source produced it. A conversion never deletes its source when the output already existed.
+A conversion never deletes its source when the output already existed. It also keeps its source when an existing output verifies valid under `--on-conflict overwrite-invalid`. The check only proves the container is self-consistent, not that this source produced it.
 
-`--move-delete-dirs` controls deleting the emptied source folders. See [Cleaning up](#cleaning-up). Do not combine `--move` with `--clean` on a library you organize in steps: see [Clean up the output folder](#clean-up-the-output-folder).
+The one exception, shared with other ROM managers, is `--on-conflict overwrite-invalid` (**On conflict** set to **Overwrite if invalid** in the app). An existing archive, copy, or hardlink (never a symlink) that verifies valid counts as written, and its source is deleted. For an archive or copy, valid means it holds this source's data. An existing output of a different dump with the same name is rewritten.
+
+Union filesystems such as mergerfs or Unraid's `/mnt/user` are not detected, so use the same folder spelling for input and output there. See [Toggles and in-place files](#toggles-and-in-place-files).
+
+`--move-delete-dirs` controls deleting the emptied source folders. See [Cleaning up](#cleaning-up). Do not combine `--move` with `--clean` on a library you organize in steps. See [Clean up the output folder](#clean-up-the-output-folder).
 
 ### Clean up the output folder
 
@@ -117,12 +131,7 @@ rom-converto organize ./library --output-dir ./sorted --clean --dry-run
 rom-converto organize ./library --output-dir ./sorted --clean --clean-backup ./removed
 ```
 
-- Clean only considers the folders that received output this run: the template-level folder of each output, with letter and multi-disc subfolders counting as part of it. A run that wrote nothing cleans nothing.
-- If any item fails to stage, resolve its output path, or match the DAT, clean is skipped for the whole run. A warning and a failed clean row record it.
-- Clean never deletes files under INPUT, even when the input folder is inside the output folder or reached through another spelling of the same path. Existing files under INPUT are never overwritten either, and a conversion keeps such an output. Union filesystem spellings are not detected, see [Toggles and in-place files](#toggles-and-in-place-files).
-- A dry run reports what would be cleaned without deleting it.
-
-See [Cleaning up](#cleaning-up) for the flags.
+Clean never deletes files under INPUT. A run that wrote nothing cleans nothing. See [What clean touches](#what-clean-touches) for the edge rules, and [Cleaning up](#cleaning-up) for the flags.
 
 ### Write playlists
 
@@ -137,103 +146,134 @@ A dry run lists playlists only for disc folders that already exist on disk and n
 
 ## Special inputs
 
+CDN dumps are not DAT-matched.
+
 ### 3DS CDN dumps
 
-`organize` recognizes a 3DS CDN title folder without any flag. Its direct children are a `tmd` file (`tmd` or `tmd.<n>`), the content files (`00000000`, ...), and optionally a `cetk` or `.tik` ticket. A zip, 7z, tar, or rar archive that holds exactly one such title, at its root or in one folder, is recognized too. Each title becomes one decrypted `.zcia` in the 3DS output folder, named after the folder or archive. With `--no-decrypt` it becomes an encrypted `.cia` instead, and with `--no-compress` alone a decrypted `.cia`.
+`organize` recognizes a 3DS CDN title folder without any flag. Each title becomes one decrypted `.zcia` in the 3DS output folder, named after the folder or archive.
 
+A title folder holds these direct children:
+
+- A `tmd` file (`tmd` or `tmd.<n>`).
+- The content files (`00000000`, ...).
+- Optionally a `cetk` or `.tik` ticket.
+
+A zip, 7z, tar, or rar archive that holds exactly one such title, at its root or in one folder, is recognized too.
+
+- With `--no-decrypt` the title becomes an encrypted `.cia` instead. With `--no-compress` alone it becomes a decrypted `.cia`.
 - A title without a ticket gets one forged from the title ID and checked against the content hash. Nothing is ever written into the input folder.
 - An archive that holds several CDN titles is skipped with a reason. A folder whose TMD is neither a 3DS, a Wii U, nor a Wii title is left alone.
 - With `--move`, the title's files are deleted after the `.zcia` was written. An archive is deleted when every entry belonged to the title.
 - Excluding any file of a title with `--input-exclude` skips the whole title.
-- CDN dumps are not DAT-matched.
 
 ### Wii U CDN dumps
 
-`organize` recognizes a Wii U CDN title folder, or a zip, 7z, tar, or rar archive that holds one title, the same way `wup cdn-to-wua` reads it (see [`wup`](consoles/wii-u.md#wup-command)). Each title becomes one `.wua` in the Wii U output folder, named after the folder or archive. With `--no-decrypt` or `--no-compress` the title is skipped, since a WUA holds decrypted, compressed content only.
+`organize` recognizes a Wii U CDN title folder, or a zip, 7z, tar, or rar archive that holds one title. It reads the title the same way `wup cdn-to-wua` does (see [`wup`](consoles/wii-u.md#wup-command)). Each title becomes one `.wua` in the Wii U output folder, named after the folder or archive.
 
+- With `--no-decrypt` or `--no-compress` the title is skipped, since a WUA holds decrypted, compressed content only.
 - A title without a ticket derives its key the same way `wup cdn-to-wua` does.
 - With `--move`, the title's files are deleted after the `.wua` was written. Files the `.wua` does not hold, such as an older `tmd.<N>` or a `notes.txt`, stay. An archive is deleted only when every entry went into the `.wua`.
-- CDN dumps are not DAT-matched.
 
 ### Wii CDN dumps
 
-`organize` recognizes a Wii CDN title folder, or a zip, 7z, tar, or rar archive that holds one title, the same way `rvl cdn-to-wad` reads it (see [`rvl`](consoles/gamecube-wii.md#rvl-command)). Each title becomes one `.wad` in the Wii output folder, `Wii/<name>.wad`, named after the folder or archive.
+`organize` recognizes a Wii CDN title folder, or a zip, 7z, tar, or rar archive that holds one title. It reads the title the same way `rvl cdn-to-wad` does (see [`rvl`](consoles/gamecube-wii.md#rvl-command)). Each title becomes one `.wad` in the Wii output folder, `Wii/<name>.wad`, named after the folder or archive.
 
 - A title needs the Wii common key, from the build or `--keys`, as with `rvl cdn-to-wad`.
 - A title without a ticket derives its key and gets a fakesigned ticket the same way `rvl cdn-to-wad` does. A console WAD manager may refuse that `.wad`.
 - With `--move`, the title's files are deleted after the `.wad` was written. Files the `.wad` does not hold, such as an older `tmd.<N>` or a `notes.txt`, stay. An archive is deleted only when every entry went into the `.wad`.
-- CDN dumps are not DAT-matched.
 
 ### 3DS bundles
 
-`--bundle` packs each 3DS base game with its newest update and newest DLC, matched by title ID, into one Azahar bundle named after the base game. Bundles need decrypted, compressed members, so `--bundle` cannot be combined with `--no-decrypt` or `--no-compress`, also when either comes from the config file. The extension follows the base: `.bcci` for a cartridge (`.3ds`, `.cci`), `.bcia` for a CIA, `.bcxi` for a CXI. Bundles need Azahar 2127.0 or newer (see [Bundle ROMs](consoles/3ds-ds.md#bundle-roms)). A base game with no update or DLC still becomes a one-member bundle, so a later update can merge into it.
+`--bundle` packs each 3DS base game with its newest update and newest DLC, matched by title ID, into one [Azahar](https://azahar-emu.org/) bundle named after the base game. The extension follows the base:
+
+- `.bcci` for a cartridge (`.3ds`, `.cci`).
+- `.bcia` for a CIA.
+- `.bcxi` for a CXI.
+
+Bundles need Azahar 2127.0 or newer (see [Bundle ROMs](consoles/3ds-ds.md#bundle-roms)). A base game with no update or DLC still becomes a one-member bundle, so a later update can merge into it.
 
 ```sh
 # Bundle each 3DS game with its newest update and DLC
 rom-converto organize ./library --output-dir ./sorted --bundle
 ```
 
-These stay separate files: an update or DLC without a base, a title with more than one base game, a patched game, and members that stay encrypted (no keys, or `--allow-encrypted`). When the input holds several versions of an update or DLC, only the newest is bundled. The older ones are skipped and keep their sources.
-
-When the output already holds a bundle with a title's base game, a newer update or DLC from the input (or DLC the bundle does not have yet) is merged into that bundle at its existing path. This happens whatever `--on-conflict` says. The old bundle is replaced only after the new one is fully written, and the older version it superseded is dropped. An input member that is not newer, or a base the bundle already holds, is skipped as already bundled and keeps its source. If two bundles in the output hold the same base game, the title is skipped. A file at the bundle path that is not a matching bundle follows `--on-conflict` like any other output. A bundle that a run merges into or keeps is never replaced by another input with the same output name, whatever `--on-conflict` says. That input is skipped.
-
+- Bundles need decrypted, compressed members. `--bundle` cannot be combined with `--no-decrypt` or `--no-compress`, also when either comes from the config file.
+- These stay separate files: an update or DLC without a base, a title with more than one base game, a patched game, and members that stay encrypted (no keys, or `--allow-encrypted`).
+- When the input holds several versions of an update or DLC, only the newest is bundled. The older ones are skipped and keep their sources.
 - Every source keeps its own report row, and its output is the bundle. `--move` deletes the sources only after the bundle is written.
-- Members are converted to a scratch folder next to the bundle first, so a bundle needs about twice its size free. A merge needs the old and new bundle side by side.
-- 3DS outputs have no output check, so with `--verify-after` every 3DS row fails as unverified and keeps its source, and no bundle is written or merged.
 - `--single` with `--bundle` keeps the update and DLC of a kept base game.
+
+If the output already holds a bundle, new members merge into it. See [Bundle merging](#bundle-merging) for the rules and the disk space needed.
 
 ## Desktop app
 
-Under **Organize**, drop a library folder and pick a required output directory. Every file is detected, optionally renamed through the online Playmatch database, filed under `<output>/<console>/` following the layout template, and converted to the best archival format for its console. The default template is `{console}/{basename}.{ext}`. See [Output tokens](#output-tokens) for the tokens, and [Targets by console](#targets-by-console) for the formats. Files already in their target format are copied unchanged, and unrecognized files are skipped.
+Under **Organize**, drop a library folder and pick a required output directory. The app then does four things:
+
+- Detects every file.
+- Optionally renames it through the online Playmatch database.
+- Files it under `<output>/<console>/` following the layout template.
+- Converts it to the best archival format for its console.
+
+The default template is `{console}/{basename}.{ext}`. See [Output tokens](#output-tokens) for the tokens, and [Targets by console](#targets-by-console) for the formats. Files already in their target format are copied unchanged, and unrecognized files are skipped.
 
 The toggles map to CLI flags:
 
 - **Rename with DAT (online)** is `--dat`. It hashes every file and queries the Playmatch API, including during a dry run.
-- **Move files** is `--move`. It deletes each source only after its organized copy was written successfully. See [Move instead of copy](#move-instead-of-copy).
+- **Move files** is `--move`. See [Move instead of copy](#move-instead-of-copy) for the rules, including what stays and the Overwrite if invalid exception.
 - **Bundle 3DS updates and DLC** is `--bundle`. It packs each 3DS base game with its newest update and DLC into one Azahar bundle (`.bcci`, `.bcia`, or `.bcxi`), and merges newer updates or DLC into a matching bundle already in the output. It is off by default. See [3DS bundles](#3ds-bundles).
 - **Keep Xbox disc images untrimmed** is `--no-trim`. **Keep old CHD, GCZ, and WIA files as they are** is `--no-migrate`. Both are off by default.
-- **Keep 3DS, PS3, and Wii U dumps encrypted** is `--no-decrypt`. It is off by default. Bundles need decrypted members, so while it is on, **Bundle 3DS updates and DLC** is disabled and the run does not bundle.
-- **Keep files in their current format** is `--no-compress`. It is off by default. Bundles need compressed members, so while it is on, **Bundle 3DS updates and DLC** is disabled and the run does not bundle.
+- **Keep 3DS, PS3, and Wii U dumps encrypted** is `--no-decrypt`. It is off by default.
+- **Keep files in their current format** is `--no-compress`. It is off by default.
 
-The behavior of `--no-decrypt` and `--no-compress` is the same as in the CLI. See [Skip compression or decryption](#skip-compression-or-decryption) and the [flag notes](#no-decrypt-and-no-compress-notes).
+Bundles need decrypted, compressed members. While **Keep 3DS, PS3, and Wii U dumps encrypted** or **Keep files in their current format** is on, **Bundle 3DS updates and DLC** is disabled and the run does not bundle. Otherwise these two toggles behave as in the CLI. See [Skip compression or decryption](#skip-compression-or-decryption) and the [flag notes](#no-decrypt-and-no-compress-notes).
 
 `.m3u` playlists for multi-disc sets are written on real runs only, never during a dry run.
 
 The remaining options mirror the CLI flags. The page shows the common ones first and groups the rest into collapsible sections under the same headings as this page. A section starts open when any of its options is set.
 
 - **Choosing what gets organized**: excluded input globs, name-regex include and exclude, language and region filters, kinds to drop or keep, and retail-only.
-- **One release per game**: keep one release per parent/clone group (needs the DAT match) and the preferences that pick the winner: name regex, verified, good, language, region, revision, retail, and parent. A separate file-name regex breaks ties between inputs for the same game or the same output path, after the already-placed and format preferences, whether or not One game per set is on.
-- **Zip, links, and output layout**: letter folders with count, limit, and range grouping, folder per multi-disc game (with playlists on, the `.m3u` goes inside the game folder), Archive format (zip, 7z, tar, or tar.gz; rar can be read but not written), TorrentZip or RVZSTD for zip, a zip-exclusion glob, and hardlink, symlink, or reflink instead of copying already-correct files.
+- **One release per game**: keep one release per parent/clone group (needs the DAT match) and the preferences that pick the winner: name regex, verified, good, language, region, revision, retail, and parent. A separate file-name regex breaks ties between inputs for the same game or the same output path. It applies after the already-placed and format preferences, whether or not One game per set is on.
+- **Zip, links, and output layout**: letter folders with count, limit, and range grouping, and a folder per multi-disc game (with playlists on, the `.m3u` goes inside the game folder). It also holds:
+  - Archive format: zip, 7z, tar, or tar.gz. Rar can be read but not written.
+  - TorrentZip or RVZSTD for zip.
+  - A zip-exclusion glob.
+  - Hardlink, symlink, or reflink instead of copying already-correct files.
 - **Headers, trimming, and patching**: header stripping (`nes`, `fds`, `a78`, `lnx`, `smc`/`sfc`), re-padding trimmed GBA/NDS dumps, and CRC32-matched patch application with a patch-only mode.
 - **Cleaning up**: delete files in written output folders that the run did not produce, with exclusion globs and a flat backup folder. Empty folders, shown with Move files, controls source-folder deletion after moves.
 
 **Verify after organize**, under Safety, checks archives, copies, and conversions after they are written. A conversion whose format has no output check (3DS, Wii U, Xbox, Xbox 360, and PS3) fails as unverified and keeps its source.
 
-The conversion pages of the same operations have a **Delete originals after success** toggle. It maps to `--delete-source` and follows the same rules (see [Delete sources after conversion](batch-conversion.md#delete-sources-after-conversion)), including the cleanup of emptied folders.
+The conversion pages of the same operations have a **Delete originals after success** toggle. It maps to `--delete-source` and follows the same rules (see [Delete sources after conversion](batch-conversion.md#delete-sources-after-conversion)), including the [cleanup of emptied folders](technical.md#empty-folders-and-messages).
 
 - Files queued from a dropped folder treat that folder like `-R` does: emptied folders inside it go, the folder itself stays.
 - **Verify after conversion** is `--verify-after`. With both on, a source goes only after its output passed the check.
 - A page that offers **Compute output hash** instead has no output check for its format, so the toggle is off while that option is on.
 - The Wii U bundle page has the toggle in its Safety card.
 - For the rest of the session, a conversion that would overwrite an output whose original a delete run removed fails instead, with or without the toggle.
-- Two queued jobs that write the same output at the same time also refuse each other instead of the last one winning.
+- Two queued jobs that write the same output at the same time refuse each other instead of the last one winning.
 
 ## Reference
 
 ### Detection and archives
 
-`organize` scans the INPUT library folder and sorts every recognized file into a per-console folder under `--output-dir`, converting each file to the best archival format for its console. A `.cue` file and the `.bin` tracks it lists are one item. Zip, 7z, tar, and rar archives are read transparently: the image inside is converted, while the archive itself is what the row reports.
+`organize` scans the INPUT library folder and sorts every recognized file into a per-console folder under `--output-dir`. A `.cue` file and the `.bin` tracks it lists are one item. Zip, 7z, tar, and rar archives are read transparently. The image inside is converted, while the archive itself is what the row reports.
 
-- Only the first member, by name, with a supported extension is organized per archive. Any other members stay in the archive, and with `--move` such an archive keeps its source.
+- Only the first member, by name, with a supported extension is organized per archive. Other members stay in the archive, and with `--move` such an archive keeps its source.
 - An archive holding one 3DS, Wii U, or Wii CDN title is the exception. See [3DS CDN dumps](#3ds-cdn-dumps), [Wii U CDN dumps](#wii-u-cdn-dumps), and [Wii CDN dumps](#wii-cdn-dumps).
 - Detection needs the member, so a dry run extracts each archive to the temp directory just like the real run.
-- Files whose console or target cannot be determined, including archives without a recognizable member, are skipped, so one odd file never fails the run.
+- Files whose console or target cannot be determined are skipped, including archives without a recognizable member. One odd file never fails the run.
 
 ### Toggles and in-place files
 
-Every toggle a config file can set takes an explicit value: the bare flag means true and `--flag=false` means false, overriding `[organize]` in the config file. List flags take an empty value (`--filter-language=`, `--clean-exclude=`) as an explicit empty list. `--prefer-revision any` is the explicit no-preference.
+Every toggle a config file can set takes an explicit value. The bare flag means true and `--flag=false` means false, overriding `[organize]` in the config file. List flags take an empty value (`--filter-language=`, `--clean-exclude=`) as an explicit empty list. `--prefer-revision any` is the explicit no-preference.
 
-An item whose planned output path is its own source file is skipped as already in place and left untouched. This also holds when the two paths spell the same file differently: a symlinked folder, a bind mount, or a letter-case or Unicode normalization variant on a case-insensitive volume. Union filesystems (mergerfs, or Unraid's `/mnt/user` against `/mnt/diskN`) show the same file on a different device, so those spellings are not detected. Give INPUT and `--output-dir` the same spelling there.
+An item whose planned output path is its own source file is skipped as already in place and left untouched. This also holds when the two paths spell the same file differently:
+
+- A symlinked folder.
+- A bind mount.
+- A letter-case or Unicode normalization variant on a case-insensitive volume.
+
+Union filesystems (mergerfs, or Unraid's `/mnt/user` against `/mnt/diskN`) show the same file on a different device, so those spellings are not detected. Give INPUT and `--output-dir` the same spelling there.
 
 ### Core flags
 
@@ -272,9 +312,9 @@ rom-converto organize <INPUT> --output-dir <DIR> [--dat] [--single] [--prefer-re
 - `--keys` is used as `prod.keys` when it holds a Switch key, else `prod.keys` is searched. A conversion of another console gets the file only when it holds keys for that console.
 - `--key`: each disc takes the key from the file that decrypts it.
 - `--allow-encrypted`: without it, an encrypted `.cia`, `.3ds`, or `.cci` is decrypted first when 3DS keys are available, and refused when they are not.
-- `--verify-after` checks size and CRC32 for archives (zip, 7z, tar, tar.gz) and copies, plus TorrentZip/RVZSTD structure for zips. Conversions run the format's own verify. An archive, copy, or conversion whose post-write verification fails fails its row.
+- `--verify-after` checks size and CRC32 for archives (zip, 7z, tar, tar.gz) and copies, plus TorrentZip/RVZSTD structure for zips. Conversions run the format's own verify. A failed post-write check fails the row.
 - `--verify-after`: conversions whose format has no output check (3DS, Wii U, Xbox, Xbox 360, and PS3) fail as unverified and keep their source.
-- `--verify-after`: a failed check also drops the output's `--clean` protection, so the invalid output is swept as stale by the same or a later `--clean` run. An output whose check could not run is kept.
+- `--verify-after`: a failed check also drops the output's `--clean` protection, so the same or a later `--clean` run sweeps the invalid output as stale. An output whose check could not run is kept.
 
 #### No-decrypt and no-compress notes
 
@@ -285,8 +325,16 @@ Both flags cannot be combined with `--bundle`.
 - `--no-compress`: an NSP stays an NSP, a cartridge ROM stays unzipped, and a disc image stays an ISO, `.wud`, or `.wux`.
 - `--no-compress`: an encrypted 3DS ROM is only decrypted, keeping its extension. It is copied as is with `--no-decrypt`, or under `--allow-encrypted` when it cannot be decrypted. A 3DS CDN title becomes a `.cia`.
 - `--no-compress`: a Wii U CDN title and a split `.wud` set are skipped with a reason, since they only convert to WUA.
-- `--no-compress`: a cue or gdi set is copied with all its tracks next to the sheet, and the sheet is rewritten to name them. A set with one track file takes the sheet's name. A track whose name starts with the old sheet name swaps it for the new one (`Orig (Track 1).bin` becomes `New (Track 1).bin`). Any other track is numbered in sheet order (`New (Track 2).bin`). `--link-mode` copies a set, since its sheet changes.
-- `--no-compress`: a file inside an archive is extracted and copied uncompressed. A zipped `.gba` lands as a bare `.gba`, and a cue or gdi set in an archive is copied as a set. Such a set fails when its sheet names a track outside the sheet's folder or by a name that is unsafe on disk, names one track twice, or names a track the archive lacks.
+- `--no-compress`: a cue or gdi set is copied with all its tracks next to the sheet, and the sheet is rewritten to name them. `--link-mode` copies such a set, since its sheet changes.
+  - A set with one track file takes the sheet's name.
+  - A track whose name starts with the old sheet name swaps it for the new one (`Orig (Track 1).bin` becomes `New (Track 1).bin`).
+  - Any other track is numbered in sheet order (`New (Track 2).bin`).
+- `--no-compress`: a file inside an archive is extracted and copied uncompressed. A zipped `.gba` lands as a bare `.gba`, and a cue or gdi set in an archive is copied as a set.
+- `--no-compress`: a cue or gdi set in an archive fails when its sheet does any of these:
+  - Names a track outside the sheet's folder.
+  - Names a track by a name that is unsafe on disk.
+  - Names one track twice.
+  - Names a track the archive lacks.
 
 ### Targets by console
 
@@ -320,9 +368,9 @@ Both flags cannot be combined with `--bundle`.
 - Cartridge ROMs and Nintendo DS: ZIP is TorrentZip, or RVZSTD with `--zip-format rvzstd`. Use `--archive-format` for 7z, tar, or tar.gz.
 - Cartridge ROMs and Nintendo DS with `--no-compress`: copied unzipped, also out of an archive, under the headerless extension when `--remove-headers` strips a header.
 
-Each output lands under a folder named for the detected console (`GameCube`, `Wii`, `WiiU`, `Switch`, `3DS`, `NDS`, `PSP`, `PS1`, `PS2`, `PS3`, `Xbox`, `Xbox 360`, `LaserDisc`, `Vita`, and classic names such as `NES`, `SNES`, `Saturn`, or `Dreamcast`). The default `{console}/{basename}.{ext}` template puts that name into the path.
+Each output lands under a folder named for the detected console. The names are `GameCube`, `Wii`, `WiiU`, `Switch`, `3DS`, `NDS`, `PSP`, `PS1`, `PS2`, `PS3`, `Xbox`, `Xbox 360`, `LaserDisc`, `Vita`, and classic names such as `NES`, `SNES`, `Saturn`, or `Dreamcast`. The default `{console}/{basename}.{ext}` template puts that name into the path.
 
-A CHD or CSO/ZSO input carries no console of its own, so it is filed under `CHD` or `CSO` unless a `--dat` match supplies the platform name. A file whose console cannot be identified at all lands at the output root with a warning.
+A CHD or CSO/ZSO input carries no console of its own. It is filed under `CHD` or `CSO` unless a `--dat` match supplies the platform name. A file whose console cannot be identified at all lands at the output root with a warning.
 
 ### Choosing what gets organized
 
@@ -348,13 +396,20 @@ Filters combine with AND: an item must pass every filter you set. Names and tags
 - `--filter-language`: a game with no language tag falls back to its region's primary language. A game with neither is dropped.
 - `--only-retail` drops bios, device, alpha, bad, beta, bootleg, cracked, debug, demo, fixed, hacked, homebrew, overdump, pendingdump, pirated, program, prototype, sample, trained, translated, and aftermarket entries.
 
-Kinds are `bios`, `device`, `unlicensed`, `debug`, `demo`, `beta`, `sample`, `prototype`, `program`, `aftermarket`, `homebrew`, `alpha`, `bootleg`, `cracked`, `fixed`, `hacked`, `overdump`, `pendingdump`, `pirated`, `trained`, `translated`, `bad`, and `unverified`. `unverified` matches names that lack the classic `[!]` marker, so `--no-type unverified` drops every No-Intro or Redump named game, and `device` never matches anything.
+Kinds are `bios`, `device`, `unlicensed`, `debug`, `demo`, `beta`, `sample`, `prototype`, `program`, `aftermarket`, `homebrew`, `alpha`, `bootleg`, `cracked`, `fixed`, `hacked`, `overdump`, `pendingdump`, `pirated`, `trained`, `translated`, `bad`, and `unverified`. `unverified` matches names that lack the classic `[!]` marker, so `--no-type unverified` drops every No-Intro or Redump named game. `device` never matches anything.
 
 ### One release per game
 
-`--single` keeps one release per parent/clone group. Grouping needs `--dat`, and `--single`, or any `--prefer-*` flag set to an enabling value (except `--prefer-filename-regex`), is rejected without `--dat`: the Playmatch match supplies the parent/clone link, and games without one are grouped by normalized title and platform. The explicit no-op forms (`--prefer-verified=false`, `--prefer-revision any`, `--prefer-game-regex=`) are accepted without `--dat`.
+`--single` keeps one release per parent/clone group. Grouping needs `--dat`. The Playmatch match supplies the parent/clone link, and games without one are grouped by normalized title and platform.
 
-`--prefer-filename-regex` also works without `--dat`: it breaks ties between inputs for the same game or the same output path (after the already-placed and format preferences), not group winners.
+Without `--dat`, these are rejected:
+
+- `--single`.
+- Any `--prefer-*` flag set to an enabling value, except `--prefer-filename-regex`.
+
+The explicit no-op forms (`--prefer-verified=false`, `--prefer-revision any`, `--prefer-game-regex=`) are accepted without `--dat`.
+
+`--prefer-filename-regex` also works without `--dat`. It breaks ties between inputs for the same game or the same output path (after the already-placed and format preferences), not group winners.
 
 The `--prefer-*` flags pick the winner inside a group, applied in this priority order: `--prefer-game-regex`, `--prefer-verified`, `--prefer-good`, `--prefer-language`, `--prefer-region`, `--prefer-revision`, `--prefer-retail`, `--prefer-parent`. Languages and regions are priority lists: the earliest listed code wins.
 
@@ -399,13 +454,20 @@ The `--prefer-*` flags pick the winner inside a group, applied in this priority 
 - `--zip-exclude` matches any extension (for example `**/*.7z`). `*` stops at `/`, so a recursive match needs `**/`.
 - `--zip-exclude`: an empty value (`--zip-exclude=`, or `zip_exclude = ""` in the config) is the explicit no-exclusion override.
 
-Links are placed for plain, unpatched sources. Archive members, patched variants, and header-stripped or padded payloads are copied instead (the row detail says so). Hardlinks and reflinks need the source and the output on the same filesystem, and a link across that boundary fails the item. Reflinks also need a filesystem with copy-on-write clones (for example APFS, Btrfs, XFS, ReFS). Elsewhere the item fails.
+Links are placed for plain, unpatched sources. Archive members, patched variants, and header-stripped or padded payloads are copied instead (the row detail says so).
+
+- Hardlinks and reflinks need the source and the output on the same filesystem. A link across that boundary fails the item.
+- Reflinks also need a filesystem with copy-on-write clones (for example APFS, Btrfs, XFS, ReFS). Elsewhere the item fails.
 
 `--symlink-relative` computes the relative target from the resolved output folder (the folder the link itself is written into) by stripping the common path prefix. On Windows, a link whose target is on another drive, a mapped network drive, or a subst drive stays absolute.
 
-Cartridge ROMs and DS games are zipped as TorrentZip: the same ROM always produces a byte-identical archive, so checksums stay stable across tools. `--zip-format rvzstd` writes Zstandard-compressed RVZSTD zips instead: smaller, but far fewer tools read them. `--archive-format` writes 7z (LZMA2), tar (uncompressed), or tar.gz instead of zip, without timestamps, so the same ROM still gives the same archive. Rar can be read but not written.
+Cartridge ROMs and DS games are zipped as TorrentZip. The same ROM always produces a byte-identical archive, so checksums stay stable across tools.
 
-An input archive in another format is repacked (`Game.zip` becomes `Game.7z`; `Game.7z` or `Game.rar` becomes `Game.zip` by default). An input already in the chosen format whose single member has the planned name is copied through untouched (for zip, only a valid TorrentZip or RVZSTD input in the requested flavour). Header removal, trim padding, and patches always rewrite.
+- `--zip-format rvzstd` writes Zstandard-compressed RVZSTD zips instead. They are smaller, but far fewer tools read them.
+- `--archive-format` writes 7z (LZMA2), tar (uncompressed), or tar.gz instead of zip, without timestamps, so the same ROM still gives the same archive.
+- Rar can be read but not written.
+
+An input archive in another format is repacked (`Game.zip` becomes `Game.7z`; `Game.7z` or `Game.rar` becomes `Game.zip` by default). An input already in the chosen format whose single member has the planned name is copied through untouched. For zip, only a valid TorrentZip or RVZSTD input in the requested flavour is copied through. Header removal, trim padding, and patches always rewrite.
 
 ### Headers, trimming, and patching
 
@@ -430,6 +492,34 @@ An input archive in another format is repacked (`Game.zip` becomes `Game.7z`; `G
 
 To patch a single ROM, see [`patch apply`](library-tools.md#patch-command).
 
+### Bundle merging
+
+When the output already holds a bundle with a title's base game, these rules apply. They hold whatever `--on-conflict` says.
+
+- A newer update or DLC from the input (or DLC the bundle does not have yet) is merged into that bundle at its existing path.
+- The old bundle is replaced only after the new one is fully written, and the older version it superseded is dropped.
+- An input member that is not newer, or a base the bundle already holds, is skipped as already bundled and keeps its source.
+- If two bundles in the output hold the same base game, the title is skipped.
+- A bundle that a run merges into or keeps is never replaced by another input with the same output name. That input is skipped.
+
+A file at the bundle path that is not a matching bundle follows `--on-conflict` like any other output.
+
+Other bundle limits:
+
+- Members are converted to a scratch folder next to the bundle first, so a bundle needs about twice its size free. A merge needs the old and new bundle side by side.
+- 3DS outputs have no output check. With `--verify-after`, every 3DS row fails as unverified and keeps its source, and no bundle is written or merged.
+
+### What clean touches
+
+These rules back the [Clean up the output folder](#clean-up-the-output-folder) task.
+
+- Clean only considers the folders that received output this run: the template-level folder of each output, with letter and multi-disc subfolders counting as part of it. A run that wrote nothing cleans nothing.
+- If any item fails to stage, resolve its output path, or match the DAT, clean is skipped for the whole run. A warning and a failed clean row record it.
+- Clean never deletes files under INPUT, even when the input folder is inside the output folder or reached through another spelling of the same path.
+- Existing files under INPUT are never overwritten either, and a conversion keeps such an output.
+- Union filesystem spellings are not detected. See [Toggles and in-place files](#toggles-and-in-place-files).
+- A dry run reports what would be cleaned without deleting it.
+
 ### Cleaning up
 
 ```sh
@@ -453,7 +543,14 @@ Read [Clean up the output folder](#clean-up-the-output-folder) before using `--c
 
 **Playlists and clean**
 
-`--playlists` treats the playlists this run derives (one per multi-disc set, named after the set's base title) as derived data. They are planned before cleaning, so they are kept and never cleaned. They are rewritten after cleaning only when their contents changed, with a `rewrote playlist that differed` row detail, regardless of `--on-conflict`. A playlist whose contents did not change is reported as already current. One whose disc set was cleaned away is removed with it. Because a playlist is built from the cleaned disc folders, it only lists files that survived cleaning.
+`--playlists` treats the playlists this run derives (one per multi-disc set, named after the set's base title) as derived data. They are planned before cleaning, so they are kept and never cleaned.
+
+- They are rewritten after cleaning only when their contents changed, with a `rewrote playlist that differed` row detail, regardless of `--on-conflict`.
+- A playlist whose contents did not change is reported as already current.
+- One whose disc set was cleaned away is removed with it.
+- A playlist is built from the cleaned disc folders, so it only lists files that survived cleaning.
+
+Playlists under INPUT and other `.m3u` files follow these rules:
 
 - An existing `.m3u` whose own location is under INPUT (including through a symlinked output folder) is never deleted. It is rewritten only when it is the tool's own output for the discs it lists (bare disc-file names of the playlist's title in planner order).
 - Anything else under INPUT (comments, reordering, foreign lines) is kept with a `playlist is under the input directory` skip row. A read-only `.m3u` is refused with a warning.
@@ -473,9 +570,12 @@ Organize templates accept the shared `--output-template` tokens (see [Output-pat
 | `{input_dir}` | The input file's folder, relative to the scanned input folder |
 | `{region}` | With a DAT match, the DAT region code such as `USA`. Otherwise as documented under [Output-path templates](cli.md#output-path-templates) |
 
-A Switch, 3DS, or Wii U update or DLC without a title of its own takes `{title}` from its base game, or an update of it, in the same run, unless that would give two outputs the same path. Add `{contentType}` or `{titleId}` to the template, for example `{console}/{title} [{titleId}].{ext}`, so the game, its updates, and its DLC keep separate names.
+A Switch, 3DS, or Wii U update or DLC without a title of its own takes `{title}` from its base game, or from an update of it, in the same run. It does not when that would give two outputs the same path. To keep the game, its updates, and its DLC under separate names, add `{contentType}` or `{titleId}` to the template, for example `{console}/{title} [{titleId}].{ext}`.
 
-Frontend tokens resolve to the ROM folder name each frontend documents for the detected console: `{adam}`, `{batocera}`, `{crossmix}`, `{es}`, `{funkeyos}`, `{minui}`, `{mister}`, `{miyoocfw}`, `{onion}`, `{pocket}`, `{retrodeck}`, `{rocknix}`, `{romm}`, `{spruce}`, `{twmenu}`. A console the frontend's documentation does not list resolves to an empty string, so the file lands one level up. Frontends that document a single flat ROM folder resolve empty for every console.
+Frontend tokens resolve to the ROM folder name each frontend documents for the detected console: `{adam}`, `{batocera}`, `{crossmix}`, `{es}`, `{funkeyos}`, `{minui}`, `{mister}`, `{miyoocfw}`, `{onion}`, `{pocket}`, `{retrodeck}`, `{rocknix}`, `{romm}`, `{spruce}`, `{twmenu}`.
+
+- A console the frontend's documentation does not list resolves to an empty string, so the file lands one level up.
+- Frontends that document a single flat ROM folder resolve empty for every console.
 
 ### Coming from other ROM managers
 
