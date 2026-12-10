@@ -51,7 +51,8 @@ rom-converto chd verify -R ./chd
 | Task | Command |
 |---|---|
 | [Convert PS1, Saturn, or Sega CD BIN/CUE to CHD](docs/consoles/cd-dvd.md#convert-bincue-to-chd) | `rom-converto chd compress game.cue` |
-| [Convert a PS2 ISO or Dreamcast GDI to CHD](docs/consoles/cd-dvd.md#convert-a-ps2-iso-to-chd) | `rom-converto chd compress game.iso` |
+| [Convert a PS2 ISO to CHD](docs/consoles/cd-dvd.md#convert-a-ps2-iso-to-chd) | `rom-converto chd compress game.iso` |
+| [Convert a Dreamcast GDI to CHD](docs/consoles/cd-dvd.md#convert-a-dreamcast-gdi-to-chd) | `rom-converto chd compress game.gdi` |
 | [Convert a GameCube ISO to RVZ](docs/consoles/gamecube-wii.md#compress-a-gamecube-iso-to-rvz) | `rom-converto dol compress game.iso` |
 | [Convert a Wii ISO or WBFS to RVZ](docs/consoles/gamecube-wii.md#compress-a-wii-iso-or-wbfs-to-rvz) | `rom-converto rvl compress game.wbfs` |
 | [Turn an RVZ back into an ISO](docs/consoles/gamecube-wii.md#restore-an-rvz-to-iso) | `rom-converto dol decompress game.rvz` |
@@ -73,7 +74,8 @@ Not sure which format to pick? [Recommended formats](docs/formats.md#recommended
 | [GameCube and Wii](docs/consoles/gamecube-wii.md) | ISO, WBFS, GCZ, WIA, and NKit to RVZ, or back to ISO; Wii CDN content to WAD |
 | [Wii U](docs/consoles/wii-u.md) | NUS, loadiine, WUD, and WUX to WUA; WUD to WUX and back |
 | [Nintendo 3DS and DS](docs/consoles/3ds-ds.md) | Decrypt and encrypt CIA, CCI, and NDS; compress to Z3DS; bundles for Azahar; CDN to CIA |
-| [Nintendo Switch and Switch 2](docs/consoles/switch.md) | NSP and XCI to NSZ and XCZ and back; merge, split, and decrypt; NUP and NX |
+| [Nintendo Switch](docs/consoles/switch.md) | NSP and XCI to NSZ and XCZ and back; merge, split, and decrypt; NUP and NX |
+| [Nintendo Switch 2](docs/consoles/switch.md#pack-a-switch-2-raw-dump-to-nup-or-nx-switch-2) | RAW dumps to NUP and NX, and back |
 | [PSP, PS1 on PSP, PS3, PS Vita](docs/consoles/playstation.md) | ISO to CSO and ZSO; PS1 games to EBOOT.PBP; decrypt PS3 ISOs and compress them to CHD; extract PKG |
 | [Xbox and Xbox 360](docs/consoles/xbox.md) | Disc images to XISO; Xbox 360 ZAR and GoD |
 | LaserDisc | AVI to CHD |
