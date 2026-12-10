@@ -63,7 +63,7 @@ rom-converto chd verify -R ./chd
 | [Pack an Xbox 360 ISO into ZAR](docs/consoles/xbox.md#convert-an-xbox-360-iso-or-folder-to-zar) | `rom-converto xenon compress game.iso` |
 | [Apply an IPS, BPS, or xdelta patch](docs/library-tools.md#apply-an-ips-bps-ups-or-xdelta-patch) | `rom-converto patch apply game.sfc hack.bps` |
 
-Not sure which format to pick? [Recommended formats](docs/formats.md#recommended-formats) names the best one per console for DuckStation, PCSX2, Dolphin, Cemu, Azahar, PPSSPP, Flycast, xemu, and Xenia Canary.
+Not sure which format to pick? [Recommended formats](docs/formats.md#recommended-formats) names the best one per console for [DuckStation](https://www.duckstation.org/), [PCSX2](https://pcsx2.net/), [Dolphin](https://dolphin-emu.org/), [Cemu](https://cemu.info/), [Azahar](https://azahar-emu.org/), [PPSSPP](https://www.ppsspp.org/), [Flycast](https://github.com/flyinghead/flycast), [xemu](https://xemu.app/), and [Xenia Canary](https://github.com/xenia-canary/xenia-canary).
 
 ## Supported consoles and formats
 
@@ -83,7 +83,7 @@ Not sure which format to pick? [Recommended formats](docs/formats.md#recommended
 
 ## Organize a ROM library
 
-`organize` sorts a messy library into per-console folders and converts each game to the best format for its console, such as CHD for PS1 and PS2, RVZ for GameCube and Wii, and NSZ for Switch. It can rename files against a DAT, keep one release per game, write multi-disc playlists, and lay out folders for Batocera, RetroDECK, ROCKNIX, ES-DE, MinUI, Onion, MiSTer, Analogue Pocket, and RomM.
+`organize` sorts a messy library into per-console folders and converts each game to the best format for its console, such as CHD for PS1 and PS2, RVZ for GameCube and Wii, and NSZ for Switch. It can rename files against a DAT, keep one release per game, write multi-disc playlists, and lay out folders for [Batocera](https://batocera.org/), [RetroDECK](https://retrodeck.net/), [ROCKNIX](https://rocknix.org/), [ES-DE](https://es-de.org/), [MinUI](https://github.com/shauninman/MinUI), [Onion](https://github.com/OnionUI/Onion), [MiSTer](https://github.com/MiSTer-devel/Main_MiSTer), [Analogue Pocket](https://www.analogue.co/pocket), and [RomM](https://github.com/rommapp/romm).
 
 ```sh
 # Preview the sorted library
