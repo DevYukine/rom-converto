@@ -1,6 +1,6 @@
 # Wii U: WUA, WUD, WUX, NUS and loadiine
 
-rom-converto packs Wii U games into Cemu's `.wua` archive, compresses `.wud` disc images to the lossless WUX container and back, and decrypts NUS content into a loadiine tree. The CLI command is `wup`. It also converts Wii U CDN title dumps to `.wua` and verifies content hashes.
+rom-converto packs Wii U games into the `.wua` archive used by [Cemu](https://cemu.info/). It compresses `.wud` disc images to the lossless WUX container and back, and decrypts NUS content into a loadiine tree. It also converts Wii U CDN title dumps to `.wua` and verifies content hashes. The CLI command is `wup`.
 
 | | |
 |---|---|
@@ -13,7 +13,7 @@ rom-converto packs Wii U games into Cemu's `.wua` archive, compresses `.wud` dis
 
 ### Pack a game with its update and DLC into WUA
 
-`wup compress` bundles one or more titles into one Cemu `.wua`. Pass the base game, update and DLC as inputs. Each input can be a loadiine folder, a NUS folder, or a `.wud`/`.wux` disc image.
+`wup compress` bundles one or more titles into one Cemu `.wua`. Pass the base game, update and DLC as inputs. Each input is a loadiine folder, a NUS folder, or a `.wud`/`.wux` disc image.
 
 ```sh
 # Pack base, update and DLC folders into one WUA
@@ -25,7 +25,7 @@ rom-converto wup compress -o game.wua base/ update/ dlc/ --level 12
 
 ### Pack a WUD or WUX disc image into WUA
 
-`wup compress` accepts `.wud` and `.wux` discs. The disc key is optional (see [Wii U disc keys](../keys.md#wii-u-disc-keys)). Pass `--key` once per disc input, in order.
+`wup compress` accepts `.wud` and `.wux` discs. The disc key is optional (see [Wii U disc keys](../keys.md#wii-u-disc-keys)). To pass keys yourself, give `--key` once per disc input, in order.
 
 ```sh
 # Pack a disc image with an explicit disc key file
@@ -69,7 +69,7 @@ Organize-specific CDN behavior is in [Wii U CDN dumps](../organize.md#wii-u-cdn-
 
 ### Verify or inspect a Wii U title
 
-`wup verify` recomputes each content's SHA-1 against the TMD. It reads `.wua` and loadiine inputs too, with a structural readability check instead of a hash check. Use [`info`](../library-tools.md#info-command) for title metadata.
+`wup verify` recomputes each content's SHA-1 against the TMD. For `.wua` and loadiine inputs it checks that the files are readable instead. Use [`info`](../library-tools.md#info-command) for title metadata.
 
 ```sh
 # Verify a NUS folder or disc image
@@ -92,17 +92,30 @@ rom-converto wup to-wux ./games -R --output-dir ./wux
 
 ### Convert CDN to WUA
 
-Under Tools, **Convert CDN to WUA** takes a Wii U CDN title folder or an archive (`.zip`, `.7z`, `.rar`, `.tar`, `.tar.gz`, `.tgz`) that holds one title. Each dropped or browsed archive is one job, and a dropped folder is one job too. With **Recursive** on, that job converts every title folder and title archive directly inside the folder.
+Under Tools, **Convert CDN to WUA** takes a Wii U CDN title folder or an archive (`.zip`, `.7z`, `.rar`, `.tar`, `.tar.gz`, `.tgz`) that holds one title.
+
+- Each dropped or browsed archive is one job. A dropped folder is one job too.
+- With **Recursive** on, a folder job converts every title folder and title archive directly inside it.
+
+### Convert WUD and WUX
+
+The Convert page for Wii U switches between **WUD → WUX** and **WUX → WUD**. It scans both `.wud` and `.wux` whichever direction is set. An archive holding only the other kind is queued and then fails with "no matching image".
+
+### Bundle to WUA
+
+On the **Bundle to WUA** page, you can set a disc key file for each `.wud` or `.wux` disc. The app passes it like the CLI `--key` flag. The key is optional (see [Wii U disc keys](../keys.md#wii-u-disc-keys)).
 
 ## Format notes
 
 ### WUA
 
-WUA is the Wii U archive used by Cemu. A single archive can contain base, update, and DLC title inputs. A WUA is not a general Wii U disc-image replacement: use `wup compress` only with the accepted title layouts or a `.wud`/`.wux` disc image.
+WUA is the Wii U archive used by Cemu. One archive can hold the base game, update and DLC. It does not replace a disc image. Give `wup compress` only a loadiine folder, a NUS folder, or a `.wud`/`.wux` disc image.
 
 ### WUX
 
-WUX is a lossless container for Wii U disc images. It stores each 32 KiB sector once and points repeated sectors at the first copy. `wup to-wud` restores a plain `.wud`, and WUX to WUD to WUX reproduces the original file. A split `.wud` set must be complete: `wup to-wux` reads its `game_part1.wud` part and skips the continuation parts.
+WUX is a lossless container for Wii U disc images. It stores each 32 KiB sector once and points repeated sectors at the first copy. `wup to-wud` restores a plain `.wud`, and WUX to WUD to WUX reproduces the original file.
+
+A split `.wud` set must be complete. `wup to-wux` reads the `game_part1.wud` part and skips the continuation parts.
 
 ## Command reference
 
@@ -132,7 +145,7 @@ rom-converto wup <SUBCOMMAND> ...
 | `-l, --level <LEVEL>` | `compress` | Zstd compression level 0..=22 (0 = Cemu default of 6) |
 | `--key <KEYFILE>` | `compress`, `verify` | Disc key file or disc key list for `.wud`/`.wux` inputs (optional). Pass once per disc input in positional order on `compress`. See the disc key note below |
 | `--keys <FILE>` | `compress`, `cdn-to-wua`, `decrypt`, `verify`, `info` | `wiiu.keys`, `common.key`, or another console key file for the Wii U common key. See [Key files](../keys.md) |
-| `-R, --recursive` | `verify` | Verify every `.wud`/`.wux` disc under `INPUT`. NUS title directories are found among its immediate children only. See [Batch conversion](../batch-conversion.md) |
+| `-R, --recursive` | `verify` | Verify every `.wud`/`.wux` disc under `INPUT`. NUS title directories are found only among its immediate children. See [Batch conversion](../batch-conversion.md) |
 | `--max-depth <N>` | `verify` | Limit directory depth under `--recursive`. `1` = top level only. See [Common output and batch flags](../cli.md#common-output-and-batch-flags) |
 | `--delete-source` | `compress`, `to-wux`, `to-wud` | Delete the input after its output was written. See [Delete sources after conversion](../batch-conversion.md#delete-sources-after-conversion) |
 | `--verify-after` | `compress`, `to-wux`, `to-wud` | Delete a source only after its output passed its check. Needs `--delete-source`. See [Delete sources after conversion](../batch-conversion.md#delete-sources-after-conversion) |
@@ -144,12 +157,11 @@ rom-converto wup <SUBCOMMAND> ...
 
 **Notes**
 
-- Cleanup: `-C, --cleanup` removes a folder or archive only when it holds nothing but the title. A multi-volume rar set is always kept.
+- `-C, --cleanup` removes a folder or archive only when it holds nothing but the title. A multi-volume rar set is always kept.
 - `to-wux` and `to-wud` also take the common output and batch flags (`--output-dir`, `--output-template`, `-R`, `--max-depth`, `--on-conflict`/`-f`, `--report`). See [Common output and batch flags](../cli.md#common-output-and-batch-flags). They read `[wup] on_conflict` as the fallback conflict policy.
-- `compress` and `decrypt` take `--on-conflict`/`-f` only.
-- `verify` reads `.wua` and loadiine inputs too, with a structural readability check instead of a hash check.
-- `wup compress` and `wup decrypt` do not take `--output-dir` or `--output-template`, because `compress` packs many inputs into a single archive and `decrypt` writes a directory tree.
+- `compress` and `decrypt` take `--on-conflict`/`-f` only. They have no `--output-dir` or `--output-template`, because `compress` packs many inputs into one archive and `decrypt` writes a directory tree.
 - `compress` and `verify` auto-detect each input as a loadiine directory, a NUS directory, or a disc image.
+- `verify` reads `.wua` and loadiine inputs with a structural readability check instead of a hash check.
 
 **Disc keys**
 
@@ -166,23 +178,28 @@ See [Wii U disc keys](../keys.md#wii-u-disc-keys). On `compress`, pass `--key` o
 
 **NUS and loadiine inputs**
 
-- `decrypt` handles both the canonical Nintendo layout (`title.tmd` + `title.tik` + `{id}.app`) and the community layout variant (`tmd.<N>` + optional `cetk.<N>` + extensionless content files). When no ticket is present the title key is derived from the title id.
-- NUS title folders take the canonical names `title.tmd`, `title.tik`, and `{id}.app`, or the community names `tmd`, `cetk`, and `{id}`. Numbered `tmd.<N>` and `cetk.<N>` files work too.
+`compress`, `decrypt`, `verify`, and `cdn-to-wua` all read folders this way.
+
+- `decrypt` handles the canonical Nintendo layout and the community layout.
+- Canonical names are `title.tmd`, `title.tik`, and `{id}.app`.
+- Community names are `tmd`, `cetk`, and `{id}`. Numbered `tmd.<N>` and `cetk.<N>` files work too, with extensionless content files.
 - With several numbered TMDs, the highest one is used, and its matching `cetk.<N>` is the ticket.
 - An `{id}` is the content ID in eight lowercase hex digits. The `{id}.h3` hash files and `title.cert` belong to the title.
-- `compress`, `decrypt`, `verify`, and `cdn-to-wua` all read folders this way.
+- With no ticket, the title key is derived from the title ID (see below).
 
 **`cdn-to-wua` input and checks**
 
-- `cdn-to-wua` takes a Wii U CDN title folder, holding its TMD, an optional ticket, and the encrypted contents, or a zip, 7z, tar, or rar archive holding one title.
+- The input is a Wii U CDN title folder (its TMD, an optional ticket, and the encrypted contents) or a zip, 7z, tar, or rar archive holding one title.
 - The `.wua` is named after the folder or archive, without its extension.
 - A folder or archive with no Wii U title, such as a 3DS title, fails with an error that names it.
-- With `-R`, `cdn-to-wua` converts every title folder and every title archive directly inside `CDN_DIR`. Deeper folders are not scanned. If a title folder and an archive would write the same output, the second one is skipped. An archive that is not a single title fails on its own, and the rest of the batch still converts.
-- Before converting, `cdn-to-wua` checks every content the TMD lists against its size and hash, so a title reads twice. A missing, short, or corrupt content fails the title with an error naming the content, and nothing is written or deleted.
-- `compress` checks the sizes of a NUS folder's contents the same way, and with `--delete-source` also their hashes, so a damaged dump is never deleted.
+- With `-R`, every title folder and title archive directly inside `CDN_DIR` is converted. Deeper folders are not scanned.
+- If a title folder and an archive would write the same output, the second one is skipped.
+- An archive that is not a single title fails on its own. The rest of the batch still converts.
+- Before converting, `cdn-to-wua` checks every content the TMD lists against its size and hash, so a title reads twice. A missing, short, or corrupt content fails the title with an error naming the content. Nothing is written or deleted.
+- `compress` checks the sizes of a NUS folder's contents the same way. With `--delete-source` it also checks their hashes, so a damaged dump is never deleted.
 
 **Titles without a ticket**
 
-- Without a ticket, the title key is derived from the title ID with the built-in keys, then checked against the title's first content.
-- In a build without embedded keys, the derivation needs the `wiiu_title_key_secret` and `wiiu_title_key_password` keys from a key file (see [Key files](../keys.md)). Otherwise the command fails, and the error says the title has no ticket and no embedded keys to derive its key.
+- The title key is derived from the title ID with the built-in keys, then checked against the title's first content.
+- A build without embedded keys needs `wiiu_title_key_secret` and `wiiu_title_key_password` from a key file (see [Key files](../keys.md)). Without them the command fails. The error says the title has no ticket and no embedded keys to derive its key.
 - If the derived key does not decrypt the content, the error says the title has no ticket and the key derived from the title ID does not decrypt it. Supply the ticket (`title.tik` or `cetk`) for such a title.

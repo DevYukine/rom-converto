@@ -1,10 +1,10 @@
 # Nintendo Switch and Switch 2: NSP, XCI, NSZ, XCZ, NUP and NX
 
-rom-converto compresses Nintendo Switch NSP and XCI files to NSZ and XCZ, merges and splits them, decrypts them for NxEmu, extracts their RomFS and ExeFS, and packs them into the decrypted NUP and NX archives. The `nx` command covers Switch 1 files. The `nx2` command covers Switch 2 RAW dumps and the same NUP and NX archives.
+rom-converto compresses Nintendo Switch NSP and XCI files to NSZ and XCZ, merges and splits them, and extracts their RomFS and ExeFS. It decrypts them for [NxEmu](https://www.nxemu.com/) and packs them into the decrypted NUP and NX archives. The `nx` command covers Switch 1 files. The `nx2` command covers Switch 2 RAW dumps and the same NUP and NX archives.
 
 | | |
 |---|---|
-| Recommended format | NSP or XCI for Eden, `.nx` or `.nup` for Lichii and Orchid (Switch 2: `.nx` or `.nup`). NxEmu loads DNSP or DXCI. See [Recommended formats](../formats.md#recommended-formats). |
+| Recommended format | NSP or XCI for [Eden](https://eden-emu.dev/). `.nx` or `.nup` for [Lichii](https://github.com/zortos293/Lichii) and [Orchid](https://github.com/MythosOfs/Orchid) (Switch 2: `.nx` or `.nup`). NxEmu loads DNSP or DXCI. See [Recommended formats](../formats.md#recommended-formats). |
 | Key files | `prod.keys` for every Switch 1 task that reads an encrypted container. Switch 2 needs none. See [Search order](../keys.md#search-order) and [The --keys flag](../keys.md#the---keys-flag). |
 | CLI commands | [`nx`](#nx-command), [`nx2`](#nx2-command) |
 | In the app | Switch: Compress, Extract, Verify, Decrypt and Tools. Switch 2: Compress (pack), Extract (unpack) and Verify. See [Desktop app](#desktop-app). |
@@ -73,7 +73,7 @@ With `-R`, `verify` decides per file whether `prod.keys` is needed, from the fil
 
 ### Merge a base game with updates and DLC
 
-`nx merge` combines a base game with its updates and DLC into one NSP or XCI. It takes uncompressed NSP and XCI inputs only. Decompress NSZ and XCZ first. The output is for emulator use, and the command always shows a signature warning. See [Merge and split rules](#merge-and-split-rules) for what the output holds.
+`nx merge` combines a base game with its updates and DLC into one NSP or XCI. It takes uncompressed NSP and XCI inputs only, so decompress NSZ and XCZ first. The output is for emulator use, and the command always shows a signature warning. See [Merge and split rules](#merge-and-split-rules) for what the output holds.
 
 ```sh
 # Merge a base game, an update and DLC into one NSP
@@ -109,7 +109,7 @@ rom-converto nx split ./merged -R --output-dir ./titles
 
 ### Decrypt NSP or XCI to DNSP or DXCI for NxEmu
 
-`nx decrypt` converts an encrypted NSP or XCI into the plaintext DNSP or DXCI that [NxEmu](https://www.nxemu.com/) loads. The output loads only in NxEmu. Other emulators keep using the encrypted NSP or XCI. See [DNSP and DXCI](#dnsp-and-dxci) for the rules.
+`nx decrypt` converts an encrypted NSP or XCI into the plaintext DNSP or DXCI that NxEmu loads. The output loads only in NxEmu. Other emulators keep using the encrypted NSP or XCI. See [DNSP and DXCI](#dnsp-and-dxci) for the rules.
 
 ```sh
 # Decrypt an NSP to a DNSP for NxEmu
@@ -127,7 +127,7 @@ rom-converto nx decrypt-firmware "Firmware 23.0.1.zip" --keys prod.keys
 
 ### Extract RomFS and ExeFS
 
-`nx extract` writes the RomFS and ExeFS of base games, updates and DLC from NSP, XCI, NSZ and XCZ inputs. Pass a base game with its updates and DLC in any order, as separate files, one merged container, or archives holding them. See [Extract rules](#extract-rules).
+`nx extract` writes the RomFS and ExeFS of base games, updates and DLC from NSP, XCI, NSZ and XCZ inputs. Pass a base game with its updates and DLC in any order. They can be separate files, one merged container, or archives holding them. See [Extract rules](#extract-rules).
 
 ```sh
 # Extract only the RomFS of a base game with its update and DLC
@@ -136,7 +136,7 @@ rom-converto nx extract base.nsp update.nsp dlc.nsp --romfs --output-dir ./out
 
 ### Pack Switch 1 files to NUP or NX
 
-`nx pack` writes a decrypted `.nup` or `.nx` archive from the files of one game, a folder holding them, or a Switch 1 RAW dump. `--format` is required. See [NUP and NX](#nup-and-nx) for what each archive holds.
+`nx pack` writes a decrypted `.nup` or `.nx` archive. The input is the files of one game, a folder holding them, or a Switch 1 RAW dump. `--format` is required. See [NUP and NX](#nup-and-nx) for what each archive holds.
 
 ```sh
 # Pack a base game, an update and DLC into one NX
@@ -147,14 +147,24 @@ rom-converto nx pack ./dump --format nup -o game.nup
 rom-converto nx pack game.nup --format nx -o game.nx
 ```
 
-`pack` takes `.nsp`, `.nsz`, `.xci`, `.xcz`, `.dnsp`, and `.dxci` files of one game (base, updates, DLC), one folder holding them, a Switch 1 RAW dump folder, or one `.nup` or `.nx` to convert to the other format. A `.nup` packed to `nup`, or a `.nx` packed to `nx`, is rejected.
+`pack` takes one of these inputs:
+
+- `.nsp`, `.nsz`, `.xci`, `.xcz`, `.dnsp`, and `.dxci` files of one game (base, updates, DLC).
+- One folder holding those files.
+- A Switch 1 RAW dump folder.
+- One `.nup` or `.nx` to convert to the other format. Packing a `.nup` to `nup`, or a `.nx` to `nx`, is rejected.
+
+Folder rules:
 
 - A game folder is searched through its subfolders (any names, such as `base/`, `updates/`, `dlc/`) for NSP, NSZ, XCI, XCZ, DNSP, and DXCI files. They pack like the files passed one by one.
 - A folder with `exefs/` or `romfs/` at its root, or with no container in it, is a RAW dump.
 - Containers next to an `exefs/`, `romfs/`, or `program<N>/` tree are refused.
 - A RAW package folder (`base/`, `updates/<version>/`, `dlc/<add-on id>/<version>/`) that holds files but none of those trees is refused. A folder with only `control.nacp` and icons is fine.
-- `pack` needs `prod.keys` only for encrypted containers. DNSP and DXCI files and RAW dumps need none, and a missing key file fails only when an encrypted NCA turns up.
-- Switch 2 content given to `nx pack` fails before anything is written, with a message that points to `nx2 pack`.
+
+Keys and platform:
+
+- `pack` needs `prod.keys` only for encrypted containers. DNSP and DXCI files and RAW dumps need none. A missing key file fails only when an encrypted NCA turns up.
+- Switch 2 content given to `nx pack` fails before anything is written. The message points to `nx2 pack`.
 
 ### Unpack or rebuild a NUP or NX
 
@@ -168,9 +178,10 @@ rom-converto nx rebuild game.nx --output-dir ./out
 ```
 
 - `unpack` writes the RAW dump layout: `base/`, `updates/<version>/`, and `dlc/<add-on id>/<version>/`. See [RAW dump layout](#raw-dump-layout).
-- `-f` refuses to replace an existing folder that holds a `.nup`, `.nx`, or archive (zip, 7z, tar, tgz, gz, rar) outside its `exefs/`, `romfs/`, and `program<N>/` trees.
+- `-f` replaces an existing output folder, with one exception. It refuses a folder that holds a `.nup`, `.nx`, or archive (zip, 7z, tar, tgz, gz, rar) outside its `exefs/`, `romfs/`, and `program<N>/` trees.
 - A configured `[nx].output_dir` is a parent: the dump goes to `<output_dir>/<name>`, so an overwrite never replaces the configured folder.
-- `rebuild` turns a `.nx` made from Switch 1 files back into the `<name>.dnsp` and `<name>.dxci` files, byte for byte. An NSZ or XCZ source gives the DNSP or DXCI of the decompressed NSP or XCI. A `.nx` without native snapshots and a rebuild recipe is refused.
+- `rebuild` turns a `.nx` made from Switch 1 files back into the `<name>.dnsp` and `<name>.dxci` files, byte for byte. An NSZ or XCZ source gives the DNSP or DXCI of the decompressed NSP or XCI.
+- `rebuild` refuses a `.nx` that has no rebuild recipe.
 
 ### Inspect a Switch file
 
@@ -218,17 +229,20 @@ Under Tools, **Merge Switch NSP/XCI** has an **Input** choice.
 
 | Input | Use it to |
 |---|---|
-| Files (default) | Stage files; all of them make one job |
-| Game folders | Drop or browse a base folder; each game subfolder is its own job |
+| Files (default) | Stage files. All of them make one job |
+| Game folders | Drop or browse a base folder. Each game subfolder is its own job |
 
-In Files mode, the output defaults to `<first stem> (Merged).nsp` or `.xci`. Set **Output format** to NSP (default) or XCI. XCI accepts NSP inputs: title-key NCAs are converted to standard crypto from the common tickets in the NSPs, and an NCA with a missing or personalized ticket fails the job. See [Merge and split rules](#merge-and-split-rules). The page supports `prod.keys`, output directory and filename, conflicts, and a dry run. It displays a persistent signature warning and is intended for emulator use.
+In Files mode, the output defaults to `<first stem> (Merged).nsp` or `.xci`. Set **Output format** to NSP (default) or XCI. The page supports `prod.keys`, output directory and filename, conflicts, and a dry run. See [Merge and split rules](#merge-and-split-rules).
 
-The warning appears for both output formats. NSP output keeps the selected NCAs unchanged. XCI output has unsigned gamecard headers and rewritten NCA headers.
+The page always shows a signature warning, for both output formats. The merge is for emulator use.
+
+- NSP output keeps the selected NCAs unchanged.
+- XCI output is described under [XCI output](#xci-output).
 
 In Game folders mode:
 
-- Each subfolder that holds an NSP/XCI (or an archive holding one) is staged as its own item and runs as its own queue job with its own result.
-- The output is `<folder> (Merged).nsp` or `.xci` beside the game folders, or in the chosen Output directory. The File row does not apply.
+- Each subfolder that holds an NSP/XCI (or an archive holding one) is staged as its own item. It runs as its own queue job with its own result.
+- The output is `<folder> (Merged).nsp` or `.xci`, beside the game folders or in the chosen Output directory. The File row does not apply.
 - Choosing Game folders sets On conflict to Skip, so a rerun passes over games already merged.
 - Switching modes clears the staged items.
 - The page shows the per-game command (`rom-converto nx merge <game folder> ...`). The CLI differs: `nx merge -R <base folder>` runs the whole base folder as one command.
@@ -246,15 +260,28 @@ Under Tools, **Extract Switch RomFS/ExeFS** writes the RomFS and ExeFS of Switch
 
 ### Decrypt Switch files for NxEmu
 
-Under Decrypt, **Decrypt for NxEmu** converts an encrypted NSP or XCI into the DNSP or DXCI that [NxEmu](https://www.nxemu.com/) loads. The page takes `prod.keys` and accepts plain NSP/XCI files or archives holding one. Decompress NSZ/XCZ first. The output is `<name>.dnsp` or `<name>.dxci` and loads only in NxEmu.
+Under Decrypt, **Decrypt for NxEmu** converts an encrypted NSP or XCI into the DNSP or DXCI that NxEmu loads. The page takes `prod.keys` and accepts plain NSP/XCI files or archives holding one. Decompress NSZ/XCZ first. The output is `<name>.dnsp` or `<name>.dxci` and loads only in NxEmu.
 
-Under Decrypt, **Switch firmware** converts a firmware dump into the firmware DNSP that NxEmu installs. Pick or drop the dump's folder or its `.zip`. Either one is a single job, never one job per NCA. The page takes `prod.keys`, an output directory, and a conflict policy. The output is `<name>.dnsp` beside the input, or in the output directory. Inspect shows a firmware folder, `.zip`, or `.dnsp` as its version and NCA and title counts.
+Under Decrypt, **Switch firmware** converts a firmware dump into the firmware DNSP that NxEmu installs.
 
-Under Tools, **Rebuild DNSP / DXCI** writes the original DNSP or DXCI files back from `.nx` files. All staged files rebuild in one job, into the input's folder by default. On conflict has no Rename, and applies to each rebuilt file. An `.nx` without a rebuild recipe is refused.
+- Pick or drop the dump's folder or its `.zip`. Either one is a single job, never one job per NCA.
+- The page takes `prod.keys`, an output directory, and a conflict policy.
+- The output is `<name>.dnsp` beside the input, or in the output directory.
+- Inspect shows a firmware folder, `.zip`, or `.dnsp` as its version and NCA and title counts.
+
+Under Tools, **Rebuild DNSP / DXCI** writes the original DNSP or DXCI files back from `.nx` files.
+
+- All staged files rebuild in one job, into the input's folder by default.
+- On conflict has no Rename, and applies to each rebuilt file.
+- An `.nx` without a rebuild recipe is refused.
 
 ### Pack and unpack NUP and NX
 
-Under Compress, **Switch** with the hint `→ NUP/NX` opens **Pack to NUP / NX**. It packs the files of one game (base, updates, DLC) into one archive. Stage several files, or one RAW dump folder, or one `.nup` or `.nx` to convert to the other format.
+Under Compress, **Switch** with the hint `→ NUP/NX` opens **Pack to NUP / NX**. It packs the files of one game (base, updates, DLC) into one archive. Stage one of these:
+
+- Several files of one game.
+- One RAW dump folder.
+- One `.nup` or `.nx` to convert to the other format.
 
 | Option | Use it to |
 |---|---|
@@ -277,106 +304,115 @@ Verify takes `.nup` and `.nx` on **Switch**, and has a **Verify Switch 2 files**
 `nx compress` writes NSZ from NSP and XCZ from XCI, in one of two modes.
 
 - `--mode solid` stores one zstd frame per NCA (default for NSP).
-- `--mode block` stores independent frames (default for XCI) and uses `--block-size-exp` to set the block size as a power of two, from 14 to 32 (default 20, 1 MiB).
+- `--mode block` stores independent frames (default for XCI). `--block-size-exp` sets the block size as a power of two, from 14 to 32 (default 20, 1 MiB).
 
 ### Merge and split rules
 
-`nx merge` combines uncompressed NSP/XCI containers. `nx split` writes per-title NSPs and skips an NSP that holds a single title, while a single-title XCI converts to one NSP. Both read their inputs from archives as well.
+`nx merge` combines uncompressed NSP/XCI containers. `nx split` writes per-title NSPs. Both read their inputs from archives as well.
+
+Merge rules:
 
 - Merge keeps the highest CNMT version for each title and content type, then deduplicates the selected NCAs. It drops unselected files, so splitting is not a lossless reversal.
-- A game folder is one merge input, and `nx merge -R` merges each subfolder of a base folder as its own game.
+- A game folder is one merge input. `nx merge -R` merges each subfolder of a base folder as its own game.
 - Updates often leave out the delta fragment NCAs their CNMT lists, since those only upgrade an older installed update. Merge skips a missing delta fragment and copies one that is present. Any other NCA the CNMT lists but the input lacks fails the merge.
 - The update partition of a cartridge XCI (the firmware update it carries) is left out of the output.
 - NSP output includes tickets and certificates and preserves the selected NCA bytes. XCI output includes NCAs only. Other sidecars are dropped.
-- Split always writes NSPs, named from the input stem, title ID, version, and an update/DLC marker where applicable.
 - Merge targets emulator use and always displays a signature warning. XCI output has newly generated, unsigned gamecard headers.
 
-`--format xci` accepts NSP inputs. XCI output accepts NSP and XCI inputs.
+Split names its output from the input stem, title ID, version, and an update/DLC marker where applicable.
 
-- An NCA that uses title-key crypto (it has a rights ID) is converted to standard crypto. The title key comes from the common ticket inside that NSP, goes into the NCA key area, the rights ID is cleared, and the NCA header is re-encrypted. NCA bodies are unchanged.
+#### XCI output
+
+`--format xci` accepts NSP and XCI inputs.
+
+- An NCA that uses title-key crypto (it has a rights ID) is converted to standard crypto. The title key comes from the common ticket inside that NSP and goes into the NCA key area. The rights ID is cleared and the NCA header is re-encrypted. NCA bodies are unchanged.
 - Tickets and certificates are not carried into the XCI.
 - Already decrypted NCAs are copied as they are.
 - An NCA whose ticket is missing or personalized fails the merge with an error naming the rights ID.
 - Converted headers no longer match their original signatures or the content hashes in the metadata. Emulators load them, but the output is for emulator use only.
 
-With `-R`, `nx merge` has these rules:
+#### Merge with `-R`
 
-- Loose files directly in `BASE_DIR` are ignored (earlier merged outputs land there), as are subfolders with no container, linked subfolders, and the output directory itself.
+- Loose files directly in `BASE_DIR` are ignored (earlier merged outputs land there). So are subfolders with no container, linked subfolders, and the output directory itself.
 - A subfolder that cannot be read is reported as skipped.
 - `-R` takes exactly one `INPUT`, a directory.
-- `--max-depth` needs `-R` and counts from each game folder: 1 reads only the files directly in each game folder. The base folder itself is always scanned one level.
+- `--max-depth` needs `-R` and counts from each game folder. 1 reads only the files directly in each game folder. The base folder itself is always scanned one level.
 - Keep earlier merged outputs out of a game folder. They are read as another input, so the result stays correct but the merge reads more data.
-- A rerun finds an existing output and records it as skipped, and the batch keeps going under the default `error` policy, as in every recursive command. `--on-conflict skip` skips without the warning. `-f` merges again.
+- A rerun finds an existing output and records it as skipped. Under the default `error` policy the batch keeps going, as in every recursive command. `--on-conflict skip` skips without the warning. `-f` merges again.
 - One failing game does not stop the others. The command exits non-zero at the end when any game failed.
 - `--dry-run` lists one planned output per game.
 
-Default outputs:
+#### Default outputs
 
 - Merge: `<first stem> (Merged).nsp` or `.xci`, beside the first input.
 - Merge of a game folder: `<folder> (Merged).nsp` or `.xci`, beside the folder.
 - Merge with `-R`: `<folder> (Merged).nsp` or `.xci` for each game, in `BASE_DIR` beside the game folders, or in `--output-dir`.
 - Split: a `<stem>_split` directory beside the input.
-- The configured `[nx].output_dir`, including presets, overrides those directories. An explicit `-o` (merge) or `--output-dir` (merge, split) takes precedence.
+- The configured `[nx].output_dir`, including presets, overrides these directories. An explicit `-o` (merge) or `--output-dir` (merge, split) takes precedence.
 
-Split rules:
+#### Split rules
 
-- Split skips an NSP that holds a single title: there is nothing to split, and the skip keeps a rerun of `nx split -R` from splitting its own outputs again. A single-title XCI still converts to one NSP.
-- The title count is read before anything is staged or written, so a dry run reports the skip too. Without usable `prod.keys` the dry run plans the container instead. This early check covers plain NSP files only: an archive is staged first, and its dry run plans a write.
+- Split skips an NSP that holds a single title. There is nothing to split, and the skip keeps a rerun of `nx split -R` from splitting its own outputs again. A single-title XCI still converts to one NSP.
+- The title count is read before anything is staged or written, so a dry run reports the skip too. Without usable `prod.keys` the dry run plans the container instead.
+- This early check covers plain NSP files only. An archive is staged first, and its dry run plans a write.
 - With `-R`, split's `--output-dir` is the directory under which each input gets its own `<stem>_split` directory, mirroring the scanned tree.
-- Split rejects `rename` when its output directory already holds files. Its overwrite mode reuses the directory, replacing planned NSP files while leaving unrelated files in place.
+- Split rejects `rename` when its output directory already holds files. Its overwrite mode reuses the directory. It replaces planned NSP files and leaves unrelated files in place.
+
+#### Options merge and split share
 
 Merge and split both take `-R`, `--max-depth`, and `--report`.
 
 - Neither supports output templates or a positional output. Merge takes `-o` or `--output-dir`, not both, and rejects `-o` with `-R`.
-- Configured conflict policies are not used: set `--on-conflict` or `-f` on the command.
+- Configured conflict policies are not used. Set `--on-conflict` or `-f` on the command.
 - `overwrite-invalid` acts as `skip` because these commands do not verify existing outputs.
 - Merge writes the configured `[nx].report`, like split.
 
 ### DNSP and DXCI
 
-`nx decrypt` converts an encrypted NSP/XCI into the plaintext container that [NxEmu](https://www.nxemu.com/) loads: `<name>.dnsp` from an NSP, `<name>.dxci` from an XCI. The command needs `prod.keys`.
+`nx decrypt` converts an encrypted NSP/XCI into the plaintext container that NxEmu loads: `<name>.dnsp` from an NSP, `<name>.dxci` from an XCI. The command needs `prod.keys`.
 
 - The container layout is unchanged. Every NCA is rewritten as plaintext with a `DNCA` magic, and the gamecard magic becomes `DXCI`.
 - HFS0 hashes are refreshed, and tickets and certificates are copied through.
 - Title keys come from the common tickets bundled in the container. Personalized tickets carry no usable key.
-- NCAs with sparse layers, AES-XTS sections, or hash types other than the two NxEmu mounts (hierarchical SHA-256 and integrity) are rejected. NSZ/XCZ inputs must be decompressed first.
+- NSZ/XCZ inputs must be decompressed first.
+- NCAs are rejected if they have sparse layers, AES-XTS sections, or hash types other than the two NxEmu mounts (hierarchical SHA-256 and integrity).
 - An XCI `update` partition NCA that cannot be decrypted is copied through unchanged with a warning, since NxEmu skips update NCAs it cannot open.
 - Output signatures are not valid, so it loads only in NxEmu. Other emulators keep using the encrypted NSP/XCI.
 
-Already decrypted NCAs are recognised by their plaintext header: NxEmu's `DNCA` magic, or hactool `--plaintext` output, which keeps the `NCA3` magic.
+Already decrypted NCAs are recognised by their plaintext header. That is either NxEmu's `DNCA` magic or [hactool](https://github.com/SciresM/hactool) `--plaintext` output, which keeps the `NCA3` magic.
 
 - `nx verify` and `nx info` read both as they are.
 - `nx decrypt` turns an NSP of hactool plaintext NCAs into a DNSP by rewriting only the headers.
-- Compressing, merging, or splitting a decrypted container keeps its NCAs decrypted, but that output is not a DNSP/DXCI (the names and the gamecard magic stay as they are). Run `nx decrypt` on the encrypted original instead.
+- Compressing, merging, or splitting a decrypted container keeps its NCAs decrypted. That output is not a DNSP/DXCI, because the names and the gamecard magic stay as they are. Run `nx decrypt` on the encrypted original instead.
 
 ### Firmware DNSP
 
 `nx decrypt-firmware` converts a system firmware dump into the firmware package NxEmu installs. `INPUT` is a folder or a `.zip` of the dump's `<id>.nca` and `<id>.cnmt.nca` files, the layout firmware dump tools write.
 
 - Subfolders are read, and OS junk such as `._*` files and `__MACOSX` is skipped.
-- The output is one `<name>.dnsp` beside the input: `Firmware 23.0.1.zip` and the folder `Firmware 23.0.1` both give `Firmware 23.0.1.dnsp`. It is a PFS0 that holds every NCA under its original name, rewritten as plaintext with the `DNCA` magic.
+- The output is one `<name>.dnsp` beside the input. `Firmware 23.0.1.zip` and the folder `Firmware 23.0.1` both give `Firmware 23.0.1.dnsp`. It is a PFS0 that holds every NCA under its original name, rewritten as plaintext with the `DNCA` magic.
 - The input must hold the SystemUpdate meta (`0100000000000816`) and the version title (`0100000000000809`), which NxEmu checks before it installs. The command checks for both first, and the run prints the version it wrote.
-- Each firmware release encrypts its NCAs with its own master key, so `prod.keys` must come from that release or a newer one (firmware 23 needs `master_key_16`).
+- Each firmware release encrypts its NCAs with its own master key. `prod.keys` must come from that release or a newer one (firmware 23 needs `master_key_16`).
 - NCA names must be 32 hex digits followed by `.nca` or `.cnmt.nca`. A missing key, a duplicate NCA name, or any other name fails the run before anything is written.
-- Members of a compressed `.zip` are unpacked to the temp folder first, which needs about the firmware's size in free space, and the output volume is checked again after that. `--skip-space-check` skips both checks. Dumps are usually stored uncompressed and are read in place.
+- Members of a compressed `.zip` are unpacked to the temp folder first. That needs about the firmware's size in free space, and the output volume is checked again after that. `--skip-space-check` skips both checks. Dumps are usually stored uncompressed and are read in place.
 - `info` reads a firmware folder, `.zip`, or `.dnsp` and shows the version, the NCA and title counts, and whether it is decrypted. A folder must hold the NCAs at its top level. A decrypted `.dnsp` needs no keys.
 
 ### Extract rules
 
 `nx extract` reads NSP, XCI, NSZ and XCZ files and writes the ExeFS and RomFS as plain files. `--romfs` or `--exefs` picks one part. Neither flag, or both, writes both.
 
-- Each title goes to `<output dir>/<TITLE ID>/exefs` and `<output dir>/<TITLE ID>/romfs`, the layout that LayeredFS mod loaders such as Atmosphere use. `TITLE ID` is 16 uppercase hex digits.
+- Each title goes to `<output dir>/<TITLE ID>/exefs` and `<output dir>/<TITLE ID>/romfs`. This is the layout that LayeredFS mod loaders such as [Atmosphere](https://github.com/Atmosphere-NX/Atmosphere) use. `TITLE ID` is 16 uppercase hex digits.
 - `--output-dir` defaults to a directory named after the first input, beside it.
 - Inputs are grouped by their metadata. The base game, its updates and its DLC can be separate files, one merged container, or archives holding them, in any order.
-- An update passed with its base game patches the RomFS and supplies the ExeFS: its RomFS is applied over the base RomFS, and its ExeFS replaces the base ExeFS. With several updates for one title, the highest version wins.
+- An update passed with its base game patches the RomFS and supplies the ExeFS. Its RomFS is applied over the base RomFS, and its ExeFS replaces the base ExeFS. With several updates for one title, the highest version wins.
 - DLC has a RomFS only, in a folder named after the DLC title ID. It is skipped with a warning when only `--exefs` is set.
 - An update without its base game extracts its ExeFS only, in the base game's folder, and warns that the RomFS needs the base game. Its RomFS only describes changes to the base.
 - A title without the requested section is skipped with a warning.
 - Sparse and compressed NCA sections are rejected with an error.
 - An XCI `update` partition (system firmware) is ignored. `nx merge` also leaves a cartridge XCI's update partition out of its output.
-- An NSZ or XCZ that would be read far out of order, such as a base under an update that reorders it, is refused once the extra decoding passes 16 times its size (at least 4 GiB), since each backward read decodes it again. Decompress it first with `nx decompress`.
+- An NSZ or XCZ that would be read far out of order is refused once the extra decoding passes 16 times its size (at least 4 GiB). An example is a base under an update that reorders it. Each backward read decodes the data again. Decompress it first with `nx decompress`.
 
-Each `romfs` and `exefs` directory is written to a scratch directory first and published once every target succeeded, so a failure or Ctrl-C leaves no partial output.
+Each `romfs` and `exefs` directory is written to a scratch directory first. It is published once every target succeeded, so a failure or Ctrl-C leaves no partial output.
 
 - With the default `error` policy, any existing non-empty target fails the run before anything is written.
 - `skip` and `overwrite-invalid` leave that target alone and write the rest. `overwrite` replaces it. `rename` is rejected, as for `split`.
@@ -477,9 +513,9 @@ rom-converto nx <SUBCOMMAND> <INPUT>
 
 **Notes**
 
-- A valid `prod.keys` is required and is never modified. Merge and split accept only uncompressed NSP/XCI inputs. Decompress NSZ/XCZ first.
+- A valid `prod.keys` is required and is never modified. Merge and split accept only uncompressed NSP/XCI inputs, so decompress NSZ/XCZ first.
 - `--output-dir` on `merge` conflicts with `-o`. On `decrypt-firmware` it conflicts with any output path.
-- For one `unpack` input, `--output-dir` is the dump folder itself, so `-f` replaces it, unless it holds a `.nup`, `.nx`, or archive (zip, 7z, tar, tgz, gz, rar) outside its `exefs/`, `romfs/`, and `program<N>/` trees, which is refused. With `-R`, each input gets `<name>/` under it.
+- For one `unpack` input, `--output-dir` is the dump folder itself, so `-f` replaces it. The exception is a folder that holds a `.nup`, `.nx`, or archive (zip, 7z, tar, tgz, gz, rar) outside its `exefs/`, `romfs/`, and `program<N>/` trees, which is refused. With `-R`, each input gets `<name>/` under it.
 - `unpack` defaults to `<input stem>/` next to the input. `rebuild` defaults to the input's folder.
 - `--on-conflict` and `-f` conflict with each other. `-f` means overwrite.
 

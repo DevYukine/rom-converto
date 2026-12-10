@@ -1,10 +1,17 @@
 # PlayStation: PSP, PS1 on PSP, PS3 and PS Vita (CSO, ZSO, EBOOT.PBP, PKG)
 
-rom-converto handles several PlayStation formats. The `cso` command compresses PSP and PS2 ISOs to CSO or ZSO and restores them. The `psx` command builds PSP `EBOOT.PBP` files from PS1 games. The `psp` and `vita` commands inspect and extract EBOOT.PBP and PKG files. The `ps3` command decrypts PS3 disc ISOs, and `chd compress` writes them to CHD. For PS1 and PS2 discs as CHD, see [CD and DVD games to CHD](cd-dvd.md).
+rom-converto handles several PlayStation formats.
+
+- `cso` compresses PSP and PS2 ISOs to CSO or ZSO and restores them.
+- `psx` builds PSP `EBOOT.PBP` files from PS1 games.
+- `psp` and `vita` inspect and extract EBOOT.PBP and PKG files.
+- `ps3` decrypts PS3 disc ISOs. `chd compress` writes them to CHD.
+
+For PS1 and PS2 discs as CHD, see [CD and DVD games to CHD](cd-dvd.md).
 
 | | |
 |---|---|
-| Recommended format | CSO for PSP (PPSSPP). CHD for PS1, see [CD and DVD games to CHD](cd-dvd.md). A decrypted ISO for PS3, since no RPCS3 release loads CHD. See [Recommended formats](../formats.md#recommended-formats). |
+| Recommended format | CSO for PSP ([PPSSPP](https://www.ppsspp.org/)). CHD for PS1, see [CD and DVD games to CHD](cd-dvd.md). A decrypted ISO for PS3, since no [RPCS3](https://rpcs3.net/) release loads CHD. See [Recommended formats](../formats.md#recommended-formats). |
 | Key files | None in normal builds, which embed the keys. Keyless builds need `psp.keys`, `vita.keys` or a PS3 disc key file. See [Builds without embedded keys](../keys.md#builds-without-embedded-keys). |
 | CLI commands | [`cso`](#cso-command), [`ps3`](#ps3-command), [`psp`](#psp-command), [`psx`](#psx-command), [`vita`](#vita-command) |
 | In the app | Compress, Extract, Verify, Convert > PSP / PS2. Extract, Convert > PSP. Extract > PS Vita. Convert > PS1. Decrypt > PlayStation 3. Compress > CD / DVD (PS3 to CHD) |
@@ -23,7 +30,7 @@ rom-converto handles several PlayStation formats. The `cso` command compresses P
 
 ### Compress an ISO to CSO or ZSO
 
-Run `cso compress` on a PSP or PS2 `.iso`. It writes a `.cso` by default. Use `--format zso` for a ZSO, which PS2 uses through Open PS2 Loader. CSO is for PSP and PPSSPP.
+Run `cso compress` on a PSP or PS2 `.iso`. It writes a `.cso` by default. CSO is for PSP and PPSSPP. Use `--format zso` for a ZSO, which PS2 uses through [Open PS2 Loader](https://github.com/ps2homebrew/Open-PS2-Loader).
 
 ```sh
 # Write game.cso for PSP
@@ -78,7 +85,7 @@ rom-converto psx to-pbp game.chd game.pbp
 
 ### Build a multi-disc PS1 EBOOT.PBP
 
-Pass an `.m3u` playlist of 2 to 5 discs to `psx to-pbp`. The discs become one EBOOT with **Switch Discs** in the HOME menu when they fit in 4 GiB and the build has embedded keys. Otherwise each disc becomes its own EBOOT. See [Multi-disc sets](#multi-disc-sets).
+Pass an `.m3u` playlist of 2 to 5 discs to `psx to-pbp`. You get one EBOOT with **Switch Discs** in the HOME menu when the discs fit in 4 GiB and the build has embedded keys. Otherwise each disc becomes its own EBOOT. See [Multi-disc sets](#multi-disc-sets).
 
 ```sh
 # Build one EBOOT from a playlist of discs
@@ -118,7 +125,7 @@ For many ISOs at once, see [Batch conversion](../batch-conversion.md).
 
 ### Compress a PS3 ISO to CHD
 
-Run `chd compress` on a decrypted PS3 `.iso` to write a DVD-mode CHD. Add `--decrypt` to decrypt an encrypted ISO while compressing. That needs a disc key. See [PS3 ISO to CHD rules](#ps3-iso-to-chd-rules).
+Run `chd compress` on a decrypted PS3 `.iso` to write a DVD-mode CHD. Add `--decrypt` to decrypt an encrypted ISO while compressing. This needs a disc key. See [PS3 ISO to CHD rules](#ps3-iso-to-chd-rules).
 
 ```sh
 # Compress a decrypted PS3 ISO
@@ -144,29 +151,41 @@ A build without embedded keys needs `--keys vita.keys`. See [Builds without embe
 
 ## Desktop app
 
+### PSP and PS2 files in the app
+
+**PSP / PS2** under Convert takes `.iso`, `.cso`, `.zso` and `.dax` files. A plain `.iso` runs `chd compress`. Everything else runs `cso to-chd`. The CLI echo and the Dry run command show the command for the first queued file.
+
+An archive on this page is decoded as CSO, ZSO or DAX. An archive that holds only an `.iso` fails with "no matching image". Queue it on **CD / DVD** under Compress instead.
+
 ### PS3 to CHD in the app
 
-Compress to CHD takes a decrypted PS3 `.iso` and writes a DVD-mode CHD. The page refuses an encrypted PS3 ISO unless **Decrypt PS3** is on. That toggle decrypts while compressing. It needs a disc key from the built-in database, or a `.dkey`, `.key`, or `ps3_disc.keys` in the search folders. It does nothing for other consoles.
+Compress to CHD takes a decrypted PS3 `.iso` and writes a DVD-mode CHD. The page refuses an encrypted PS3 ISO unless **Decrypt PS3** is on. That toggle decrypts while compressing. It does nothing for other consoles.
 
-The 3k3y, RPCS3 and memory rules are the same as in [PS3 ISO to CHD rules](#ps3-iso-to-chd-rules). Inspect shows the PS3 title, title ID, region, version and icon of a PS3 CHD.
+It needs a disc key from the built-in database, or a `.dkey`, `.key` or `ps3_disc.keys` in the search folders. The 3k3y, RPCS3 and memory rules are the same as in [PS3 ISO to CHD rules](#ps3-iso-to-chd-rules). Inspect shows the PS3 title, title ID, region, version and icon of a PS3 CHD.
+
+### PS3 decrypt in the app
+
+**Skip verification probe** cannot be combined with **Delete originals after success**. It also cannot be combined with Recursive and a key file. The job fails with an error.
 
 ### PS1 EBOOT conversion
 
-**PS1** under Convert takes a `.cue` or a CD-mode `.chd`, plain or inside an archive, or a plain `.m3u` playlist (one inside an archive is refused). It writes one game folder per EBOOT into the picked directory, such as `PSP/GAME`, or into `<stem>_psp` beside the input. Copy those folders into `PSP/GAME`.
+**PS1** under Convert takes a `.cue` or a CD-mode `.chd`, plain or inside an archive. It also takes a plain `.m3u` playlist. A playlist inside an archive is refused. Drop the playlist instead of a folder: the page has no recursive folder scan, because a folder that holds a playlist and its cue sheets would build each disc twice.
 
-The page offers the same options as `psx to-pbp`: compression, title, disc ID, and the boot image, icon, and background, as PNG or JPEG files up to 8192 pixels on a side. It has no recursive folder scan, because a folder that holds a playlist and its cue sheets would build each disc twice. Drop the playlist instead.
+The page writes one game folder per EBOOT into the picked directory, such as `PSP/GAME`. Without one, it writes into `<stem>_psp` beside the input. Copy those folders into `PSP/GAME`.
+
+The options match `psx to-pbp`: compression, title, disc ID, and the boot image, icon and background. Images may be PNG or JPEG files up to 8192 pixels on a side.
 
 ## Format notes
 
 ### PS1 EBOOTs for the PSP
 
-`psx to-pbp` builds the `EBOOT.PBP` the PSP's built-in PS1 emulator runs on custom firmware such as ARK.
+`psx to-pbp` builds the `EBOOT.PBP` that the PSP's built-in PS1 emulator runs on custom firmware such as ARK.
 
 | Topic | Behaviour |
 |---|---|
 | Inputs | PS1 discs only. PS2 and PSP discs are refused. See [Input limits](#input-limits). |
 | Disc ID | Read from `SYSTEM.CNF`. The PSP names the save folder after it. Discs whose boot file is not named like a serial (homebrew `PSX.EXE`) need `--disc-id`. |
-| Encoding | Deflate (default) or stored. Both are deflate-framed: a block stored raw never boots. A block deflate cannot shrink is written stored. |
+| Encoding | Deflate (default) or stored. Both are deflate-framed, because a block stored raw never boots. A block that deflate cannot shrink is written stored. |
 | Audio tracks | Kept as raw CD audio in the image. See [Audio tracks](#audio-tracks). |
 | Multi-disc | Up to 5 discs in one EBOOT. See [Multi-disc sets](#multi-disc-sets). |
 | Limits | 32,256 blocks (1.13 GiB) per disc. 4 GiB per EBOOT, the FAT32 file limit. |
@@ -177,15 +196,23 @@ The page offers the same options as `psx to-pbp`: compression, title, disc ID, a
 - Tracks must be raw 2352-byte sectors (`MODE2/2352`, `MODE1/2352`, `AUDIO`).
 - `MODE1/2048` images, non-`BINARY` files, and `PREGAP`/`POSTGAP` silence that is not in the files are refused.
 - The first track must be data and start the image, so a stored pregap before it is refused.
-- At most 99 tracks, numbered 1 to 99, and 99:59:74 (449,849 sectors).
+- At most 99 tracks, numbered 1 to 99.
+- At most 99:59:74 (449,849 sectors).
 
 #### Audio tracks
 
-Audio tracks are kept as raw CD audio in the image. Custom firmware such as ARK re-enables it. Without that patch, the PSP's emulator plays silence in its place in homemade EBOOTs. The lead-out sits at the true end of the disc, so the last track plays to its end.
+Audio tracks stay raw CD audio in the image. Custom firmware such as ARK re-enables it. Without that patch, the PSP's emulator plays silence instead in homemade EBOOTs. The lead-out sits at the true end of the disc, so the last track plays to its end.
 
 #### Multi-disc sets
 
-Up to 5 discs go in one EBOOT with **Switch Discs** in the HOME menu, when they fit in 4 GiB. Saves stay on disc 1's memory card across a switch. Otherwise the result is one EBOOT per disc, sharing one memory card. A build without embedded keys writes one EBOOT per disc unless a `psp.keys` file holds `psp_pops_multidisc_table` (see [Key files](../keys.md)).
+A playlist of 2 to 5 discs becomes one EBOOT with **Switch Discs** in the HOME menu. Two conditions apply:
+
+- The discs fit in 4 GiB.
+- The build has embedded keys, or a `psp.keys` file holds `psp_pops_multidisc_table` (see [Key files](../keys.md)).
+
+Saves stay on disc 1's memory card across a switch.
+
+Otherwise every disc becomes its own EBOOT, titled `<TITLE> (Disc N)`. All carry disc 1's ID, so they share one memory card. Save before a disc change, quit, and start the next disc's EBOOT. The command warns when it falls back to this.
 
 The [POPS and EBOOT reference](https://github.com/chiva/skiff/blob/main/docs/development/pops.md) describes the format and the multi-disc table.
 
@@ -193,16 +220,19 @@ The [POPS and EBOOT reference](https://github.com/chiva/skiff/blob/main/docs/dev
 
 These rules apply when `chd compress` (or the app's Compress to CHD page) reads a PS3 ISO.
 
-- A decrypted PS3 `.iso` (`PS3_DISC.SFB` in the root) is written as a DVD-mode CHD with 2048-byte units. By default it uses a 4096-byte hunk and the lzma, zlib, huff, flac codecs. A decrypted PS3 ISO is DVD mode, and RPCS3 opens it only in builds with CHD support (RPCS3 PR 19459, not in a release yet).
-- An encrypted PS3 ISO is refused unless `--decrypt` is given. That needs a disc key (`--key`, a `.dkey` or `.key` beside the ISO, `ps3_disc.keys`, or the embedded database). See [Key files](../keys.md). `--decrypt` is ignored for other consoles. `--cd` on a PS3 ISO is refused.
+- A decrypted PS3 `.iso` (`PS3_DISC.SFB` in the root) is written as a DVD-mode CHD with 2048-byte units. The default is a 4096-byte hunk and the lzma, zlib, huff, flac codecs.
+- RPCS3 opens that CHD only in builds with CHD support (RPCS3 PR 19459, not in a release yet).
+- An encrypted PS3 ISO is refused unless `--decrypt` is given. `--decrypt` needs a disc key (`--key`, a `.dkey` or `.key` beside the ISO, `ps3_disc.keys`, or the embedded database). See [Key files](../keys.md).
+- `--decrypt` is ignored for other consoles. `--cd` on a PS3 ISO is refused.
 - With `--decrypt` and a disc key, an ISO found to be partly decrypted is refused.
-- Without `--decrypt`, a 3k3y image whose regions are already decrypted (for example one written by `ps3 decrypt`) is accepted. Its watermark holds the 3k3y key data, so it is zeroed in the CHD only when a key for this disc finds no region still encrypted, or when the regions marked encrypted read as plain data. Otherwise the image is compressed as is, watermark included.
 - A 3k3y image the key shows to be only partly decrypted is refused. An image that still holds encrypted regions needs `--decrypt`.
+- Without `--decrypt`, a 3k3y image whose regions are already decrypted (for example one written by `ps3 decrypt`) is accepted. Its watermark holds the 3k3y key data.
+- That watermark is zeroed in the CHD in two cases. A key for this disc finds no region still encrypted, or the regions marked encrypted read as plain data. Otherwise the image is compressed as is, watermark included.
 - The CHD map for a 50 GB disc takes about 400 MB of memory while compressing (twice that at `--hunk-size 2048`).
 
 ### CSO and ZSO
 
-CSO is a CISO v1 container. ZSO uses LZ4 blocks. Choose the output with `cso compress --format cso` or `--format zso`. These containers are block-compressed ISO storage. Use the target software's documentation to choose a format it supports.
+CSO is a CISO v1 container. ZSO uses LZ4 blocks. Both are block-compressed ISO storage. Pick one with `cso compress --format cso` or `--format zso`. Check the target software's documentation for the formats it supports.
 
 ## Command reference
 
@@ -235,9 +265,9 @@ rom-converto cso <SUBCOMMAND> <INPUT> [OUTPUT]
 
 **Notes**
 
-- Defaults are maxcso-compatible: 2 KiB blocks (16 KiB for 2 GiB+ inputs), automatic index shift for large images, and a per-block store-raw fallback.
-- `to-chd` decodes to a temporary ISO next to the output, then runs the same disc-to-CHD writer `chd compress` uses (so any embedded GAME/NAME tags match a direct build). It always removes the temporary ISO afterward, whether the run succeeds, fails, or is cancelled.
-- `decompress`, `verify`, `to-chd`, and `info` also accept legacy `.dax` (PSP) input. The container is detected by its magic, not its extension. DAX is decode-only, so `compress` still writes CSO or ZSO only.
+- Defaults are compatible with [maxcso](https://github.com/unknownbrackets/maxcso): 2 KiB blocks (16 KiB for 2 GiB+ inputs), automatic index shift for large images, and a per-block store-raw fallback.
+- `to-chd` decodes to a temporary ISO next to the output. It then runs the same disc-to-CHD writer as `chd compress`, so any embedded GAME/NAME tags match a direct build. It always removes the temporary ISO afterward, whether the run succeeds, fails, or is cancelled.
+- `decompress`, `verify`, `to-chd` and `info` also accept legacy `.dax` (PSP) input. The container is detected by its magic, not its extension. DAX is decode-only, so `compress` still writes CSO or ZSO only.
 
 ### `ps3` command
 
@@ -264,9 +294,10 @@ rom-converto ps3 <SUBCOMMAND> <INPUT> [OUTPUT]
 
 #### Notes on `ps3`
 
-- The disc alternates plain and encrypted sector regions. Encrypted regions are AES-128-CBC decrypted with the per-disc data key. Output covers the region table's sector span, so trailing padding past it is not copied.
+- The disc alternates plain and encrypted sector regions. Encrypted regions are AES-128-CBC decrypted with the per-disc data key.
+- The output covers the region table's sector span. Trailing padding past it is not copied.
 - `--skip-probe` is not allowed with `--delete-source`, or with `--recursive` and `--key`. With a `--key` file, the one unlabeled key in it is used for the disc.
-- `--delete-source` removes the `<name>.dkey` or `<name>.key` only when the disc's key came from that file and it holds one key. See [Delete sources after conversion](../batch-conversion.md#delete-sources-after-conversion).
+- `--delete-source` removes the `<name>.dkey` or `<name>.key` only when the disc's key came from that file and it holds one key. See [What counts as the source](../technical.md#what-counts-as-the-source).
 - `info --save-icon <DIR>` writes the `ICON0.PNG` icon as `<title_id>.png`. No key is needed to read it.
 
 #### Key resolution
@@ -317,16 +348,17 @@ rom-converto psx to-pbp <INPUT> [OUTPUT] [--compression deflate|stored] [--title
 
 **Notes**
 
-- `to-pbp` builds the `EBOOT.PBP` that the PSP's built-in PS1 emulator runs on custom firmware. `INPUT` is a `.cue` with raw 2352-byte sectors, a CD-mode `.chd`, or an `.m3u` playlist of either. A playlist entry is relative to the playlist's folder (`..` included) or an absolute path.
+- `INPUT` is a `.cue` with raw 2352-byte sectors, a CD-mode `.chd`, or an `.m3u` playlist of either. A playlist entry is relative to the playlist's folder (`..` included) or an absolute path.
 - A cue or CHD may sit inside an archive. A playlist may not, since only one member and a cue sheet's tracks are extracted from an archive.
 - It writes one game folder per EBOOT, named after the disc ID, into the folder `OUTPUT` (default `<INPUT>_psp` next to the input). Copy those folders into `PSP/GAME` on the Memory Stick, or pass `PSP/GAME` as `OUTPUT` to write there directly.
-- An `OUTPUT` ending in `.pbp` that is not a folder is written as that one file instead, for a tool that places the EBOOT itself. The PSP only runs it as `EBOOT.PBP` in a folder of its own. A set that needs one EBOOT per disc is refused for an output file.
+- An `OUTPUT` ending in `.pbp` that is not a folder is written as that one file, for a tool that places the EBOOT itself. The PSP only runs it as `EBOOT.PBP` in a folder of its own. A set that needs one EBOOT per disc is refused for an output file.
 - `--on-conflict` applies to this game's EBOOTs, not to the folder, so other games in it are never a conflict. `skip` keeps the game's existing EBOOT, `error` refuses it, and `overwrite` replaces it. `overwrite-invalid` acts as `skip`, since an EBOOT is not verified. The folder is never emptied.
-- The images may be PNG or JPEG files up to 8192 pixels on a side. A PNG already at the listed size and under 1 MiB is kept as it is. Any other image is scaled to fit, keeping its aspect ratio, and centred: on a transparent icon, or on black for the two full-screen images.
-- A playlist of 2 to 5 discs becomes one EBOOT with **Switch Discs** in the HOME menu when the discs fit in 4 GiB and the build has embedded keys. Otherwise every disc becomes its own EBOOT, titled `<TITLE> (Disc N)`, all carrying disc 1's ID, so they share one memory card: save before a disc change, quit, and start the next disc's EBOOT. The command warns when it falls back to this.
-- If any disc fails, none of the set's EBOOTs is written, existing ones stay as they were, and a folder the run created is removed again. An empty `EBOOT.PBP`, which a run killed while publishing can leave, counts as missing and is replaced.
+- Images may be PNG or JPEG files up to 8192 pixels on a side. A PNG already at the listed size and under 1 MiB is kept as it is. Any other image is scaled to fit, keeping its aspect ratio, and centred. It sits on a transparent icon, or on black for the two full-screen images.
+- Multi-disc playlists follow [Multi-disc sets](#multi-disc-sets).
+- If any disc fails, none of the set's EBOOTs is written. Existing ones stay as they were, and a folder the run created is removed again. An empty `EBOOT.PBP`, which a run killed while publishing can leave, counts as missing and is replaced.
 - A CHD is extracted to a private folder in the system temp folder (`TMPDIR`) first and removed afterwards. The run stops before extracting when that disk lacks the room. The disc IDs, `--disc-id`, the images and each CHD's tracks are all checked before any CHD is extracted.
-- Only the sectors are converted. Subchannel data, such as the LibCrypt `.sbi` files some PAL discs need, is not read, so a game that checks for LibCrypt may fail after it boots. A LibCrypt PAL set split into one EBOOT per disc boots discs 2 and up under disc 1's ID, which older custom firmware uses to pick the LibCrypt key.
+- Only the sectors are converted. Subchannel data is not read, such as the LibCrypt `.sbi` files some PAL discs need. A game that checks for LibCrypt may fail after it boots.
+- A LibCrypt PAL set split into one EBOOT per disc boots discs 2 and up under disc 1's ID. Older custom firmware uses that ID to pick the LibCrypt key.
 
 For example commands, see [Convert a PS1 game to a PSP EBOOT.PBP](#convert-a-ps1-game-to-a-psp-ebootpbp).
 
@@ -341,5 +373,6 @@ rom-converto vita extract <INPUT> <OUTPUT_DIR>
 
 **Notes**
 
-- `info` reads a `.vpk` (title, title ID, content ID, category, item counts, bubble icon) or a PSN `.pkg`. `.pkg` coverage including the PSP and PS3 variants is described under [info](../library-tools.md#info-command).
-- `extract` decrypts a PKG with its embedded key index and writes every file item into `OUTPUT_DIR`, keeping the paths from the item table. Vita file items stay PFS-encrypted as stored. The package structure and plaintext items extract as-is.
+- `info` reads a `.vpk` (title, title ID, content ID, category, item counts, bubble icon) or a PSN `.pkg`. The `.pkg` variants, including PSP and PS3, are described under [info](../library-tools.md#info-command).
+- `extract` decrypts a PKG with its embedded key index. It writes every file item into `OUTPUT_DIR`, keeping the paths from the item table.
+- Vita file items stay PFS-encrypted as stored. The package structure and plaintext items extract as-is.

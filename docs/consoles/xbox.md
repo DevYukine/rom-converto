@@ -1,10 +1,10 @@
 # Xbox and Xbox 360: XISO, ZAR and GoD
 
-rom-converto trims original Xbox disc images to XISO and extracts them with the `xbox` command. For Xbox 360, the `xenon` command packs discs into ZAR, converts them to Games on Demand (GoD), and extracts and verifies ZAR archives. Both commands can also inspect a disc.
+The `xbox` command trims original Xbox disc images to XISO and extracts them. The `xenon` command works on Xbox 360 discs. It packs them into ZAR, converts them to Games on Demand (GoD), and extracts and verifies ZAR archives. Both commands can also inspect a disc.
 
 | | |
 |---|---|
-| Recommended format | XISO (`.iso`) for xemu, ZAR for Xenia Canary. See [Recommended formats](../formats.md#recommended-formats). |
+| Recommended format | XISO (`.iso`) for [xemu](https://xemu.app/), ZAR for [Xenia Canary](https://github.com/xenia-canary/xenia-canary). See [Recommended formats](../formats.md#recommended-formats). |
 | Key files | None for XISO or ZAR. Normal builds embed the Xbox 360 key. Keyless builds read `xbox360.keys`. See [Files by console](../keys.md#files-by-console). |
 | CLI commands | [`xbox`](#xbox-command), [`xenon`](#xenon-command) |
 | In the app | Convert: ISO to XISO, ISO to GoD. Compress: Xbox 360 to ZAR. Extract: Xbox (XISO) and Xbox 360 (ZAR). Verify: Xbox 360. |
@@ -15,7 +15,7 @@ In a keyless build, `xenon info` and `xenon convert` return no title or icon for
 
 ### Convert an Xbox ISO or folder to XISO
 
-`xbox convert` takes a full disc image (`.iso`) or an extracted game directory. It rebuilds the disc layout so video-partition padding is removed, and writes a trimmed `.xiso`. The result works in xemu and on modded consoles. Every `.xbe` gets its media-type check patched unless you pass `--no-media-patch`.
+`xbox convert` takes a full disc image (`.iso`) or an extracted game directory. It removes the video-partition padding and writes a trimmed `.xiso`. The result works in xemu and on modded consoles.
 
 ```sh
 # Trim a full disc image to XISO
@@ -54,7 +54,7 @@ rom-converto xenon compress ./extracted-game game.zar --delete-source --verify-a
 
 ### Convert an Xbox 360 ISO to GoD
 
-`xenon convert` writes an Xbox 360 disc ISO as an unsigned Games on Demand install tree for modified consoles. The ISO needs a root `default.xex`. The default output is `<stem>_god` beside the input.
+`xenon convert` writes a disc ISO as an unsigned Games on Demand install tree for modified consoles. The ISO needs a root `default.xex`. The default output is `<stem>_god` beside the input.
 
 ```sh
 # Convert one ISO to a GoD tree
@@ -97,31 +97,25 @@ rom-converto xenon info game.iso --save-icon ./icons
 
 ### Xbox 360 GoD conversion
 
-**Convert ISO to GoD** takes a disc ISO, plain or inside an archive, and writes
-`<stem>_god` by default. You can choose an output directory and title, start a dry
-run, or add folders to the queue.
+**Convert ISO to GoD** takes a disc ISO, plain or inside an archive, and writes `<stem>_god` by default. You can choose an output directory and title, start a dry run, or add folders to the queue.
 
-The page has no key, report, output-template, or verification setting. Directory-output
-pages (Convert ISO to GoD, Convert PS1 disc to EBOOT.PBP, and the Xbox, Xbox 360, PSP, and PS Vita extract pages) do not
-offer Rename because the output is a folder; Overwrite if invalid skips existing output
-because GoD has no integrity probe. Folder scanning creates separate queue jobs,
-not a recursive `xenon convert` command, so the title applies to every job while the
-CLI rejects `--title` with `-R`.
+- The page has no key, report, output-template, or verification setting.
+- Folder scanning creates separate queue jobs. It is not a recursive `xenon convert` run. The title applies to every job, while the CLI rejects `--title` with `-R`.
+
+Pages that write a folder do not offer Rename. These are Convert ISO to GoD, Convert PS1 disc to EBOOT.PBP, and the Xbox, Xbox 360, PSP, and PS Vita extract pages. On every one of them, **Overwrite if invalid** keeps existing output, since a folder has no integrity probe.
 
 ## Format notes
 
 ### XISO, ZAR, and GoD
 
-XISO contains an original Xbox XDVDFS game partition. Converting a full disc image
-trims it to that content. Every `.xbe` gets its XDK media-type check patched unless you
-pass `--no-media-patch`. ZAR is the Xbox 360 ZArchive written by `xenon compress`.
-Both commands also accept an extracted game directory.
+XISO contains an original Xbox XDVDFS game partition. Converting a full disc image trims it to that content. Every `.xbe` gets its XDK media-type check patched unless you pass `--no-media-patch`. ZAR is the Xbox 360 ZArchive written by `xenon compress`. Both commands also accept an extracted game directory.
 
-`xenon convert` writes an Xbox 360 disc ISO as Games on Demand (GoD): a header at
-`<TITLEID>/00007000/<MEDIAID>` and parts under `<MEDIAID>.data/DataNNNN`. It trims
-unused disc data and adds hashes; it does not compress the data. The container is
-unsigned and intended for modified consoles. This command requires a disc image
-with a root `default.xex`, plain or inside an archive, not an extracted game folder.
+`xenon convert` writes an Xbox 360 disc ISO as Games on Demand (GoD):
+
+- A header goes to `<TITLEID>/00007000/<MEDIAID>`. Parts go under `<MEDIAID>.data/DataNNNN`.
+- It trims unused disc data and adds hashes. It does not compress the data.
+- The container is unsigned and meant for modified consoles.
+- The input must be a disc image with a root `default.xex`, plain or inside an archive. An extracted game folder does not work.
 
 ## Command reference
 
@@ -148,11 +142,11 @@ rom-converto xbox <SUBCOMMAND> <INPUT> [OUTPUT]
 
 **Notes**
 
-- `convert` accepts a full disc image (`.iso`) or an extracted game directory, and rebuilds the disc layout so video-partition padding is removed. Output works in xemu and on modded consoles.
-- `info` prints layout details: XGD1, XGD2, XGD3, or trimmed, plus file counts and sizes.
-- When a root `default.xbe` is present, `info` also prints the XBE title metadata (title ID, name, version, disc number, region, allowed media, ratings).
-- A root `default.xex` (a 360 XDVDFS disc routed here) prints XEX title metadata instead.
-- `--save-icon <DIR>` writes the XBE title image as `<title_id_hex>.png`, falling back to the XEX icon when only a `default.xex` is present.
+- `convert` removes video-partition padding by rebuilding the disc layout. Output works in xemu and on modded consoles.
+- `info` prints the layout: XGD1, XGD2, XGD3, or trimmed, plus file counts and sizes.
+- With a root `default.xbe`, `info` also prints the XBE title metadata: title ID, name, version, disc number, region, allowed media, and ratings.
+- With a root `default.xex` (a 360 XDVDFS disc routed here), `info` prints the XEX title metadata instead.
+- `--save-icon <DIR>` falls back to the XEX icon when only a `default.xex` is present.
 
 ### `xenon` command
 
@@ -184,14 +178,15 @@ rom-converto xenon <SUBCOMMAND> <INPUT>
 
 **Notes**
 
-- `compress` writes ZAR directly from the disc without extracting it first, using zstd across CPU cores. The archive puts `default.xex` at its root for Xenia Canary.
-- `info` reads title ID, name, version, disc number, region, allowed media, and the icon from `default.xex` when present. `--save-icon <DIR>` saves the icon as `<title_id_hex>.png`.
+- `compress` writes ZAR directly from the disc, with no extraction step.
+- `info` reads title ID, name, version, disc number, region, allowed media, and the icon from `default.xex` when present.
 
 #### Convert to GoD
 
-- `convert` requires a disc ISO with a root `default.xex`, as a plain file or inside an archive. Extracted folders are not accepted by the CLI.
-- There is no `-o`, output-template, or GoD verification option. No key file is required. `--keys` is accepted.
+- `convert` requires a disc ISO with a root `default.xex`, as a plain file or inside an archive. The CLI does not accept extracted folders.
+- There is no `-o`, output-template, or GoD verification option. No key file is required, but `--keys` is accepted.
 - The default output is `<stem>_god` beside the input, one tree per input under `-R`.
-- The output has a header at `<TITLEID>/00007000/<MEDIAID>` and parts under `<MEDIAID>.data/DataNNNN`. It trims unused disc data and adds hashes, without compression. The header is unsigned and intended for modified consoles.
+- The output layout and signing are described in [Format notes](#format-notes).
 - An existing non-empty directory fails by default. `skip` and `overwrite-invalid` skip existing directories because GoD has no integrity probe. CLI `rename` is unsupported.
-- Overwrite replaces the matching title and media files, preserving other titles in the tree. The run refuses to write when the `<TITLEID>` or `00007000` folder in the output tree is a symlink.
+- Overwrite replaces the matching title and media files and keeps other titles in the tree.
+- The run refuses to write when the `<TITLEID>` or `00007000` folder in the output tree is a symlink.

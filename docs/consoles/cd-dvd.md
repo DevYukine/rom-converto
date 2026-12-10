@@ -1,10 +1,12 @@
 # CD and DVD games to CHD: PS1, PS2, Saturn, Sega CD, Dreamcast and LaserDisc
 
-rom-converto compresses CD, GD-ROM, DVD and LaserDisc images to CHD with the `chd` command, and extracts, verifies and migrates CHD files. The `cue` command merges multi-bin cue sheets and turns a cue/bin image into a plain ISO, CSO or ZSO. The media type is detected from the input, so the same command handles PS1, PS2, Saturn, Sega CD, Dreamcast and LaserDisc images.
+The `chd` command compresses CD, GD-ROM, DVD and LaserDisc images to CHD. It also extracts, verifies and migrates CHD files. The `cue` command merges multi-bin cue sheets and turns a cue/bin image into a plain ISO, CSO or ZSO.
+
+The media type is detected from the input. The same command handles PS1, PS2, Saturn, Sega CD, Dreamcast and LaserDisc images.
 
 | | |
 |---|---|
-| Recommended format | CHD, for DuckStation (PS1), PCSX2 (PS2), Beetle Saturn, Flycast (Dreamcast) and MAME (LaserDisc). ZSO for PS2 hardware. See [Recommended formats](../formats.md#recommended-formats). |
+| Recommended format | CHD, for [DuckStation](https://www.duckstation.org/) (PS1), [PCSX2](https://pcsx2.net/) (PS2), [Beetle Saturn](https://github.com/libretro/beetle-saturn-libretro), [Flycast](https://github.com/flyinghead/flycast) (Dreamcast) and [MAME](https://www.mamedev.org/) (LaserDisc). ZSO for PS2 hardware. See [Recommended formats](../formats.md#recommended-formats). |
 | Key files | None, except an encrypted PS3 ISO compressed with `--decrypt`, which needs a disc key. See [PS3 disc keys](../keys.md#ps3-disc-keys). |
 | CLI commands | [`chd`](#chd-command), [`cue`](#cue-command) |
 | In the app | Compress, Extract > CD / DVD. Verify > CD / DVD (CHD). Convert > CD / DVD, CD (CUE/BIN), CHD (old). Tools > Merge multi-bin. Inspect |
@@ -34,7 +36,7 @@ rom-converto chd compress game.cue
 
 ### Convert a PS2 ISO to CHD
 
-Run `chd compress` on the `.iso`. An ISO is CD or DVD mode depending on the detected console, so a PS2 DVD ISO becomes a DVD-mode CHD. Use `--dvd` or `--cd` to override the choice. `--cd` takes a `.cue` or `.gdi` sheet or a CD-media `.iso`.
+Run `chd compress` on the `.iso`. The mode follows the detected console, so a PS2 DVD ISO becomes a DVD-mode CHD. Use `--dvd` or `--cd` to override the choice. `--cd` takes a `.cue` or `.gdi` sheet or a CD-media `.iso`.
 
 ```sh
 # Compress a PS2 ISO to game.chd
@@ -44,14 +46,14 @@ rom-converto chd compress game.iso
 rom-converto chd compress game.iso --codecs zstd --level 19
 ```
 
-To compress a PS3 ISO to CHD, see [Compress a PS3 ISO to CHD](playstation.md#compress-a-ps3-iso-to-chd). To make a ZSO for Open PS2 Loader instead, see [Compress an ISO to CSO or ZSO](playstation.md#compress-an-iso-to-cso-or-zso).
+To compress a PS3 ISO to CHD, see [Compress a PS3 ISO to CHD](playstation.md#compress-a-ps3-iso-to-chd). To make a ZSO for [Open PS2 Loader](https://github.com/ps2homebrew/Open-PS2-Loader) instead, see [Compress an ISO to CSO or ZSO](playstation.md#compress-an-iso-to-cso-or-zso).
 
 ### Convert a Dreamcast GDI to CHD
 
-Run `chd compress` on the `.gdi` set to write a GD-ROM CHD. The CHD stores CHGD track metadata and reads back in Flycast and other Dreamcast emulators that load CHD.
+Run `chd compress` on the `.gdi` set to write a GD-ROM CHD. The CHD stores CHGD track metadata. Flycast and other Dreamcast emulators that load CHD read it.
 
 > [!WARNING]
-> Compressing a `.cue` whose data track carries the Dreamcast IP.BIN signature into a CD-mode CHD prints a warning, because some cores only boot Dreamcast from a GDI-based image. Convert from the `.gdi` set instead. Extracting a GD-ROM CHD does not give the `.gdi` set back, so keep the original `.gdi` set. See [Extracting a GD-ROM CHD](#chd).
+> Compressing a `.cue` whose data track carries the Dreamcast IP.BIN signature into a CD-mode CHD prints a warning. Some cores only boot Dreamcast from a GDI-based image, so convert from the `.gdi` set instead. Extracting a GD-ROM CHD does not give the `.gdi` set back, so keep the original set. See [Extracting a GD-ROM CHD](#chd).
 
 ```sh
 # Compress a Dreamcast GDI set to a GD-ROM CHD
@@ -60,14 +62,16 @@ rom-converto chd compress game.gdi
 
 ### Convert a LaserDisc AVI to CHD
 
-Run `chd compress` on the `.avi` to write an avhuff-compressed LaserDisc CHD. This is the `createld` equivalent. Use `--ld` to force LD mode.
+Run `chd compress` on the `.avi` to write an avhuff-compressed LaserDisc CHD. This is the `createld` equivalent in [chdman](https://docs.mamedev.org/tools/chdman.html). Use `--ld` to force LD mode.
 
 ```sh
 # Compress a LaserDisc rip to a CHD
 rom-converto chd compress rip.avi
 ```
 
-The AVI must hold uncompressed 4:2:2 video (YUY2, UYVY or VYUY) with 8- or 16-bit PCM audio. A compressed video codec such as HuffYUV is rejected, and the error names the codec found. LD mode does not accept `--codecs`, `--level` or `--hunk-size`. LaserDisc CHDs can be written, but this tool does not extract them yet.
+The AVI must hold uncompressed video and PCM audio. See [Notes on `compress`](#notes-on-compress) for the input rules.
+
+LD mode does not accept `--codecs`, `--level` or `--hunk-size`. This tool writes LaserDisc CHDs but does not extract them yet.
 
 ### Extract a CHD to BIN/CUE or ISO
 
@@ -81,13 +85,11 @@ rom-converto chd extract game.chd game.cue
 rom-converto chd extract game.chd --output-dir ./extracted
 ```
 
-A GD-ROM CHD (Dreamcast) does not extract back to a `.gdi` set. See [Extracting a GD-ROM CHD](#chd). Extraction rules for names and extensions are under [Notes on `extract`](#notes-on-extract).
-
-To get a single `.bin` out of a multi-track extraction, see [Merge a multi-bin CUE](#merge-a-multi-bin-cue).
+A GD-ROM CHD (Dreamcast) does not extract back to a `.gdi` set. See [Extracting a GD-ROM CHD](#chd). Name and extension rules are under [Notes on `extract`](#notes-on-extract). For a single `.bin` from a multi-track extraction, see [Merge a multi-bin CUE](#merge-a-multi-bin-cue).
 
 ### Verify a CHD
 
-Run `chd verify` to check the SHA-1 integrity of a v5 CHD. Migrate older versions first.
+Run `chd verify` to check the SHA-1 integrity of a v5 CHD. Migrate older versions first. `--fix` rewrites wrong SHA-1 values in the header and needs a plain `.chd`. See [Notes on `verify`](#notes-on-verify).
 
 ```sh
 # Check a CHD
@@ -99,7 +101,7 @@ rom-converto chd verify game.chd --fix
 
 ### Migrate a CHD v1 to v4 to v5
 
-Run `chd migrate` to rewrite an old CHD as v5. For output names, `--in-place` and limits, see [Notes on `migrate`](#notes-on-migrate).
+Run `chd migrate` to rewrite an old CHD as v5. The output defaults to `<name>.v5.chd`. For `--in-place`, what is preserved and what is rejected, see [Notes on `migrate`](#notes-on-migrate).
 
 ```sh
 # Write old.v5.chd beside old.chd
@@ -108,8 +110,6 @@ rom-converto chd migrate old.chd
 # Mirror a folder of old CHDs into ./v5 and preview the work
 rom-converto chd migrate -R ./chd --output-dir ./v5 --dry-run
 ```
-
-The output defaults to `<name>.v5.chd`. See [Notes on `migrate`](#notes-on-migrate) for what is preserved and what is rejected.
 
 ### Merge a multi-bin CUE
 
@@ -125,7 +125,7 @@ rom-converto cue merge split.cue merged.cue
 Run `cue to-iso` to extract the data track of a cue/bin image to a plain `.iso`. Run `cue to-cso` to write a `.cso` or `.zso` directly. The `--format` default for `cue to-cso` is `zso`.
 
 > [!WARNING]
-> Mode 2 Form 2 sectors (PlayStation XA audio and video) keep only their first 2048 bytes in the output, so those streams break. The command warns with the number of sectors that lost data. Keep the `.cue`/`.bin`, or compress the 2352-byte image with `chd compress`, to keep them.
+> Mode 2 Form 2 sectors (PlayStation XA audio and video) keep only their first 2048 bytes in the output, so those streams break. The command warns with the number of sectors that lost data. To keep them, keep the `.cue`/`.bin` or compress the 2352-byte image with `chd compress`.
 
 ```sh
 # Write the data track as game.iso
@@ -146,7 +146,7 @@ rom-converto chd to-cso game.chd --format zso
 
 ### Convert a whole folder
 
-Add `-R` to convert every `.cue`, `.gdi` and `.iso` found under a folder, and `--output-dir` to collect the results in one place. For conflict policy, dry runs and run reports, see [Batch conversion](../batch-conversion.md).
+Add `-R` to convert every `.cue`, `.gdi` and `.iso` found under a folder. Add `--output-dir` to collect the results in one place. For conflict policy, dry runs and run reports, see [Batch conversion](../batch-conversion.md).
 
 ```sh
 # Compress every .cue, .gdi and .iso under ./games into ./chd
@@ -163,13 +163,19 @@ Choose **CHD (old)** in Convert to migrate a v1 to v4 file to v5. The default ou
 
 The page supports folders, output templates, reports, and optional full verification after conversion. It has no in-place mode. Inspect also reads legacy CHDs and shows their version and stored hashes.
 
+### CHD verify in the app
+
+Verify with **Fix SHA-1** needs a plain `.chd`. An archive job fails with that message.
+
+### PS3 ISOs
+
 For compressing a PS3 ISO to CHD in the app, see [PS3 to CHD](playstation.md#ps3-to-chd-in-the-app).
 
 ## Format notes
 
 ### CHD
 
-CHD mode is chosen from the input:
+The mode follows the input:
 
 - A `.cue` input makes a CD CHD.
 - A suitable `.iso` input is probed as CD or DVD.
@@ -182,7 +188,13 @@ A decrypted PS3 `.iso` is written as a DVD-mode CHD. The PS3 rules, including `-
 
 `info` reads CHD versions 1 through 5 and shows stored legacy hashes. `chd migrate` upgrades supported v1 to v4 files to v5. `extract`, `verify` and `to-cso` require v5, so migrate older files first. See [Notes on `migrate`](#notes-on-migrate).
 
-Extracting a GD-ROM CHD writes a cue sheet with one bin per track, not a `.gdi`. It drops the inter-track gaps (stored as `PAD:` frames at the end of the preceding track), so the extracted set no longer has the high-density layout at LBA 45000. Compressing that cue again gives a plain CD CHD, not a GD-ROM one. A set whose data track uses 2048-byte sectors extracts to a MODE1/2048 cue that CD-mode compression rejects. Keep the original `.gdi` set. See [Convert a Dreamcast GDI to CHD](#convert-a-dreamcast-gdi-to-chd).
+Extracting a GD-ROM CHD writes a cue sheet with one bin per track, not a `.gdi`. Keep the original `.gdi` set. The extraction loses layout:
+
+- It drops the inter-track gaps (stored as `PAD:` frames at the end of the preceding track). The extracted set no longer has the high-density layout at LBA 45000.
+- Compressing that cue again gives a plain CD CHD, not a GD-ROM one.
+- A set whose data track uses 2048-byte sectors extracts to a MODE1/2048 cue. CD-mode compression rejects it.
+
+See [Convert a Dreamcast GDI to CHD](#convert-a-dreamcast-gdi-to-chd).
 
 ## Command reference
 
@@ -220,26 +232,30 @@ rom-converto chd <SUBCOMMAND> <INPUT> [OUTPUT]
 
 #### Hunk size
 
-- `compress`: a DVD uses a multiple of 2048, defaulting to 4096 (2048 for detected PSP images). CD and GD-ROM compression always use the CD hunk size and ignore `--hunk-size`.
+- `compress`: a DVD uses a multiple of 2048, defaulting to 4096 (2048 for detected PSP images). CD and GD-ROM always use the CD hunk size and ignore `--hunk-size`.
 - `migrate`: inherits the source size. An override must be a nonzero multiple of its unit size.
 
 **Notes**
 
 #### Notes on `compress`
 
-- `compress` probes the media type from the image. A `.cue` is CD mode. An `.iso` is CD or DVD mode depending on the detected console. An `.avi` is LD mode, the `createld` equivalent.
+- `compress` probes the media type from the image. A `.cue` is CD mode. An `.iso` is CD or DVD mode depending on the detected console. An `.avi` is LD mode.
+- The mode is picked automatically, so the `chdman` createcd and createdvd commands cannot be mixed up.
 - A decrypted PS3 ISO is DVD mode. The PS3 rules (RPCS3 support, `--decrypt`, 3k3y images, memory use) are on [PlayStation](playstation.md#ps3-iso-to-chd-rules).
-- A `.gdi` set becomes a GD-ROM CHD (see [Convert a Dreamcast GDI to CHD](#convert-a-dreamcast-gdi-to-chd)). Each track file is read up to its last whole sector. The gaps between tracks, including the jump to the high-density area at LBA 45000, are stored as zero padding, so the output matches chdman createcd 0.289 on the same `.gdi`. Other releases can lay the gaps out differently. Data tracks may use 2352- or 2048-byte sectors.
-- The mode is picked automatically from the input, so the `chdman` createcd and createdvd commands cannot be mixed up.
-- LD mode always writes an avhuff-compressed CHD and does not accept `--codecs`, `--level`, or `--hunk-size`, since the codec and per-field hunk size are fixed by the AVI. The input must be uncompressed 4:2:2 video (YUY2, UYVY, or VYUY) with 8- or 16-bit PCM audio. A compressed video codec such as HuffYUV is rejected, naming the codec found.
-- Compressing a `.cue` whose data track carries the Dreamcast IP.BIN signature into a CD-mode CHD prints an advisory warning. See [Convert a Dreamcast GDI to CHD](#convert-a-dreamcast-gdi-to-chd).
+- A `.gdi` set becomes a GD-ROM CHD (see [Convert a Dreamcast GDI to CHD](#convert-a-dreamcast-gdi-to-chd)). Each track file is read up to its last whole sector. Data tracks may use 2352- or 2048-byte sectors.
+- The gaps between tracks, including the jump to the high-density area at LBA 45000, are stored as zero padding. The output matches chdman createcd 0.289 on the same `.gdi`. Other releases can lay the gaps out differently.
+- LD mode always writes an avhuff-compressed CHD. It does not accept `--codecs`, `--level` or `--hunk-size`, since the AVI fixes the codec and per-field hunk size.
+- The AVI must hold uncompressed 4:2:2 video (YUY2, UYVY or VYUY) with 8- or 16-bit PCM audio. A compressed video codec such as HuffYUV is rejected, and the error names the codec found.
+- A `.cue` with the Dreamcast IP.BIN signature prints an advisory warning in CD mode. See [Convert a Dreamcast GDI to CHD](#convert-a-dreamcast-gdi-to-chd).
 
 #### Notes on `migrate`
 
-- `migrate` preserves decoded data while rebuilding the container. It supports legacy zlib, uncompressed, and audio/video CHDs, including hard-disk images. Parent-dependent CHDs, unsupported map entries, and files already at v5 are rejected. Audio/video migration does not write AVHUFF, so the output may be much larger.
+- `migrate` keeps the decoded data and rebuilds the container. It supports legacy zlib, uncompressed, and audio/video CHDs, including hard-disk images.
+- Parent-dependent CHDs, unsupported map entries, and files already at v5 are rejected.
+- Audio/video migration does not write AVHUFF, so the output may be much larger.
 - Migration inherits the source hunk and unit sizes. Defaults use CD codecs for 2448-byte units and general codecs otherwise. CD-only codecs require 2448-byte units.
-- Metadata is copied, with two exceptions: v1/v2 disk geometry becomes `GDDD` metadata, and old `CHTR` track entries become `CHT2` when no `CHCD` metadata is present.
-- Migration checks legacy map data and available hunk CRCs, but does not validate the source's stored MD5 or SHA-1. `extract`, `verify`, and `to-cso` require v5 input.
+- Metadata is copied, with two exceptions. v1/v2 disk geometry becomes `GDDD` metadata. Old `CHTR` track entries become `CHT2` when no `CHCD` metadata is present.
+- Migration checks legacy map data and available hunk CRCs. It does not validate the source's stored MD5 or SHA-1.
 
 Current CLI migration limits:
 
@@ -253,26 +269,28 @@ Current CLI migration limits:
 
 #### Notes on `to-cso`
 
-- `to-cso` only accepts a DVD-mode CHD (PS2 DVD, PSP UMD). A CD-mode or LD-mode CHD has no flat ISO for CSO/ZSO to hold, and is rejected up front.
-- It extracts to a temporary ISO next to the output, runs the same CSO/ZSO writer `cso compress` uses, and always removes the temporary ISO afterward, whether the run succeeds, fails, or is cancelled.
+- `to-cso` only accepts a DVD-mode CHD (PS2 DVD, PSP UMD). A CD-mode or LD-mode CHD has no flat ISO for CSO/ZSO to hold, so it is rejected up front.
+- It extracts to a temporary ISO next to the output and runs the same CSO/ZSO writer as `cso compress`. It always removes the temporary ISO afterward, whether the run succeeds, fails, or is cancelled.
 
 #### Notes on `extract`
 
 - `extract` does not support LaserDisc CHDs yet. It errors out naming the limitation rather than writing a partial file.
-- Extract report rows carry zero byte sizes since extraction writes several files.
-- For a CD-mode CHD, an explicit OUTPUT names the `.cue` with one `.bin` per track beside it. A single track uses `<name>.bin`. Multiple tracks use `<name> (Track 1).bin`, `<name> (Track 2).bin`, and so on, with two-digit numbers such as `(Track 01)` for discs with 10 or more tracks. This is Redump naming. The cue lists one FILE per track.
+- Extract report rows carry zero byte sizes, since extraction writes several files.
+- For a CD-mode CHD, an explicit OUTPUT names the `.cue`, with one `.bin` per track beside it. The cue lists one FILE per track.
+- A single track uses `<name>.bin`. Multiple tracks use `<name> (Track 1).bin`, `<name> (Track 2).bin`, and so on. Discs with 10 or more tracks use two-digit numbers such as `(Track 01)`. This is [Redump](http://redump.org/) naming.
 - CHD track metadata does not retain original filenames, so extraction derives them from OUTPUT. Run `cue merge` on the result to get a single `.bin`.
 - A GD-ROM CHD extracts to a cue sheet, not a `.gdi`. See [Extracting a GD-ROM CHD](#chd).
 - A CD output with another extension or a DVD output with `.cue` or `.chd` is rejected as an invalid argument before anything is written, including dry runs.
-- An explicit OUTPUT with no extension gets `.cue` (CD) or `.iso` (DVD). Text after its last dot counts as the extension, so dotted names need an explicit extension.
+- An explicit OUTPUT with no extension gets `.cue` (CD) or `.iso` (DVD). Text after the last dot counts as the extension, so dotted names need an explicit extension.
 - An explicit OUTPUT that is an existing directory is rejected. Set `output_dir` (`--output-dir <DIR>`) to extract into a folder.
 - A name built from `--output-template` gets the mode's extension unless it already ends with it.
 - A target, or any bin a CD target can write, that resolves to the input file itself is rejected as an invalid argument.
 
 #### Notes on `info`
 
-- `info` on an LD-mode CHD prints an LD block (fps, field size, interlacing, audio, frame count) decoded from the `AVAV` metadata, plus a VBI summary (CAV picture numbers, CLV timecodes, chapters, white flags, lead-in/out) decoded from the `AVLD` metadata.
-- Running `info` on a LaserDisc rip's `.avi` directly prints the same container and VBI report before compression. See [info](../library-tools.md#info-command).
+- `info` on an LD-mode CHD prints an LD block (fps, field size, interlacing, audio, frame count) decoded from the `AVAV` metadata.
+- It also prints a VBI summary (CAV picture numbers, CLV timecodes, chapters, white flags, lead-in/out) decoded from the `AVLD` metadata.
+- `info` on a LaserDisc rip's `.avi` prints the same container and VBI report before compression. See [info](../library-tools.md#info-command).
 
 ### `cue` command
 
@@ -295,7 +313,7 @@ rom-converto cue <SUBCOMMAND> <INPUT> [OUTPUT]
 
 **Notes**
 
-- `merge` combines one `.bin` per track (for emulators that cannot load split images) into a single `.bin` named after the output `.cue`. It takes `--on-conflict` (and `-f`) only. The `.bin` sidecar follows the renamed `.cue`.
+- `merge` combines one `.bin` per track into a single `.bin` named after the output `.cue`. The `.bin` sidecar follows the renamed `.cue`. It takes `--on-conflict` (and `-f`) only.
 - `to-iso` extracts the first track, which must be a MODE1/MODE2 data track, to 2048-byte ISO sectors. Any audio tracks are skipped.
 - `to-cso` extracts the data track to a temporary ISO, compresses it, and always removes the temporary ISO afterward.
 - `to-iso` and `to-cso` lose Mode 2 Form 2 sectors (PlayStation XA audio and video). See [Convert a CUE/BIN to ISO, CSO or ZSO](#convert-a-cuebin-to-iso-cso-or-zso).
