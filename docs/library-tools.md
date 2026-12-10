@@ -1,6 +1,14 @@
 # Patch, hash, verify and rename ROMs
 
-These `rom-converto` commands work on ROM files without converting them: `patch` applies a patch file to a ROM, `hash` prints checksums, `dat` identifies, verifies and renames ROMs against the Playmatch database, `playlist` writes `.m3u` playlists, and `info` shows what a ROM file contains. To sort and convert a whole library in one run, see [Organize a ROM library](organize.md).
+These commands work on ROM files without converting them:
+
+- `patch` applies a patch file to a ROM.
+- `hash` prints checksums.
+- `dat` identifies, verifies and renames ROMs against the Playmatch database.
+- `playlist` writes `.m3u` playlists.
+- `info` shows what a ROM file contains.
+
+To sort and convert a whole library in one run, see [Organize a ROM library](organize.md).
 
 | Task | CLI command | In the app |
 |---|---|---|
@@ -14,7 +22,7 @@ These `rom-converto` commands work on ROM files without converting them: `patch`
 
 ### Apply an IPS, BPS, UPS, or xdelta patch
 
-`rom-converto patch apply` applies one patch file to one ROM and writes the patched copy. It reads `.aps`, `.bps`, `.ebp`, `.ips`, `.ips32`, `.ppf`, `.rup`, `.ups`, and `.vcdiff`, `.xdelta`, `.xdelta3`, or `.xd3` files. The ROM and the patch are never overwritten.
+`rom-converto patch apply` applies one patch file to one ROM and writes the patched copy. It reads `.aps`, `.bps`, `.ebp`, `.ips`, `.ips32`, `.ppf`, `.rup`, `.ups`, `.vcdiff`, `.xdelta`, `.xdelta3` and `.xd3` files. It never overwrites the ROM or the patch.
 
 ```sh
 # Patch a ROM, writing hack.sfc beside it
@@ -27,7 +35,7 @@ rom-converto patch apply game.sfc hack.bps patched.sfc
 rom-converto patch apply game.sfc hack.bps --dry-run
 ```
 
-See [`patch` command](#patch-command) for the default output name and the checks each format runs.
+See [`patch` command](#patch-command) for the output name and the checks each format runs.
 
 ### Hash files
 
@@ -65,11 +73,11 @@ rom-converto dat identify game.sfc
 rom-converto dat fixdat ./roms -o missing.dat --platform "<platform name>"
 ```
 
-`verify` reports a file as verified only on a hash match. A filename-and-size match is a hint and counts as not verified. See [`dat` command](#dat-command) for hash settings and limits.
+`verify` reports a file as verified only on a hash match. See [`dat` command](#dat-command) for hash settings, hints and limits.
 
 ### Rename ROMs against a DAT
 
-`rom-converto dat rename` renames ROMs to their canonical database names. It renames only on a hash-verified match, so a hint never renames a file.
+`rom-converto dat rename` renames ROMs to their canonical database names. It renames only files whose hash matches.
 
 ```sh
 # Preview the renames
@@ -83,7 +91,7 @@ To rename while sorting a library, use [`organize --dat`](organize.md#rename-aga
 
 ### Write `.m3u` playlists
 
-`rom-converto playlist` scans a folder for disc images and writes one `.m3u` per multi-disc game, so emulators can swap discs. Grouping uses file names only.
+`rom-converto playlist` scans a folder for disc images and writes one `.m3u` per multi-disc game, so emulators can swap discs. It groups discs by file name only.
 
 ```sh
 # Write a playlist for every multi-disc game under ./roms
@@ -98,7 +106,7 @@ rom-converto playlist ./roms --ext cue,chd
 
 ### Inspect any ROM with info
 
-`rom-converto info` detects the console of a ROM or disc image from its extension, and from header data for shared disc extensions, then prints its metadata. Console commands such as `rom-converto ctr info` read the same data.
+`rom-converto info` detects the console of a ROM or disc image, then prints its metadata. It uses the extension, and header data for shared disc extensions. Console commands such as `rom-converto ctr info` read the same data.
 
 ```sh
 # Print the metadata of one file
@@ -123,17 +131,15 @@ See [Inspection support](formats.md#inspection-support) for the formats `info` r
 
 ### Apply patch
 
-Under Tools, **Apply patch** takes one ROM. Drop the ROM and use the Patch file picker to choose one patch: `.aps`, `.bps`, `.ebp`, `.ips`, `.ips32`, `.ppf`, `.rup`, `.ups`, `.vcdiff`, `.xd3`, `.xdelta`, or `.xdelta3` (VCDIFF). Archives are not accepted; extract the ROM first. xdelta3 patches with LZMA or DJW secondary compression apply; FGK is not supported. BLAKE3 digests in an xdelta3 patch are checked as in the CLI: a wrong source or output fails and writes nothing.
+Under Tools, **Apply patch** takes one ROM. Drop the ROM and use the Patch file picker to choose one patch. Archives are not accepted, so extract the ROM first. The patch formats and checks are the same as in the CLI. See [`patch` command](#patch-command).
 
-The Directory and Template rows choose the output location and name. Template tokens describe the ROM, not the patch, so pair a template with a different Directory. The default output is `<patch stem>.<ROM extension>` beside the ROM. Dots in the patch stem stay unchanged. If that name equals the ROM's file name (ignoring case), it becomes `<patch stem> (patched).<ROM extension>`. A ROM with no extension uses the bare patch stem.
-
-The page supports On conflict and Dry run. It never writes over the ROM or the patch. The CLI equivalent is `rom-converto patch apply`.
+The Directory and Template rows choose the output location and name. Template tokens describe the ROM, not the patch, so pair a template with a different Directory. The page also has On conflict and Dry run. The CLI equivalent is `rom-converto patch apply`.
 
 ### Hash, playlists, DAT and Inspect
 
 The app has pages for the other tools too:
 
-- **Tools > Hash files** is [`hash`](#hash-command). It hashes the file inside an archive that holds a known image, and the archive's own bytes otherwise. With Recursive on, dropping a folder hashes every file in it.
+- **Tools > Hash files** is [`hash`](#hash-command). It hashes the file inside an archive that holds a known image, and the archive's own bytes otherwise. With Recursive on, a dropped folder hashes every file in it.
 - **Tools > Generate playlists (.m3u)** is [`playlist`](#playlist-command).
 - **DAT > Scan library**, **Verify library** and **Rename to canonical** are `dat scan`, `dat verify` and `dat rename`.
 - **Inspect** reads supported files through the same path as `rom-converto info`. It has no JSON output.
@@ -156,7 +162,11 @@ rom-converto dat <SUBCOMMAND> ...
 | `identify <INPUT>` | Look up one file and print everything the database knows about it |
 | `fixdat <DIR> -o <FILE>` | Build a Logiqx fixdat of the database entries missing from a local library |
 
-A **hash tier** is one checksum type: `crc32`, `md5`, `sha1`, or `sha256`. The **floor** is the tier `verify` and `identify` always compute first (`--input-checksum-min`). The **ceiling** is the strongest tier they may use when the floor alone does not resolve a match (`--input-checksum-max`).
+Three terms appear below:
+
+- A **hash tier** is one checksum type: `crc32`, `md5`, `sha1`, or `sha256`.
+- The **floor** is the tier `verify` and `identify` always compute first (`--input-checksum-min`).
+- The **ceiling** is the strongest tier they may use when the floor alone does not resolve a match (`--input-checksum-max`).
 
 | Flag | Applies to | Description |
 |---|---|---|
@@ -170,7 +180,7 @@ A **hash tier** is one checksum type: `crc32`, `md5`, `sha1`, or `sha256`. The *
 | `--on-conflict <POLICY>`, `-f` | `rename`, `fixdat` | What to do when an output already exists. See [Conflict policy](cli.md#conflict-policy) |
 | `--quick` | `verify`, `scan` | Trust a zip's own CRC32 for an eligible cartridge image instead of extracting and hashing it. See the notes below |
 | `--api-base <URL>` | all | Playmatch API base URL for this run. Defaults to the public instance |
-| `--keys <FILE>` | `verify`, `scan`, `rename`, `identify`, `fixdat` | Console key file for images that need one, such as NKit Wii images. See [Key files](keys.md) |
+| `--keys <FILE>` | `verify`, `scan`, `rename`, `identify`, `fixdat` | Console key file for images that need one, such as [NKit](https://github.com/Nanook/NKit) Wii images. See [Key files](keys.md) |
 | `-o, --output <FILE>` | `fixdat` | Path for the generated Logiqx fixdat. Required |
 | `--platform <NAME>` | `fixdat` | Select the source DAT by platform name. Required unless `--dat-id` is given |
 | `--dat-id <UUID>` | `fixdat` | Select the source DAT by exact id, skipping the platform lookup |
@@ -179,18 +189,22 @@ A **hash tier** is one checksum type: `crc32`, `md5`, `sha1`, or `sha256`. The *
 
 **Notes**
 
-- `--algo` on `scan` defaults to `crc32` because size plus CRC32 identifies almost everything, so scans stay fast. Raise it when a match needs a stronger digest.
-- `--algo` widens the digest set on `verify` and `identify` only. `scan` and `rename` hash with `crc32` and `sha1`, while `fixdat` indexes the local library with all four digests.
+- `--algo` on `scan` defaults to `crc32`. Size plus CRC32 identifies almost everything, so scans stay fast. Raise it when a match needs a stronger digest.
+- `--algo` widens the digest set on `verify` and `identify` only. `scan` and `rename` hash with `crc32` and `sha1`. `fixdat` indexes the local library with all four digests.
 - `--max-depth` on `verify` and `rename` requires `-R`. `scan` and `fixdat` always walk the whole directory.
 - `--quick` falls back automatically when the archive checksum alone does not verify.
-- `fixdat` needs either `--platform` or `--dat-id` to pick a source DAT. `--dat-name` and `--subset` narrow an ambiguous platform match, and more than one remaining candidate stops the run with each candidate listed.
-- `--api-base` points every subcommand at a different Playmatch instance and defaults to the public one at `https://playmatch.retrorealm.dev/api/v2`.
+- `fixdat` needs either `--platform` or `--dat-id` to pick a source DAT. `--dat-name` and `--subset` narrow an ambiguous platform match. If more than one candidate remains, the run stops and lists each one.
+- `--api-base` points every subcommand at a different Playmatch instance. The default is the public one at `https://playmatch.retrorealm.dev/api/v2`.
 
 **What gets hashed**
 
-Every file is hashed on its decoded inner stream, not the compressed container bytes, so a `.chd`, `.rvz`, `.wbfs`, `.cso`, `.zso`, `.gcz`, `.wia`, NKit, or Z3DS file verifies the same as the raw ROM or disc image it holds. GCZ, WIA, and NKit containers are detected by content, so a renamed file still verifies correctly. Multi-track discs check every track. `.nsz` and `.xcz` have no inner hasher and are reported as `unsupported` while the run continues.
+Every file is hashed on its decoded inner stream, not the compressed container bytes. A `.chd`, `.rvz`, `.wbfs`, `.cso`, `.zso`, `.gcz`, `.wia`, NKit, or Z3DS file verifies the same as the raw ROM or disc image it holds.
 
-`verify` and `scan` print a warning once per run when any file reports `unsupported`, explaining that compressed Switch containers (`.nsz`, `.xcz`) need `nx decompress` first, which needs a `prod.keys` file.
+- GCZ, WIA, and NKit containers are detected by content, so a renamed file still verifies correctly.
+- Multi-track discs check every track.
+- `.nsz` and `.xcz` have no inner hasher. They are reported as `unsupported` while the run continues.
+
+When any file reports `unsupported`, `verify` and `scan` print one warning per run. It explains that compressed Switch containers (`.nsz`, `.xcz`) need `nx decompress` first, which needs a `prod.keys` file.
 
 **Cue and GDI sheets**
 
@@ -203,17 +217,17 @@ Every file is hashed on its decoded inner stream, not the compressed container b
 
 - `verify` treats a filename-and-size match as a hint and reports it as not verified. `identify` shows the same match as a weak result, so a near-miss is still informative.
 - `rename` renames only on a hash-verified match. A hint never renames a file.
-- The target name is the game's canonical file name when the match resolves to exactly one database file entry with the same extension as the local file, and the game name otherwise.
+- The target name is the game's canonical file name when the match resolves to exactly one database file entry with the local file's extension. Otherwise it is the game name.
 - `scan` is always recursive over its directory.
 
 **Escalation**
 
-`verify` and `identify` compute the floor first (`crc32` by default). They compute the rest of the `--algo` digest set only if the floor alone does not resolve a verified match, and never go past the ceiling.
+`verify` and `identify` compute the floor first (`crc32` by default). They compute the rest of the `--algo` digest set only if the floor alone does not resolve a verified match. They never go past the ceiling.
 
-- This is skipped for compressed containers (`.chd`, `.rvz`, `.wbfs`, `.cso`, `.zso`, GCZ, WIA, NKit, Z3DS). Their decode already dominates cost, so all requested digests are computed together in the one pass instead of risking a second decode.
+- Compressed containers skip this (`.chd`, `.rvz`, `.wbfs`, `.cso`, `.zso`, GCZ, WIA, NKit, Z3DS). Their decode already dominates cost, so all requested digests are computed together in one pass. This avoids a second decode.
 - Raw files and cue-set `.bin` tracks benefit the most, since a confident `crc32` match skips the extra digests entirely.
 - The hash cache remembers whichever tier was last computed, so escalation happens at most once per file across a run.
-- `--algo` may not request a digest stronger than `--input-checksum-max`. That combination is rejected at startup instead of silently skipping the digest.
+- `--algo` may not request a digest stronger than `--input-checksum-max`. Startup rejects that combination instead of silently skipping the digest.
 
 ### `patch` command
 
@@ -236,16 +250,16 @@ rom-converto patch apply <ROM> <PATCH> [OUTPUT]
 
 **Patch formats**
 
-- Supported patches are `.aps`, `.bps`, `.ebp`, `.ips`, `.ips32`, `.ppf`, `.rup`, `.ups`, and `.vcdiff` / `.xdelta` / `.xdelta3` / `.xd3` (VCDIFF). Format detection uses the extension and magic.
+- Supported patches are `.aps`, `.bps`, `.ebp`, `.ips`, `.ips32`, `.ppf`, `.rup`, `.ups`, and `.vcdiff` / `.xdelta` / `.xdelta3` / `.xd3` (VCDIFF). Detection uses the extension and magic.
 - xdelta3 patches with LZMA (its default) or DJW secondary compression apply. FGK is not supported.
-- When an xdelta3 patch carries BLAKE3 digests of its source and output, the source is checked before patching and the output after. A mismatch fails and writes nothing.
+- An xdelta3 patch can carry BLAKE3 digests of its source and output. The source is checked before patching and the output after. A mismatch fails and writes nothing.
 
 **Output name**
 
 - The default output is `<patch stem>.<ROM extension>` beside the ROM. Dots in the patch stem stay unchanged, so `Hack v1.2.bps` applied to `Game.sfc` produces `Hack v1.2.sfc`.
 - If that name equals the ROM's file name (ignoring case), the output becomes `<patch stem> (patched).<ROM extension>`.
 - A ROM with no extension produces the bare patch stem.
-- `--output-template` tokens describe the source ROM, so `{basename}` is the ROM's name. Pair a template with a different `--output-dir`, because a name that lands on the ROM itself is refused.
+- `--output-template` tokens describe the source ROM, so `{basename}` is the ROM's name. Pair a template with a different `--output-dir`. A name that lands on the ROM itself is refused.
 
 **Checks and safety**
 
@@ -256,7 +270,7 @@ rom-converto patch apply <ROM> <PATCH> [OUTPUT]
 - The output is written through a temporary sibling and renamed into place.
 - The command reads plain files only. An archive is rejected; extract the ROM first.
 - It never writes over the ROM or the patch.
-- `--dry-run` opens the patch (checking its format and, for BPS and UPS, its checksum) and prints the planned output without writing it.
+- `--dry-run` opens the patch and prints the planned output without writing it. It checks the patch format and, for BPS and UPS, the checksum.
 
 ### `hash` command
 
@@ -264,7 +278,7 @@ rom-converto patch apply <ROM> <PATCH> [OUTPUT]
 rom-converto hash <INPUT> [--algo crc32,sha1,md5,sha256] [-R] [--max-depth N] [--report FILE] [--keys FILE]
 ```
 
-Computes plain checksums for a file, or for every file in a directory with `-R`. This is a digest tool only: it reads the bytes and prints the hashes, with no DAT or database lookup. An archive that holds a known image is hashed by that member (see [Archive input](cli.md#archive-input)). Any other archive is hashed as a file.
+Computes plain checksums for a file, or for every file in a directory with `-R`. It only reads the bytes and prints the hashes, with no DAT or database lookup. An archive that holds a known image is hashed by that member (see [Which member is read](technical.md#which-member-is-read)). Any other archive is hashed as a file.
 
 | Flag | Description |
 |---|---|
@@ -275,7 +289,7 @@ Computes plain checksums for a file, or for every file in a directory with `-R`.
 | `--report <FILE>` | Write a run report. See [Run reports](cli.md#run-reports) |
 | `--keys <FILE>` | `wii.keys`, `common-key.bin`, or another console key file for NKit Wii images. See [Key files](keys.md) |
 
-All digests are computed in a single streaming pass per file, so memory stays constant no matter how large the input is. Hashes print as lowercase hex. Unreadable files are reported and skipped without aborting the batch.
+All digests are computed in one streaming pass per file, so memory stays constant for any input size. Hashes print as lowercase hex. Unreadable files are reported and skipped without aborting the batch.
 
 ### `playlist` command
 
@@ -283,7 +297,7 @@ All digests are computed in a single streaming pass per file, so memory stays co
 rom-converto playlist <DIR> [--playlist-mode multiple|always] [--ext EXTS] [--output-dir DIR] [--max-depth N] [--on-conflict POLICY] [-f]
 ```
 
-Scans a directory for disc images and writes one `.m3u` per multi-disc game so emulators can swap discs. Grouping is filename-based only, and no DAT lookup is done. The scan is recursive by default.
+Scans a directory for disc images and writes one `.m3u` per multi-disc game so emulators can swap discs. Grouping uses file names only, with no DAT lookup. The scan is recursive by default.
 
 | Flag | Description |
 |---|---|
@@ -301,9 +315,15 @@ Scans a directory for disc images and writes one `.m3u` per multi-disc game so e
 
 **How discs are grouped**
 
-The grouping matches the Redump and TOSEC disc-token conventions. The base title is the file name with the disc token and its surrounding parentheses removed, and the `.m3u` is named after that base title. The match is case-insensitive on the word "Disc" and requires a preceding `(` or whitespace, so titles that genuinely contain it are never mis-grouped. Disc numbers sort numerically, mixed extensions in one set are grouped together, and entries are relative paths with forward slashes.
+Grouping follows the [Redump](http://redump.org/) and [TOSEC](https://www.tosecdev.org/) disc-token conventions.
 
-A set that mixes more than one track format (for example `.cue` and `.chd` in the same game) prints a warning, since emulators expect every disc in a playlist to use the same format.
+- The base title is the file name with the disc token and its surrounding parentheses removed. The `.m3u` is named after it.
+- The match is case-insensitive on the word "Disc" and needs a preceding `(` or whitespace, so titles that genuinely contain it are never mis-grouped.
+- Disc numbers sort numerically.
+- Mixed extensions in one set are grouped together.
+- Entries are relative paths with forward slashes.
+
+A set that mixes more than one track format (for example `.cue` and `.chd` in the same game) prints a warning. Emulators expect every disc in a playlist to use the same format.
 
 ### `info` command
 
@@ -314,7 +334,7 @@ rom-converto info <INPUT> [--json] [--save-icon DIR] [--keys FILE] [--key FILE] 
 
 Inspects embedded metadata. The generic `info` command auto-detects the format from the extension and, for shared disc extensions, header data. Console-specific `info` commands read the same metadata directly.
 
-Text output uses `Container`, `ROM`, and `Inner files` sections when relevant. `--json` returns the same data as structured JSON. Encrypted 3DS CIA headers are read in memory.
+Text output uses `Container`, `ROM`, and `Inner files` sections when relevant. `--json` returns the same data as JSON. Encrypted 3DS CIA headers are read in memory.
 
 | Flag | Description |
 |---|---|
@@ -333,8 +353,16 @@ Text output uses `Container`, `ROM`, and `Inner files` sections when relevant. `
 
 **Supported inputs**
 
-Supported inputs include every console and format listed in [Formats](formats.md), plus common cartridge ROMs: NES, FDS, SNES, Nintendo 64, Game Boy, Game Boy Color, Game Boy Advance, Mega Drive, 32X, Master System, Game Gear, Virtual Boy, WonderSwan, Neo Geo Pocket, Atari Lynx, and Atari 7800. It also reads PS1, PS2, and PSP discs, PSP, PS3, Vita, PS4, and PS5 PKG files, `.3dsx` and `.z3dsx`, and LaserDisc AVI files. NFS and TGC are unsupported. See [Inspection support](formats.md#inspection-support).
+Supported inputs include every console and format listed in [Formats](formats.md), plus these:
 
-A Switch firmware folder, firmware `.zip`, or firmware `.dnsp` shows its version, its NCA and title counts, and whether it is decrypted. A folder must hold the NCAs at its top level. An encrypted dump needs `prod.keys`; a decrypted `.dnsp` does not.
+- Cartridge ROMs: NES, FDS, SNES, Nintendo 64, Game Boy, Game Boy Color, Game Boy Advance, Mega Drive, 32X, Master System, Game Gear, Virtual Boy, WonderSwan, Neo Geo Pocket, Atari Lynx, and Atari 7800.
+- PS1, PS2, and PSP discs.
+- PSP, PS3, Vita, PS4, and PS5 PKG files.
+- `.3dsx` and `.z3dsx`.
+- LaserDisc AVI files.
+
+NFS and TGC are unsupported. See [Inspection support](formats.md#inspection-support).
+
+A Switch firmware folder, firmware `.zip`, or firmware `.dnsp` shows its version, its NCA and title counts, and whether it is decrypted. A folder must hold the NCAs at its top level. An encrypted dump needs `prod.keys`. A decrypted `.dnsp` does not.
 
 `chd info` and `cso info` probe an inner PS1, PS2, PSP, or PS3 disc when possible. A failed probe does not hide the outer container details.
