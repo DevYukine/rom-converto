@@ -2,8 +2,9 @@
 
 use crate::disc::cd::{CD_HUNK_BYTES, IO_BUFFER_SIZE, SECTOR_SIZE};
 use crate::disc::chd::error::{ChdError, ChdResult};
-use crate::disc::chd::gdi::{TrackChain, TrackSource, check_track_count, gd_layout};
+use crate::disc::chd::gdi::{TrackChain, TrackSource, check_track_count, cue_gd_layout, gd_layout};
 use crate::disc::chd::writer::ChdWriter;
+use crate::disc::chd::writer::metadata::track_frames;
 use crate::disc::cue::CueParser;
 use crate::disc::cue::models::{CueFile, CueSheet, FileType, Index, Msf, Track, TrackType};
 use crate::disc::laserdisc::avi::AviFile;
@@ -145,6 +146,7 @@ fn synth_mode1_2048_cue_sheet() -> CueSheet {
             postgap: None,
             file_index: 0,
         }],
+        high_density_start: None,
     }
 }
 
@@ -309,12 +311,16 @@ async fn dreamcast_head_bytes(bin_path: &std::path::Path) -> Vec<u8> {
 /// Compresses a CUE/BIN CD image into a V5 CHD file at `output_path`.
 /// Every FILE the cue references is ingested in order, so both a
 /// single-bin image and a Redump-style one-bin-per-track set produce
-/// the same CHD the reference CD writer would produce.
+/// the same CHD the reference CD writer would produce. A Redump
+/// Dreamcast sheet with both `REM SINGLE-DENSITY AREA` and `REM
+/// HIGH-DENSITY AREA` lines becomes a GD-ROM CHD (`CHGD` track
+/// metadata) with the high-density area at LBA 45000.
 ///
 /// # Errors
 /// Returns [`ChdError::ChdFileAlreadyExists`] if the output exists and
-/// `opts.force` is unset, and [`ChdError::UnsupportedCueFileType`] if
-/// a FILE is not `BINARY`.
+/// `opts.force` is unset, [`ChdError::UnsupportedCueFileType`] if
+/// a FILE is not `BINARY`, and [`ChdError::UnsupportedGdCue`] for a
+/// GD-ROM sheet whose tracks cannot be laid out as a GD-ROM.
 pub async fn convert_to_chd(
     progress: &dyn ProgressReporter,
     cue_path: PathBuf,
@@ -381,9 +387,20 @@ pub async fn convert_to_chd(
         }
     }
 
-    let first_bin = cue_dir.join(&cue_sheet.files[cue_sheet.tracks[0].file_index].filename);
-    if dreamcast_boot_signature(&dreamcast_head_bytes(&first_bin).await) {
-        progress.warn(DREAMCAST_CHD_WARNING);
+    let gd_tracks = match cue_sheet.high_density_start {
+        Some(start) => Some(cue_gd_layout(
+            &cue_sheet,
+            start,
+            &track_frames(&cue_sheet, &file_sectors)?,
+        )?),
+        None => None,
+    };
+
+    if gd_tracks.is_none() {
+        let first_bin = cue_dir.join(&cue_sheet.files[cue_sheet.tracks[0].file_index].filename);
+        if dreamcast_boot_signature(&dreamcast_head_bytes(&first_bin).await) {
+            progress.warn(DREAMCAST_CHD_WARNING);
+        }
     }
 
     let total_bytes: u64 = bins.iter().map(|bin| bin.bytes).sum();
@@ -405,14 +422,19 @@ pub async fn convert_to_chd(
         move |file, bytes_done, cancel| -> ChdResult<()> {
             let mut bin_reader = TrackChain::new(bins);
 
-            let mut writer = ChdWriter::create(
-                file,
-                &file_sectors,
-                CD_HUNK_BYTES,
-                &cue_sheet,
-                codecs,
-                level,
-            )?;
+            let mut writer = match &gd_tracks {
+                Some(tracks) => {
+                    ChdWriter::create_gdrom(file, tracks, CD_HUNK_BYTES, codecs, level)?
+                }
+                None => ChdWriter::create(
+                    file,
+                    &file_sectors,
+                    CD_HUNK_BYTES,
+                    &cue_sheet,
+                    codecs,
+                    level,
+                )?,
+            };
 
             writer.compress_all_hunks(&mut bin_reader, SECTOR_SIZE, &bytes_done, &cancel)?;
             writer.finalize()?;
@@ -1951,6 +1973,582 @@ mod tests {
             lines
         };
         assert_eq!(info_sha1s(&their_chd), info_sha1s(&our_chd));
+    }
+
+    /// Redump Dreamcast cue with both GD-ROM areas.
+    fn write_gd_cue_five(dir: &std::path::Path) -> (PathBuf, Vec<u8>) {
+        write_gd_cue(
+            dir,
+            r#"REM SINGLE-DENSITY AREA
+FILE "track01.bin" BINARY
+  TRACK 01 MODE1/2352
+    INDEX 01 00:00:00
+FILE "track02.bin" BINARY
+  TRACK 02 AUDIO
+    INDEX 00 00:00:00
+    INDEX 01 00:02:00
+REM HIGH-DENSITY AREA
+FILE "track03.bin" BINARY
+  TRACK 03 MODE1/2352
+    INDEX 01 00:00:00
+FILE "track04.bin" BINARY
+  TRACK 04 AUDIO
+    INDEX 00 00:00:00
+    INDEX 01 00:02:00
+FILE "track05.bin" BINARY
+  TRACK 05 MODE1/2352
+    INDEX 00 00:00:00
+    INDEX 01 00:03:00
+"#,
+            &[
+                ("track01.bin", 300),
+                ("track02.bin", 200),
+                ("track03.bin", 100),
+                ("track04.bin", 200),
+                ("track05.bin", 260),
+            ],
+        )
+    }
+
+    /// Three-track GD-ROM cue: a single-density data track, an audio track
+    /// with a 150-frame pregap, and a high-density data track.
+    fn write_gd_cue_three(dir: &std::path::Path) -> (PathBuf, Vec<u8>) {
+        write_gd_cue(
+            dir,
+            r#"REM SINGLE-DENSITY AREA
+FILE "track01.bin" BINARY
+  TRACK 01 MODE1/2352
+    INDEX 01 00:00:00
+FILE "track02.bin" BINARY
+  TRACK 02 AUDIO
+    INDEX 00 00:00:00
+    INDEX 01 00:02:00
+REM HIGH-DENSITY AREA
+FILE "track03.bin" BINARY
+  TRACK 03 MODE1/2352
+    INDEX 01 00:00:00
+"#,
+            &[
+                ("track01.bin", 20),
+                ("track02.bin", 300),
+                ("track03.bin", 40),
+            ],
+        )
+    }
+
+    /// Writes `sheet` as `game.cue` next to one bin per `(name, frames)`
+    /// entry. Byte 0 of each bin is its index so the tracks differ.
+    /// Returns the cue path and the bins concatenated in FILE order.
+    fn write_gd_cue(
+        dir: &std::path::Path,
+        sheet: &str,
+        tracks: &[(&str, usize)],
+    ) -> (PathBuf, Vec<u8>) {
+        let mut concatenated = Vec::new();
+        for (i, &(name, frames)) in tracks.iter().enumerate() {
+            let mut bin = pattern_bytes(frames * 2352);
+            bin[0] = i as u8;
+            std::fs::write(dir.join(name), &bin).unwrap();
+            concatenated.extend_from_slice(&bin);
+        }
+        let cue_path = dir.join("game.cue");
+        std::fs::write(&cue_path, sheet).unwrap();
+        (cue_path, concatenated)
+    }
+
+    /// Five-track GD-ROM cue: CHGD entries lay out the high-density area at
+    /// LBA 45000, there is no CHT2 entry, and extraction restores the bins.
+    #[tokio::test]
+    async fn gd_cue_five_track_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let (cue_path, bin) = write_gd_cue_five(dir.path());
+        let chd_path = dir.path().join("game.chd");
+        convert_to_chd(
+            &NoProgress,
+            cue_path,
+            chd_path.clone(),
+            ChdOptions::default(),
+            CancelToken::new(),
+        )
+        .await
+        .unwrap();
+
+        let meta = cd_track_metadata(&chd_path);
+        for expected in [
+            "TRACK:1 TYPE:MODE1_RAW SUBTYPE:NONE FRAMES:450 PAD:0 PREGAP:0 PGTYPE:MODE1 PGSUB:NONE POSTGAP:0",
+            "TRACK:2 TYPE:AUDIO SUBTYPE:NONE FRAMES:44550 PAD:44500 PREGAP:0 PGTYPE:MODE1 PGSUB:NONE POSTGAP:0",
+            "TRACK:3 TYPE:MODE1_RAW SUBTYPE:NONE FRAMES:250 PAD:0 PREGAP:0 PGTYPE:MODE1 PGSUB:NONE POSTGAP:0",
+            "TRACK:4 TYPE:AUDIO SUBTYPE:NONE FRAMES:275 PAD:0 PREGAP:0 PGTYPE:MODE1 PGSUB:NONE POSTGAP:0",
+            "TRACK:5 TYPE:MODE1_RAW SUBTYPE:NONE FRAMES:35 PAD:0 PREGAP:0 PGTYPE:MODE1 PGSUB:NONE POSTGAP:0",
+        ] {
+            assert!(meta.contains(expected), "missing {expected} in {meta}");
+        }
+        assert_eq!(meta.matches("TRACK:").count(), 5, "metadata: {meta}");
+        {
+            let handle = crate::disc::chd::reader::open_chd_sync(&chd_path).unwrap();
+            assert!(
+                handle
+                    .metadata
+                    .iter()
+                    .all(|m| m.tag != crate::disc::chd::models::CHD_METADATA_TAG_CD)
+            );
+            // The reference `createcd` 0.289 hashes for this fixture, so CI
+            // checks the frame order and audio swap without the binary.
+            assert_eq!(
+                hex::encode(handle.header.raw_sha1),
+                "a7ff77937346b96873f39a2394e191d52d17dfcf"
+            );
+            assert_eq!(
+                hex::encode(handle.header.sha1),
+                "66a28c8eb593fc08a4ba4a8376ad83027d9efe0f"
+            );
+        }
+
+        verify_chd(
+            &NoProgress,
+            chd_path.clone(),
+            None,
+            false,
+            CancelToken::new(),
+        )
+        .await
+        .unwrap();
+
+        let out_cue = dir.path().join("restored.cue");
+        extract_from_chd(
+            &NoProgress,
+            chd_path,
+            out_cue.clone(),
+            None,
+            CancelToken::new(),
+        )
+        .await
+        .unwrap();
+        // Each track holds its own frames after its pregap, then the next
+        // bin's pregap frames: frame bounds within the concatenated bins.
+        let bounds = [0, 450, 500, 750, 1025, 1060];
+        let restored = restored_bins(&out_cue).await;
+        assert_eq!(restored.len(), 5);
+        for (i, (_, bytes)) in restored.iter().enumerate() {
+            assert!(
+                bytes[..] == bin[bounds[i] * 2352..bounds[i + 1] * 2352],
+                "track {} bytes differ",
+                i + 1
+            );
+        }
+    }
+
+    /// Converts the three-track GD-ROM cue at `cue_path`, then checks its
+    /// CHGD lines, the reference hashes, and that extraction restores the
+    /// track bins cut from the concatenated source `bin`.
+    async fn assert_gd_cue_three_layout(dir: &std::path::Path, cue_path: PathBuf, bin: &[u8]) {
+        let chd_path = dir.join("game.chd");
+        convert_to_chd(
+            &NoProgress,
+            cue_path,
+            chd_path.clone(),
+            ChdOptions::default(),
+            CancelToken::new(),
+        )
+        .await
+        .unwrap();
+
+        let meta = cd_track_metadata(&chd_path);
+        for expected in [
+            "TRACK:1 TYPE:MODE1_RAW SUBTYPE:NONE FRAMES:170 PAD:0 PREGAP:0 PGTYPE:MODE1 PGSUB:NONE POSTGAP:0",
+            "TRACK:2 TYPE:AUDIO SUBTYPE:NONE FRAMES:44830 PAD:44680 PREGAP:0 PGTYPE:MODE1 PGSUB:NONE POSTGAP:0",
+            "TRACK:3 TYPE:MODE1_RAW SUBTYPE:NONE FRAMES:40 PAD:0 PREGAP:0 PGTYPE:MODE1 PGSUB:NONE POSTGAP:0",
+        ] {
+            assert!(meta.contains(expected), "missing {expected} in {meta}");
+        }
+        {
+            let handle = crate::disc::chd::reader::open_chd_sync(&chd_path).unwrap();
+            // The reference `createcd` 0.289 hashes for this fixture, so CI
+            // checks the frame order and audio swap without the binary.
+            assert_eq!(
+                hex::encode(handle.header.raw_sha1),
+                "be4a777be6e57c3cf28410e6d63dcef45ed3b6dc"
+            );
+            assert_eq!(
+                hex::encode(handle.header.sha1),
+                "03c5f4e76f4e0161f1813fc7e0f879d4f7ce92f0"
+            );
+        }
+
+        let out_cue = dir.join("restored.cue");
+        extract_from_chd(
+            &NoProgress,
+            chd_path,
+            out_cue.clone(),
+            None,
+            CancelToken::new(),
+        )
+        .await
+        .unwrap();
+        // Track 1 is its 20 frames plus track 2's 150-frame pregap, track 2
+        // is its 150 data frames, and track 3 is its 40 frames.
+        let bounds = [0, 170, 320, 360];
+        let restored = restored_bins(&out_cue).await;
+        assert_eq!(restored.len(), 3);
+        for (i, (_, bytes)) in restored.iter().enumerate() {
+            assert!(
+                bytes[..] == bin[bounds[i] * 2352..bounds[i + 1] * 2352],
+                "track {} bytes differ",
+                i + 1
+            );
+        }
+    }
+
+    /// The 150-frame pregap of track 2 moves to the end of track 1, and
+    /// track 2 is padded so the high-density area starts at LBA 45000.
+    #[tokio::test]
+    async fn gd_cue_three_track_layout() {
+        let dir = tempfile::tempdir().unwrap();
+        let (cue_path, bin) = write_gd_cue_three(dir.path());
+        assert_gd_cue_three_layout(dir.path(), cue_path, &bin).await;
+    }
+
+    /// The three-track bins back to back in one `game.bin`, split by INDEX
+    /// positions instead of FILE lines, lay out like the split bins.
+    #[tokio::test]
+    async fn gd_cue_shared_bin_matches_split_bins() {
+        let dir = tempfile::tempdir().unwrap();
+        let (cue_path, bin) = write_gd_cue_three(dir.path());
+        std::fs::write(dir.path().join("game.bin"), &bin).unwrap();
+        std::fs::write(
+            &cue_path,
+            r#"REM SINGLE-DENSITY AREA
+FILE "game.bin" BINARY
+  TRACK 01 MODE1/2352
+    INDEX 01 00:00:00
+  TRACK 02 AUDIO
+    INDEX 00 00:00:20
+    INDEX 01 00:02:20
+REM HIGH-DENSITY AREA
+  TRACK 03 MODE1/2352
+    INDEX 01 00:04:20
+"#,
+        )
+        .unwrap();
+        assert_gd_cue_three_layout(dir.path(), cue_path, &bin).await;
+    }
+
+    /// Each sheet the GD-ROM writer cannot lay out must fail with an error
+    /// `expected` matches, and must not leave a CHD behind.
+    async fn assert_gd_cue_rejected(
+        cue_path: PathBuf,
+        case: &str,
+        expected: impl Fn(&ChdError) -> bool,
+    ) {
+        let chd_path = cue_path.with_extension("chd");
+        let result = convert_to_chd(
+            &NoProgress,
+            cue_path,
+            chd_path.clone(),
+            ChdOptions::default(),
+            CancelToken::new(),
+        )
+        .await;
+        assert!(
+            matches!(&result, Err(err) if expected(err)),
+            "{case}: got {result:?}"
+        );
+        assert!(!chd_path.exists(), "{case}: wrote {}", chd_path.display());
+    }
+
+    #[tokio::test]
+    async fn gd_cue_rejects_unsupported_sheets() {
+        let dir = tempfile::tempdir().unwrap();
+        let (cue_path, _) = write_gd_cue(
+            dir.path(),
+            r#"REM SINGLE-DENSITY AREA
+FILE "track01.bin" BINARY
+  TRACK 01 MODE1/2352
+    INDEX 01 00:00:00
+FILE "track02.bin" BINARY
+  TRACK 02 AUDIO
+    INDEX 00 00:00:00
+    INDEX 01 00:02:00
+REM HIGH-DENSITY AREA
+FILE "track03.bin" BINARY
+  TRACK 03 MODE1/2352
+    INDEX 00 00:00:00
+    INDEX 01 00:02:00
+"#,
+            &[
+                ("track01.bin", 20),
+                ("track02.bin", 300),
+                ("track03.bin", 200),
+            ],
+        );
+        assert_gd_cue_rejected(cue_path, "pregap on first high-density track", |err| {
+            matches!(err, ChdError::UnsupportedGdCue(_))
+        })
+        .await;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (cue_path, _) = write_gd_cue(
+            dir.path(),
+            r#"REM SINGLE-DENSITY AREA
+FILE "track01.bin" BINARY
+  TRACK 01 MODE1/2352
+    INDEX 00 00:00:00
+    INDEX 01 00:02:00
+FILE "track02.bin" BINARY
+  TRACK 02 AUDIO
+    INDEX 00 00:00:00
+    INDEX 01 00:02:00
+REM HIGH-DENSITY AREA
+FILE "track03.bin" BINARY
+  TRACK 03 MODE1/2352
+    INDEX 01 00:00:00
+"#,
+            &[
+                ("track01.bin", 200),
+                ("track02.bin", 300),
+                ("track03.bin", 40),
+            ],
+        );
+        assert_gd_cue_rejected(cue_path, "pregap on track 1", |err| {
+            matches!(err, ChdError::UnsupportedGdCue(_))
+        })
+        .await;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (cue_path, _) = write_gd_cue(
+            dir.path(),
+            r#"REM SINGLE-DENSITY AREA
+FILE "track01.bin" BINARY
+  TRACK 01 MODE1/2352
+    INDEX 01 00:00:00
+FILE "track02.bin" BINARY
+  TRACK 02 AUDIO
+    PREGAP 00:02:00
+    INDEX 01 00:00:00
+REM HIGH-DENSITY AREA
+FILE "track03.bin" BINARY
+  TRACK 03 MODE1/2352
+    INDEX 01 00:00:00
+"#,
+            &[
+                ("track01.bin", 20),
+                ("track02.bin", 300),
+                ("track03.bin", 40),
+            ],
+        );
+        assert_gd_cue_rejected(cue_path, "PREGAP directive", |err| {
+            matches!(err, ChdError::UnsupportedGdCue(_))
+        })
+        .await;
+
+        // Sparse, so the 45001 frames of track 1 are never written.
+        let dir = tempfile::tempdir().unwrap();
+        let (cue_path, _) = write_gd_cue(
+            dir.path(),
+            r#"REM SINGLE-DENSITY AREA
+FILE "track01.bin" BINARY
+  TRACK 01 MODE1/2352
+    INDEX 01 00:00:00
+REM HIGH-DENSITY AREA
+FILE "track03.bin" BINARY
+  TRACK 03 MODE1/2352
+    INDEX 01 00:00:00
+"#,
+            &[("track03.bin", 40)],
+        );
+        std::fs::File::create(dir.path().join("track01.bin"))
+            .unwrap()
+            .set_len(45_001 * 2352)
+            .unwrap();
+        assert_gd_cue_rejected(cue_path, "single-density area past LBA 45000", |err| {
+            matches!(err, ChdError::UnsupportedGdCue(_))
+        })
+        .await;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (cue_path, _) = write_gd_cue(
+            dir.path(),
+            r#"REM SINGLE-DENSITY AREA
+FILE "track01.bin" BINARY
+  TRACK 01 MODE1/2352
+    INDEX 01 00:00:00
+FILE "track02.bin" BINARY
+  TRACK 02 AUDIO
+    INDEX 00 00:00:00
+    INDEX 01 00:02:00
+    POSTGAP 00:02:00
+REM HIGH-DENSITY AREA
+FILE "track03.bin" BINARY
+  TRACK 03 MODE1/2352
+    INDEX 01 00:00:00
+"#,
+            &[
+                ("track01.bin", 20),
+                ("track02.bin", 300),
+                ("track03.bin", 40),
+            ],
+        );
+        assert_gd_cue_rejected(cue_path, "POSTGAP on track 2", |err| {
+            matches!(err, ChdError::UnsupportedGdCue(_))
+        })
+        .await;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (cue_path, _) = write_gd_cue(
+            dir.path(),
+            r#"REM HIGH-DENSITY AREA
+FILE "track01.bin" BINARY
+  TRACK 01 MODE1/2352
+    INDEX 01 00:00:00
+REM HIGH-DENSITY AREA
+FILE "track02.bin" BINARY
+  TRACK 02 AUDIO
+    INDEX 00 00:00:00
+    INDEX 01 00:02:00
+REM HIGH-DENSITY AREA
+FILE "track03.bin" BINARY
+  TRACK 03 MODE1/2352
+    INDEX 01 00:00:00
+REM SINGLE-DENSITY AREA
+"#,
+            &[
+                ("track01.bin", 20),
+                ("track02.bin", 300),
+                ("track03.bin", 40),
+            ],
+        );
+        assert_gd_cue_rejected(cue_path, "no single-density track", |err| {
+            matches!(err, ChdError::UnsupportedGdCue(_))
+        })
+        .await;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (cue_path, _) = write_gd_cue(
+            dir.path(),
+            r#"REM SINGLE-DENSITY AREA
+FILE "track01.bin" BINARY
+  TRACK 01 MODE1/2352
+    INDEX 01 00:00:00
+FILE "track02.bin" BINARY
+  TRACK 02 AUDIO
+    INDEX 00 00:00:00
+    INDEX 01 00:02:00
+REM HIGH-DENSITY AREA
+FILE "track03.bin" BINARY
+  TRACK 03 MODE1/2352
+    INDEX 01 00:00:00
+"#,
+            &[
+                ("track01.bin", 20),
+                ("track02.bin", 150),
+                ("track03.bin", 40),
+            ],
+        );
+        assert_gd_cue_rejected(cue_path, "track 2 with only its pregap", |err| {
+            matches!(err, ChdError::EmptyCueTrack { track: 2 })
+        })
+        .await;
+    }
+
+    /// The cue without its single-density marker is not a GD-ROM layout,
+    /// so it still compresses to a CD CHD with CHT2 track entries.
+    #[tokio::test]
+    async fn gd_cue_needs_both_density_markers() {
+        let dir = tempfile::tempdir().unwrap();
+        let (cue_path, _) = write_gd_cue_three(dir.path());
+        let sheet = std::fs::read_to_string(&cue_path).unwrap();
+        std::fs::write(&cue_path, sheet.replace("REM SINGLE-DENSITY AREA\n", "")).unwrap();
+        let chd_path = dir.path().join("game.chd");
+        convert_to_chd(
+            &NoProgress,
+            cue_path,
+            chd_path.clone(),
+            ChdOptions::default(),
+            CancelToken::new(),
+        )
+        .await
+        .unwrap();
+
+        {
+            let handle = crate::disc::chd::reader::open_chd_sync(&chd_path).unwrap();
+            assert!(
+                handle
+                    .metadata
+                    .iter()
+                    .any(|m| m.tag == crate::disc::chd::models::CHD_METADATA_TAG_CD)
+            );
+        }
+        let meta = cd_track_metadata(&chd_path);
+        assert!(!meta.contains("PAD:"), "metadata: {meta}");
+    }
+
+    /// Runs the reference `createcd` on `cue_path` and our converter, then
+    /// requires the reference tool to verify our CHD and both CHDs to report
+    /// the same SHA1 and TRACK lines (two SHA1 lines plus one per track).
+    async fn assert_chdman_gd_cue_parity(
+        chdman: &std::ffi::OsStr,
+        dir: &std::path::Path,
+        cue_path: PathBuf,
+        tracks: usize,
+    ) {
+        let their_chd = dir.join("their.chd");
+        let status = std::process::Command::new(chdman)
+            .args(["createcd", "-i"])
+            .arg(&cue_path)
+            .arg("-o")
+            .arg(&their_chd)
+            .status()
+            .expect("run chdman createcd");
+        assert!(status.success(), "chdman createcd failed");
+
+        let our_chd = dir.join("our.chd");
+        convert_to_chd(
+            &NoProgress,
+            cue_path,
+            our_chd.clone(),
+            ChdOptions::default(),
+            CancelToken::new(),
+        )
+        .await
+        .unwrap();
+        let status = std::process::Command::new(chdman)
+            .args(["verify", "-i"])
+            .arg(&our_chd)
+            .status()
+            .expect("run chdman verify");
+        assert!(status.success(), "chdman rejected our GD-ROM CHD");
+
+        let info_lines = |path: &std::path::Path| -> Vec<String> {
+            let out = std::process::Command::new(chdman)
+                .args(["info", "-v", "-i"])
+                .arg(path)
+                .output()
+                .expect("run chdman info");
+            assert!(out.status.success(), "chdman info failed");
+            let lines: Vec<String> = String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .filter(|l| l.contains("SHA1") || l.contains("TRACK:"))
+                .map(str::to_string)
+                .collect();
+            assert_eq!(lines.len(), tracks + 2, "{lines:?}");
+            lines
+        };
+        assert_eq!(info_lines(&their_chd), info_lines(&our_chd));
+    }
+
+    /// Set ROMCONVERTO_CHDMAN to the binary path to enable.
+    #[tokio::test]
+    async fn chdman_gd_cue_parity() {
+        let Some(chdman) = std::env::var_os("ROMCONVERTO_CHDMAN") else {
+            return;
+        };
+        let five_dir = tempfile::tempdir().unwrap();
+        let (five, _) = write_gd_cue_five(five_dir.path());
+        assert_chdman_gd_cue_parity(&chdman, five_dir.path(), five, 5).await;
+
+        let three_dir = tempfile::tempdir().unwrap();
+        let (three, _) = write_gd_cue_three(three_dir.path());
+        assert_chdman_gd_cue_parity(&chdman, three_dir.path(), three, 3).await;
     }
 
     use crate::disc::laserdisc::avi::test_fixtures::{

@@ -103,9 +103,9 @@ impl ChdWriter {
         )
     }
 
-    /// GD-ROM writer for a `.gdi` track set: `CHGD` track metadata and a
-    /// stream whose tracks end in the zero pad frames for each
-    /// inter-track gap that `tracks` describe.
+    /// GD-ROM writer for a `.gdi` track set or a GD-ROM `.cue` sheet:
+    /// `CHGD` track metadata and a stream whose tracks end in the zero
+    /// pad frames for each inter-track gap that `tracks` describe.
     pub fn create_gdrom(
         file: std::fs::File,
         tracks: &[GdTrack],

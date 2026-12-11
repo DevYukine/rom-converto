@@ -202,6 +202,7 @@ Every file is hashed on its decoded inner stream, not the compressed container b
 
 - GCZ, WIA, and NKit containers are detected by content, so a renamed file still verifies correctly.
 - Multi-track discs check every track.
+- A GD-ROM CHD made from a [Redump](http://redump.org/) Dreamcast `.cue` moves each pregap to the end of the previous track, so the tracks next to a pregap do not verify one by one. See [Extracting a GD-ROM CHD](consoles/cd-dvd.md#chd).
 - `.nsz` and `.xcz` have no inner hasher. They are reported as `unsupported` while the run continues.
 
 When any file reports `unsupported`, `verify` and `scan` print one warning per run. It explains that compressed Switch containers (`.nsz`, `.xcz`) need `nx decompress` first, which needs a `prod.keys` file.

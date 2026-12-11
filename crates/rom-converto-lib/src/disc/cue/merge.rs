@@ -353,6 +353,7 @@ mod tests {
                 })
                 .collect(),
             tracks,
+            high_density_start: None,
         }
     }
 

@@ -421,7 +421,7 @@ export const compressOps: OpDef[] = [
 				],
 				hint: "Auto picks CD for .cue and .gdi, probes CD vs DVD from an .iso, or LD for .avi input. Override only when detection is wrong.",
 				tooltip:
-					"CD mode writes CD-style CHDs: every track of a .cue, a GD-ROM layout from a .gdi, or a single MODE1/2048 track from a CD-media .iso (PS1, PS2 CD). DVD mode writes DVD-style CHDs (PS2 DVD, PSP, PS3). LD mode writes a LaserDisc CHD from an .avi rip.",
+					"CD mode writes CD-style CHDs: every track of a .cue, a GD-ROM layout from a .gdi or a Redump Dreamcast .cue, or a single MODE1/2048 track from a CD-media .iso (PS1, PS2 CD). DVD mode writes DVD-style CHDs (PS2 DVD, PSP, PS3). LD mode writes a LaserDisc CHD from an .avi rip.",
 			},
 			{
 				kind: "number",

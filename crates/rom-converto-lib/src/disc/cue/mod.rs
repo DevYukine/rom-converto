@@ -32,21 +32,26 @@ impl CueParser {
     }
 
     /// Parses a CUE sheet from a buffered reader, handling `FILE`, `TRACK`,
-    /// `INDEX`, `PREGAP`, and `POSTGAP` directives; `REM` lines and blank
-    /// lines are skipped. Retains track metadata but not the complete text.
+    /// `INDEX`, `PREGAP`, and `POSTGAP` directives plus the `REM
+    /// SINGLE-DENSITY AREA` and `REM HIGH-DENSITY AREA` markers of a
+    /// GD-ROM sheet; other `REM` lines and blank lines are skipped.
+    /// Retains track metadata but not the complete text.
     pub fn parse_reader<R: BufRead>(&self, mut reader: R) -> CueResult<CueSheet> {
         let mut cue_sheet = CueSheet {
             files: Vec::new(),
             tracks: Vec::new(),
+            high_density_start: None,
         };
 
         let mut current_track: Option<Track> = None;
+        let mut single_density = false;
+        let mut high_density = false;
 
         while let Some(line) = bounded_line::read_line(&mut reader)? {
             // Notepad writes a UTF-8 BOM before the first line.
             let line = line.trim_start_matches('\u{feff}').trim();
 
-            if line.is_empty() || line.starts_with("REM") {
+            if line.is_empty() {
                 continue;
             }
 
@@ -56,6 +61,11 @@ impl CueParser {
             }
 
             match parts[0] {
+                "REM" => match parts[1..] {
+                    ["SINGLE-DENSITY", "AREA", ..] => single_density = true,
+                    ["HIGH-DENSITY", "AREA", ..] => high_density = true,
+                    _ => {}
+                },
                 "FILE" => {
                     if let Some(track) = current_track.take() {
                         cue_sheet.tracks.push(track);
@@ -96,6 +106,9 @@ impl CueParser {
                     let number = parts[1].parse::<u8>()?;
                     let track_type = self.parse_track_type(parts[2])?;
 
+                    if high_density && cue_sheet.high_density_start.is_none() {
+                        cue_sheet.high_density_start = Some(cue_sheet.tracks.len());
+                    }
                     current_track = Some(Track {
                         number,
                         track_type,
@@ -138,6 +151,9 @@ impl CueParser {
 
         if let Some(track) = current_track {
             cue_sheet.tracks.push(track);
+        }
+        if !single_density {
+            cue_sheet.high_density_start = None;
         }
 
         Ok(cue_sheet)
@@ -432,6 +448,43 @@ mod tests {
                 expected_msf.frames
             )
         );
+    }
+
+    /// Redump Dreamcast sheet: two single-density tracks, then one
+    /// high-density track.
+    const GD_SHEET: &str = "REM SINGLE-DENSITY AREA\n\
+                            FILE \"track01.bin\" BINARY\n\
+                            TRACK 01 MODE1/2352\n\
+                            INDEX 01 00:00:00\n\
+                            FILE \"track02.bin\" BINARY\n\
+                            TRACK 02 AUDIO\n\
+                            INDEX 00 00:00:00\n\
+                            INDEX 01 00:02:00\n\
+                            REM HIGH-DENSITY AREA\n\
+                            FILE \"track03.bin\" BINARY\n\
+                            TRACK 03 MODE1/2352\n\
+                            INDEX 01 00:00:00\n";
+
+    #[test]
+    fn density_area_markers_set_the_high_density_start() {
+        let sheet = parser().parse_bytes(GD_SHEET.as_bytes()).unwrap();
+        assert_eq!(sheet.high_density_start, Some(2));
+        assert_eq!(sheet.tracks.len(), 3);
+    }
+
+    #[test]
+    fn high_density_start_needs_both_markers() {
+        let unmarked = GD_SHEET
+            .replace("REM SINGLE-DENSITY AREA\n", "")
+            .replace("REM HIGH-DENSITY AREA\n", "");
+        let high_only = GD_SHEET.replace("REM SINGLE-DENSITY AREA\n", "");
+        let single_only = GD_SHEET.replace("REM HIGH-DENSITY AREA\n", "");
+        let no_track_after_high =
+            GD_SHEET.replace("REM HIGH-DENSITY AREA\n", "") + "REM HIGH-DENSITY AREA\n";
+        for text in [unmarked, high_only, single_only, no_track_after_high] {
+            let sheet = parser().parse_bytes(text.as_bytes()).unwrap();
+            assert_eq!(sheet.high_density_start, None, "{text}");
+        }
     }
 
     #[test]

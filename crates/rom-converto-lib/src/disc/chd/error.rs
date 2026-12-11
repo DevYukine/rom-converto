@@ -85,6 +85,11 @@ pub enum ChdError {
     #[error("no tracks are defined in the CUE sheet")]
     NoTrackInCueSheet,
 
+    /// A cue sheet with both GD-ROM density-area markers whose tracks
+    /// cannot be laid out as a GD-ROM.
+    #[error("unsupported GD-ROM cue sheet: {0}")]
+    UnsupportedGdCue(String),
+
     /// A `.gdi` sheet that cannot be read or does not describe a
     /// complete, in-order track list.
     #[error("invalid gdi sheet: {0}")]

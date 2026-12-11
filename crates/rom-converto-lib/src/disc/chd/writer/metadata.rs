@@ -306,6 +306,7 @@ mod tests {
                 postgap: postgap.map(Msf::from_lba),
                 file_index: 0,
             }],
+            high_density_start: None,
         }
     }
 

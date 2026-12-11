@@ -1,13 +1,14 @@
 //! GD-ROM track layout from a `.gdi` sheet: the per-track frame counts
 //! and the zero padding between tracks that the reference `parse_gdi`
-//! derives, plus the sector stream the CD writer ingests. The
-//! [`TrackChain`] ingest reader also serves the `.cue` compression
-//! path.
+//! derives, plus the sector stream the CD writer ingests. A Redump
+//! `.cue` sheet with GD-ROM density-area markers gets the same layout
+//! from [`cue_gd_layout`]. The [`TrackChain`] ingest reader also serves
+//! the `.cue` compression path.
 
 use crate::disc::cd::{IO_BUFFER_SIZE, MAX_TRACKS, SECTOR_SIZE};
 use crate::disc::chd::error::{ChdError, ChdResult};
 use crate::disc::chd::reader::cue_generator::MAX_TRACK_FRAMES;
-use crate::disc::cue::models::TrackType;
+use crate::disc::cue::models::{CueSheet, TrackType};
 use crate::sega::katana::{GdiIndex, GdiTrack};
 use std::io::Read;
 use std::path::PathBuf;
@@ -15,6 +16,9 @@ use std::path::PathBuf;
 /// A GD-ROM ends near LBA 549,150; the cap keeps a bogus LBA from
 /// turning into a huge padding run.
 const MAX_GDI_LBA: u64 = 600_000;
+
+/// LBA of the first high-density track on a GD-ROM.
+const HIGH_DENSITY_LBA: u32 = 45_000;
 
 /// Rejects a sheet whose track list is empty, declares more entries
 /// than a disc can hold, or disagrees with its declared count, before
@@ -43,14 +47,14 @@ pub(crate) fn check_track_count(index: &GdiIndex) -> ChdResult<()> {
 pub(crate) struct GdTrack {
     pub number: u32,
     pub track_type: TrackType,
-    /// Frames recorded in `FRAMES:`: the file's sectors plus `pad_frames`.
+    /// Frames recorded in `FRAMES:`: the source frames plus `pad_frames`.
     pub frames: u32,
-    /// Zero frames appended so the next track starts at its sheet LBA.
+    /// Zero frames appended so the next track starts at its disc LBA.
     pub pad_frames: u32,
 }
 
 impl GdTrack {
-    /// Frames read from the track file.
+    /// Frames read from the ingest stream for this track.
     pub fn source_frames(&self) -> u32 {
         self.frames - self.pad_frames
     }
@@ -146,6 +150,96 @@ pub(crate) fn gd_layout(files: &[(&GdiTrack, u64)]) -> ChdResult<Vec<GdTrack>> {
             frames,
             pad_frames: 0,
         });
+    }
+    Ok(tracks)
+}
+
+/// Lays out a GD-ROM `.cue` sheet the way the reference cue parser
+/// does. `frames` holds each track's frames under the normal cue rules
+/// ([`track_frames`](crate::disc::chd::writer::metadata::track_frames))
+/// and `high_density_start` indexes the first high-density track in
+/// `sheet.tracks`. A track's stored pregap (INDEX 00 to INDEX 01) is
+/// the leading sectors of its data, so those frames move to the end of
+/// the track before it. The last single-density track is then padded
+/// with zero frames, recorded as `PAD:`, so the high-density area
+/// starts at LBA 45000.
+///
+/// # Errors
+/// [`ChdError::UnsupportedGdCue`] when no track precedes the
+/// high-density area, a track has a `PREGAP` or `POSTGAP` line, track 1
+/// or the first high-density track stores a pregap, the single-density
+/// area ends past LBA 45000, or the tracks end beyond any GD-ROM;
+/// [`ChdError::EmptyCueTrack`] when a track has no frames beyond its
+/// pregap.
+pub(crate) fn cue_gd_layout(
+    sheet: &CueSheet,
+    high_density_start: usize,
+    frames: &[u32],
+) -> ChdResult<Vec<GdTrack>> {
+    if high_density_start == 0 {
+        return Err(ChdError::UnsupportedGdCue(
+            "no track precedes the high-density area".to_string(),
+        ));
+    }
+
+    let mut tracks: Vec<GdTrack> = Vec::with_capacity(frames.len());
+    for (i, (track, &frames)) in sheet.tracks.iter().zip(frames).enumerate() {
+        if track.pregap.is_some() || track.postgap.is_some() {
+            return Err(ChdError::UnsupportedGdCue(format!(
+                "track {} has a PREGAP or POSTGAP line",
+                track.number
+            )));
+        }
+        let pregap = track.stored_pregap().unwrap_or(0);
+        // Track 1 has no track before it to take the pregap frames, and
+        // the padded track would hold them after its pad.
+        if pregap > 0 && (i == 0 || i == high_density_start) {
+            return Err(ChdError::UnsupportedGdCue(format!(
+                "track {} has a pregap (INDEX 00 before INDEX 01)",
+                track.number
+            )));
+        }
+        let Some(own) = frames.checked_sub(pregap).filter(|&own| own > 0) else {
+            return Err(ChdError::EmptyCueTrack {
+                track: track.number,
+            });
+        };
+        // Saturating is enough: the disc-end cap below rejects the result.
+        if let Some(prev) = tracks.last_mut() {
+            prev.frames = prev.frames.saturating_add(pregap);
+        }
+        if i == high_density_start {
+            let end: u64 = tracks.iter().map(|t| u64::from(t.frames)).sum();
+            let pad = u64::from(HIGH_DENSITY_LBA)
+                .checked_sub(end)
+                .ok_or_else(|| {
+                    ChdError::UnsupportedGdCue(format!(
+                        "the single-density area ends at LBA {end}, past the \
+                         high-density start at LBA {HIGH_DENSITY_LBA}"
+                    ))
+                })?;
+            // Both the pad and the track's frames are bounded by
+            // HIGH_DENSITY_LBA, so neither the cast nor the sum overflows.
+            let pad = pad as u32;
+            if let Some(last) = tracks.last_mut() {
+                last.frames += pad;
+                last.pad_frames = pad;
+            }
+        }
+        tracks.push(GdTrack {
+            number: u32::from(track.number),
+            track_type: track.track_type,
+            frames: own,
+            pad_frames: 0,
+        });
+    }
+    // Bin sizes set the frame counts, so this cap is what bounds the
+    // writer's per-frame maps and keeps every track inside the CHD limit.
+    let end: u64 = tracks.iter().map(|t| u64::from(t.frames)).sum();
+    if end > MAX_GDI_LBA {
+        return Err(ChdError::UnsupportedGdCue(format!(
+            "the tracks end at LBA {end}, beyond any GD-ROM"
+        )));
     }
     Ok(tracks)
 }
@@ -368,6 +462,33 @@ mod tests {
             ),
             Err(ChdError::InvalidGdi(_))
         ));
+    }
+
+    /// Frame counts come straight from bin sizes, so the cap has to hold
+    /// without any large file: a disc past the GD-ROM end and a pregap
+    /// move that saturates the previous track both fail cleanly.
+    #[test]
+    fn cue_layout_caps_the_disc_end() {
+        let sheet = crate::disc::cue::CueParser::new("game.cue")
+            .parse_bytes(
+                b"REM SINGLE-DENSITY AREA\n\
+                  FILE \"t1.bin\" BINARY\n TRACK 01 MODE1/2352\n INDEX 01 00:00:00\n\
+                  FILE \"t2.bin\" BINARY\n TRACK 02 AUDIO\n INDEX 00 00:00:00\n INDEX 01 00:02:00\n\
+                  REM HIGH-DENSITY AREA\n\
+                  FILE \"t3.bin\" BINARY\n TRACK 03 MODE1/2352\n INDEX 01 00:00:00\n\
+                  FILE \"t4.bin\" BINARY\n TRACK 04 AUDIO\n INDEX 00 00:00:00\n INDEX 01 00:02:00\n",
+            )
+            .unwrap();
+        let tracks = cue_gd_layout(&sheet, 2, &[20, 300, 40, 200]).unwrap();
+        let frames: Vec<(u32, u32)> = tracks.iter().map(|t| (t.frames, t.pad_frames)).collect();
+        assert_eq!(frames, [(170, 0), (44830, 44680), (190, 0), (50, 0)]);
+
+        for frames in [[20, 300, 600_000, 200], [20, 300, u32::MAX, 200]] {
+            assert!(matches!(
+                cue_gd_layout(&sheet, 2, &frames),
+                Err(ChdError::UnsupportedGdCue(_))
+            ));
+        }
     }
 
     #[test]

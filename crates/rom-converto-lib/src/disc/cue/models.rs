@@ -11,6 +11,10 @@ const PREGAP_INDEX: u8 = 0;
 pub struct CueSheet {
     pub files: Vec<CueFile>,
     pub tracks: Vec<Track>,
+    /// Index into `tracks` of the first track after the first `REM
+    /// HIGH-DENSITY AREA` line, set only when the sheet also has a `REM
+    /// SINGLE-DENSITY AREA` line (a Redump Dreamcast GD-ROM sheet).
+    pub high_density_start: Option<usize>,
 }
 
 /// One `FILE` entry in a CUE sheet.

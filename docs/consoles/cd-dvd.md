@@ -27,7 +27,7 @@ The media type is detected from the input. The same command handles PS1, PS2, Sa
 
 ### Convert BIN/CUE to CHD
 
-Run `chd compress` on the `.cue` sheet to write a CD-mode CHD. This covers PS1, Saturn and Sega CD discs.
+Run `chd compress` on the `.cue` sheet to write a CD-mode CHD. This covers PS1, Saturn and Sega CD discs. A [Redump](http://redump.org/) Dreamcast `.cue` becomes a GD-ROM CHD instead. See [Convert a Dreamcast GDI to CHD](#convert-a-dreamcast-gdi-to-chd).
 
 ```sh
 # Compress a CD image to game.chd
@@ -50,14 +50,17 @@ To compress a PS3 ISO to CHD, see [Compress a PS3 ISO to CHD](playstation.md#com
 
 ### Convert a Dreamcast GDI to CHD
 
-Run `chd compress` on the `.gdi` set to write a GD-ROM CHD. The CHD stores CHGD track metadata. Flycast and other Dreamcast emulators that load CHD read it.
+Run `chd compress` on the `.gdi` set or on a Redump `.cue` sheet to write a GD-ROM CHD. A Redump Dreamcast sheet marks its two disc areas with `REM SINGLE-DENSITY AREA` and `REM HIGH-DENSITY AREA` lines. The CHD stores CHGD track metadata. Flycast and other Dreamcast emulators that load CHD read it.
 
 > [!WARNING]
-> Compressing a `.cue` whose data track carries the Dreamcast IP.BIN signature into a CD-mode CHD prints a warning. Some cores only boot Dreamcast from a GDI-based image, so convert from the `.gdi` set instead. Extracting a GD-ROM CHD does not give the `.gdi` set back, so keep the original set. See [Extracting a GD-ROM CHD](#chd).
+> A `.cue` without those two lines becomes a CD-mode CHD. If its data track carries the Dreamcast IP.BIN signature, `chd compress` prints a warning. Some cores only boot Dreamcast from a GD-ROM image, so convert from the `.gdi` set or the Redump `.cue` instead. Extracting a GD-ROM CHD gives back neither the `.gdi` set nor the Redump `.cue`, so keep the original set. See [Extracting a GD-ROM CHD](#chd).
 
 ```sh
 # Compress a Dreamcast GDI set to a GD-ROM CHD
 rom-converto chd compress game.gdi
+
+# Compress a Redump Dreamcast cue sheet to a GD-ROM CHD
+rom-converto chd compress game.cue
 ```
 
 ### Convert a LaserDisc AVI to CHD
@@ -177,7 +180,7 @@ For compressing a PS3 ISO to CHD in the app, see [PS3 to CHD](playstation.md#ps3
 
 The mode follows the input:
 
-- A `.cue` input makes a CD CHD.
+- A `.cue` input makes a CD CHD. A Redump Dreamcast `.cue` makes a GD-ROM CHD.
 - A suitable `.iso` input is probed as CD or DVD.
 - A `.gdi` set is written as a GD-ROM CHD (CHGD track metadata).
 - An `.avi` selects LaserDisc.
@@ -188,9 +191,10 @@ A decrypted PS3 `.iso` is written as a DVD-mode CHD. The PS3 rules, including `-
 
 `info` reads CHD versions 1 through 5 and shows stored legacy hashes. `chd migrate` upgrades supported v1 to v4 files to v5. `extract`, `verify` and `to-cso` require v5, so migrate older files first. See [Notes on `migrate`](#notes-on-migrate).
 
-Extracting a GD-ROM CHD writes a cue sheet with one bin per track, not a `.gdi`. Keep the original `.gdi` set. The extraction loses layout:
+Extracting a GD-ROM CHD writes a cue sheet with one bin per track, not a `.gdi` or the Redump `.cue`. Keep the original set. The extraction loses layout:
 
 - It drops the inter-track gaps (stored as `PAD:` frames at the end of the preceding track). The extracted set no longer has the high-density layout at LBA 45000.
+- For a CHD made from a Redump `.cue`, each track's pregap sits at the end of the previous track. The extracted bins differ from the originals, so their per-track hashes do not match the Redump ones.
 - Compressing that cue again gives a plain CD CHD, not a GD-ROM one.
 - A set whose data track uses 2048-byte sectors extracts to a MODE1/2048 cue. CD-mode compression rejects it.
 
@@ -239,14 +243,20 @@ rom-converto chd <SUBCOMMAND> <INPUT> [OUTPUT]
 
 #### Notes on `compress`
 
-- `compress` probes the media type from the image. A `.cue` is CD mode. An `.iso` is CD or DVD mode depending on the detected console. An `.avi` is LD mode.
+- `compress` probes the media type from the image. A `.cue` is CD mode, or GD-ROM for a Redump Dreamcast sheet. An `.iso` is CD or DVD mode depending on the detected console. An `.avi` is LD mode.
 - The mode is picked automatically, so the `chdman` createcd and createdvd commands cannot be mixed up.
 - A decrypted PS3 ISO is DVD mode. The PS3 rules (RPCS3 support, `--decrypt`, 3k3y images, memory use) are on [PlayStation](playstation.md#ps3-iso-to-chd-rules).
 - A `.gdi` set becomes a GD-ROM CHD (see [Convert a Dreamcast GDI to CHD](#convert-a-dreamcast-gdi-to-chd)). Each track file is read up to its last whole sector. Data tracks may use 2352- or 2048-byte sectors.
 - The gaps between tracks, including the jump to the high-density area at LBA 45000, are stored as zero padding. The output matches chdman createcd 0.289 on the same `.gdi`. Other releases can lay the gaps out differently.
+- A Redump Dreamcast `.cue` is a GD-ROM CHD only when it has both the `REM SINGLE-DENSITY AREA` and the `REM HIGH-DENSITY AREA` line. Each track's INDEX 00 pregap moves to the end of the previous track. The last single-density track is padded so the high-density area starts at LBA 45000. With one bin per track, the output matches chdman createcd 0.289 on the same `.cue`.
+- Such a sheet is rejected when one of these holds. Redump sheets have none of them.
+  - Track 1 or the first high-density track has an INDEX 00 pregap.
+  - A track uses PREGAP or POSTGAP, or has no frames after its pregap.
+  - No track comes before the high-density area.
+  - The single-density area runs past LBA 45000.
 - LD mode always writes an avhuff-compressed CHD. It does not accept `--codecs`, `--level` or `--hunk-size`, since the AVI fixes the codec and per-field hunk size.
 - The AVI must hold uncompressed 4:2:2 video (YUY2, UYVY or VYUY) with 8- or 16-bit PCM audio. A compressed video codec such as HuffYUV is rejected, and the error names the codec found.
-- A `.cue` with the Dreamcast IP.BIN signature prints an advisory warning in CD mode. See [Convert a Dreamcast GDI to CHD](#convert-a-dreamcast-gdi-to-chd).
+- A `.cue` without the GD-ROM area lines whose data track carries the Dreamcast IP.BIN signature prints an advisory warning in CD mode. See [Convert a Dreamcast GDI to CHD](#convert-a-dreamcast-gdi-to-chd).
 
 #### Notes on `migrate`
 
