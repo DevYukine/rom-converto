@@ -85,7 +85,7 @@ rom-converto psx to-pbp game.chd game.pbp
 
 ### Build a multi-disc PS1 EBOOT.PBP
 
-Pass an `.m3u` playlist of 2 to 5 discs to `psx to-pbp`. You get one EBOOT with **Switch Discs** in the HOME menu when the discs fit in 4 GiB and the build has embedded keys. Otherwise each disc becomes its own EBOOT. See [Multi-disc sets](#multi-disc-sets).
+Pass an `.m3u` playlist of 2 to 5 discs to `psx to-pbp`. You get one EBOOT with **Switch Discs** in the HOME menu when the discs fit in 4 GiB and the build has embedded keys or a `psp.keys` that holds `psp_pops_multidisc_table`. Otherwise each disc becomes its own EBOOT, and the warning says why. See [Multi-disc sets](#multi-disc-sets).
 
 ```sh
 # Build one EBOOT from a playlist of discs
@@ -351,7 +351,7 @@ rom-converto psx to-pbp <INPUT> [OUTPUT] [--compression deflate|stored] [--title
 - `INPUT` is a `.cue` with raw 2352-byte sectors, a CD-mode `.chd`, or an `.m3u` playlist of either. A playlist entry is relative to the playlist's folder (`..` included) or an absolute path.
 - A cue or CHD may sit inside an archive. A playlist may not, since only one member and a cue sheet's tracks are extracted from an archive.
 - It writes one game folder per EBOOT, named after the disc ID, into the folder `OUTPUT` (default `<INPUT>_psp` next to the input). Copy those folders into `PSP/GAME` on the Memory Stick, or pass `PSP/GAME` as `OUTPUT` to write there directly.
-- An `OUTPUT` ending in `.pbp` that is not a folder is written as that one file, for a tool that places the EBOOT itself. The PSP only runs it as `EBOOT.PBP` in a folder of its own. A set that needs one EBOOT per disc is refused for an output file.
+- An `OUTPUT` ending in `.pbp` that is not a folder is written as that one file, for a tool that places the EBOOT itself. The PSP only runs it as `EBOOT.PBP` in a folder of its own. A set that needs one EBOOT per disc is refused for an output file. The error says why: more than 5 discs, no multi-disc table (it names the key to add), or over 4 GiB.
 - `--on-conflict` applies to this game's EBOOTs, not to the folder, so other games in it are never a conflict. `skip` keeps the game's existing EBOOT, `error` refuses it, and `overwrite` replaces it. `overwrite-invalid` acts as `skip`, since an EBOOT is not verified. The folder is never emptied.
 - Images may be PNG or JPEG files up to 8192 pixels on a side. A PNG already at the listed size and under 1 MiB is kept as it is. Any other image is scaled to fit, keeping its aspect ratio, and centred. It sits on a transparent icon, or on black for the two full-screen images.
 - Multi-disc playlists follow [Multi-disc sets](#multi-disc-sets).

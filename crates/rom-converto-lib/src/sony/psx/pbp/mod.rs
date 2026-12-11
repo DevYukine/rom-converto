@@ -150,8 +150,10 @@ async fn build_eboots(
         spawn_blocking_with_progress(progress, move |_| check_inputs(sources, &options)).await?
     };
     let discs = checked.inputs.len();
-    if is_file_output(output) && !shares_one_eboot(discs, table.is_some()) {
-        return Err(PsxPbpError::NeedsOutputFolder { discs });
+    if is_file_output(output)
+        && let Some(split) = Split::before_reading(discs, table.is_some())
+    {
+        return Err(split.refusal(discs));
     }
     if let Some(existing) = existing_eboot(output, &checked.ids[0], discs) {
         match options.existing {
@@ -334,10 +336,51 @@ pub fn is_file_output(output: &Path) -> bool {
     ends_in_name && has_ext(output, "pbp") && !output.is_dir()
 }
 
-/// Whether `discs` discs go in one EBOOT, which more than one do only with
-/// the multi-disc table. One that would pass 4 GiB is still split later.
-fn shares_one_eboot(discs: usize, has_table: bool) -> bool {
-    discs == 1 || (has_table && (2..=MAX_DISCS).contains(&discs))
+/// Why a set's discs cannot share one EBOOT.
+#[derive(Debug, PartialEq, Eq)]
+enum Split {
+    /// More discs than one EBOOT holds.
+    TooManyDiscs,
+    /// No multi-disc table: the build has none and no key file supplied it.
+    NoTable,
+    /// The one EBOOT could pass the 4 GiB a FAT32 file can hold.
+    OverFat32 { size: u64 },
+}
+
+impl Split {
+    /// Why `discs` discs cannot share one EBOOT, before their size is known,
+    /// or `None` when they can.
+    fn before_reading(discs: usize, has_table: bool) -> Option<Self> {
+        if discs > MAX_DISCS {
+            Some(Self::TooManyDiscs)
+        } else if discs > 1 && !has_table {
+            Some(Self::NoTable)
+        } else {
+            None
+        }
+    }
+
+    /// The error for an output file, which cannot hold one EBOOT per disc.
+    fn refusal(self, discs: usize) -> PsxPbpError {
+        match self {
+            Self::TooManyDiscs => PsxPbpError::NeedsOutputFolder { discs },
+            Self::NoTable => PsxPbpError::NoMultidiscTable { discs },
+            Self::OverFat32 { size } => PsxPbpError::DiscsExceedFat32 { discs, size },
+        }
+    }
+
+    /// Why the discs fall back to one EBOOT each, for the warning.
+    fn reason(&self) -> String {
+        match self {
+            Self::TooManyDiscs => format!("one EBOOT holds at most {MAX_DISCS} discs"),
+            Self::NoTable => "no key file supplied psp_pops_multidisc_table; add it to psp.keys \
+                              for one EBOOT with Switch Discs, see docs/keys.md"
+                .to_string(),
+            Self::OverFat32 { .. } => {
+                "together they could pass the 4 GiB a FAT32 file can hold".to_string()
+            }
+        }
+    }
 }
 
 /// The EBOOT a build of `input` into `output` would meet, if any: the
@@ -464,9 +507,14 @@ fn build(
         encoding,
         assets: &assets,
     };
-    let fits_one = shares_one_eboot(discs.len(), table.is_some())
-        && (discs.len() == 1 || together.max_size()? <= FAT32_MAX_FILE);
-    if fits_one {
+    let split = match Split::before_reading(discs.len(), table.is_some()) {
+        None if discs.len() > 1 => {
+            let size = together.max_size()?;
+            (size > FAT32_MAX_FILE).then_some(Split::OverFat32 { size })
+        }
+        split => split,
+    };
+    let Some(split) = split else {
         if discs.len() > 1 {
             log::info!(
                 "{} discs in one EBOOT; switch discs from the HOME menu",
@@ -479,15 +527,16 @@ fn build(
             output.join(first_id.sfo()).join("EBOOT.PBP")
         };
         return publish(vec![(together, path)], existing, progress, cancel);
-    }
+    };
     if file_output {
-        return Err(PsxPbpError::NeedsOutputFolder { discs: discs.len() });
+        return Err(split.refusal(discs.len()));
     }
 
     progress.warn(&format!(
-        "{} discs as one EBOOT each, sharing one memory card; save before a disc change, \
-         then start the next disc's EBOOT",
-        discs.len()
+        "{} discs as one EBOOT each ({}), sharing one memory card; save before a disc \
+         change, then start the next disc's EBOOT",
+        discs.len(),
+        split.reason()
     ));
     // The base title gives way so every disc keeps its suffix in the SFO
     // TITLE slot, which ends in a NUL.
@@ -633,6 +682,7 @@ mod tests {
 
     use super::disc::test_fixtures::{ps1_data_track, write_disc};
     use super::*;
+    use crate::nintendo::nx::test_fixtures::WarnRecorder;
     use crate::sony::psp::pbp::{DATA_PSAR, ICON0_PNG, PARAM_SFO, PIC1_PNG, Pbp};
     use crate::sony::psp::{PsarKind, read_info};
     use crate::util::NoProgress;
@@ -882,7 +932,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_output_file_is_refused_for_discs_that_need_an_eboot_each() {
+    async fn an_output_file_without_the_multidisc_table_is_refused_naming_the_key() {
         let dir = tempfile::tempdir().unwrap();
         let (m3u, _, _) = two_disc_playlist(dir.path());
         let file = dir.path().join("served/game.pbp");
@@ -899,10 +949,87 @@ mod tests {
         .unwrap_err();
 
         assert!(
-            matches!(err, PsxPbpError::NeedsOutputFolder { discs: 2 }),
+            matches!(err, PsxPbpError::NoMultidiscTable { discs: 2 }),
             "{err}"
         );
+        let message = err.to_string();
+        assert!(
+            message.contains("psp_pops_multidisc_table") && message.contains("psp.keys"),
+            "{message}"
+        );
         assert!(!file.parent().unwrap().exists());
+    }
+
+    #[tokio::test]
+    async fn the_per_disc_fallback_warns_which_key_gives_one_eboot() {
+        let dir = tempfile::tempdir().unwrap();
+        let (m3u, _, _) = two_disc_playlist(dir.path());
+        let progress = WarnRecorder::default();
+
+        let written = build_eboots(
+            &progress,
+            &m3u,
+            &dir.path().join("out"),
+            &PbpOptions::default(),
+            None,
+            CancelToken::new(),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(written.len(), 2);
+        let warnings = progress.warnings.lock().unwrap();
+        println!("warnings: {warnings:?}");
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.contains("one EBOOT each") && w.contains("psp_pops_multidisc_table")),
+            "{warnings:?}"
+        );
+    }
+
+    #[test]
+    fn discs_split_for_the_first_reason_that_applies() {
+        let cases = [
+            (1, false, None),
+            (2, true, None),
+            (MAX_DISCS, true, None),
+            (2, false, Some(Split::NoTable)),
+            (MAX_DISCS, false, Some(Split::NoTable)),
+            (MAX_DISCS + 1, true, Some(Split::TooManyDiscs)),
+            (MAX_DISCS + 1, false, Some(Split::TooManyDiscs)),
+        ];
+        for (discs, has_table, expected) in cases {
+            assert_eq!(
+                Split::before_reading(discs, has_table),
+                expected,
+                "{discs} discs, table {has_table}"
+            );
+        }
+    }
+
+    #[test]
+    fn each_split_refuses_an_output_file_with_its_own_cause() {
+        let size = FAT32_MAX_FILE + 1;
+        let refusals = [
+            (Split::TooManyDiscs, "at most 5"),
+            (Split::NoTable, "psp_pops_multidisc_table"),
+            (Split::OverFat32 { size }, "4 GiB"),
+        ];
+        for (split, cause) in refusals {
+            let reason = split.reason();
+            let message = split.refusal(MAX_DISCS + 1).to_string();
+            println!("refusal: {message}\nfallback reason: {reason}");
+            assert!(message.contains(cause), "{message}");
+            assert!(message.contains("output folder"), "{message}");
+            assert!(!reason.contains("output folder"), "{reason}");
+        }
+        assert!(
+            Split::OverFat32 { size }
+                .refusal(2)
+                .to_string()
+                .contains(&size.to_string())
+        );
     }
 
     #[tokio::test]

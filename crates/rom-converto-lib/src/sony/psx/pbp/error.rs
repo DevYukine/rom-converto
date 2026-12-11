@@ -159,12 +159,30 @@ pub enum PsxPbpError {
     #[error("{0} already exists")]
     EbootExists(PathBuf),
 
-    /// An output file was asked of discs that need an EBOOT each.
+    /// An output file was asked of more discs than one EBOOT holds.
     #[error(
-        "{discs} discs need one EBOOT each, which one output file cannot hold; \
-         give an output folder"
+        "{discs} discs need one EBOOT each, since one EBOOT holds at most {max}; \
+         give an output folder",
+        max = super::format::MAX_DISCS
     )]
     NeedsOutputFolder { discs: usize },
+
+    /// An output file was asked of discs that share one EBOOT only with the
+    /// multi-disc table, which neither the build nor a key file supplied.
+    #[error(
+        "{discs} discs share one EBOOT only with the PS1 multi-disc table, and no key file \
+         supplied it: add psp_pops_multidisc_table to psp.keys (see docs/keys.md), or give \
+         an output folder for one EBOOT per disc"
+    )]
+    NoMultidiscTable { discs: usize },
+
+    /// An output file was asked of discs whose one EBOOT could pass the
+    /// 4 GiB a FAT32 file can hold.
+    #[error(
+        "{discs} discs could make an EBOOT of {size} bytes, over the 4 GiB a FAT32 file can \
+         hold; give an output folder for one EBOOT per disc"
+    )]
+    DiscsExceedFat32 { discs: usize, size: u64 },
 
     /// The EBOOT would not fit a FAT32 Memory Stick.
     #[error("the EBOOT would be {size} bytes, over the 4 GiB a FAT32 file can hold")]
