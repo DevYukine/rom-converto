@@ -4933,12 +4933,14 @@ pub(crate) fn totals_for_records(records: &[ReportRecord], elapsed_ms: u64) -> R
     };
     for record in records {
         match record.status {
-            FileStatus::Ok => totals.ok += 1,
+            FileStatus::Ok => {
+                totals.ok += 1;
+                totals.total_input_bytes += record.input_bytes;
+                totals.total_output_bytes += record.output_bytes;
+            }
             FileStatus::Skipped => totals.skipped += 1,
             FileStatus::Failed => totals.failed += 1,
         }
-        totals.total_input_bytes += record.input_bytes;
-        totals.total_output_bytes += record.output_bytes;
     }
     totals
 }
@@ -6476,6 +6478,70 @@ mod tests {
         let totals = res.totals.unwrap();
         assert_eq!((totals.ok, totals.skipped, totals.failed), (0, 1, 0));
         assert_eq!(res.records[0].status, FileStatus::Skipped);
+    }
+
+    #[tokio::test]
+    async fn batch_totals_count_bytes_of_converted_files_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let converted_iso = write_iso(dir.path(), "a.iso");
+        let skipped_iso = write_iso(dir.path(), "b.iso");
+        std::fs::write(dir.path().join("b.cso"), b"x").unwrap();
+        let req = json!({
+            "operation": "cso.compress",
+            "input": dir.path(),
+            "options": { "recursive": true }
+        });
+        let res = run_json(&req.to_string(), CancelToken::new()).await;
+        assert!(res.ok, "{res:?}");
+        let totals = res.totals.unwrap();
+        assert_eq!((totals.ok, totals.skipped, totals.failed), (1, 1, 0));
+        assert_eq!(
+            totals.total_input_bytes,
+            std::fs::metadata(&converted_iso).unwrap().len()
+        );
+        let skipped_row = res
+            .records
+            .iter()
+            .find(|record| record.status == FileStatus::Skipped)
+            .unwrap();
+        assert_eq!(
+            skipped_row.input_bytes,
+            std::fs::metadata(&skipped_iso).unwrap().len()
+        );
+        let ok_row = res
+            .records
+            .iter()
+            .find(|record| record.status == FileStatus::Ok)
+            .unwrap();
+        assert_eq!(totals.total_output_bytes, ok_row.output_bytes);
+    }
+
+    #[test]
+    fn totals_for_records_sums_bytes_of_ok_rows_only() {
+        let row = |status, input_bytes, output_bytes| {
+            ReportRecord::new(ReportRecordInput {
+                input_path: "game.iso".to_string(),
+                output_path: "game.cso".to_string(),
+                operation: "cso.compress".to_string(),
+                status,
+                input_bytes,
+                output_bytes,
+                elapsed_ms: 0,
+                error: None,
+            })
+        };
+        let records = [
+            row(FileStatus::Ok, 2048, 1024),
+            row(FileStatus::Skipped, 4096, 0),
+            row(FileStatus::Failed, 8192, 0),
+        ];
+        let totals = totals_for_records(&records, 0);
+        assert_eq!(
+            (totals.total_files, totals.ok, totals.skipped, totals.failed),
+            (3, 1, 1, 1)
+        );
+        assert_eq!(totals.total_input_bytes, 2048);
+        assert_eq!(totals.total_output_bytes, 1024);
     }
 
     #[tokio::test]

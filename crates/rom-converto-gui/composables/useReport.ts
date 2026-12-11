@@ -51,11 +51,15 @@ export function totalsFrom(records: ReportRecord[]): ReportTotals {
     elapsed_ms: 0,
   };
   for (const r of records) {
-    if (r.status === "ok") totals.ok++;
-    else if (r.status === "skipped") totals.skipped++;
-    else totals.failed++;
-    totals.total_input_bytes += r.input_bytes;
-    totals.total_output_bytes += r.output_bytes;
+    if (r.status === "ok") {
+      totals.ok++;
+      totals.total_input_bytes += r.input_bytes;
+      totals.total_output_bytes += r.output_bytes;
+    } else if (r.status === "skipped") {
+      totals.skipped++;
+    } else {
+      totals.failed++;
+    }
     totals.elapsed_ms += r.elapsed_ms;
   }
   return totals;

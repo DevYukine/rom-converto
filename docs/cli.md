@@ -210,6 +210,7 @@ The conversion report columns are stable and in this order: `input_path`, `outpu
 
 - `status` is `ok`, `skipped`, or `failed`.
 - `ratio_pct` is the space saved as a percent, positive when compression shrank the file and negative when decompression expanded it. It is empty or `null` for skipped, failed, or zero-input rows.
+- The JSON `totals` and the HTML totals row count every file, but sum `total_input_bytes` and `total_output_bytes` over `ok` rows only.
 - Extract rows carry zero byte sizes since extraction writes several files.
 
 Hash reports use `path`, digest columns, `size_bytes`, `status`, `elapsed_ms`, and `error`.
@@ -330,7 +331,8 @@ Single-file runs only show the per-file bar.
 
 After `compress`, `decompress`, and `convert` operations the tool prints a closing summary.
 It shows bytes processed and space saved or expanded, for example
-`12 files: 12.4 GiB -> 4.1 GiB, saved 8.3 GiB (67%) in 2m14s`. Verify and extract operations
+`12 files: 12.4 GiB -> 4.1 GiB, saved 8.3 GiB (67%) in 2m14s`. The sizes cover only the files
+converted in this run, not skipped or failed ones. Verify and extract operations
 print a file count and elapsed time instead.
 
 GoD conversion prints a count summary rather than compression savings.
