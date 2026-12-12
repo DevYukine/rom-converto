@@ -82,8 +82,9 @@ pub struct PbpOptions {
 /// folder `output`, one game folder each, ready to copy into `PSP/GAME`,
 /// or as the one file `output` when [`is_file_output`] says it names one.
 /// Returns the EBOOTs written, none when [`ExistingEboot::Keep`] kept the
-/// game's existing ones. Without the `embedded-keys` feature there is no
-/// multi-disc table, so each disc of a playlist gets its own EBOOT.
+/// game's existing ones. Without the multi-disc table, which a build
+/// without the `embedded-keys` feature has only when a key file supplies
+/// it, each disc of a playlist gets its own EBOOT.
 ///
 /// # Errors
 /// Returns [`PsxPbpError`] when an input cannot become an EBOOT (see its
@@ -131,7 +132,7 @@ struct Images {
 }
 
 /// [`to_pbp`] with the multi-disc table given. `None`, from a keyless build
-/// or a test, writes one EBOOT per disc.
+/// whose key files lack it or from a test, writes one EBOOT per disc.
 async fn build_eboots(
     progress: &dyn ProgressReporter,
     input: &Path,
@@ -373,8 +374,8 @@ impl Split {
     fn reason(&self) -> String {
         match self {
             Self::TooManyDiscs => format!("one EBOOT holds at most {MAX_DISCS} discs"),
-            Self::NoTable => "no key file supplied psp_pops_multidisc_table; add it to psp.keys \
-                              for one EBOOT with Switch Discs, see docs/keys.md"
+            Self::NoTable => "no key file supplied psp_pops_multidisc_table (add it to psp.keys \
+                              for one EBOOT with Switch Discs, see docs/keys.md)"
                 .to_string(),
             Self::OverFat32 { .. } => {
                 "together they could pass the 4 GiB a FAT32 file can hold".to_string()
@@ -533,8 +534,8 @@ fn build(
     }
 
     progress.warn(&format!(
-        "{} discs as one EBOOT each ({}), sharing one memory card; save before a disc \
-         change, then start the next disc's EBOOT",
+        "{} discs as one EBOOT each, since {}; they share one memory card, so save before \
+         a disc change, then start the next disc's EBOOT",
         discs.len(),
         split.reason()
     ));
@@ -979,7 +980,6 @@ mod tests {
 
         assert_eq!(written.len(), 2);
         let warnings = progress.warnings.lock().unwrap();
-        println!("warnings: {warnings:?}");
         assert!(
             warnings
                 .iter()
@@ -1019,7 +1019,6 @@ mod tests {
         for (split, cause) in refusals {
             let reason = split.reason();
             let message = split.refusal(MAX_DISCS + 1).to_string();
-            println!("refusal: {message}\nfallback reason: {reason}");
             assert!(message.contains(cause), "{message}");
             assert!(message.contains("output folder"), "{message}");
             assert!(!reason.contains("output folder"), "{reason}");

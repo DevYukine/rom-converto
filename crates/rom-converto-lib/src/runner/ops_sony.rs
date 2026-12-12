@@ -620,7 +620,6 @@ mod tests {
             "output": file,
         });
         let res = run_json(&req.to_string(), CancelToken::new()).await;
-        println!("{}", res.message);
         assert_eq!(res.status, 2, "{res:?}");
         assert!(
             res.message.contains("psp_pops_multidisc_table") && res.message.contains("psp.keys"),
