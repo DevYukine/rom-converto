@@ -336,7 +336,7 @@ These operations fail when no key file supplies the key. Everything else works a
   - Without one, `info` cannot tell whether the disc is encrypted.
   - `chd compress --decrypt` fails without a disc key file.
 - **PS1**
-  - A multi-disc set becomes one EBOOT per disc, sharing one memory card, without **Switch Discs**.
+  - A multi-disc set becomes one EBOOT per disc, sharing one memory card, without **Switch Discs**. Asked for one `.pbp` file, it fails and names `psp_pops_multidisc_table`.
 - **DAT, hash, organize**
   - Hashing NKit Wii images fails.
   - `organize` loses the naming tokens `info` cannot read, and its conversions that need a key fail.
