@@ -6,7 +6,8 @@ use std::path::PathBuf;
 use crate::commands::support::{DispatchCtx, require_input, save_ps3_icon};
 use crate::util::{file_len, resolve_policy};
 use crate::{batch, info_print};
-use anyhow::Result;
+use anyhow::{Context, Result};
+use rom_converto_lib::info::{InfoOutput, InfoResult};
 use rom_converto_lib::runner::models::RunOptions;
 use rom_converto_lib::sony::ps3::{Ps3KeySource, ps3_info_key, read_ps3_info};
 use rom_converto_lib::util::ConflictPolicy;
@@ -74,6 +75,21 @@ pub struct DecryptPs3Command {
     pub source: SourceArgs,
 }
 
+/// `ps3 info --json`: the object `info --json` prints, plus whether the disc
+/// key resolved.
+#[derive(serde::Serialize)]
+struct Ps3InfoJson {
+    #[serde(flatten)]
+    info: InfoOutput,
+    data_key: DataKeyStatus,
+}
+
+#[derive(serde::Serialize)]
+struct DataKeyStatus {
+    resolved: bool,
+    error: Option<String>,
+}
+
 /// Runs one `ps3` subcommand.
 pub async fn run(command: Ps3Commands, ctx: DispatchCtx<'_>) -> Result<()> {
     let DispatchCtx {
@@ -135,7 +151,6 @@ pub async fn run(command: Ps3Commands, ctx: DispatchCtx<'_>) -> Result<()> {
             let resolved = rom_converto_lib::util::resolve_input(input, &["iso"], &cancel)?;
             let key_source = Ps3KeySource::new(input, resolved.path(), cmd.key.clone());
             let input = resolved.path();
-            let size = file_len(input);
             let info = read_ps3_info(input, &key_source);
             let key = ps3_info_key(input, &key_source);
             if let Some(dir) = &cmd.save_icon {
@@ -146,39 +161,19 @@ pub async fn run(command: Ps3Commands, ctx: DispatchCtx<'_>) -> Result<()> {
                     }
                 }
             }
-            let meta = info.as_ref().ok();
             if cmd.json {
-                let key_json = match &key {
-                    Ok(_) => serde_json::json!({"resolved": true}),
-                    Err(e) => serde_json::json!({"resolved": false, "error": e.to_string()}),
+                let error = key.err().map(|e| e.to_string());
+                let output = Ps3InfoJson {
+                    info: InfoResult::Ps3(info.context("ps3 info")?).into(),
+                    data_key: DataKeyStatus {
+                        resolved: error.is_none(),
+                        error,
+                    },
                 };
-                let regions_json = match &info {
-                    Ok(i) => serde_json::json!({
-                        "regionCount": i.region_count,
-                        "totalSectors": i.total_sectors,
-                        "encryptedSectors": i.encrypted_sectors,
-                    }),
-                    Err(e) => serde_json::json!({"error": e.to_string()}),
-                };
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&serde_json::json!({
-                        "path": input.display().to_string(),
-                        "sizeBytes": size,
-                        "dataKey": key_json,
-                        "regions": regions_json,
-                        "title": meta.and_then(|i| i.title.clone()),
-                        "titleId": meta.and_then(|i| i.title_id.clone()),
-                        "region": meta.and_then(|i| i.region.clone()),
-                        "version": meta.and_then(|i| i.version.clone()),
-                        "appVer": meta.and_then(|i| i.app_ver.clone()),
-                        "resolution": meta.and_then(|i| i.resolution.clone()),
-                        "soundFormat": meta.and_then(|i| i.sound_format.clone()),
-                        "firmware": meta.and_then(|i| i.firmware.clone()),
-                        "parentalLevel": meta.and_then(|i| i.parental_level),
-                    }))?
-                );
+                println!("{}", serde_json::to_string_pretty(&output)?);
             } else {
+                let size = file_len(input);
+                let meta = info.as_ref().ok();
                 let mut table = info_print::KeyValueTable::new();
                 table.push("Path", input.display().to_string());
                 if let Some(i) = meta {

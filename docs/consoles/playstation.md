@@ -299,7 +299,7 @@ rom-converto ps3 <SUBCOMMAND> <INPUT> [OUTPUT]
 - `--skip-probe` is not allowed with `--delete-source`, or with `--recursive` and `--key`. With a `--key` file, the one unlabeled key in it is used for the disc.
 - `--delete-source` removes the `<name>.dkey` or `<name>.key` only when the disc's key came from that file and it holds one key. See [What counts as the source](../technical.md#what-counts-as-the-source).
 - `info --save-icon <DIR>` writes the `ICON0.PNG` icon as `<title_id>.png`. No key is needed to read it.
-- The generic `info` command also returns `PS3_GAME/PIC1.PNG` as the background. `ps3 info` does not. See [JSON output](../library-tools.md#json-output).
+- The generic `info` command and `ps3 info --json` also return `PS3_GAME/PIC1.PNG` as the background. The `ps3 info` text output leaves it out. See [JSON output](../library-tools.md#json-output).
 
 #### Key resolution
 

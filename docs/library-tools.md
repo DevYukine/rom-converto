@@ -389,7 +389,7 @@ The same object appears in:
 - the `data` of the [runner and C API](ffi.md) `info` operation
 - the desktop app
 
-`ps3 info --json` is the exception. It keeps its own shape and has no `display`.
+`ps3 info --json` adds one field, `data_key`. It is `{"resolved": true, "error": null}` when the disc key was found. Otherwise `resolved` is `false` and `error` says why. A disc whose region table cannot be read prints no JSON and exits with the error, as `info --json` does.
 
 **Images.** Every image in info JSON, inside `display` and in the fields of the format, is an object. It replaces the former `png_bytes` number array.
 

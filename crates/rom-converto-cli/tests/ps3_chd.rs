@@ -1,4 +1,5 @@
 use rom_converto_lib::util::aes::aes128_cbc_encrypt_nopad;
+use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
@@ -426,4 +427,107 @@ fn info_on_ps3_chd_shows_title_and_title_id() {
     let text = combined(&info);
     assert!(text.contains("TEST00001"), "{text}");
     assert!(text.contains("Acceptance Test Game"), "{text}");
+}
+
+#[test]
+fn ps3_info_json_matches_info_json_plus_data_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let iso = dir.path().join("game.iso");
+    // The info key probe accepts a key only when a decrypted sample stops
+    // reading as ciphertext, so the encrypted regions hold zeros rather than
+    // the LCG noise `build_plain_iso` writes.
+    let mut plain = build_plain_iso();
+    plain[LIC_LBA as usize * SECTOR..(ENC_LAST as usize + 1) * SECTOR].fill(0);
+    fs::write(&iso, encrypt_regions(&plain, &KEY)).unwrap();
+    write_dkey(&iso, &KEY);
+
+    let output = bin().args(["info", "--json"]).arg(&iso).output().unwrap();
+    assert!(output.status.success(), "{}", combined(&output));
+    let info: Value = serde_json::from_slice(&output.stdout).unwrap();
+
+    let output = bin()
+        .args(["ps3", "info", "--json"])
+        .arg(&iso)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", combined(&output));
+    let mut ps3: Value = serde_json::from_slice(&output.stdout).unwrap();
+
+    assert_eq!(
+        ps3["data_key"],
+        json!({"resolved": true, "error": null}),
+        "{ps3}"
+    );
+    ps3.as_object_mut().unwrap().remove("data_key");
+    assert_eq!(ps3, info, "{ps3}");
+
+    assert_eq!(ps3["kind"], "ps3", "{ps3}");
+    assert_eq!(ps3["display"]["title"], "Acceptance Test Game", "{ps3}");
+    for field in [
+        "region_count",
+        "total_sectors",
+        "encrypted_sectors",
+        "size_bytes",
+    ] {
+        assert!(!ps3[field].is_null(), "{field} missing: {ps3}");
+    }
+    for old in [
+        "path",
+        "sizeBytes",
+        "dataKey",
+        "regions",
+        "titleId",
+        "appVer",
+        "soundFormat",
+        "parentalLevel",
+    ] {
+        assert!(ps3.get(old).is_none(), "{old} still present: {ps3}");
+    }
+}
+
+#[test]
+fn ps3_info_json_without_key_reports_unresolved_data_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let iso = dir.path().join("game.iso");
+    fs::write(&iso, build_plain_iso()).unwrap();
+
+    let output = bin()
+        .args(["ps3", "info", "--json"])
+        .arg(&iso)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", combined(&output));
+    let json: Value = serde_json::from_slice(&output.stdout).unwrap();
+
+    assert_eq!(json["kind"], "ps3", "{json}");
+    assert_eq!(json["data_key"]["resolved"], false, "{json}");
+    assert!(
+        json["data_key"]["error"]
+            .as_str()
+            .is_some_and(|e| !e.is_empty()),
+        "{json}"
+    );
+}
+
+#[test]
+fn ps3_info_json_fails_without_json_when_metadata_read_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let iso = dir.path().join("game.iso");
+    // A zero region count makes the sector 0 region table unparseable.
+    let mut plain = build_plain_iso();
+    plain[0..4].fill(0);
+    fs::write(&iso, plain).unwrap();
+
+    let output = bin()
+        .args(["ps3", "info", "--json"])
+        .arg(&iso)
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "{}", combined(&output));
+    assert!(output.stdout.is_empty(), "{}", combined(&output));
+    assert!(
+        combined(&output).contains("region count is zero"),
+        "{}",
+        combined(&output)
+    );
 }
