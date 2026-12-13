@@ -27,7 +27,35 @@ Turn BIN/CUE and ISO files into CHD, GameCube and Wii games into RVZ, Switch NSP
 | macOS | [Apple Silicon](https://github.com/DevYukine/rom-converto/releases/latest/download/rom-converto-gui-macos-arm64.dmg) · [Intel](https://github.com/DevYukine/rom-converto/releases/latest/download/rom-converto-gui-macos-x64.dmg) | [Apple Silicon](https://github.com/DevYukine/rom-converto/releases/latest/download/rom-converto-cli-macos-arm64) · [Intel](https://github.com/DevYukine/rom-converto/releases/latest/download/rom-converto-cli-macos-x64) |
 | Linux | AppImage [x64](https://github.com/DevYukine/rom-converto/releases/latest/download/rom-converto-gui-linux-x64.AppImage) · [arm64](https://github.com/DevYukine/rom-converto/releases/latest/download/rom-converto-gui-linux-arm64.AppImage) | [x64](https://github.com/DevYukine/rom-converto/releases/latest/download/rom-converto-cli-linux-x64) · [arm64](https://github.com/DevYukine/rom-converto/releases/latest/download/rom-converto-cli-linux-arm64) |
 
-Prefer a package manager? Use [Homebrew](https://brew.sh), [Scoop](https://scoop.sh), or [Flatpak](https://flatpak.org) (see [package managers](docs/install.md#package-managers)). The desktop app updates itself (Flatpak and Scoop installs update through their package manager), and the CLI updates with `rom-converto self-update`. [Install](docs/install.md) has the deb, musl, ARMv7, and FreeBSD builds, checksums, and how to put the CLI on your `PATH`. Some conversions need [key files](docs/keys.md).
+The desktop app updates itself, and the CLI updates with `rom-converto self-update`. [Install](docs/install.md) has the deb, musl, ARMv7, and FreeBSD builds, checksums, and how to put the CLI on your `PATH`. Some conversions need [key files](docs/keys.md).
+
+### Package managers
+
+A package manager installs rom-converto and keeps it up to date.
+
+**[Homebrew](https://brew.sh)** on macOS and Linux:
+
+```sh
+brew tap devyukine/tap && brew trust devyukine/tap   # once
+brew install devyukine/tap/rom-converto              # command line
+brew install --cask devyukine/tap/rom-converto-gui   # desktop app (macOS)
+```
+
+**[Scoop](https://scoop.sh)** on Windows:
+
+```powershell
+scoop bucket add devyukine https://github.com/DevYukine/packages   # once
+scoop install devyukine/rom-converto                               # command line
+scoop install devyukine/rom-converto-gui                           # desktop app
+```
+
+**[Flatpak](https://flatpak.org)** on Linux, desktop app only:
+
+```sh
+flatpak install --user https://devyukine.github.io/packages/rom-converto.flatpakref
+```
+
+Update with `brew upgrade`, `scoop update *`, or `flatpak update`. See [Package managers](docs/install.md#package-managers) for details.
 
 ## Quick start
 
