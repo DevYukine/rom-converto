@@ -30,7 +30,7 @@ export const useUpdatesStore = defineStore("updates", () => {
 	const dismissedVersion = ref("");
 	const installStarted = ref(false);
 
-	const state = ref<UpdateState>({ phase: "current", availableVersion: "", progress: -1, error: "" });
+	const state = ref<UpdateState>({ phase: "current", availableVersion: "", progress: -1, error: "", managed: null });
 	const updater = createUpdater(isTauri, (next) => (state.value = next));
 
 	const open = computed(() =>
@@ -91,5 +91,10 @@ export const useUpdatesStore = defineStore("updates", () => {
 		}
 	});
 
-	return { state, autoCheck, open, blocked, check, install, retry, later, skip, start: schedule };
+	function start() {
+		void updater.loadSource();
+		schedule();
+	}
+
+	return { state, autoCheck, open, blocked, check, install, retry, later, skip, start };
 });

@@ -17,7 +17,9 @@ use config_cmds::*;
 use info_cache::InfoCache;
 use rom_converto_lib::util::HashCache;
 use std::sync::Arc;
-use updater::{PendingUpdate, cleanup_old_executable, cmd_update_check, cmd_update_install};
+use updater::{
+    PendingUpdate, cleanup_old_executable, cmd_install_source, cmd_update_check, cmd_update_install,
+};
 
 /// Every command returns errors to the frontend as plain strings.
 pub(crate) fn err_to_string(e: impl std::fmt::Display) -> String {
@@ -53,6 +55,7 @@ fn main() {
             app_display_version,
             cmd_update_check,
             cmd_update_install,
+            cmd_install_source,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

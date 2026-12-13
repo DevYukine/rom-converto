@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import type { UpdateEvent } from "~/types";
 import { createUpdater, promptOpen, type UpdateState } from "./updater";
 
+const flatpak = { manager: "Flatpak", command: "flatpak update io.github.devyukine.rom-converto" };
+
 describe("updater", () => {
 	it("is safe outside Tauri", async () => {
 		const updater = createUpdater(false);
@@ -13,7 +15,11 @@ describe("updater", () => {
 	});
 
 	it("reports when the current version is up to date", async () => {
-		const updater = createUpdater(true, undefined, { check: async () => null, install: vi.fn() });
+		const updater = createUpdater(true, undefined, {
+			check: async () => null,
+			install: vi.fn(),
+			source: async () => null,
+		});
 		await updater.checkForUpdate();
 		expect(updater.state.phase).toBe("up-to-date");
 	});
@@ -26,7 +32,11 @@ describe("updater", () => {
 			onEvent({ kind: "progress", downloaded: 500, total: 400 });
 			onEvent({ kind: "installing" });
 		});
-		const updater = createUpdater(true, (s) => seen.push(s.progress), { check: async () => "2.0.0", install });
+		const updater = createUpdater(true, (s) => seen.push(s.progress), {
+			check: async () => "2.0.0",
+			install,
+			source: async () => null,
+		});
 
 		await updater.checkForUpdate();
 		expect(updater.state).toMatchObject({ phase: "available", availableVersion: "2.0.0" });
@@ -39,6 +49,7 @@ describe("updater", () => {
 	it("reports an install failure", async () => {
 		const updater = createUpdater(true, undefined, {
 			check: async () => "2.0.0",
+			source: async () => null,
 			install: async () => {
 				throw new Error("signature mismatch");
 			},
@@ -50,9 +61,40 @@ describe("updater", () => {
 
 	it("prevents duplicate checks", async () => {
 		const check = vi.fn(async () => null);
-		const updater = createUpdater(true, undefined, { check, install: vi.fn() });
+		const updater = createUpdater(true, undefined, { check, install: vi.fn(), source: async () => null });
 		await Promise.all([updater.checkForUpdate(), updater.checkForUpdate()]);
 		expect(check).toHaveBeenCalledOnce();
+	});
+
+	it("never checks a managed install", async () => {
+		const check = vi.fn(async () => null);
+		const updater = createUpdater(true, undefined, { check, install: vi.fn(), source: async () => flatpak });
+		await updater.checkForUpdate();
+		expect(check).not.toHaveBeenCalled();
+		expect(updater.state.phase).toBe("managed");
+		expect(updater.state.managed).toEqual(flatpak);
+	});
+
+	it("treats a failed source lookup as a direct install", async () => {
+		const check = vi.fn(async () => null);
+		const source = vi.fn(async () => {
+			throw new Error("detect failed");
+		});
+		const updater = createUpdater(true, undefined, { check, install: vi.fn(), source });
+		await updater.checkForUpdate();
+		expect(check).toHaveBeenCalledOnce();
+		expect(updater.state.phase).toBe("up-to-date");
+	});
+
+	it("resolves the install source once", async () => {
+		const check = vi.fn(async () => null);
+		const source = vi.fn(async () => flatpak);
+		const updater = createUpdater(true, undefined, { check, install: vi.fn(), source });
+		await updater.loadSource();
+		expect(updater.state.phase).toBe("managed");
+		await updater.loadSource();
+		expect(source).toHaveBeenCalledOnce();
+		expect(check).not.toHaveBeenCalled();
 	});
 });
 
@@ -62,6 +104,7 @@ describe("promptOpen", () => {
 		availableVersion,
 		progress: -1,
 		error: "",
+		managed: null,
 	});
 
 	it("opens for a found version the user has not hidden", () => {
@@ -89,5 +132,9 @@ describe("promptOpen", () => {
 
 	it("never treats an empty version as found", () => {
 		expect(promptOpen(at("available", ""), ["", ""], false)).toBe(false);
+	});
+
+	it("stays closed for a managed install", () => {
+		expect(promptOpen({ ...at("managed"), managed: flatpak }, [], false)).toBe(false);
 	});
 });

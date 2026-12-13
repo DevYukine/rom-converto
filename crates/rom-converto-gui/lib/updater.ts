@@ -1,6 +1,6 @@
 import { Channel } from "@tauri-apps/api/core";
 import { invoke } from "~/lib/ipc";
-import type { UpdateEvent } from "~/types";
+import type { ManagedInstall, UpdateEvent } from "~/types";
 
 export type UpdatePhase =
 	| "current"
@@ -9,6 +9,7 @@ export type UpdatePhase =
 	| "downloading"
 	| "installing"
 	| "up-to-date"
+	| "managed"
 	| "error";
 
 export interface UpdateState {
@@ -17,6 +18,8 @@ export interface UpdateState {
 	/** Download completion in 0..1, or -1 while the size is unknown. */
 	progress: number;
 	error: string;
+	/** Set when a package manager owns updates, so the built-in updater stays off. */
+	managed: ManagedInstall | null;
 }
 
 /** Delay after launch before the first background check, so startup stays responsive. */
@@ -25,6 +28,8 @@ export const CHECK_DELAY_MS = 5_000;
 export const CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000;
 
 interface UpdaterBridge {
+	/** Resolves to the package manager that installed the app, or null for a direct install. */
+	source(): Promise<ManagedInstall | null>;
 	/** Resolves to the available version, or null when up to date. */
 	check(): Promise<string | null>;
 	/** Downloads, installs and restarts; resolves only if the backend returns before exiting. */
@@ -32,6 +37,7 @@ interface UpdaterBridge {
 }
 
 const ipcBridge: UpdaterBridge = {
+	source: () => invoke<ManagedInstall | null>("cmd_install_source"),
 	check: () => invoke<string | null>("cmd_update_check"),
 	install(onEvent) {
 		const channel = new Channel<UpdateEvent>();
@@ -67,13 +73,23 @@ export function createUpdater(
 	changed: (state: UpdateState) => void = () => {},
 	bridge: UpdaterBridge = ipcBridge,
 ) {
-	const state: UpdateState = { phase: "current", availableVersion: "", progress: -1, error: "" };
+	const state: UpdateState = { phase: "current", availableVersion: "", progress: -1, error: "", managed: null };
 	const change = (next: Partial<UpdateState>) => {
 		Object.assign(state, next);
 		changed({ ...state });
 	};
 
+	let source: Promise<void> | undefined;
+	function loadSource() {
+		source ??= (tauri ? bridge.source() : Promise.resolve(null)).catch(() => null).then((managed) => {
+			if (managed) change({ phase: "managed", managed });
+		});
+		return source;
+	}
+
 	async function checkForUpdate() {
+		await loadSource();
+		if (state.managed) return;
 		if (["checking", "downloading", "installing"].includes(state.phase)) return;
 		if (!tauri) {
 			change({ phase: "error", error: "Update checks require the desktop app." });
@@ -103,5 +119,5 @@ export function createUpdater(
 		}
 	}
 
-	return { state, checkForUpdate, installUpdate };
+	return { state, loadSource, checkForUpdate, installUpdate };
 }

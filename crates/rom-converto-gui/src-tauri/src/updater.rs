@@ -13,6 +13,7 @@ use tauri_plugin_updater::{Update, UpdaterExt};
 
 use crate::commands::ActiveCancel;
 use crate::err_to_string;
+use rom_converto_lib::util::install_source::InstallSource;
 
 const PORTABLE_SUFFIX: &str = "-portable";
 
@@ -29,6 +30,26 @@ pub enum UpdateEvent {
     Progress { downloaded: u64, total: u64 },
     /// Download verified; the package is being installed.
     Installing,
+}
+
+/// A package manager owns this install, so the built-in updater stays off.
+#[derive(serde::Serialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-export", ts(export_to = "updater.ts"))]
+pub struct ManagedInstall {
+    manager: String,
+    command: String,
+}
+
+#[tauri::command]
+pub async fn cmd_install_source() -> Result<Option<ManagedInstall>, String> {
+    let source = tokio::task::spawn_blocking(InstallSource::detect)
+        .await
+        .map_err(err_to_string)?;
+    Ok(source.map(|s| ManagedInstall {
+        manager: s.manager().to_string(),
+        command: s.update_command(),
+    }))
 }
 
 /// Collapses per-chunk download callbacks into one event per whole percent,

@@ -231,21 +231,30 @@ onMounted(async () => {
 			</ConfigCard>
 
 			<ConfigCard title="Updates">
-				<ToggleSwitch
-					v-model="updates.autoCheck"
-					label="Check for updates automatically"
-					tooltip="Checks shortly after launch and every four hours while the app is open. Nothing installs until you choose to."
-					description="Shows a small notice when a new version is available."
-				/>
-				<div class="row">
-					<span class="status" role="status" aria-live="polite">{{ updateStatus }}</span>
-					<span class="row__buttons">
-						<PrimaryButton variant="outlined" :disabled="updateBusy || (updateState.phase === 'available' && updates.blocked)" @click="updateAction">
-							{{ updateState.phase === "available" ? "Install update" : "Check now" }}
-						</PrimaryButton>
-						<PrimaryButton variant="outlined" @click="openChangelog">Changelog</PrimaryButton>
-					</span>
+				<div v-if="updateState.managed" class="row">
+					<p class="status">
+						Installed with {{ updateState.managed.manager }}. Update with:
+						<code class="command">{{ updateState.managed.command }}</code>
+					</p>
+					<PrimaryButton variant="outlined" @click="openChangelog">Changelog</PrimaryButton>
 				</div>
+				<template v-else>
+					<ToggleSwitch
+						v-model="updates.autoCheck"
+						label="Check for updates automatically"
+						tooltip="Checks shortly after launch and every four hours while the app is open. Nothing installs until you choose to."
+						description="Shows a small notice when a new version is available."
+					/>
+					<div class="row">
+						<span class="status" role="status" aria-live="polite">{{ updateStatus }}</span>
+						<span class="row__buttons">
+							<PrimaryButton variant="outlined" :disabled="updateBusy || (updateState.phase === 'available' && updates.blocked)" @click="updateAction">
+								{{ updateState.phase === "available" ? "Install update" : "Check now" }}
+							</PrimaryButton>
+							<PrimaryButton variant="outlined" @click="openChangelog">Changelog</PrimaryButton>
+						</span>
+					</div>
+				</template>
 			</ConfigCard>
 		</div>
 
@@ -451,6 +460,12 @@ h1 {
 
 .note code {
 	font-family: var(--font-mono);
+}
+
+.command {
+	font-family: var(--font-mono);
+	user-select: all;
+	overflow-wrap: anywhere;
 }
 
 .rc-error {
