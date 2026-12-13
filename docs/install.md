@@ -53,11 +53,12 @@ Install with a package manager to update it the same way. See [Updates](#updates
 
 ```sh
 brew tap devyukine/tap
+brew trust devyukine/tap
 brew install devyukine/tap/rom-converto            # command line
 brew install --cask devyukine/tap/rom-converto-gui # desktop app (macOS)
 ```
 
-The desktop app is not notarized. On first launch, open **System Settings > Privacy & Security** and click **Open Anyway**.
+Homebrew only loads formulae and casks from taps you trust, so trust the tap once after you add it. The desktop app is not notarized. On first launch, open **System Settings > Privacy & Security** and click **Open Anyway**.
 
 ### Scoop
 
