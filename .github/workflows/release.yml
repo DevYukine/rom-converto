@@ -133,3 +133,20 @@ jobs:
           shopt -s extglob
           sha256sum !(*.sig|SHA256SUMS) > ../SHA256SUMS
           gh release upload "$RELEASE_TAG" ../SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber
+
+  packages:
+    name: Update package managers
+    needs: [changelog, checksums]
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      # GITHUB_TOKEN cannot send repository_dispatch to other repos, so this step needs its own token.
+      - name: Dispatch the release to the package repos
+        env:
+          GH_TOKEN: ${{ secrets.PACKAGES_DISPATCH_TOKEN }}
+          TAG: ${{ needs.changelog.outputs.tag }}
+        run: |
+          set -euo pipefail
+          for repo in DevYukine/homebrew-tap DevYukine/packages; do
+            gh api "repos/$repo/dispatches" -f event_type=rom-converto-release -f "client_payload[tag]=$TAG"
+          done
