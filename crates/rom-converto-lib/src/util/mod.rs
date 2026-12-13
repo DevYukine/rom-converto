@@ -21,6 +21,7 @@ pub mod group_reader;
 pub mod hash;
 pub mod hash_cache;
 pub mod http;
+pub mod install_source;
 pub mod iso9660;
 pub mod maker_codes;
 pub mod path;

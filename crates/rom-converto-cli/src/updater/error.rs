@@ -13,4 +13,11 @@ pub enum UpdaterError {
         "downloaded release does not match its published SHA-256 (expected {expected}, got {actual})"
     )]
     ChecksumMismatch { expected: String, actual: String },
+
+    /// The package manager that owns the install exited unsuccessfully.
+    #[error("`{command}` failed with {status}")]
+    PackageManagerFailed {
+        command: String,
+        status: std::process::ExitStatus,
+    },
 }

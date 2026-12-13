@@ -9,7 +9,7 @@ pub struct CapabilitiesCommand {}
 /// Check for and install a newer version of the CLI
 #[derive(Parser, Debug, Clone, Eq, PartialEq)]
 #[command(
-    long_about = "Check for and install a newer version of the CLI\n\nDownloads and installs the latest release if one is available."
+    long_about = "Check for and install a newer version of the CLI\n\nDownloads and installs the latest release if one is available. If a package manager installed the CLI, it runs that package manager's upgrade or prints the command to run."
 )]
 pub struct SelfUpdateCommand {}
 

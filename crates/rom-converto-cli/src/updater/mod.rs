@@ -1,19 +1,23 @@
 //! Self-update: checks the latest GitHub release against the running
-//! version, and downloads and swaps in the matching prebuilt binary.
+//! version, and downloads and swaps in the matching prebuilt binary. A
+//! package manager install updates through that package manager instead.
 
 use crate::github::api::GithubApi;
 use crate::updater::constants::{GH_REPO, GH_USER};
 use crate::updater::error::UpdaterError;
 use crate::updater::release::ReleaseVersionCompareResult;
+use anyhow::Context;
 use bytes::Bytes;
 use futures::{Stream, StreamExt};
 use log::{debug, error, info, warn};
 use release::compare_latest_release_to_current_version;
+use rom_converto_lib::util::install_source::InstallSource;
 use sha2::{Digest, Sha256};
 use std::path::Path;
 use tokio::fs::File;
 use tokio::io::AsyncWriteExt;
 use tokio::io::BufWriter;
+use tokio::process::Command;
 
 mod constants;
 mod error;
@@ -50,33 +54,46 @@ pub async fn check_for_new_version_and_notify(github_api: &mut GithubApi) -> any
     let compared_version_result =
         compare_latest_release_to_current_version(&latest_release, &current_version);
 
-    match compared_version_result {
+    let notice = match compared_version_result {
         ReleaseVersionCompareResult::OutdatedMajor => {
-            warn!(
-                "Update available: New major version. Use the self-update command. Major updates may change things significantly. See the Github page for details."
-            )
+            "New major version. Major updates may change things significantly. See the Github page for details."
         }
         ReleaseVersionCompareResult::OutdatedMinor => {
-            warn!(
-                "Update available: New minor version. Use the self-update command. Minor updates add new features and improvements"
-            );
+            "New minor version. Minor updates add new features and improvements."
         }
         ReleaseVersionCompareResult::OutdatedPatch => {
-            warn!(
-                "Update available: New patch version. Use the self-update command. Patch updates fix bugs and make small improvements."
-            )
+            "New patch version. Patch updates fix bugs and make small improvements."
         }
         ReleaseVersionCompareResult::EqualOrNewer => {
             debug!(
                 "Already on the latest version or a newer one: local {current_version} vs. latest {latest_release}"
             );
+            return Ok(());
         }
-    }
+    };
+
+    let source = tokio::task::spawn_blocking(InstallSource::detect).await?;
+    warn!(
+        "Update available: {notice} Update with: {}",
+        update_hint(source.as_ref())
+    );
 
     Ok(())
 }
 
+/// The command the update notice tells the user to run.
+fn update_hint(source: Option<&InstallSource>) -> String {
+    source.map_or_else(
+        || "rom-converto self-update".to_owned(),
+        InstallSource::update_command,
+    )
+}
+
 pub async fn self_update(github_api: &mut GithubApi) -> anyhow::Result<()> {
+    if let Some(source) = tokio::task::spawn_blocking(InstallSource::detect).await? {
+        return managed_update(&source).await;
+    }
+
     let latest_version = github_api
         .get_latest_release_version(GH_USER, GH_REPO)
         .await?;
@@ -162,6 +179,39 @@ pub async fn self_update(github_api: &mut GithubApi) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Runs the package manager's in-place upgrade, or prints its update
+/// command when it has none.
+async fn managed_update(source: &InstallSource) -> anyhow::Result<()> {
+    let Some(steps) = source.upgrade_steps() else {
+        // Printed rather than logged so it stays visible under -q.
+        println!(
+            "rom-converto was installed with {}. Update it with: {}",
+            source.manager(),
+            source.update_command()
+        );
+        return Ok(());
+    };
+    for (program, args) in steps {
+        run_package_manager(&program, &args).await?;
+    }
+    Ok(())
+}
+
+/// Runs `program` with `args` in this terminal and fails when it exits
+/// non-zero.
+async fn run_package_manager(program: &Path, args: &[String]) -> anyhow::Result<()> {
+    let command = format!("{} {}", program.display(), args.join(" "));
+    let status = Command::new(program)
+        .args(args)
+        .status()
+        .await
+        .with_context(|| format!("could not run `{command}`"))?;
+    if !status.success() {
+        return Err(UpdaterError::PackageManagerFailed { command, status }.into());
+    }
+    Ok(())
+}
+
 /// Streams the download to `path` and keeps it only when it is fully
 /// written, synced and hashes to `expected`; any failure removes the file.
 async fn stage_verified<S, E>(mut stream: S, path: &Path, expected: [u8; 32]) -> anyhow::Result<()>
@@ -210,6 +260,20 @@ mod tests {
     use futures::stream::iter;
     use std::io::Error;
     use tempfile::tempdir;
+
+    #[test]
+    fn update_hint_names_self_update_for_a_direct_install() {
+        assert!(update_hint(None).contains("self-update"));
+    }
+
+    #[test]
+    fn update_hint_names_the_package_manager_command() {
+        let source = InstallSource::Scoop {
+            app: "rom-converto".into(),
+        };
+
+        assert_eq!(update_hint(Some(&source)), source.update_command());
+    }
 
     #[tokio::test]
     async fn stage_verified_removes_a_checksum_mismatch() {
