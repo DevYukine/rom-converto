@@ -1292,6 +1292,17 @@ fn ps3_rom_table(info: &rom_converto_lib::info::Ps3Info, format: Option<&str>) -
             ),
         );
     }
+    if let Some(img) = &info.background {
+        t.push(
+            "Background",
+            format!(
+                "{}x{} PNG ({} bytes)",
+                img.width,
+                img.height,
+                img.png_bytes.len()
+            ),
+        );
+    }
     order_rom(&mut t);
     t
 }
@@ -2219,6 +2230,17 @@ fn render_pbp(info: &rom_converto_lib::info::PbpInfo) -> String {
             ),
         );
     }
+    if let Some(img) = &info.background {
+        t.push(
+            "Background",
+            format!(
+                "{}x{} PNG ({} bytes)",
+                img.width,
+                img.height,
+                img.png_bytes.len()
+            ),
+        );
+    }
     order_rom(&mut t);
 
     let mut out = String::new();
@@ -3073,6 +3095,20 @@ mod tests {
     }
 
     #[test]
+    fn render_ps3_shows_background() {
+        let info = rom_converto_lib::info::Ps3Info {
+            background: Some(rom_converto_lib::info::Image {
+                png_bytes: vec![0u8; 20],
+                width: 1920,
+                height: 1080,
+            }),
+            ..Default::default()
+        };
+        let out = render_ps3(&info);
+        assert!(has_field(&out, "Background", "1920x1080 PNG (20 bytes)"));
+    }
+
+    #[test]
     fn disc_rom_table_shows_ps3_content() {
         let ps3 = rom_converto_lib::info::Ps3Info {
             title: Some("Test Game".to_string()),
@@ -3416,6 +3452,11 @@ mod tests {
             parental_level: Some(5),
             region: Some(0x8000),
             icon: None,
+            background: Some(rom_converto_lib::info::Image {
+                png_bytes: vec![0u8; 20],
+                width: 480,
+                height: 272,
+            }),
             segments: vec![
                 PbpSegmentInfo {
                     name: "PARAM.SFO".to_string(),
@@ -3439,6 +3480,7 @@ mod tests {
             "NPUMDIMG (encrypted PSN UMD image)"
         ));
         assert!(has_field(&out, "Content type", "Game (UG)"));
+        assert!(has_field(&out, "Background", "480x272 PNG (20 bytes)"));
         assert!(out.contains("PARAM.SFO"));
         assert!(out.contains("absent"));
     }

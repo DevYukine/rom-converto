@@ -15,12 +15,14 @@ const DISC_SFB: &str = "PS3_DISC.SFB";
 const PS3_GAME: &str = "PS3_GAME";
 const PARAM_SFO: &str = "PARAM.SFO";
 const ICON0_PNG: &str = "ICON0.PNG";
+const PIC1_PNG: &str = "PIC1.PNG";
 const MAX_ROOT_ENTRIES: usize = 64;
 
 pub struct PlainFiles {
     pub disc_sfb: Option<Vec<u8>>,
     pub param_sfo: Option<Vec<u8>>,
     pub icon0: Option<Vec<u8>>,
+    pub pic1: Option<Vec<u8>>,
     /// `(name, size, is_dir)` for each root directory entry, dot entries
     /// skipped, capped at [`MAX_ROOT_ENTRIES`].
     pub root_entries: Vec<(String, u32, bool)>,
@@ -39,6 +41,7 @@ pub fn read_plain_files<S: SectorSource>(reader: &mut S) -> Ps3Result<PlainFiles
             disc_sfb: None,
             param_sfo: None,
             icon0: None,
+            pic1: None,
             root_entries: Vec::new(),
         });
     };
@@ -49,22 +52,31 @@ pub fn read_plain_files<S: SectorSource>(reader: &mut S) -> Ps3Result<PlainFiles
         _ => None,
     };
 
-    let (param_sfo, icon0) = match find_in_dir(&root_dir, PS3_GAME) {
+    let (param_sfo, icon0, pic1) = match find_in_dir(&root_dir, PS3_GAME) {
         Some(e) if e.is_dir => {
             let game_dir = read_extent(reader, &e, MAX_DIR_BYTES)?;
             let sfo = match find_in_dir(&game_dir, PARAM_SFO) {
                 Some(f) if !f.is_dir => Some(read_extent(reader, &f, MAX_FILE_BYTES)?),
                 _ => None,
             };
-            // Decorative asset: a corrupt/out-of-range record must not fail
-            // the whole info read.
+            // Decorative assets: a corrupt/out-of-range record must not fail
+            // the whole info read, and an oversized one is skipped rather
+            // than cut to a prefix that still looks like a PNG.
             let icon = match find_in_dir(&game_dir, ICON0_PNG) {
-                Some(f) if !f.is_dir => read_extent(reader, &f, MAX_FILE_BYTES).ok(),
+                Some(f) if !f.is_dir && f.size <= MAX_FILE_BYTES => {
+                    read_extent(reader, &f, MAX_FILE_BYTES).ok()
+                }
                 _ => None,
             };
-            (sfo, icon)
+            let pic1 = match find_in_dir(&game_dir, PIC1_PNG) {
+                Some(f) if !f.is_dir && f.size <= MAX_FILE_BYTES => {
+                    read_extent(reader, &f, MAX_FILE_BYTES).ok()
+                }
+                _ => None,
+            };
+            (sfo, icon, pic1)
         }
-        _ => (None, None),
+        _ => (None, None, None),
     };
 
     let root_entries = dir_entries(&root_dir, MAX_ROOT_ENTRIES);
@@ -73,6 +85,7 @@ pub fn read_plain_files<S: SectorSource>(reader: &mut S) -> Ps3Result<PlainFiles
         disc_sfb,
         param_sfo,
         icon0,
+        pic1,
         root_entries,
     })
 }
@@ -259,6 +272,13 @@ pub(crate) mod tests {
     /// `PS3_GAME/USRDIR/EBOOT.BIN` hold one sector each, starting with
     /// their clear magic.
     pub fn build_ps3_iso_with_icon(sfb: &[u8], sfo: &[u8], icon: &[u8]) -> Vec<u8> {
+        build_ps3_iso_with_art(sfb, sfo, icon, &[])
+    }
+
+    /// Same as [`build_ps3_iso_with_icon`] but also writes
+    /// `PS3_GAME/PIC1.PNG` in one extra trailing sector when `pic1` is
+    /// non-empty, so every other sector keeps its place.
+    pub fn build_ps3_iso_with_art(sfb: &[u8], sfo: &[u8], icon: &[u8], pic1: &[u8]) -> Vec<u8> {
         const ROOT_LBA: u32 = 17;
         const SFB_LBA: u32 = 18;
         const GAME_LBA: u32 = 19;
@@ -266,8 +286,14 @@ pub(crate) mod tests {
         const ICON_LBA: u32 = 21;
         const LICDIR_LBA: u32 = 22;
         const USRDIR_LBA: u32 = 23;
+        const PIC1_LBA: u32 = EBOOT_LBA + 1;
         let sector = SECTOR_SIZE as u32;
-        let mut iso = vec![0u8; (EBOOT_LBA as usize + 1) * SECTOR_SIZE];
+        let sectors = if pic1.is_empty() {
+            PIC1_LBA
+        } else {
+            PIC1_LBA + 1
+        };
+        let mut iso = vec![0u8; sectors as usize * SECTOR_SIZE];
 
         let pvd = &mut iso[16 * SECTOR_SIZE..17 * SECTOR_SIZE];
         pvd[0] = 1;
@@ -293,6 +319,9 @@ pub(crate) mod tests {
         if !icon.is_empty() {
             dir_record(&mut gd, b"ICON0.PNG;1", ICON_LBA, icon.len() as u32, false);
         }
+        if !pic1.is_empty() {
+            dir_record(&mut gd, b"PIC1.PNG;1", PIC1_LBA, pic1.len() as u32, false);
+        }
         dir_record(&mut gd, b"LICDIR", LICDIR_LBA, sector, true);
         dir_record(&mut gd, b"USRDIR", USRDIR_LBA, sector, true);
         put(&mut iso, GAME_LBA, &gd);
@@ -312,6 +341,7 @@ pub(crate) mod tests {
         put(&mut iso, SFB_LBA, sfb);
         put(&mut iso, SFO_LBA, sfo);
         put(&mut iso, ICON_LBA, icon);
+        put(&mut iso, PIC1_LBA, pic1);
         for (lba, magic) in [(LIC_LBA, &b"PS3LICDA"[..]), (EBOOT_LBA, b"SCE\0")] {
             let mut data: Vec<u8> = (0..SECTOR_SIZE).map(|i| (i % 251) as u8).collect();
             data[..magic.len()].copy_from_slice(magic);
@@ -360,6 +390,26 @@ pub(crate) mod tests {
             .collect();
         assert!(names.contains(&"PS3_DISC.SFB"));
         assert!(names.contains(&"PS3_GAME"));
+    }
+
+    #[test]
+    fn skips_an_oversized_pic1_instead_of_truncating_it() {
+        let mut iso = build_ps3_iso_with_art(b"sfb-bytes", b"sfo-bytes", TINY_PNG, TINY_PNG);
+        // Room for a capped read to succeed, so only the size check keeps
+        // a truncated PIC1 out.
+        iso.resize(iso.len() + MAX_FILE_BYTES as usize, 0);
+        let game_dir = 19 * SECTOR_SIZE..20 * SECTOR_SIZE;
+        let name = iso[game_dir.clone()]
+            .windows(10)
+            .position(|w| w == b"PIC1.PNG;1")
+            .expect("PIC1 record")
+            + game_dir.start;
+        both_endian_u32(&mut iso, name - 33 + 10, MAX_FILE_BYTES + 1);
+
+        let files = read_plain_files(&mut MemSectors(iso)).unwrap();
+        assert!(files.pic1.is_none());
+        assert_eq!(files.icon0.unwrap(), TINY_PNG);
+        assert_eq!(files.param_sfo.unwrap(), b"sfo-bytes");
     }
 
     #[test]

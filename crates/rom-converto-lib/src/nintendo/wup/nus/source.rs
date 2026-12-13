@@ -12,7 +12,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result, anyhow};
 
-use crate::nintendo::wup::meta_source::MetaSource;
+use crate::nintendo::wup::meta_source::{MetaSource, check_meta_file_size};
 use crate::nintendo::wup::models::tmd::WupTmd;
 use crate::nintendo::wup::nus::content_reader::{decrypt_hashed_range, decrypt_raw_range, read_at};
 use crate::nintendo::wup::nus::fst_parser::{FstClusterHashMode, VirtualFs, parse_fst_ranges};
@@ -119,6 +119,7 @@ impl MetaSource for NusSource {
                 Some(e) => e,
                 None => return Ok(None),
             };
+            check_meta_file_size(virtual_path, u64::from(entry.file_size))?;
             let cluster = fst
                 .clusters
                 .get(entry.cluster_index as usize)
@@ -182,5 +183,37 @@ impl MetaSource for NusSource {
             .files
             .iter()
             .any(|file| file.path == virtual_path))
+    }
+}
+
+// The fixture's ticket is encrypted under the embedded common key.
+#[cfg(all(test, feature = "embedded-keys"))]
+mod tests {
+    use super::*;
+    use crate::nintendo::wup::meta_source::MAX_META_FILE_BYTES;
+    use crate::nintendo::wup::test_fixtures::{WupTicketMode, write_wup_cdn_title};
+
+    #[test]
+    fn read_rejects_a_declared_size_over_the_cap() {
+        let dir = tempfile::tempdir().unwrap();
+        write_wup_cdn_title(
+            dir.path(),
+            0x0005_0000_1010_1000,
+            WupTicketMode::Ticket,
+            false,
+        );
+        let mut src = NusSource::open(dir.path()).unwrap();
+        let mut fst = src.load_fst().unwrap();
+        let meta = fst
+            .files
+            .iter_mut()
+            .find(|f| f.path == "meta/meta.xml")
+            .unwrap();
+        // Only the FST entry claims the size; content 1 is a few bytes.
+        meta.file_size = MAX_META_FILE_BYTES as u32 + 1;
+        src.fst_cache = Some(fst);
+
+        let err = src.read("meta/meta.xml").unwrap_err();
+        assert!(err.to_string().contains("metadata cap"), "{err}");
     }
 }

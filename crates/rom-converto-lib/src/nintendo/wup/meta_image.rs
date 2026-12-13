@@ -56,10 +56,11 @@ fn validate_meta_tga_magic(bytes: &[u8]) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn build_minimal_bgra_tga(width: u16, height: u16) -> Vec<u8> {
+    /// A plain type-2, 32-bit BGRA TGA of solid red.
+    pub(crate) fn build_minimal_bgra_tga(width: u16, height: u16) -> Vec<u8> {
         let pixel_count = width as usize * height as usize;
         let mut buf = Vec::with_capacity(18 + pixel_count * 4 + 26);
         buf.extend_from_slice(&TGA_HEADER_PREFIX);

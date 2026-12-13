@@ -1674,6 +1674,7 @@ mod tests {
             parental_level: None,
             region: None,
             icon: None,
+            background: None,
             segments: Vec::new(),
             psar_kind: None,
         });

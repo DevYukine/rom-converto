@@ -6,7 +6,7 @@
 use anyhow::{Result, anyhow};
 
 use crate::nintendo::wup::disc::partition::PartitionContentSource;
-use crate::nintendo::wup::meta_source::MetaSource;
+use crate::nintendo::wup::meta_source::{MetaSource, check_meta_file_size};
 use crate::nintendo::wup::models::WupTmd;
 use crate::nintendo::wup::nus::content_stream::ContentLoader;
 use crate::nintendo::wup::nus::fst_parser::VirtualFs;
@@ -54,6 +54,7 @@ impl<'d> MetaSource for DiscMetaSource<'d> {
             }
             Err(error) => return Err(anyhow!("disc meta: {error}")),
         };
+        check_meta_file_size(virtual_path, u64::from(file.file_size))?;
         let mut bytes = Vec::new();
         bytes
             .try_reserve_exact(file.file_size as usize)
@@ -82,5 +83,69 @@ impl<'d> MetaSource for DiscMetaSource<'d> {
             }
             Err(error) => Err(anyhow!("disc meta: {error}")),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::nintendo::wup::disc::partition::PartitionContentLocation;
+    use crate::nintendo::wup::disc::sector_stream::{InMemoryDisc, SECTOR_SIZE};
+    use crate::nintendo::wup::meta_source::MAX_META_FILE_BYTES;
+    use crate::nintendo::wup::models::tmd::{TmdContentEntry, TmdContentFlags};
+    use crate::nintendo::wup::nus::fst_parser::{FstCluster, FstClusterHashMode, VirtualFile};
+
+    #[test]
+    fn read_rejects_a_declared_size_over_the_cap() {
+        // The partition and TMD declare a content twice the cap long while
+        // the disc holds one sector, so the extent check passes and only
+        // the cap stops the read.
+        let declared = 2 * MAX_META_FILE_BYTES;
+        let mut disc = InMemoryDisc::new(vec![0u8; SECTOR_SIZE]);
+        let location = PartitionContentLocation {
+            disc_byte_offset: 0,
+            size: declared,
+        };
+        let source = PartitionContentSource::new(&mut disc, vec![(0, location)]);
+        let tmd = WupTmd {
+            signature_type: 0,
+            tmd_version: 1,
+            title_id: 0x0005_0000_1010_1000,
+            title_type: 0,
+            group_id: 0,
+            access_rights: 0,
+            title_version: 0,
+            boot_index: 0,
+            content_info_hash: [0; 32],
+            contents: vec![TmdContentEntry {
+                content_id: 0,
+                index: 0,
+                flags: TmdContentFlags::ENCRYPTED,
+                size: declared,
+                hash: [0; 32],
+            }],
+        };
+        let fs = VirtualFs {
+            offset_factor: 1,
+            hash_is_disabled: false,
+            clusters: vec![FstCluster {
+                offset: 0,
+                size: 0,
+                owner_title_id: tmd.title_id,
+                group_id: 0,
+                hash_mode: FstClusterHashMode::Raw,
+            }],
+            files: vec![VirtualFile {
+                path: "meta/bootTvTex.tga".to_string(),
+                cluster_index: 0,
+                file_offset: 0,
+                file_size: MAX_META_FILE_BYTES as u32 + 1,
+                is_shared: false,
+            }],
+        };
+        let mut src = DiscMetaSource::new(source, TitleKey([0; 16]), tmd, fs);
+
+        let err = src.read("meta/bootTvTex.tga").unwrap_err();
+        assert!(err.to_string().contains("metadata cap"), "{err}");
     }
 }

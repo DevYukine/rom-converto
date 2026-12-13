@@ -9,7 +9,9 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::info::{ContentKind, Image};
-use crate::sony::psp::pbp::{DATA_PSAR, ICON0_PNG, PARAM_SFO, Pbp, SEGMENT_NAMES, Segment};
+use crate::sony::psp::pbp::{
+    DATA_PSAR, ICON0_PNG, PARAM_SFO, PIC1_PNG, Pbp, SEGMENT_NAMES, Segment,
+};
 use crate::util::sfo::Sfo;
 
 /// Cap on a segment read whole into memory for metadata, so a corrupt
@@ -64,6 +66,9 @@ pub struct PbpInfo {
     pub parental_level: Option<u32>,
     pub region: Option<u32>,
     pub icon: Option<Image>,
+    /// `PIC1.PNG`, the XMB background.
+    #[serde(default)]
+    pub background: Option<Image>,
     pub segments: Vec<PbpSegmentInfo>,
     /// `None` when the container carries no `DATA.PSAR`.
     pub psar_kind: Option<PsarKind>,
@@ -73,8 +78,8 @@ pub struct PbpInfo {
 ///
 /// # Errors
 /// Returns an error if the file cannot be read or does not carry a valid
-/// PBP header. A malformed `PARAM.SFO` or `ICON0.PNG` leaves those fields
-/// unset rather than failing the read.
+/// PBP header. A malformed `PARAM.SFO`, `ICON0.PNG` or `PIC1.PNG` leaves
+/// those fields unset rather than failing the read.
 pub fn read_info(path: &Path) -> Result<PbpInfo> {
     let mut file =
         File::open(path).with_context(|| format!("pbp info: open {}", path.display()))?;
@@ -118,6 +123,7 @@ pub fn read_info(path: &Path) -> Result<PbpInfo> {
         parental_level: sfo.as_ref().and_then(|s| s.get_u32("PARENTAL_LEVEL")),
         region: sfo.as_ref().and_then(|s| s.get_u32("REGION")),
         icon: read_capped(&mut file, pbp.segments[ICON0_PNG])?.and_then(Image::from_png),
+        background: read_capped(&mut file, pbp.segments[PIC1_PNG])?.and_then(Image::from_png),
         segments: SEGMENT_NAMES
             .iter()
             .zip(pbp.segments.iter())
@@ -254,6 +260,8 @@ mod tests {
 
         let icon = info.icon.expect("icon0.png");
         assert_eq!((icon.width, icon.height), (144, 80));
+        let background = info.background.expect("pic1.png");
+        assert_eq!((background.width, background.height), (480, 272));
 
         assert_eq!(info.segments.len(), 8);
         let present: Vec<&str> = info
@@ -334,6 +342,7 @@ mod tests {
         assert_eq!(info.title, None);
         assert_eq!(info.category, None);
         assert!(info.icon.is_none());
+        assert!(info.background.is_none());
         assert_eq!(info.psar_kind, Some(PsarKind::Npumdimg));
     }
 }

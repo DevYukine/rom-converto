@@ -12,6 +12,21 @@ use std::path::PathBuf;
 
 use crate::nintendo::wup::wua::ZArchiveReader;
 
+/// Largest file a [`MetaSource`] reads. The biggest real one,
+/// `meta/bootTvTex.tga` (1280x720 BGRA), is about 3.7 MB.
+pub(crate) const MAX_META_FILE_BYTES: u64 = 8 * 1024 * 1024;
+
+/// Rejects a file whose declared `size` is over [`MAX_META_FILE_BYTES`],
+/// so a crafted size fails before anything is allocated or read.
+pub(crate) fn check_meta_file_size(virtual_path: &str, size: u64) -> Result<()> {
+    if size > MAX_META_FILE_BYTES {
+        return Err(anyhow!(
+            "{virtual_path} is {size} bytes, over the {MAX_META_FILE_BYTES} byte metadata cap"
+        ));
+    }
+    Ok(())
+}
+
 /// Fetches files by virtual `meta/...` / `code/...` path from a title,
 /// independent of whether it is backed by a directory or a `.wua` archive.
 pub trait MetaSource {
@@ -41,6 +56,7 @@ impl MetaSource for DirSource {
         if !path.is_file() {
             return Ok(None);
         }
+        check_meta_file_size(virtual_path, std::fs::metadata(&path)?.len())?;
         Ok(Some(std::fs::read(&path)?))
     }
 
@@ -77,6 +93,11 @@ impl<'a> MetaSource for WuaSource<'a> {
         if !self.reader.has_file(&full) {
             return Ok(None);
         }
+        let size = self
+            .reader
+            .file_size(&full)
+            .map_err(|e| anyhow!("wua: read {}: {}", full, e))?;
+        check_meta_file_size(virtual_path, size)?;
         self.reader
             .read_file(&full)
             .map(Some)
@@ -93,6 +114,7 @@ impl<'a> MetaSource for WuaSource<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::zar::ZarWriter;
     use std::fs;
 
     #[test]
@@ -112,5 +134,37 @@ mod tests {
         let mut src = DirSource::new(tmp.path().to_path_buf());
         assert!(src.exists("meta/meta.xml").unwrap());
         assert_eq!(src.read("meta/meta.xml").unwrap().unwrap(), b"<app/>");
+    }
+
+    #[test]
+    fn dir_source_rejects_a_file_over_the_cap() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(tmp.path().join("meta")).unwrap();
+        // Only the length is set, so the file stays sparse and cheap.
+        fs::File::create(tmp.path().join("meta/bootTvTex.tga"))
+            .unwrap()
+            .set_len(MAX_META_FILE_BYTES + 1)
+            .unwrap();
+        let mut src = DirSource::new(tmp.path().to_path_buf());
+        let err = src.read("meta/bootTvTex.tga").unwrap_err();
+        assert!(err.to_string().contains("metadata cap"), "{err}");
+    }
+
+    #[test]
+    fn wua_source_rejects_a_file_over_the_cap() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("title.wua");
+        let mut writer = ZarWriter::new(fs::File::create(&path).unwrap(), 2).unwrap();
+        writer.make_dir("t/meta", true).unwrap();
+        writer.start_file("t/meta/bootTvTex.tga").unwrap();
+        writer
+            .append_data(&vec![0u8; MAX_META_FILE_BYTES as usize + 1])
+            .unwrap();
+        writer.finish().unwrap();
+
+        let mut reader = ZArchiveReader::open(&path).unwrap();
+        let mut src = WuaSource::new(&mut reader, "t");
+        let err = src.read("meta/bootTvTex.tga").unwrap_err();
+        assert!(err.to_string().contains("metadata cap"), "{err}");
     }
 }

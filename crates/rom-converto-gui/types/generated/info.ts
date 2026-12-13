@@ -628,7 +628,11 @@ category: string | null, category_label: string | null,
  * Normalized category, derived from [`PbpInfo::category`]. A UMD
  * image never carries an update or DLC category.
  */
-content_kind: ContentKind | null, psp_system_ver: string | null, parental_level: number | null, region: number | null, icon: Image | null, segments: Array<PbpSegmentInfo>, 
+content_kind: ContentKind | null, psp_system_ver: string | null, parental_level: number | null, region: number | null, icon: Image | null, 
+/**
+ * `PIC1.PNG`, the XMB background.
+ */
+background: Image | null, segments: Array<PbpSegmentInfo>, 
 /**
  * `None` when the container carries no `DATA.PSAR`.
  */
@@ -718,6 +722,10 @@ encrypted: boolean | null, size_bytes: number,
  * `PS3_GAME/ICON0.PNG` when present.
  */
 icon: Image | null, 
+/**
+ * `PS3_GAME/PIC1.PNG` when present.
+ */
+background: Image | null, 
 /**
  * ISO9660 root directory listing, dot entries excluded.
  */
@@ -1008,6 +1016,10 @@ bundled_titles: Array<BundledTitle>,
  * to `title_version`.
  */
 update_version: number | null, image: Image | null, 
+/**
+ * `meta/bootTvTex.tga`, the TV boot splash.
+ */
+background: Image | null, 
 /**
  * All partitions from the disc's partition table. Empty for
  * `.wua`/NUS/loadiine inputs, which have no disc TOC to read.

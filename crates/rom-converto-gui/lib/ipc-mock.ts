@@ -327,6 +327,7 @@ const WUP_INFO = {
 	],
 	update_version: 16,
 	image: null,
+	background: null,
 	meta: {
 		long_names: { entries: [["english", "Sample Wii U Title"]] },
 		short_names: { entries: [["english", "Sample Title"]] },
@@ -545,6 +546,7 @@ const PBP_INFO = {
 	parental_level: 1,
 	region: null,
 	icon: null,
+	background: null,
 	segments: [
 		{ name: "PARAM.SFO", offset: 0, size: 1_024, present: true },
 		{ name: "ICON0.PNG", offset: 1_024, size: 20_000, present: true },

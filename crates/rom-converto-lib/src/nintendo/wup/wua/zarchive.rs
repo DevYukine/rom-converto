@@ -205,6 +205,15 @@ impl ZArchiveReader {
             .unwrap_or(false)
     }
 
+    /// Declared size of the file at `path`, without reading it.
+    ///
+    /// # Errors
+    /// Returns [`WupError::InvalidZArchive`] if `path` does not exist or
+    /// names a directory.
+    pub fn file_size(&self, path: &str) -> WupResult<u64> {
+        Ok(self.file_entry(path)?.file_size())
+    }
+
     /// Reads the full file into memory. Intended for small metadata files.
     ///
     /// # Errors

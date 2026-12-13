@@ -49,6 +49,9 @@ pub struct Ps3Info {
     /// `PS3_GAME/ICON0.PNG` when present.
     #[serde(default)]
     pub icon: Option<Image>,
+    /// `PS3_GAME/PIC1.PNG` when present.
+    #[serde(default)]
+    pub background: Option<Image>,
     /// ISO9660 root directory listing, dot entries excluded.
     #[serde(default)]
     pub root_files: Vec<Ps3RootEntry>,
@@ -134,6 +137,7 @@ pub(crate) fn read_ps3_info_from<S: SectorSource>(
             }
         }
         info.icon = files.icon0.and_then(Image::from_png);
+        info.background = files.pic1.and_then(Image::from_png);
         info.root_files = files
             .root_entries
             .into_iter()
@@ -225,7 +229,7 @@ fn decode_sound_format(bits: u32) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sony::ps3::fs::tests::{TINY_PNG, build_ps3_iso_with_icon};
+    use crate::sony::ps3::fs::tests::{TINY_PNG, build_ps3_iso_with_art, build_ps3_iso_with_icon};
     use crate::util::sfo::test_fixtures::{Val, build_sfo};
 
     #[test]
@@ -246,8 +250,11 @@ mod tests {
     }
 
     #[test]
-    fn read_info_returns_icon_and_root_files() {
-        let mut image = build_ps3_iso_with_icon(b"sfb-bytes", b"sfo-bytes", TINY_PNG);
+    fn read_info_returns_icon_background_and_root_files() {
+        let mut pic1 = TINY_PNG.to_vec();
+        pic1[16..20].copy_from_slice(&1920u32.to_be_bytes());
+        pic1[20..24].copy_from_slice(&1080u32.to_be_bytes());
+        let mut image = build_ps3_iso_with_art(b"sfb-bytes", b"sfo-bytes", TINY_PNG, &pic1);
         // Overwrite sector 0 (unused by fs.rs) with a one-region, all-plain
         // region table so `read_ps3_info` accepts the image.
         let total_sectors = (image.len() / SECTOR_SIZE) as u32;
@@ -260,6 +267,8 @@ mod tests {
 
         let info = read_ps3_info(&path, &Ps3KeySource::default()).expect("read_ps3_info");
         assert!(info.icon.is_some());
+        let background = info.background.expect("pic1.png");
+        assert_eq!((background.width, background.height), (1920, 1080));
         assert!(info.root_files.iter().any(|e| e.name == "PS3_GAME"));
         // No encrypted regions at all, so no key is needed to say so.
         assert_eq!(info.encrypted, Some(false));

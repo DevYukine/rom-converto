@@ -53,6 +53,9 @@ pub struct WupInfo {
     /// to `title_version`.
     pub update_version: Option<u32>,
     pub image: Option<Image>,
+    /// `meta/bootTvTex.tga`, the TV boot splash.
+    #[serde(default)]
+    pub background: Option<Image>,
     /// All partitions from the disc's partition table. Empty for
     /// `.wua`/NUS/loadiine inputs, which have no disc TOC to read.
     #[serde(default)]
@@ -365,7 +368,8 @@ fn read_loadiine(
         .ok_or_else(|| anyhow!("wup info: meta/meta.xml missing"))?;
     let meta = MetaXml::from_bytes(&meta_bytes).context("wup info: parse meta/meta.xml")?;
 
-    let image = read_meta_icon(src);
+    let image = read_meta_image(src, "meta/iconTex.tga");
+    let background = read_meta_image(src, "meta/bootTvTex.tga");
 
     let title_id = loadiine.title_id;
     Ok(WupInfo {
@@ -385,23 +389,24 @@ fn read_loadiine(
         bundled_titles: Vec::new(),
         update_version: None,
         image,
+        background,
         disc_partitions: Vec::new(),
     })
 }
 
-fn read_meta_icon(src: &mut dyn MetaSource) -> Option<Image> {
-    let bytes = match src.read("meta/iconTex.tga") {
+fn read_meta_image(src: &mut dyn MetaSource, path: &str) -> Option<Image> {
+    let bytes = match src.read(path) {
         Ok(Some(b)) => b,
         Ok(None) => return None,
         Err(e) => {
-            log::warn!("wup info: read meta/iconTex.tga failed: {}", e);
+            log::warn!("wup info: read {} failed: {}", path, e);
             return None;
         }
     };
     match decode_meta_tga(&bytes) {
         Ok(img) => Some(img),
         Err(e) => {
-            log::warn!("wup info: decode meta/iconTex.tga failed: {}", e);
+            log::warn!("wup info: decode {} failed: {}", path, e);
             None
         }
     }
@@ -450,7 +455,8 @@ fn read_nus(dir: &Path) -> Result<WupInfo> {
         }
     };
 
-    let image = read_meta_icon(&mut src);
+    let image = read_meta_image(&mut src, "meta/iconTex.tga");
+    let background = read_meta_image(&mut src, "meta/bootTvTex.tga");
 
     Ok(WupInfo {
         title_id,
@@ -469,6 +475,7 @@ fn read_nus(dir: &Path) -> Result<WupInfo> {
         bundled_titles: Vec::new(),
         update_version: None,
         image,
+        background,
         disc_partitions: Vec::new(),
     })
 }
@@ -592,6 +599,7 @@ fn region_mask_names(mask: u32) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::nintendo::wup::meta_image::tests::build_minimal_bgra_tga;
 
     #[test]
     fn meta_info_from_parsed_handles_unicode_company_codes() {
@@ -626,5 +634,33 @@ mod tests {
             Some(ContentKind::Update)
         );
         assert_eq!(content_kind_from_title_id(0x0005001000050000), None);
+    }
+
+    #[test]
+    fn read_info_takes_background_from_boot_tv_tex() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("meta")).expect("meta dir");
+        std::fs::create_dir_all(root.join("code")).expect("code dir");
+        std::fs::write(root.join("meta/meta.xml"), b"<menu/>").expect("write meta.xml");
+        std::fs::write(
+            root.join("code/app.xml"),
+            b"<app><title_id>0005000010102000</title_id><title_version>0020</title_version></app>",
+        )
+        .expect("write app.xml");
+        std::fs::write(root.join("code/cos.xml"), b"<cos/>").expect("write cos.xml");
+
+        let info = read_info(root, &DiscKeySource::default()).expect("read info");
+        assert!(info.background.is_none());
+
+        std::fs::write(
+            root.join("meta/bootTvTex.tga"),
+            build_minimal_bgra_tga(1280, 720),
+        )
+        .expect("write bootTvTex.tga");
+        let info = read_info(root, &DiscKeySource::default()).expect("read info");
+        let background = info.background.expect("bootTvTex.tga");
+        assert_eq!((background.width, background.height), (1280, 720));
+        assert!(info.image.is_none());
     }
 }
