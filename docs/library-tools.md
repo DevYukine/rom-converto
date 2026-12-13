@@ -349,7 +349,9 @@ Text output uses `Container`, `ROM`, and `Inner files` sections when relevant. `
 
 **Notes**
 
-- `--save-icon` is supported for `ctr`, `dol`, `rvl`, `nx`, `wup`, `xbox`, `xenon`, `ps3`, PSP images, VPK, and PKG files (PSP, PS3, Vita, PS4, PS5). It is unavailable for CHD, CSO, PS1, PS2, retro cartridge, and LaserDisc inputs.
+- `--save-icon` is supported for `ctr`, `dol`, `rvl`, `nx`, `wup`, `xbox`, `xenon`, `ps3`, PSP images, VPK, and PKG files (PSP, PS3, Vita, PS4, PS5). The generic `info` also supports it for CHD and CSO files that hold a PSP or PS3 disc with an icon. It writes the `display.icon` PNG, named after the title id.
+- `chd info` and `cso info` reject `--save-icon`. Use the generic `info` for those files.
+- `--save-icon` is unavailable for PS1, PS2, retro cartridge, and LaserDisc inputs, including a PS1 or PS2 disc inside a CHD or CSO. A supported file that carries no icon prints a warning and writes nothing.
 - `--keys`: a disc key here still works on `info`, `ps3 info`, and `wup info`, but is deprecated. Use `--key`.
 
 **Supported inputs**

@@ -6,6 +6,7 @@ use crate::util::{IndicatifProgress, TotalProgress, ensure_input_exists, ok_str}
 use crate::{config, info_print};
 use anyhow::{Context, Result};
 use rom_converto_lib::disc::chd::{ChdCodec, DiscMode};
+use rom_converto_lib::info::{ChdInfo, CsoInfo, DiscContent, InfoResult};
 use rom_converto_lib::nintendo::disc::legacy::{
     LegacyFormat, detect_legacy_format, ensure_format_allowed_for,
 };
@@ -426,49 +427,76 @@ pub(crate) fn save_dol_banner(info: &rom_converto_lib::info::DolInfo, dir: &Path
     save_png(&img.png_bytes, &info.game_id, "gamecube-banner", dir)
 }
 
-/// Dispatches an [`InfoResult`](rom_converto_lib::info::InfoResult) to its
-/// format-specific icon/banner saver.
-pub(crate) fn save_info_icon(info: &rom_converto_lib::info::InfoResult, dir: &Path) -> Result<()> {
-    use rom_converto_lib::info::InfoResult;
-    match info {
-        InfoResult::Ctr(i) => save_ctr_icon(i, dir),
-        InfoResult::Dol(i) => save_dol_banner(i, dir),
-        InfoResult::Rvl(i) => save_rvl_image(i, dir),
-        InfoResult::Wup(i) => save_wup_image(i, dir),
-        InfoResult::Nx(i) => save_nx_icon(i, dir),
-        InfoResult::Nup(i) => save_archive_icon(
-            i.icon.as_ref(),
+/// Writes the icon of the result's display block, named like the
+/// per-console `--save-icon` savers name it.
+pub(crate) fn save_info_icon(info: &InfoResult, dir: &Path) -> Result<()> {
+    let Some((id, fallback_stem)) = icon_file_name(info) else {
+        anyhow::bail!("--save-icon is not supported for this format: no embedded artwork")
+    };
+    let Some(img) = info.display().icon else {
+        log::warn!("No icon decoded; nothing to save");
+        return Ok(());
+    };
+    save_png(&img.png_bytes, &id, fallback_stem, dir)
+}
+
+/// The id and fallback stem an icon is saved under, `None` for formats
+/// that carry no artwork.
+fn icon_file_name(info: &InfoResult) -> Option<(String, &'static str)> {
+    let name = match info {
+        InfoResult::Ctr(i) => (i.title_id.clone(), "ctr-icon"),
+        InfoResult::Dol(i) => (i.game_id.clone(), "gamecube-banner"),
+        InfoResult::Rvl(i) => (i.game_id.clone(), "wii-banner"),
+        InfoResult::Wup(i) => (i.title_id_hex.clone(), "wup-icon"),
+        InfoResult::Nx(i) => (
+            i.full
+                .as_ref()
+                .map(|full| format!("{:016X}", full.application_title_id))
+                .unwrap_or_default(),
+            "nx-icon",
+        ),
+        InfoResult::Nup(i) => (
             i.packages
                 .iter()
-                .find_map(|p| p.program_id.as_deref().or(p.addon_id.as_deref())),
+                .find_map(|p| p.program_id.as_deref().or(p.addon_id.as_deref()))
+                .unwrap_or_default()
+                .to_string(),
             "nup-icon",
-            dir,
         ),
-        InfoResult::Nxar(i) => save_archive_icon(
-            i.icon.as_ref(),
-            i.apps.first().map(|a| a.id.as_str()),
+        InfoResult::Nxar(i) => (
+            i.apps.first().map(|a| a.id.clone()).unwrap_or_default(),
             "nx-icon",
-            dir,
         ),
-        InfoResult::Xbox(i) => save_xbox_icon(i, dir),
-        InfoResult::Xenon(i) => save_xex_icon(i.xex.as_ref(), dir),
-        InfoResult::Psp(i) => save_psp_icon(i, dir),
-        InfoResult::Ps3(i) => save_ps3_icon(i, dir),
-        InfoResult::Ntr(i) => save_ntr_icon(i, dir),
-        InfoResult::Pbp(i) => save_pbp_icon(i, dir),
-        InfoResult::Vpk(i) => save_vpk_icon(i, dir),
-        InfoResult::Pkg(i) => save_pkg_icon(i, dir),
-        InfoResult::Ps4Pkg(i) => save_ps4_pkg_icon(i, dir),
-        InfoResult::Ps5Pkg(i) => save_ps5_pkg_icon(i, dir),
-        InfoResult::Chd(_)
-        | InfoResult::Cso(_)
-        | InfoResult::NxFirmware(_)
+        InfoResult::Xbox(i) => match &i.xbe {
+            Some(xbe) if xbe.icon.is_some() => (xbe.title_id_hex.clone(), "xbox-icon"),
+            _ => (xex_title_id(i.xex.as_ref()), "xex-icon"),
+        },
+        InfoResult::Xenon(i) => (xex_title_id(i.xex.as_ref()), "xex-icon"),
+        InfoResult::Psp(i) => (i.title_id.clone().unwrap_or_default(), "psp-icon"),
+        InfoResult::Ps3(i) => (i.title_id.clone().unwrap_or_default(), "ps3-icon"),
+        InfoResult::Ntr(i) => (i.game_code.clone(), "ntr-icon"),
+        InfoResult::Pbp(i) => (i.disc_id.clone().unwrap_or_default(), "pbp-icon"),
+        InfoResult::Vpk(i) => (i.title_id.clone().unwrap_or_default(), "vpk-icon"),
+        InfoResult::Pkg(i) => (i.title_id.clone().unwrap_or_default(), "pkg-icon"),
+        InfoResult::Ps4Pkg(i) => (i.title_id.clone().unwrap_or_default(), "ps4-pkg-icon"),
+        InfoResult::Ps5Pkg(i) => (i.title_id.clone().unwrap_or_default(), "ps5-pkg-icon"),
+        InfoResult::Chd(ChdInfo { content, .. }) | InfoResult::Cso(CsoInfo { content, .. }) => {
+            match content {
+                Some(DiscContent::Psp(i)) => (i.title_id.clone().unwrap_or_default(), "psp-icon"),
+                Some(DiscContent::Ps3(i)) => (i.title_id.clone().unwrap_or_default(), "ps3-icon"),
+                Some(DiscContent::Psx(_)) | None => return None,
+            }
+        }
+        InfoResult::NxFirmware(_)
         | InfoResult::Psx(_)
         | InfoResult::Retro(_)
-        | InfoResult::LaserDisc(_) => {
-            anyhow::bail!("--save-icon is not supported for this format: no embedded artwork")
-        }
-    }
+        | InfoResult::LaserDisc(_) => return None,
+    };
+    Some(name)
+}
+
+fn xex_title_id(xex: Option<&rom_converto_lib::microsoft::xex::XexInfo>) -> String {
+    xex.map(|x| x.title_id_hex.clone()).unwrap_or_default()
 }
 
 /// Writes one decoded artwork PNG into `dir`, named after the title id with
@@ -511,8 +539,7 @@ pub(crate) fn save_xex_icon(
 }
 
 /// Prefers the OG Xbox XBE title image, falling back to the Xbox 360 XEX
-/// icon when the disc only carries a `default.xex`, which mirrors the GUI's
-/// `extract_icon_png`.
+/// icon when the disc only carries a `default.xex`, as the display block does.
 pub(crate) fn save_xbox_icon(info: &rom_converto_lib::info::XisoInfo, dir: &Path) -> Result<()> {
     if let Some(xbe) = &info.xbe
         && let Some(img) = &xbe.icon
@@ -535,36 +562,6 @@ pub(crate) fn save_ps3_icon(info: &rom_converto_lib::info::Ps3Info, dir: &Path) 
     )
 }
 
-pub(crate) fn save_nx_icon(info: &rom_converto_lib::info::NxInfo, dir: &Path) -> Result<()> {
-    let Some(full) = &info.full else {
-        log::warn!("No control NCA payload available; nothing to save");
-        return Ok(());
-    };
-    let Some(ctrl) = &full.control else {
-        log::warn!("No NACP/icon decoded; nothing to save");
-        return Ok(());
-    };
-    let Some(img) = &ctrl.icon else {
-        log::warn!("Control NACP loaded but no icon present; nothing to save");
-        return Ok(());
-    };
-    let id = format!("{:016X}", full.application_title_id);
-    save_png(&img.png_bytes, &id, "nx-icon", dir)
-}
-
-fn save_archive_icon(
-    icon: Option<&rom_converto_lib::info::Image>,
-    id: Option<&str>,
-    fallback_stem: &str,
-    dir: &Path,
-) -> Result<()> {
-    let Some(img) = icon else {
-        log::warn!("No icon present; nothing to save");
-        return Ok(());
-    };
-    save_png(&img.png_bytes, id.unwrap_or_default(), fallback_stem, dir)
-}
-
 pub(crate) fn save_rvl_image(info: &rom_converto_lib::info::RvlInfo, dir: &Path) -> Result<()> {
     let Some(img) = &info.image else {
         log::warn!("No Wii banner decoded; nothing to save");
@@ -579,19 +576,6 @@ pub(crate) fn save_wup_image(info: &rom_converto_lib::info::WupInfo, dir: &Path)
         return Ok(());
     };
     save_png(&img.png_bytes, &info.title_id_hex, "wup-icon", dir)
-}
-
-pub(crate) fn save_psp_icon(info: &rom_converto_lib::info::PspInfo, dir: &Path) -> Result<()> {
-    let Some(img) = &info.icon else {
-        log::warn!("No ICON0.PNG decoded; nothing to save");
-        return Ok(());
-    };
-    save_png(
-        &img.png_bytes,
-        info.title_id.as_deref().unwrap_or_default(),
-        "psp-icon",
-        dir,
-    )
 }
 
 pub(crate) fn save_ntr_icon(info: &rom_converto_lib::info::NtrInfo, dir: &Path) -> Result<()> {
@@ -611,64 +595,6 @@ pub(crate) fn save_pbp_icon(info: &rom_converto_lib::info::PbpInfo, dir: &Path) 
         &img.png_bytes,
         info.disc_id.as_deref().unwrap_or_default(),
         "pbp-icon",
-        dir,
-    )
-}
-
-pub(crate) fn save_vpk_icon(info: &rom_converto_lib::info::VpkInfo, dir: &Path) -> Result<()> {
-    let Some(img) = &info.icon else {
-        log::warn!("No sce_sys/icon0.png decoded; nothing to save");
-        return Ok(());
-    };
-    save_png(
-        &img.png_bytes,
-        info.title_id.as_deref().unwrap_or_default(),
-        "vpk-icon",
-        dir,
-    )
-}
-
-pub(crate) fn save_pkg_icon(info: &rom_converto_lib::info::PkgInfo, dir: &Path) -> Result<()> {
-    let Some(img) = &info.icon else {
-        log::warn!("No icon0.png decoded; nothing to save");
-        return Ok(());
-    };
-    save_png(
-        &img.png_bytes,
-        info.title_id.as_deref().unwrap_or_default(),
-        "pkg-icon",
-        dir,
-    )
-}
-
-pub(crate) fn save_ps4_pkg_icon(
-    info: &rom_converto_lib::info::Ps4PkgInfo,
-    dir: &Path,
-) -> Result<()> {
-    let Some(img) = &info.icon else {
-        log::warn!("No icon0.png decoded; nothing to save");
-        return Ok(());
-    };
-    save_png(
-        &img.png_bytes,
-        info.title_id.as_deref().unwrap_or_default(),
-        "ps4-pkg-icon",
-        dir,
-    )
-}
-
-pub(crate) fn save_ps5_pkg_icon(
-    info: &rom_converto_lib::info::Ps5PkgInfo,
-    dir: &Path,
-) -> Result<()> {
-    let Some(img) = &info.icon else {
-        log::warn!("No icon0.png decoded; nothing to save");
-        return Ok(());
-    };
-    save_png(
-        &img.png_bytes,
-        info.title_id.as_deref().unwrap_or_default(),
-        "ps5-pkg-icon",
         dir,
     )
 }
@@ -851,5 +777,108 @@ mod hash_single_tests {
 
         assert!(is_cancelled_error(&err), "{err:#}");
         assert!(!report.exists());
+    }
+}
+
+#[cfg(test)]
+mod save_info_icon_tests {
+    use super::*;
+    use rom_converto_lib::info::{Image, LdAviInfo, Ps3Info, PspInfo, XisoInfo};
+    use rom_converto_lib::microsoft::xex::XexInfo;
+
+    const ICON: &[u8] = &[0x89, b'P', b'N', b'G', 1, 2, 3];
+
+    fn icon() -> Option<Image> {
+        Some(Image::new(ICON.to_vec(), 144, 80))
+    }
+
+    fn saved(dir: &Path, name: &str) -> Vec<u8> {
+        std::fs::read(dir.join(name)).unwrap()
+    }
+
+    #[test]
+    fn chd_with_psp_content_saves_the_psp_icon() {
+        let dir = tempfile::tempdir().unwrap();
+        let info = InfoResult::Chd(ChdInfo {
+            content: Some(DiscContent::Psp(PspInfo {
+                title_id: Some("ULUS10041".to_string()),
+                icon: icon(),
+                ..Default::default()
+            })),
+            ..Default::default()
+        });
+
+        save_info_icon(&info, dir.path()).unwrap();
+
+        assert_eq!(saved(dir.path(), "ULUS10041.png"), ICON);
+    }
+
+    #[test]
+    fn cso_with_ps3_content_saves_the_ps3_icon() {
+        let dir = tempfile::tempdir().unwrap();
+        let info = InfoResult::Cso(CsoInfo {
+            content: Some(DiscContent::Ps3(Ps3Info {
+                title_id: Some("BLUS30443".to_string()),
+                icon: icon(),
+                ..Default::default()
+            })),
+            ..Default::default()
+        });
+
+        save_info_icon(&info, dir.path()).unwrap();
+
+        assert_eq!(saved(dir.path(), "BLUS30443.png"), ICON);
+    }
+
+    #[test]
+    fn formats_without_artwork_still_bail() {
+        let dir = tempfile::tempdir().unwrap();
+        let info = InfoResult::LaserDisc(LdAviInfo::default());
+
+        let err = save_info_icon(&info, dir.path()).unwrap_err();
+
+        assert_eq!(
+            err.to_string(),
+            "--save-icon is not supported for this format: no embedded artwork"
+        );
+    }
+
+    #[test]
+    fn xbox_with_only_a_xex_icon_saves_under_the_xex_title_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let info = InfoResult::Xbox(XisoInfo {
+            kind: rom_converto_lib::microsoft::xdvdfs::PartitionKind::Xgd2,
+            base: 0,
+            root_sector: 0,
+            root_size: 0,
+            file_count: 1,
+            dir_count: 1,
+            total_file_bytes: 100,
+            image_size: 200,
+            xbe: None,
+            xex: Some(XexInfo {
+                title_id: 0x4D5307E6,
+                title_id_hex: "4D5307E6".to_string(),
+                media_id: 0,
+                version: "1.0.0.0".to_string(),
+                version_raw: 0,
+                base_version: "1.0.0.0".to_string(),
+                base_version_raw: 0,
+                disc_number: 1,
+                disc_count: 1,
+                platform: 0,
+                original_pe_name: None,
+                region: 0,
+                region_names: Vec::new(),
+                allowed_media: 0,
+                title_name: None,
+                icon: icon(),
+            }),
+            root_entries: Vec::new(),
+        });
+
+        save_info_icon(&info, dir.path()).unwrap();
+
+        assert_eq!(saved(dir.path(), "4D5307E6.png"), ICON);
     }
 }
