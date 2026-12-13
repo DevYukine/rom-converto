@@ -32,7 +32,7 @@ Find your console or task, then follow the command link to its page. To convert 
 | Any ROM or disc image | [`info`](library-tools.md#info-command) | Auto-detect the console and inspect any supported ROM or disc image |
 | The tool itself | [`capabilities`](#capabilities) | Print the supported operations and info extensions as JSON |
 | The tool itself | [`shell-completions`](#shell-completions) | Print a tab-completion script for your shell |
-| The tool itself | [`self-update`](#self-update) | Replace the binary with a newer GitHub release |
+| The tool itself | [`self-update`](#self-update) | Update the CLI through its package manager, or replace the binary with a newer GitHub release |
 | Help | `help [COMMAND]` | Show help for the CLI or a command |
 
 ## Global flags
@@ -373,11 +373,13 @@ rom-converto shell-completions zsh > "${fpath[1]}/_rom-converto"
 ### self-update
 
 ```sh
-# Replace the binary with the latest release
+# Update the CLI
 rom-converto self-update
 ```
 
-Check GitHub for a newer release and replace the current binary in place. The download is
+If a package manager installed the CLI, `self-update` runs or prints that package manager's update command. See [Updates](install.md#updates).
+
+A direct download checks GitHub for a newer release and replaces the current binary in place. The download is
 checked against the release's `SHA256SUMS`, or the `.sha256` file next to it for releases without
 one. The update is refused when the checksum file is missing, does not list the download, or the
 hash differs. The release binaries have embedded keys, so on a build without them this installs

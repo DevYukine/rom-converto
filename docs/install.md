@@ -39,6 +39,42 @@ To check the download, verify it before you rename it. See [Checksums](#other-re
 
 Some conversions need key files. See [Key files](keys.md). For commands, see the [CLI reference](cli.md).
 
+## Package managers
+
+Install with a package manager to update it the same way. See [Updates](#updates).
+
+| Manager | Platform | Installs |
+|---|---|---|
+| [Homebrew](https://brew.sh) | macOS and Linux | CLI. The desktop app is macOS only. |
+| [Scoop](https://scoop.sh) | Windows | CLI and desktop app |
+| [Flatpak](https://flatpak.org) | Linux | Desktop app (x86_64 and aarch64) |
+
+### Homebrew
+
+```sh
+brew tap devyukine/tap
+brew install devyukine/tap/rom-converto            # command line
+brew install --cask devyukine/tap/rom-converto-gui # desktop app (macOS)
+```
+
+The desktop app is not notarized. On first launch, open **System Settings > Privacy & Security** and click **Open Anyway**.
+
+### Scoop
+
+```powershell
+scoop bucket add devyukine https://github.com/DevYukine/packages
+scoop install devyukine/rom-converto       # command line
+scoop install devyukine/rom-converto-gui   # desktop app
+```
+
+### Flatpak
+
+```sh
+flatpak install --user https://devyukine.github.io/packages/rom-converto.flatpakref
+```
+
+`--user` avoids `sudo`. The app works on the Steam Deck. It can read your home folder, `/media`, `/run/media`, and `/mnt`.
+
 ## All downloads
 
 | | Desktop app | Command line |
@@ -84,11 +120,34 @@ The updater matches how you set up the running copy, so installed and portable c
 - **Linux AppImage:** rewrites the running AppImage in place.
 - **macOS:** replaces the `.app` bundle where it runs. This holds whether it came from the `.dmg` or the `.app.zip`.
 
+The built-in updater is off in Flatpak, Scoop, and other package manager installs it cannot update. The Homebrew cask keeps it. **Settings > Updates** shows `Installed with <manager>. Update with: <command>`. Run the command in a terminal.
+
+| Install | Update with |
+|---|---|
+| Homebrew cask | The app, or `brew upgrade --cask rom-converto-gui` |
+| Scoop | Close the app first, then `scoop update rom-converto-gui` (add `--global` for a global install) |
+| Flatpak | `flatpak update io.github.devyukine.rom-converto` |
+
 ### Command line
 
 ```sh
-# download and install the latest CLI release
+# update the CLI the way you installed it
 rom-converto self-update
 ```
 
-See [self-update](cli.md#self-update). `self-update` installs the regular build. To update a keyless build, download or build it again. See [Builds without embedded keys](keys.md#builds-without-embedded-keys).
+`self-update` follows how you installed the CLI.
+
+| Install | `self-update` does |
+|---|---|
+| Homebrew | Runs `brew update`, then `brew upgrade devyukine/tap/rom-converto`, in your terminal |
+| Scoop | Prints `scoop update rom-converto` and exits without changing anything |
+| Other package managers | Runs that package manager's upgrade, or prints the command to run |
+| Direct download | Replaces the binary with the latest GitHub release |
+
+For a global Scoop install, add `--global` (for example `scoop update rom-converto --global`).
+
+The update notice names the package manager command for managed installs. You can also run `brew upgrade` or `scoop update rom-converto` yourself.
+
+Package manager updates can trail the GitHub release by a few minutes.
+
+See [self-update](cli.md#self-update). The direct download update installs the regular build. To update a keyless build, download or build it again. See [Builds without embedded keys](keys.md#builds-without-embedded-keys).

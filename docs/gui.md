@@ -101,7 +101,7 @@ The app reads and writes the CLI preset file, `rom-converto.toml`. You can pick 
 
 ## Updates
 
-The app checks for updates on its own and offers to install them. In Settings, **Check for updates automatically** turns the checks off, **Check now** requests one, and **Install update** appears once one is found. See [Updates](install.md#updates).
+The app checks for updates on its own and offers to install them. In Settings, **Check for updates automatically** turns the checks off, **Check now** requests one, and **Install update** appears once one is found. The built-in updater is off in [Flatpak](https://flatpak.org), [Scoop](https://scoop.sh), and other package manager installs it cannot update. The [Homebrew](https://brew.sh) cask keeps it. **Settings > Updates** shows the package manager command to run instead. See [Updates](install.md#updates).
 
 ## CLI-only features
 
