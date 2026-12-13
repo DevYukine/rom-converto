@@ -346,10 +346,11 @@ export type HandyInfo = { bank0_page_size: number, bank1_page_size: number, vers
 export type HvcInfo = { nes2: boolean, prg_rom_bytes: number, chr_rom_bytes: number, mapper: number, submapper: number | null, mirroring: string, battery: boolean, trainer: boolean, four_screen: boolean, console_type: string, timing: string, prg_ram_bytes: number | null, prg_nvram_bytes: number | null, chr_ram_bytes: number | null, chr_nvram_bytes: number | null, };
 
 /**
- * `png_bytes` is a complete PNG file. Width and height describe the
+ * `png_bytes` is a complete PNG file. JSON carries it as a standard
+ * padded base64 string in `png_base64`. Width and height describe the
  * decoded image so callers do not need to parse the PNG header to render.
  */
-export type Image = { png_bytes: Array<number>, width: number, height: number, };
+export type Image = { png_base64: string, width: number, height: number, };
 
 /**
  * Per-console metadata read by [`read_info`], tagged with a `kind`

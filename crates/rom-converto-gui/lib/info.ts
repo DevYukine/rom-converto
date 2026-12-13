@@ -61,11 +61,5 @@ export function pickBackgroundImage(info: InfoResult): Image | null {
 }
 
 export function imageToDataUrl(img: Image): string {
-  const bytes = new Uint8Array(img.png_bytes);
-  let binary = "";
-  bytes.forEach((byte) => {
-    binary += String.fromCharCode(byte);
-  });
-  const base64 = typeof btoa !== "undefined" ? btoa(binary) : "";
-  return `data:image/png;base64,${base64}`;
+  return `data:image/png;base64,${img.png_base64}`;
 }

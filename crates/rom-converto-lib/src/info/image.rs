@@ -5,12 +5,15 @@
 
 use serde::{Deserialize, Serialize};
 
-/// `png_bytes` is a complete PNG file. Width and height describe the
+/// `png_bytes` is a complete PNG file. JSON carries it as a standard
+/// padded base64 string in `png_base64`. Width and height describe the
 /// decoded image so callers do not need to parse the PNG header to render.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts-export", ts(export_to = "info.ts"))]
 pub struct Image {
+    #[serde(rename = "png_base64", with = "base64_string")]
+    #[cfg_attr(feature = "ts-export", ts(type = "string"))]
     pub png_bytes: Vec<u8>,
     pub width: u32,
     pub height: u32,
@@ -43,6 +46,23 @@ impl Image {
         let width = be_u32(&png_bytes, PNG_IHDR_WIDTH_OFFSET)?;
         let height = be_u32(&png_bytes, PNG_IHDR_HEIGHT_OFFSET)?;
         Some(Self::new(png_bytes, width, height))
+    }
+}
+
+mod base64_string {
+    use base64::Engine as _;
+    use base64::engine::general_purpose::STANDARD;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(bytes: &[u8], serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&STANDARD.encode(bytes))
+    }
+
+    // An owned `String`, because images inside tagged or flattened info
+    // arrive buffered and a borrowed `&str` cannot be taken from that.
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<u8>, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        STANDARD.decode(text).map_err(serde::de::Error::custom)
     }
 }
 
