@@ -3875,7 +3875,10 @@ pub(crate) async fn info(req: RunRequest, cancel: CancelToken) -> Result<RunResp
         )
     })
     .await??;
-    Ok(RunResponse::ok("Info read.", Some(RunData::Info(info))))
+    Ok(RunResponse::ok(
+        "Info read.",
+        Some(RunData::Info(info.into())),
+    ))
 }
 
 /// Shared convert prelude: resolve the output path, short-circuit a skip or

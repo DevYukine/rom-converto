@@ -367,3 +367,64 @@ NFS and TGC are unsupported. See [Inspection support](formats.md#inspection-supp
 A Switch firmware folder, firmware `.zip`, or firmware `.dnsp` shows its version, its NCA and title counts, and whether it is decrypted. A folder must hold the NCAs at its top level. An encrypted dump needs `prod.keys`. A decrypted `.dnsp` does not.
 
 `chd info` and `cso info` probe an inner PS1, PS2, PSP, or PS3 disc when possible. A failed probe does not hide the outer container details.
+
+#### JSON output
+
+Every info object keeps `kind` and the fields of its own format. It also has a `display` object with the same five keys for every console, so a script needs no per-console code. A key is `null` when the format carries nothing for it.
+
+| Key | Holds |
+|---|---|
+| `title` | The game name |
+| `publisher` | The publisher name |
+| `description` | A longer text, when the format has one |
+| `icon` | The image the console's own menu shows. GameCube and Wii give their banner, which is wide, not square |
+| `background` | A full-screen backdrop |
+
+The same object appears in:
+
+- `info --json` and the console `info --json` commands
+- the `info` field of each `--batch` and `--paths-file` row (`{path, ok, info}`)
+- the `data` of the [runner and C API](ffi.md) `info` operation
+- the desktop app
+
+`ps3 info --json` is the exception. It keeps its own shape and has no `display`.
+
+**Images.** Every image in info JSON, inside `display` and in the fields of the format, is an object. It replaces the former `png_bytes` number array.
+
+```json
+{ "png_base64": "iVBORw0KGgo...", "width": 144, "height": 80 }
+```
+
+`png_base64` is a PNG file as standard padded base64.
+
+**Where each key comes from**
+
+Text is trimmed, and runs of whitespace and line breaks become one space. The language is English first, then American English, then British English, then the first language present.
+
+| Console or format | `title` and `publisher` | `description` |
+|---|---|---|
+| Nintendo DS | Banner title. Its last line is the publisher | None |
+| GameCube | Banner long title and maker, else the short ones | Banner description |
+| Wii | IMET name, publisher from the maker code | None |
+| Wii U | `meta.xml` long name and publisher | None |
+| Switch | NACP name and publisher (needs the keys, as for the rest of `nx info`) | None |
+| 3DS | SMDH short title and publisher | None |
+| Xbox, Xbox 360 | XBE title, else XEX title | None |
+| PlayStation titles | `PARAM.SFO` or `param.json` title | None |
+| CHD and CSO | The nested PSP or PS3 disc | None |
+
+Cartridge and disc header names fill `title` when nothing better exists. These can be short or upper case. When the metadata has no publisher, the header maker code gives one for DS, GameCube, Wii, 3DS, GBA, and Virtual Boy.
+
+**Backgrounds**
+
+| Format | Background |
+|---|---|
+| PSP disc image | `PSP_GAME/PIC1.PNG` |
+| EBOOT.PBP | `PIC1.PNG` |
+| PS3 disc | `PS3_GAME/PIC1.PNG` |
+| Vita VPK and Vita PKG | `sce_sys/pic0.png` |
+| PSP, PS3, and PS4 PKG | `pic1.png`, else `pic0.png` |
+| PS5 PKG | `pic0.png` |
+| Wii U | `meta/bootTvTex.tga` |
+
+For Wii U, only an uncompressed TGA is read. An input without a readable `meta` folder has no background.

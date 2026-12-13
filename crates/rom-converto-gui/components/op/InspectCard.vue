@@ -4,17 +4,17 @@ import { invoke, save } from "~/lib/ipc";
 import { useToast } from "~/composables/useToast";
 import { digestValues } from "~/lib/display";
 import { runArgs } from "~/lib/opdefs/types";
-import type { InfoResult, RunOutcome } from "~/types";
+import type { InfoOutput, RunOutcome } from "~/types";
 import PrimaryButton from "~/components/ui/PrimaryButton.vue";
 import ContentTypeChip from "~/components/ui/ContentTypeChip.vue";
 import KvRow from "~/components/ui/KvRow.vue";
 import InnerFilesList from "~/components/op/InnerFilesList.vue";
 import { buildInspectView, formatBytes, moduleFor } from "~/lib/inspect-view";
 import type { Stat } from "~/lib/inspect-view";
-import { imageToDataUrl, pickBackgroundImage, pickIconImage } from "~/lib/info";
+import { imageToDataUrl } from "~/lib/info";
 
 const props = defineProps<{
-	info: InfoResult;
+	info: InfoOutput;
 	rawJson: string;
 	path: string;
 	canCompress: boolean;
@@ -33,7 +33,7 @@ const view = computed(() => buildInspectView(props.info));
 const hasLeft = computed(() => view.value.container.length > 0 || view.value.innerFiles.length > 0);
 
 const iconUrl = computed(() => {
-	const img = pickIconImage(props.info);
+	const img = props.info.display.icon;
 	return img ? imageToDataUrl(img) : null;
 });
 
@@ -47,7 +47,7 @@ const iconCaption = computed(() => {
 });
 
 const backgroundUrl = computed(() => {
-	const img = pickBackgroundImage(props.info);
+	const img = props.info.display.background;
 	return img ? imageToDataUrl(img) : null;
 });
 

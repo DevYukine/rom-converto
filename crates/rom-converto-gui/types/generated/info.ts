@@ -353,6 +353,40 @@ export type HvcInfo = { nes2: boolean, prg_rom_bytes: number, chr_rom_bytes: num
 export type Image = { png_base64: string, width: number, height: number, };
 
 /**
+ * What to show for a file, picked from its format-specific metadata.
+ * Every field is `None` when the format carries nothing for it. Text is
+ * trimmed, free of NULs and has each whitespace run collapsed to one space.
+ */
+export type InfoDisplay = { 
+/**
+ * The game name from the title metadata, English first, else the header name.
+ */
+title: string | null, 
+/**
+ * The publisher from the title metadata, English first, else the maker name.
+ */
+publisher: string | null, 
+/**
+ * The long blurb from a GameCube banner; no other format carries one.
+ */
+description: string | null, 
+/**
+ * The image the console's own menu shows for the title, GameCube and Wii banners included.
+ */
+icon: Image | null, 
+/**
+ * The full-screen backdrop, where the format carries one.
+ */
+background: Image | null, };
+
+/**
+ * An [`InfoResult`] with its [`InfoDisplay`], serialized as the info
+ * fields plus a `display` key. `info --json`, the runner and the GUI emit
+ * this shape.
+ */
+export type InfoOutput = { display: InfoDisplay, } & ({ "kind": "chd" } & ChdInfo | { "kind": "cso" } & CsoInfo | { "kind": "ctr" } & CtrInfo | { "kind": "dol" } & DolInfo | { "kind": "rvl" } & RvlInfo | { "kind": "wup" } & WupInfo | { "kind": "nx" } & NxInfo | { "kind": "nx_firmware" } & NxFirmwareInfo | { "kind": "nup" } & NupInfo | { "kind": "nxar" } & NxarInfo | { "kind": "xbox" } & XisoInfo | { "kind": "xenon" } & ZarInfo | { "kind": "ps3" } & Ps3Info | { "kind": "psx" } & PsxInfo | { "kind": "psp" } & PspInfo | { "kind": "laser_disc" } & LdAviInfo | { "kind": "ntr" } & NtrInfo | { "kind": "retro" } & RetroInfo | { "kind": "pbp" } & PbpInfo | { "kind": "vpk" } & VpkInfo | { "kind": "pkg" } & PkgInfo | { "kind": "ps4_pkg" } & Ps4PkgInfo | { "kind": "ps5_pkg" } & Ps5PkgInfo);
+
+/**
  * Per-console metadata read by [`read_info`], tagged with a `kind`
  * field on the wire.
  */

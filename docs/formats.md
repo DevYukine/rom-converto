@@ -71,7 +71,7 @@ PS4 and PS5 packages are inspect-only (see [PS4 and PS5 PKG files](#ps4-and-ps5-
 
 ### PS4 and PS5 PKG files
 
-PS4 and PS5 `.pkg` files are inspect-only. `info` reads the header, entry table, `param.sfo` or `param.json`, and the icon and background art. None of these is encrypted, so no keys are needed. Extraction is not offered, because the file system inside these packages is encrypted with per-package keys the tool does not embed.
+PS4 and PS5 `.pkg` files are inspect-only. `info` reads the header, entry table, `param.sfo` or `param.json`, and the icon and background art (`display.icon` and `display.background`, see [JSON output](library-tools.md#json-output)). None of these is encrypted, so no keys are needed. Extraction is not offered, because the file system inside these packages is encrypted with per-package keys the tool does not embed.
 
 ## Large files and memory
 

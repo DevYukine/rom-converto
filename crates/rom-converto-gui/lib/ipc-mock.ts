@@ -100,7 +100,7 @@ function nextIsPass(command: string): boolean {
 	return n % 2 === 0;
 }
 
-// --- info samples (mirror types/generated/info.ts InfoResult, neutral placeholder names) ---
+// --- info samples (mirror types/generated/info.ts InfoOutput, neutral placeholder names) ---
 
 const NX_INFO = {
 	kind: "nx",
@@ -163,6 +163,7 @@ const NX_INFO = {
 			icon_language: null,
 		},
 	},
+	display: { title: "Sample Switch Title", publisher: "Sample Publisher", description: null, icon: null, background: null },
 };
 
 const CTR_INFO = {
@@ -204,6 +205,7 @@ const CTR_INFO = {
 	bundle_kind: null,
 	bundled_titles: [],
 	bundled_titles_truncated: false,
+	display: { title: "Sample 3DS Title", publisher: "Sample Publisher", description: null, icon: null, background: null },
 };
 
 // Same primary as CTR_INFO but reached through a .bcci bundle: the card reads
@@ -270,6 +272,7 @@ const DOL_INFO = {
 	],
 	fst_file_count: 812,
 	fst_dir_count: 46,
+	display: { title: "Sample GameCube Banner Title", publisher: "Sample Publisher", description: null, icon: null, background: null },
 };
 
 const RVL_INFO = {
@@ -304,6 +307,7 @@ const RVL_INFO = {
 		],
 	},
 	image: null,
+	display: { title: "Sample Wii IMET Title", publisher: "Sample", description: null, icon: null, background: null },
 };
 
 const WUP_INFO = {
@@ -370,6 +374,7 @@ const WUP_INFO = {
 		age_ratings: {},
 	},
 	disc_partitions: [],
+	display: { title: "Sample Wii U Title", publisher: "Sample Publisher", description: null, icon: null, background: null },
 };
 
 const CHD_INFO = {
@@ -389,6 +394,7 @@ const CHD_INFO = {
 	metadata_tags: [],
 	version_string: "MAME compress 0.264",
 	dvd: null,
+	display: { title: null, publisher: null, description: null, icon: null, background: null },
 };
 
 const CSO_INFO = {
@@ -402,6 +408,7 @@ const CSO_INFO = {
 	compression_ratio: 40.0,
 	block_count: 732_000,
 	raw_block_count: 20_000,
+	display: { title: null, publisher: null, description: null, icon: null, background: null },
 };
 
 const XBOX_INFO = {
@@ -434,6 +441,7 @@ const XBOX_INFO = {
 		{ name: "default.xbe", size: 4_100_000, is_dir: false },
 		{ name: "media", size: 0, is_dir: true },
 	],
+	display: { title: "Halo 2", publisher: null, description: null, icon: null, background: null },
 };
 
 const XENON_ICON = {
@@ -472,6 +480,7 @@ const XENON_INFO = {
 		{ name: "default.xex", size: 9_400_000, is_file: true },
 		{ name: "data", size: 0, is_file: false },
 	],
+	display: { title: "Gears of War", publisher: null, description: null, icon: XENON_ICON, background: null },
 };
 
 const NTR_INFO = {
@@ -505,6 +514,7 @@ const NTR_INFO = {
 		banner_crc16_valid: true,
 		icon: null,
 	},
+	display: { title: "Sample NDS Title", publisher: "Nintendo", description: null, icon: null, background: null },
 };
 
 const RETRO_INFO = {
@@ -528,6 +538,7 @@ const RETRO_INFO = {
 		chr_ram_bytes: null,
 		chr_nvram_bytes: null,
 	},
+	display: { title: null, publisher: null, description: null, icon: null, background: null },
 };
 
 const PBP_INFO = {
@@ -551,6 +562,7 @@ const PBP_INFO = {
 		{ name: "DATA.PSAR", offset: 21_024, size: 179_900_000, present: true },
 	],
 	psar_kind: { kind: "npumdimg" },
+	display: { title: "Sample PSP Title", publisher: null, description: null, icon: null, background: null },
 };
 
 const VPK_INFO = {
@@ -565,6 +577,7 @@ const VPK_INFO = {
 	icon: null,
 	file_count: 420,
 	total_size: 900_000_000,
+	display: { title: "Sample Vita Title", publisher: null, description: null, icon: null, background: null },
 };
 
 const PKG_INFO = {
@@ -588,6 +601,7 @@ const PKG_INFO = {
 	drm_type: 1,
 	package_flags: 0,
 	meta_ids: [1, 2, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18],
+	display: { title: "Sample Vita Title", publisher: null, description: null, icon: null, background: null },
 };
 
 const PS4_PKG_INFO = {
@@ -624,6 +638,7 @@ const PS4_PKG_INFO = {
 	pfs_image_size: 6_800_000_000,
 	package_size: 6_800_100_000,
 	file_size: 6_800_100_000,
+	display: { title: "Sample PS4 Title", publisher: null, description: null, icon: null, background: null },
 };
 
 const PS5_PKG_INFO = {
@@ -662,6 +677,7 @@ const PS5_PKG_INFO = {
 	pfs_image_size: 9_200_000_000,
 	package_size: 9_200_100_000,
 	file_size: 9_200_100_000,
+	display: { title: "Sample PS5 Title", publisher: null, description: null, icon: null, background: null },
 };
 
 const NX_FIRMWARE_INFO = {
@@ -673,6 +689,7 @@ const NX_FIRMWARE_INFO = {
 	nca_count: 238,
 	title_count: 121,
 	decrypted: false,
+	display: { title: null, publisher: null, description: null, icon: null, background: null },
 };
 
 const NUP_INFO = {
@@ -721,6 +738,7 @@ const NUP_INFO = {
 		},
 	],
 	icon: null,
+	display: { title: "Sample Switch Title", publisher: "Sample Publisher", description: null, icon: null, background: null },
 };
 
 const NXAR_INFO = {
@@ -753,6 +771,7 @@ const NXAR_INFO = {
 		},
 	],
 	icon: null,
+	display: { title: "Sample Switch 2 Title", publisher: "Sample Publisher", description: null, icon: null, background: null },
 };
 
 const INFO_SAMPLES: Record<string, unknown> = {

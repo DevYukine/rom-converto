@@ -319,7 +319,8 @@ Records:
   - With `options.verify_after: true` it also carries `output_sha1` and a `verify` report (`ok`, `round_trip`, `message`).
   - A cancel during that pass ends the run as `cancelled`.
 - `hash` returns the digests. A recursive `hash` returns an array of `{ "path", "digests" }` rows.
-- Verify, info, playlist, and `dat.*` operations return their own structures.
+- `info` returns the info object with its `display` block. See [JSON output](library-tools.md#json-output).
+- Verify, playlist, and `dat.*` operations return their own structures.
 
 | Status | Code |
 | ---: | --- |

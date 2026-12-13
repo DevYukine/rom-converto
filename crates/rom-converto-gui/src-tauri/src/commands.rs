@@ -1,6 +1,6 @@
 use crate::info_cache::InfoCache;
 use crate::progress::TauriProgress;
-use rom_converto_lib::info::{DiscContent, InfoOptions, InfoResult, read_input_info};
+use rom_converto_lib::info::{InfoDisplay, InfoOptions, InfoOutput, InfoResult, read_input_info};
 use rom_converto_lib::keys::console::reroute_disc_key;
 use rom_converto_lib::nintendo::nx::{find_keys_file, keys_dirs};
 use rom_converto_lib::runner::models::{ComparisonData, RunData, RunRequest, RunStatus};
@@ -353,20 +353,28 @@ pub async fn cmd_read_info(
     .await
     .map_err(err_to_string)?
     .map_err(err_to_string)?;
-    serde_json::to_string(result.as_ref()).map_err(err_to_string)
+    serde_json::to_string(&InfoOutput::from((*result).clone())).map_err(err_to_string)
 }
 
-/// The frontend posts back the InfoResult JSON it already holds, so the
-/// Rust side does not need to redo the extraction.
+/// The part of the posted-back info JSON that `cmd_save_icon` reads.
+#[derive(serde::Deserialize)]
+struct PostedInfo {
+    display: InfoDisplay,
+}
+
+/// The frontend posts back the info JSON it already holds, so the Rust side
+/// does not need to redo the extraction.
 #[tauri::command]
 pub async fn cmd_save_icon(info_json: String, dest: PathBuf) -> Result<String, String> {
-    let info: InfoResult = serde_json::from_str(&info_json).map_err(err_to_string)?;
-    let bytes =
-        extract_icon_png(&info).ok_or_else(|| "This file has no icon to save.".to_string())?;
+    let posted: PostedInfo = serde_json::from_str(&info_json).map_err(err_to_string)?;
+    let icon = posted
+        .display
+        .icon
+        .ok_or_else(|| "This file has no icon to save.".to_string())?;
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent).map_err(err_to_string)?;
     }
-    std::fs::write(&dest, &bytes).map_err(err_to_string)?;
+    std::fs::write(&dest, &icon.png_bytes).map_err(err_to_string)?;
     Ok(dest.display().to_string())
 }
 
@@ -420,56 +428,6 @@ pub async fn cmd_scan_dir(
 #[tauri::command]
 pub fn app_display_version() -> &'static str {
     env!("ROM_CONVERTO_DISPLAY_VERSION")
-}
-
-fn extract_icon_png(info: &InfoResult) -> Option<Vec<u8>> {
-    match info {
-        InfoResult::Ctr(c) => c.icon.as_ref().map(|i| i.png_bytes.clone()),
-        InfoResult::Dol(d) => d.banner_image.as_ref().map(|i| i.png_bytes.clone()),
-        InfoResult::Rvl(r) => r.image.as_ref().map(|i| i.png_bytes.clone()),
-        InfoResult::Wup(w) => w.image.as_ref().map(|i| i.png_bytes.clone()),
-        InfoResult::Nx(n) => n
-            .full
-            .as_ref()
-            .and_then(|f| f.control.as_ref())
-            .and_then(|c| c.icon.as_ref())
-            .map(|i| i.png_bytes.clone()),
-        InfoResult::NxFirmware(_) => None,
-        InfoResult::Nup(n) => n.icon.as_ref().map(|i| i.png_bytes.clone()),
-        InfoResult::Nxar(n) => n.icon.as_ref().map(|i| i.png_bytes.clone()),
-        InfoResult::Chd(c) => c.content.as_ref().and_then(disc_content_icon_png),
-        InfoResult::Cso(c) => c.content.as_ref().and_then(disc_content_icon_png),
-        InfoResult::Xbox(x) => x
-            .xbe
-            .as_ref()
-            .and_then(|b| b.icon.as_ref())
-            .or_else(|| x.xex.as_ref().and_then(|x| x.icon.as_ref()))
-            .map(|i| i.png_bytes.clone()),
-        InfoResult::Xenon(z) => z
-            .xex
-            .as_ref()
-            .and_then(|x| x.icon.as_ref())
-            .map(|i| i.png_bytes.clone()),
-        InfoResult::Ps3(p) => p.icon.as_ref().map(|i| i.png_bytes.clone()),
-        InfoResult::Psx(_) => None,
-        InfoResult::Psp(p) => p.icon.as_ref().map(|i| i.png_bytes.clone()),
-        InfoResult::LaserDisc(_) => None,
-        InfoResult::Ntr(n) => n.banner.as_ref().map(|b| b.icon.png_bytes.clone()),
-        InfoResult::Retro(_) => None,
-        InfoResult::Pbp(p) => p.icon.as_ref().map(|i| i.png_bytes.clone()),
-        InfoResult::Vpk(v) => v.icon.as_ref().map(|i| i.png_bytes.clone()),
-        InfoResult::Pkg(p) => p.icon.as_ref().map(|i| i.png_bytes.clone()),
-        InfoResult::Ps4Pkg(p) => p.icon.as_ref().map(|i| i.png_bytes.clone()),
-        InfoResult::Ps5Pkg(p) => p.icon.as_ref().map(|i| i.png_bytes.clone()),
-    }
-}
-
-fn disc_content_icon_png(content: &DiscContent) -> Option<Vec<u8>> {
-    match content {
-        DiscContent::Psp(p) => p.icon.as_ref().map(|i| i.png_bytes.clone()),
-        DiscContent::Ps3(p) => p.icon.as_ref().map(|i| i.png_bytes.clone()),
-        DiscContent::Psx(_) => None,
-    }
 }
 
 #[cfg(test)]
@@ -547,5 +505,41 @@ mod comparison_tests {
             ],
         );
         assert_eq!(v["status"], RunStatus::PartialFailure.as_i32());
+    }
+}
+
+#[cfg(test)]
+mod save_icon_tests {
+    use super::*;
+    use rom_converto_lib::info::{Image, VpkInfo};
+
+    fn posted_json(icon: Option<Image>) -> String {
+        let info = InfoResult::Vpk(VpkInfo {
+            icon,
+            ..Default::default()
+        });
+        serde_json::to_string(&InfoOutput::from(info)).unwrap()
+    }
+
+    #[tokio::test]
+    async fn writes_the_display_icon_png() {
+        let png = vec![0x89, b'P', b'N', b'G', 1, 2, 3];
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("icon.png");
+        let json = posted_json(Some(Image::new(png.clone(), 1, 1)));
+        cmd_save_icon(json, dest.clone()).await.unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), png);
+    }
+
+    #[tokio::test]
+    async fn rejects_info_without_an_icon() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("icon.png");
+        assert!(
+            cmd_save_icon(posted_json(None), dest.clone())
+                .await
+                .is_err()
+        );
+        assert!(!dest.exists());
     }
 }

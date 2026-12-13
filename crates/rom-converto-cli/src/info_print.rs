@@ -1,5 +1,5 @@
 use anyhow::Result;
-use rom_converto_lib::info::{DiscContent, InfoResult};
+use rom_converto_lib::info::{DiscContent, InfoOutput, InfoResult};
 use rom_converto_lib::microsoft::xex::XexInfo;
 use std::fmt::Write;
 
@@ -95,7 +95,8 @@ fn format_maker(code: &str, name: Option<&str>) -> String {
 
 pub fn print(result: &InfoResult, json: bool) -> Result<()> {
     if json {
-        println!("{}", serde_json::to_string_pretty(result)?);
+        let output = InfoOutput::from(result.clone());
+        println!("{}", serde_json::to_string_pretty(&output)?);
         return Ok(());
     }
     let rendered = match result {

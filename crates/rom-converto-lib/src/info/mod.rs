@@ -18,6 +18,7 @@ use anyhow::{Context, Result, anyhow};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+pub mod display;
 pub mod image;
 pub mod retro;
 
@@ -41,6 +42,7 @@ pub use crate::sony::ps5::Ps5PkgInfo;
 pub use crate::sony::psp::PbpInfo;
 pub use crate::sony::vita::{PkgInfo, VpkInfo};
 pub use crate::sony::{DiscContent, PspInfo, PsxInfo};
+pub use display::{InfoDisplay, InfoOutput};
 pub use image::Image;
 pub use retro::RetroInfo;
 
@@ -1797,7 +1799,7 @@ mod tests {
             let res = crate::runner::run_json(&req.to_string(), CancelToken::new()).await;
             assert!(res.ok, "{res:?}");
             match res.data {
-                Some(RunData::Info(result)) => assert_firmware(result, false),
+                Some(RunData::Info(out)) => assert_firmware(out.info, false),
                 other => panic!("expected info data, got {other:?}"),
             }
         }

@@ -299,6 +299,7 @@ rom-converto ps3 <SUBCOMMAND> <INPUT> [OUTPUT]
 - `--skip-probe` is not allowed with `--delete-source`, or with `--recursive` and `--key`. With a `--key` file, the one unlabeled key in it is used for the disc.
 - `--delete-source` removes the `<name>.dkey` or `<name>.key` only when the disc's key came from that file and it holds one key. See [What counts as the source](../technical.md#what-counts-as-the-source).
 - `info --save-icon <DIR>` writes the `ICON0.PNG` icon as `<title_id>.png`. No key is needed to read it.
+- The generic `info` command also returns `PS3_GAME/PIC1.PNG` as the background. `ps3 info` does not. See [JSON output](../library-tools.md#json-output).
 
 #### Key resolution
 
@@ -323,7 +324,7 @@ rom-converto psp to-iso <INPUT> [OUTPUT] [--output-template TEMPLATE]
 
 **Notes**
 
-- `info` on an `EBOOT.PBP` reports the `PARAM.SFO` fields, the embedded icon, the segment layout, and what `DATA.PSAR` holds (`NPUMDIMG` is an encrypted PSN image).
+- `info` on an `EBOOT.PBP` reports the `PARAM.SFO` fields, the embedded icon, the `PIC1.PNG` background, the segment layout, and what `DATA.PSAR` holds (`NPUMDIMG` is an encrypted PSN image). See [JSON output](../library-tools.md#json-output) for the `display` block.
 - `extract` writes each present segment (`PARAM.SFO`, `ICON0.PNG`, ..., `DATA.PSAR`) into `OUTPUT_DIR` under its standard name. `DATA.PSAR` is written as stored, so it stays encrypted for an `NPUMDIMG` image.
 - `to-iso` decrypts an `NPUMDIMG` EBOOT into a plain ISO, and also accepts a PSN `.pkg` directly, reading the EBOOT out of the decrypted package. `OUTPUT` defaults to `<INPUT>.iso`. `--output-template` takes the same tokens as the other commands.
 

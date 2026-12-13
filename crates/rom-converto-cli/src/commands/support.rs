@@ -13,6 +13,8 @@ use rom_converto_lib::nintendo::disc::rvz::RvzCompressOptions;
 use rom_converto_lib::util::{
     CancelToken, Cancelled, FileDigests, HashAlgo, ResolvedInput, Tally, hash_file,
 };
+use serde::ser::{SerializeSeq, Serializer};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -314,7 +316,7 @@ pub(crate) struct InfoBatchEntry {
     path: String,
     ok: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    info: Option<rom_converto_lib::info::InfoResult>,
+    info: Option<rom_converto_lib::info::InfoOutput>,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
 }
@@ -335,8 +337,9 @@ pub(crate) fn info_for_batch_entry(
 /// Runs `info` over every path, printing a single JSON array with `--json`
 /// or a separated pretty section per file otherwise. Per-file failures are
 /// reported inline and never affect the process exit code. Cancellation
-/// between entries stops the batch (in `--json` mode nothing is printed)
-/// and returns [`Cancelled`], so the process exits with the cancelled code.
+/// between entries stops the batch (in `--json` mode the array is left
+/// unclosed, so a cut-short run never parses as a complete one) and returns
+/// [`Cancelled`], so the process exits with the cancelled code.
 pub(crate) fn run_info_batch(
     paths: &[std::path::PathBuf],
     opts: &rom_converto_lib::info::InfoOptions,
@@ -345,32 +348,34 @@ pub(crate) fn run_info_batch(
     cancel: &CancelToken,
 ) -> Result<()> {
     if json {
-        let mut results = Vec::with_capacity(paths.len());
+        // Rows are written as they are read, so a large batch holds one
+        // file's artwork in memory at a time.
+        let mut out = serde_json::Serializer::pretty(std::io::stdout());
+        let mut rows = out.serialize_seq(None)?;
         for path in paths {
             if cancel.is_cancelled() {
                 return Err(Cancelled.into());
             }
             let path_str = path.display().to_string();
-            match info_for_batch_entry(path, opts, save_icon, cancel) {
+            let entry = match info_for_batch_entry(path, opts, save_icon, cancel) {
                 Err(_) if cancel.is_cancelled() => return Err(Cancelled.into()),
-                Ok(info) => results.push(InfoBatchEntry {
+                Ok(info) => InfoBatchEntry {
                     path: path_str,
                     ok: true,
-                    info: Some(info),
+                    info: Some(info.into()),
                     error: None,
-                }),
-                Err(e) => results.push(InfoBatchEntry {
+                },
+                Err(e) => InfoBatchEntry {
                     path: path_str,
                     ok: false,
                     info: None,
                     error: Some(e.to_string()),
-                }),
-            }
+                },
+            };
+            rows.serialize_element(&entry)?;
         }
-        match serde_json::to_string_pretty(&results) {
-            Ok(s) => println!("{s}"),
-            Err(e) => log::error!("failed to serialize batch results: {e}"),
-        }
+        rows.end()?;
+        writeln!(out.into_inner())?;
     } else {
         for path in paths {
             if cancel.is_cancelled() {

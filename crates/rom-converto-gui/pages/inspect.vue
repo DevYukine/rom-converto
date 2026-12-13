@@ -7,7 +7,7 @@ import { useToast } from "~/composables/useToast";
 import { basename } from "~/composables/useDerivedPath";
 import DropZone from "~/components/op/DropZone.vue";
 import InspectCard from "~/components/op/InspectCard.vue";
-import type { InfoResult } from "~/types";
+import type { InfoOutput, InfoResult } from "~/types";
 import { opCommand, opProgressKey } from "~/lib/opdefs/types";
 import type { StagedItem } from "~/lib/opdefs/types";
 
@@ -28,7 +28,7 @@ function readPersistedKeys(): string {
 const input = ref("");
 const keysPath = ref(readPersistedKeys());
 const rawJson = ref("");
-const info = ref<InfoResult | null>(null);
+const info = ref<InfoOutput | null>(null);
 const loading = ref(false);
 const error = ref("");
 
@@ -57,7 +57,7 @@ async function load() {
 		const json = await invoke<string>("cmd_read_info", { input: input.value, keys: keysPath.value || null });
 		if (seq !== loadSeq) return;
 		rawJson.value = json;
-		info.value = JSON.parse(json) as InfoResult;
+		info.value = JSON.parse(json) as InfoOutput;
 	} catch (e) {
 		if (seq === loadSeq) error.value = String(e);
 	} finally {

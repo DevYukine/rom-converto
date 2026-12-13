@@ -302,7 +302,7 @@ pub enum RunData {
     WupVerify(crate::nintendo::wup::WupVerifyResult),
     XenonVerify(XenonVerifyData),
     XenonConvert(XenonConvertData),
-    Info(crate::info::InfoResult),
+    Info(crate::info::InfoOutput),
     Organize(OrganizeData),
     Playlists(PlaylistsData),
     DatMatch(DatMatchData),

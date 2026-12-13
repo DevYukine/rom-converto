@@ -69,7 +69,7 @@ Organize-specific CDN behavior is in [Wii U CDN dumps](../organize.md#wii-u-cdn-
 
 ### Verify or inspect a Wii U title
 
-`wup verify` recomputes each content's SHA-1 against the TMD. For `.wua` and loadiine inputs it checks that the files are readable instead. Use [`info`](../library-tools.md#info-command) for title metadata.
+`wup verify` recomputes each content's SHA-1 against the TMD. For `.wua` and loadiine inputs it checks that the files are readable instead. Use [`info`](../library-tools.md#info-command) for title metadata. It also returns the boot screen as the background. See [JSON output](../library-tools.md#json-output).
 
 ```sh
 # Verify a NUS folder or disc image
