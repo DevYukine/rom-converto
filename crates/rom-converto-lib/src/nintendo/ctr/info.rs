@@ -230,6 +230,18 @@ pub struct CtrBundledTitle {
     /// Z3DS container fields of a compressed member.
     #[serde(default)]
     pub z3ds: Option<CtrZ3dsInfo>,
+    /// TMD title version of a CIA member.
+    #[serde(default)]
+    pub title_version: Option<u16>,
+    /// NCCH product code, or the SRL game code of a DSiWare CIA.
+    #[serde(default)]
+    pub product_code: String,
+    /// SMDH region names when the member carries an SMDH.
+    #[serde(default)]
+    pub region_names: Vec<String>,
+    /// TMD content chunk entries of a CIA member.
+    #[serde(default)]
+    pub cia_contents: Vec<CtrContentEntry>,
 }
 
 /// Detects the ROM format at `path` and extracts its [`CtrInfo`] metadata,
@@ -488,6 +500,14 @@ fn bundled_title_row(info: &CtrInfo, entry: &BundleEntry, is_main: bool) -> CtrB
         content_kind: info.content_kind,
         title,
         z3ds: info.z3ds.clone(),
+        title_version: info.title_version,
+        product_code: info.product_code.clone(),
+        region_names: info
+            .smdh
+            .as_ref()
+            .map(|smdh| smdh.region_names.clone())
+            .unwrap_or_default(),
+        cia_contents: info.cia_contents.clone(),
     }
 }
 
@@ -503,6 +523,10 @@ fn unknown_bundled_title(entry: &BundleEntry) -> CtrBundledTitle {
         content_kind: None,
         title: None,
         z3ds: None,
+        title_version: None,
+        product_code: String::new(),
+        region_names: Vec::new(),
+        cia_contents: Vec::new(),
     }
 }
 
@@ -2069,6 +2093,44 @@ mod tests {
         assert_eq!(info.bundled_titles[1].format, CtrFormat::Unknown);
         assert!(info.bundled_titles[1].title_id.is_empty());
         assert_eq!(info.bundled_titles[1].name, "notes.txt");
+    }
+
+    #[test]
+    fn bundle_members_carry_their_version_product_code_region_and_contents() {
+        use crate::nintendo::ctr::test_fixtures::synth_cia_with_content;
+        use sha2::Digest;
+
+        let dir = tempfile::tempdir().unwrap();
+        let members = [
+            ("game.cia", 0x0004_0000_0003_0000u64, 0u16, b"CTR-P-AGME"),
+            ("update.cia", 0x0004_000E_0003_0000, 0x0412, b"CTR-U-AGME"),
+            ("dlc.cia", 0x0004_008C_0003_0000, 0x0008, b"CTR-M-AGME"),
+        ];
+        let bundle_path = dir.path().join("game.bcia");
+        let mut builder = tar::Builder::new(std::fs::File::create(&bundle_path).unwrap());
+        for (name, title_id, version, product_code) in members {
+            let mut ncch = make_ncch_with_icon(title_id, &smdh_with_icon("Game", "Publisher"));
+            ncch[0x150..0x15A].copy_from_slice(product_code);
+            let hash = sha2::Sha256::digest(&ncch).into();
+            let (_tmp, built) =
+                synth_cia_with_content(title_id, vec![(0, 0, ncch.clone(), hash)], ncch, false);
+            let mut cia = std::fs::read(built).unwrap();
+            let header = CiaHeader::read_le(&mut Cursor::new(&cia)).unwrap();
+            let at = (header.layout().tmd_start + TMD_TITLE_VERSION_OFFSET) as usize;
+            cia[at..at + 2].copy_from_slice(&version.to_be_bytes());
+            tar_append(&mut builder, dir.path(), name, &cia);
+        }
+        builder.finish().unwrap();
+
+        let info = read_info(&bundle_path, &SeedSource::default()).unwrap();
+        assert_eq!(info.bundled_titles.len(), members.len());
+        for (member, (name, _, version, product_code)) in info.bundled_titles.iter().zip(members) {
+            assert_eq!(member.name, name);
+            assert_eq!(member.product_code.as_bytes(), product_code, "{name}");
+            assert_eq!(member.title_version, Some(version), "{name}");
+            assert_eq!(member.region_names, ["RegionFree"], "{name}");
+            assert_eq!(member.cia_contents.len(), 1, "{name}");
+        }
     }
 
     #[test]

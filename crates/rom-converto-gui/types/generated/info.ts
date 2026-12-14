@@ -226,7 +226,23 @@ title: string | null,
 /**
  * Z3DS container fields of a compressed member.
  */
-z3ds: CtrZ3dsInfo | null, };
+z3ds: CtrZ3dsInfo | null, 
+/**
+ * TMD title version of a CIA member.
+ */
+title_version: number | null, 
+/**
+ * NCCH product code, or the SRL game code of a DSiWare CIA.
+ */
+product_code: string, 
+/**
+ * SMDH region names when the member carries an SMDH.
+ */
+region_names: Array<string>, 
+/**
+ * TMD content chunk entries of a CIA member.
+ */
+cia_contents: Array<CtrContentEntry>, };
 
 /**
  * A single content entry from a CIA's TMD content chunk records.

@@ -66,7 +66,22 @@ export const ctr: KindModule<"ctr"> = {
 			innerTitle = "Bundled Titles";
 			innerFiles = info.bundled_titles.map((t) => ({
 				name: t.name,
-				detail: `${t.format.toUpperCase()} · ${formatBytes(t.size)}${t.main ? " · main" : ""}${t.z3ds ? ` · zstd of ${formatBytes(t.z3ds.uncompressed_size)}` : t.compressed ? " · zstd" : ""}${t.encrypted ? " · encrypted" : ""}${t.title_id ? ` · ${t.title_id}` : ""}${t.content_kind ? ` · ${contentTypeDisplayName(t.content_kind)}` : ""}${t.title ? ` · ${t.title}` : ""}`,
+				detail: [
+					t.format.toUpperCase(),
+					formatBytes(t.size),
+					t.main && "main",
+					t.z3ds ? `zstd of ${formatBytes(t.z3ds.uncompressed_size)}` : t.compressed && "zstd",
+					t.encrypted && "encrypted",
+					t.title_id,
+					t.content_kind && contentTypeDisplayName(t.content_kind),
+					t.title,
+					t.title_version != null && `v${t.title_version}`,
+					t.product_code,
+					t.region_names.join(", "),
+					t.cia_contents.length > 0 && `${t.cia_contents.length} content${t.cia_contents.length === 1 ? "" : "s"}`,
+				]
+					.filter(Boolean)
+					.join(" · "),
 			}));
 		} else if (info.ncsd_partitions.length) {
 			innerTitle = "Partitions";

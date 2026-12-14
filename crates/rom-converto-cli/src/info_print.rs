@@ -463,6 +463,21 @@ fn z3ds_table(z3ds: &rom_converto_lib::nintendo::ctr::info::CtrZ3dsInfo) -> KeyV
     t
 }
 
+/// One line per CIA content, each starting with `indent`.
+fn push_contents(
+    out: &mut String,
+    indent: &str,
+    contents: &[rom_converto_lib::nintendo::ctr::info::CtrContentEntry],
+) {
+    for c in contents {
+        let encrypted = if c.encrypted { "  encrypted" } else { "" };
+        out.push_str(&format!(
+            "{indent}{}  {}  {} bytes{}\n",
+            c.index, c.content_id, c.size, encrypted
+        ));
+    }
+}
+
 fn render_ctr(info: &rom_converto_lib::info::CtrInfo) -> String {
     use rom_converto_lib::nintendo::ctr::info::CtrFormat;
     let fmt = ctr_format_label(info.format);
@@ -598,10 +613,27 @@ fn render_ctr(info: &rom_converto_lib::info::CtrInfo) -> String {
             }
             inner.push_str(&line);
             inner.push('\n');
+            let mut member = KeyValueTable::new();
+            if let Some(v) = bt.title_version {
+                member.push("Title version", format!("{v}"));
+            }
+            if !bt.product_code.is_empty() {
+                member.push("Product code", bt.product_code.clone());
+            }
+            if !bt.region_names.is_empty() {
+                member.push("Region", bt.region_names.join(", "));
+            }
             if let Some(z3ds) = &bt.z3ds {
-                for row in z3ds_table(z3ds).render().lines() {
-                    inner.push_str(&format!("    {row}\n"));
+                for (k, v) in z3ds_table(z3ds).rows {
+                    member.push(k, v);
                 }
+            }
+            for row in member.render().lines() {
+                inner.push_str(&format!("    {row}\n"));
+            }
+            if !bt.cia_contents.is_empty() {
+                inner.push_str("    Contents:\n");
+                push_contents(&mut inner, "      ", &bt.cia_contents);
             }
         }
         if info.bundled_titles_truncated {
@@ -628,13 +660,7 @@ fn render_ctr(info: &rom_converto_lib::info::CtrInfo) -> String {
             inner.push('\n');
         }
         inner.push_str("Contents:\n");
-        for c in &info.cia_contents {
-            let encrypted = if c.encrypted { "  encrypted" } else { "" };
-            inner.push_str(&format!(
-                "  {}  {}  {} bytes{}\n",
-                c.index, c.content_id, c.size, encrypted
-            ));
-        }
+        push_contents(&mut inner, "  ", &info.cia_contents);
     }
     if !inner.is_empty() {
         nested(&mut out, "Inner files", &inner);
@@ -3240,6 +3266,10 @@ mod tests {
                     content_kind: Some(rom_converto_lib::info::ContentKind::Game),
                     title: Some("Test Game".to_string()),
                     z3ds: None,
+                    title_version: None,
+                    product_code: "CTR-P-TEST".to_string(),
+                    region_names: vec!["Europe".to_string()],
+                    cia_contents: Vec::new(),
                 },
                 CtrBundledTitle {
                     name: "update.cia".to_string(),
@@ -3252,6 +3282,15 @@ mod tests {
                     content_kind: None,
                     title: None,
                     z3ds: Some(z3ds_fixture()),
+                    title_version: Some(1042),
+                    product_code: String::new(),
+                    region_names: Vec::new(),
+                    cia_contents: vec![rom_converto_lib::nintendo::ctr::info::CtrContentEntry {
+                        index: 0,
+                        content_id: "00000000".to_string(),
+                        size: 100,
+                        encrypted: true,
+                    }],
                 },
             ],
             ..Default::default()
@@ -3265,6 +3304,10 @@ mod tests {
             "game.cci  536870912 bytes  main  3DS NCSD/CCI  0004000000030800  Game  Test Game"
         ));
         assert!(out.contains("update.cia  1234 bytes  cia  3DS CIA zstd encrypted"));
+        assert!(has_field(&out, "Product code", "CTR-P-TEST"));
+        assert!(has_field(&out, "Region", "Europe"));
+        assert!(has_field(&out, "Title version", "1042"));
+        assert!(out.contains("        0  00000000  100 bytes  encrypted"));
 
         // A capped listing carries one extra line over the uncapped render,
         // without pinning its wording.

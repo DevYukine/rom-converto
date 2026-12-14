@@ -231,6 +231,40 @@ describe("ctr", () => {
 		expect(ctr.build(encrypted).rom).toContainEqual({ label: "Encryption", value: "encrypted" });
 	});
 
+	it("lists the version, product code, region and contents of each bundle member", () => {
+		const ctr = kindModules.ctr!;
+		const info = fixture({
+			...fixtures.ctr!,
+			bundle_kind: "cci",
+			bundled_titles: [
+				{
+					name: "Update.cia",
+					size: 2048,
+					main: false,
+					format: "cia",
+					compressed: false,
+					encrypted: false,
+					title_id: "0004000E00123400",
+					content_kind: "update",
+					title: null,
+					z3ds: null,
+					title_version: 1042,
+					product_code: "CTR-U-TEST",
+					region_names: ["Europe"],
+					cia_contents: [{ index: 0, content_id: "00000000", size: 2048, encrypted: false }],
+				},
+			],
+			ncsd_partitions: [],
+			cia_contents: [],
+		});
+		expect(ctr.build(info).innerFiles).toEqual([
+			{
+				name: "Update.cia",
+				detail: `CIA · ${formatBytes(2048)} · 0004000E00123400 · Update · v1042 · CTR-U-TEST · Europe · 1 content`,
+			},
+		]);
+	});
+
 	it("lists the Z3DS header and metadata of a compressed ROM", () => {
 		const ctr = kindModules.ctr!;
 		const info = fixture({

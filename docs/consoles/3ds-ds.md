@@ -218,6 +218,7 @@ Bundles load in [Azahar 2127.0](https://github.com/azahar-emu/azahar/releases/ta
 - A Z3DS file also shows its container: the format it holds, the compressed and original size, the Z3DS version, and the metadata the compressor wrote (`compressor`, `date`, `maxframesize`, `zstdlevel`). Bundle members show theirs too.
 - A seed-crypto title shows its title and icon, because the icon does not use the seed. `info` also reports whether a local `seeddb.bin` holds a seed that passes the title's seed check.
 - An encrypted CIA whose common key is missing from the build and the key file still shows its title ID, title version, contents, and the title and icon of its meta block. `Missing key` names the key, such as `common1`. `organize` compresses or copies such a CIA as it is and does not plan a decrypt. A CIA without a meta block, a CCI, or a CXI whose NCCH key is missing shows its NCCH fields, and `Missing key` names that key, such as `slot0x2CKeyX`. A missing NCCH key does not change what `organize` plans.
+- A bundle lists every member with its title version, product code, region, and contents, next to its title ID and title.
 
 ## Command reference
 

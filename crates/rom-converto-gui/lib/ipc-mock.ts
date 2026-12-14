@@ -228,6 +228,10 @@ const CTR_BUNDLE_INFO = {
 			title_id: "0004000000123400",
 			content_kind: "game",
 			title: "Sample 3DS Title",
+			title_version: null,
+			product_code: "CTR-P-SMPL",
+			region_names: ["RegionFree"],
+			cia_contents: [],
 		},
 		{
 			name: "Update.cia",
@@ -239,6 +243,10 @@ const CTR_BUNDLE_INFO = {
 			title_id: "0004000E00123400",
 			content_kind: "update",
 			title: null,
+			title_version: 16,
+			product_code: "CTR-U-SMPL",
+			region_names: ["RegionFree"],
+			cia_contents: [{ index: 0, content_id: "00000000", size: 12_000_000, encrypted: false }],
 		},
 	],
 };
