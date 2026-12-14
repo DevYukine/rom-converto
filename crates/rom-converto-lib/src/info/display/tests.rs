@@ -497,6 +497,7 @@ fn xenon_takes_title_and_icon_from_xex() {
         compressed_size: 0,
         block_count: 0,
         has_default_xex: true,
+        xbe: None,
         xex: Some(xex(Some("Xenon Title"), Some(image(64, 64)))),
         root_entries: Vec::new(),
     });

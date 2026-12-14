@@ -1559,45 +1559,7 @@ fn render_xbox(info: &rom_converto_lib::info::XisoInfo) -> String {
         t.push("Content type", "Game");
     }
     if let Some(xbe) = &info.xbe {
-        t.push("Title name", xbe.title_name.clone());
-        t.push(
-            "Title ID",
-            format!("{} ({})", xbe.title_id_hex, xbe.title_id_code),
-        );
-        t.push("Version", format!("{}", xbe.version));
-        t.push("Disc number", format!("{}", xbe.disc_number));
-        t.push(
-            "Region",
-            if xbe.region_names.is_empty() {
-                format!("0x{:08X}", xbe.region)
-            } else {
-                xbe.region_names.join(", ")
-            },
-        );
-        t.push("Allowed media", xbe.allowed_media_names.join(", "));
-        if let Some(img) = &xbe.icon {
-            t.push(
-                "Icon",
-                format!(
-                    "{}x{} PNG ({} bytes)",
-                    img.width,
-                    img.height,
-                    img.png_bytes.len()
-                ),
-            );
-        }
-        t.push("Ratings", format!("0x{:08X}", xbe.ratings));
-        t.push("Cert timestamp", format!("{}", xbe.cert_timestamp));
-        if !xbe.alternate_title_ids.is_empty() {
-            t.push(
-                "Alternate title IDs",
-                xbe.alternate_title_ids
-                    .iter()
-                    .map(|id| format!("{:08X}", id))
-                    .collect::<Vec<_>>()
-                    .join(", "),
-            );
-        }
+        push_xbe_rows(&mut t, xbe);
     }
     if let Some(xex) = &info.xex {
         push_xex_rows(&mut t, xex, info.xbe.is_none());
@@ -1621,6 +1583,48 @@ fn render_xbox(info: &rom_converto_lib::info::XisoInfo) -> String {
     }
 
     out
+}
+
+fn push_xbe_rows(t: &mut KeyValueTable, xbe: &rom_converto_lib::microsoft::xbox::XbeInfo) {
+    t.push("Title name", xbe.title_name.clone());
+    t.push(
+        "Title ID",
+        format!("{} ({})", xbe.title_id_hex, xbe.title_id_code),
+    );
+    t.push("Version", format!("{}", xbe.version));
+    t.push("Disc number", format!("{}", xbe.disc_number));
+    t.push(
+        "Region",
+        if xbe.region_names.is_empty() {
+            format!("0x{:08X}", xbe.region)
+        } else {
+            xbe.region_names.join(", ")
+        },
+    );
+    t.push("Allowed media", xbe.allowed_media_names.join(", "));
+    if let Some(img) = &xbe.icon {
+        t.push(
+            "Icon",
+            format!(
+                "{}x{} PNG ({} bytes)",
+                img.width,
+                img.height,
+                img.png_bytes.len()
+            ),
+        );
+    }
+    t.push("Ratings", format!("0x{:08X}", xbe.ratings));
+    t.push("Cert timestamp", format!("{}", xbe.cert_timestamp));
+    if !xbe.alternate_title_ids.is_empty() {
+        t.push(
+            "Alternate title IDs",
+            xbe.alternate_title_ids
+                .iter()
+                .map(|id| format!("{:08X}", id))
+                .collect::<Vec<_>>()
+                .join(", "),
+        );
+    }
 }
 
 /// `size_label` keeps the ISO's historic "Physical bytes" row apart from
@@ -1912,9 +1916,14 @@ fn render_xenon(info: &rom_converto_lib::info::ZarInfo) -> String {
     );
 
     let mut t = KeyValueTable::new();
-    if let Some(xex) = &info.xex {
+    if info.xbe.is_some() || info.xex.is_some() {
         t.push("Content type", "Game");
-        push_xex_rows(&mut t, xex, true);
+    }
+    if let Some(xbe) = &info.xbe {
+        push_xbe_rows(&mut t, xbe);
+    }
+    if let Some(xex) = &info.xex {
+        push_xex_rows(&mut t, xex, info.xbe.is_none());
     }
     order_rom(&mut t);
 
@@ -3360,12 +3369,32 @@ mod tests {
             compressed_size: 50,
             block_count: 1,
             has_default_xex: true,
+            xbe: None,
             xex: Some(xex_info()),
             root_entries: Vec::new(),
         };
         let out = render_xenon(&info);
         assert!(has_field(&out, "Title name", "Test Xenon Game"));
         assert!(has_field(&out, "Original PE name", "default.exe"));
+    }
+
+    #[test]
+    fn render_xenon_shows_xbe_section_for_an_xbox_game() {
+        let info = rom_converto_lib::info::ZarInfo {
+            file_count: 1,
+            dir_count: 0,
+            logical_size: 100,
+            compressed_size: 50,
+            block_count: 1,
+            has_default_xex: false,
+            xbe: Some(xbe_info()),
+            xex: None,
+            root_entries: Vec::new(),
+        };
+        let out = render_xenon(&info);
+        let xbe = xbe_info();
+        assert!(has_field(&out, "Title name", &xbe.title_name));
+        assert!(has_field(&out, "Content type", "Game"));
     }
 
     #[test]
@@ -3377,6 +3406,7 @@ mod tests {
             compressed_size: 50,
             block_count: 1,
             has_default_xex: false,
+            xbe: None,
             xex: None,
             root_entries: Vec::new(),
         };

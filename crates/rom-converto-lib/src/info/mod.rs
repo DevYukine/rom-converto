@@ -1591,6 +1591,7 @@ mod tests {
             compressed_size: 50,
             block_count: 4,
             has_default_xex: true,
+            xbe: None,
             xex: None,
             root_entries: Vec::new(),
         });

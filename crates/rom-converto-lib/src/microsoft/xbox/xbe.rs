@@ -261,7 +261,7 @@ pub(crate) fn parse_xbe_at<R: std::io::Read + std::io::Seek>(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::microsoft::xbox::xpr::tests::build_xpr0_dxt1_4x4;
     use std::io::Cursor;
@@ -276,7 +276,7 @@ mod tests {
     const SECTION_NAME_OFFSET: usize = 0x400;
     const SECTION_DATA_OFFSET: usize = 0x500;
 
-    fn build_xbe(title_name_units: &[u16]) -> Vec<u8> {
+    pub(crate) fn build_xbe(title_name_units: &[u16]) -> Vec<u8> {
         let mut buf = vec![0u8; 0x1000];
         buf[0..4].copy_from_slice(MAGIC);
         buf[BASE_ADDRESS_OFFSET..BASE_ADDRESS_OFFSET + 4]

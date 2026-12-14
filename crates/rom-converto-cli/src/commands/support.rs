@@ -476,11 +476,8 @@ fn icon_file_name(info: &InfoResult) -> Option<(String, &'static str)> {
                 .to_string(),
             "nx-icon",
         ),
-        InfoResult::Xbox(i) => match &i.xbe {
-            Some(xbe) if xbe.icon.is_some() => (xbe.title_id_hex.clone(), "xbox-icon"),
-            _ => (xex_title_id(i.xex.as_ref()), "xex-icon"),
-        },
-        InfoResult::Xenon(i) => (xex_title_id(i.xex.as_ref()), "xex-icon"),
+        InfoResult::Xbox(i) => xbox_icon_name(i.xbe.as_ref(), i.xex.as_ref()),
+        InfoResult::Xenon(i) => xbox_icon_name(i.xbe.as_ref(), i.xex.as_ref()),
         InfoResult::Psp(i) => (i.title_id.clone().unwrap_or_default(), "psp-icon"),
         InfoResult::Ps3(i) => (i.title_id.clone().unwrap_or_default(), "ps3-icon"),
         InfoResult::Ntr(i) => (i.game_code.clone(), "ntr-icon"),
@@ -514,8 +511,18 @@ fn icon_file_name(info: &InfoResult) -> Option<(String, &'static str)> {
     Some(name)
 }
 
-fn xex_title_id(xex: Option<&rom_converto_lib::microsoft::xex::XexInfo>) -> String {
-    xex.map(|x| x.title_id_hex.clone()).unwrap_or_default()
+/// The XBE's id when its icon is the one shown, else the XEX's.
+fn xbox_icon_name(
+    xbe: Option<&rom_converto_lib::microsoft::xbox::XbeInfo>,
+    xex: Option<&rom_converto_lib::microsoft::xex::XexInfo>,
+) -> (String, &'static str) {
+    match xbe {
+        Some(xbe) if xbe.icon.is_some() => (xbe.title_id_hex.clone(), "xbox-icon"),
+        _ => (
+            xex.map(|x| x.title_id_hex.clone()).unwrap_or_default(),
+            "xex-icon",
+        ),
+    }
 }
 
 /// Writes one decoded artwork PNG into `dir`, named after the title id with
@@ -558,14 +565,19 @@ pub(crate) fn save_xex_icon(
 }
 
 /// Prefers the OG Xbox XBE title image, falling back to the Xbox 360 XEX
-/// icon when the disc only carries a `default.xex`, as the display block does.
-pub(crate) fn save_xbox_icon(info: &rom_converto_lib::info::XisoInfo, dir: &Path) -> Result<()> {
-    if let Some(xbe) = &info.xbe
+/// icon when the disc or archive only carries a `default.xex`, as the
+/// display block does.
+pub(crate) fn save_xbox_icon(
+    xbe: Option<&rom_converto_lib::microsoft::xbox::XbeInfo>,
+    xex: Option<&rom_converto_lib::microsoft::xex::XexInfo>,
+    dir: &Path,
+) -> Result<()> {
+    if let Some(xbe) = xbe
         && let Some(img) = &xbe.icon
     {
         return save_png(&img.png_bytes, &xbe.title_id_hex, "xbox-icon", dir);
     }
-    save_xex_icon(info.xex.as_ref(), dir)
+    save_xex_icon(xex, dir)
 }
 
 pub(crate) fn save_ps3_icon(info: &rom_converto_lib::info::Ps3Info, dir: &Path) -> Result<()> {

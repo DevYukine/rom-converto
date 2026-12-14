@@ -3,7 +3,9 @@ use crate::commands::{BatchArgs, ConflictPolicyArg, KeysArgs, SourceArgs};
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
-use crate::commands::support::{ALL_IMAGE_EXTS, DispatchCtx, require_input, save_xex_icon};
+use crate::commands::support::{
+    ALL_IMAGE_EXTS, DispatchCtx, require_input, save_xbox_icon, save_xex_icon,
+};
 use crate::util::{ensure_input_exists, ok_str, resolve_policy};
 use crate::{batch, info_print};
 use anyhow::Result;
@@ -252,7 +254,7 @@ pub async fn run(command: XenonCommands, ctx: DispatchCtx<'_>) -> Result<()> {
             match rom_converto_lib::microsoft::xenon::read_info(resolved.path()) {
                 Ok(info) => {
                     if let Some(dir) = &cmd.save_icon {
-                        save_xex_icon(info.xex.as_ref(), dir)?;
+                        save_xbox_icon(info.xbe.as_ref(), info.xex.as_ref(), dir)?;
                     }
                     info_print::print(&rom_converto_lib::info::InfoResult::Xenon(info), cmd.json)?
                 }

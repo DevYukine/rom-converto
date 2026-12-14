@@ -474,6 +474,7 @@ const XENON_INFO = {
 	compressed_size: 4_100_000_000,
 	block_count: 28_100,
 	has_default_xex: true,
+	xbe: null,
 	xex: {
 		title_id: 0x4d5308e3,
 		title_id_hex: "4D5308E3",

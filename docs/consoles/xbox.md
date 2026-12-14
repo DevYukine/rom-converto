@@ -180,6 +180,7 @@ rom-converto xenon <SUBCOMMAND> <INPUT>
 
 - `compress` writes ZAR directly from the disc, with no extraction step.
 - `info` reads title ID, name, version, disc number, region, allowed media, and the icon from `default.xex` when present.
+- For a ZAR of an original Xbox game, `info` reads the same title metadata from a root `default.xbe` as `xbox info` does.
 
 #### Convert to GoD
 

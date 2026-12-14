@@ -1646,9 +1646,14 @@ root_entries: Array<XisoRootEntry>, };
 export type XisoRootEntry = { name: string, size: number, is_dir: boolean, };
 
 /**
- * Summary of a ZArchive's tree contents and root `default.xex` metadata.
+ * Summary of a ZArchive's tree contents and root `default.xex` or
+ * `default.xbe` metadata.
  */
 export type ZarInfo = { file_count: number, dir_count: number, logical_size: number, compressed_size: number, block_count: number, has_default_xex: boolean, 
+/**
+ * Original Xbox title metadata from a root `default.xbe`, when present.
+ */
+xbe: XbeInfo | null, 
 /**
  * Xbox 360 title metadata from a root `default.xex`, when present.
  */

@@ -6,11 +6,13 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use super::error::XenonResult;
+use crate::microsoft::xbox::xbe::parse_xbe_at;
 use crate::microsoft::xex::read_xex_info_at;
 use crate::util::positional_reader::seek_target;
 use crate::zar::{ZarReader, format::ZarError};
 
-/// Summary of a ZArchive's tree contents and root `default.xex` metadata.
+/// Summary of a ZArchive's tree contents and root `default.xex` or
+/// `default.xbe` metadata.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts-export", ts(export_to = "info.ts"))]
@@ -21,6 +23,8 @@ pub struct ZarInfo {
     pub compressed_size: u64,
     pub block_count: u64,
     pub has_default_xex: bool,
+    /// Original Xbox title metadata from a root `default.xbe`, when present.
+    pub xbe: Option<crate::microsoft::xbox::XbeInfo>,
     /// Xbox 360 title metadata from a root `default.xex`, when present.
     pub xex: Option<crate::microsoft::xex::XexInfo>,
     /// Entries at the archive's root, up to [`MAX_ROOT_ENTRIES`].
@@ -70,7 +74,7 @@ impl<R: Read + Seek> Seek for ZarFileRange<'_, R> {
 }
 
 /// Reads a ZArchive's file/directory counts and sizes, and decodes only
-/// the root `default.xex` ranges needed for metadata.
+/// the root `default.xex` and `default.xbe` ranges needed for metadata.
 ///
 /// # Errors
 /// Returns an error if the archive's footer or structure is invalid.
@@ -85,6 +89,7 @@ pub fn read_info(path: &Path) -> XenonResult<ZarInfo> {
     let mut dir_count = 0u64;
     let mut logical_size = 0u64;
     let mut has_default_xex = false;
+    let mut has_default_xbe = false;
     let mut root_entries = Vec::new();
     for entry in reader.entries()? {
         if entry.is_file {
@@ -92,6 +97,9 @@ pub fn read_info(path: &Path) -> XenonResult<ZarInfo> {
             logical_size += entry.size;
             if entry.path.eq_ignore_ascii_case("default.xex") {
                 has_default_xex = true;
+            }
+            if entry.path.eq_ignore_ascii_case("default.xbe") {
+                has_default_xbe = true;
             }
         } else {
             dir_count += 1;
@@ -106,7 +114,18 @@ pub fn read_info(path: &Path) -> XenonResult<ZarInfo> {
     }
 
     let xex = has_default_xex
-        .then(|| read_default_xex(&mut reader))
+        .then(|| {
+            read_root_file(&mut reader, "default.xex", |r, size| {
+                read_xex_info_at(r, 0, size)
+            })
+        })
+        .flatten();
+    let xbe = has_default_xbe
+        .then(|| {
+            read_root_file(&mut reader, "default.xbe", |r, size| {
+                parse_xbe_at(r, 0, size)
+            })
+        })
         .flatten();
 
     Ok(ZarInfo {
@@ -116,17 +135,20 @@ pub fn read_info(path: &Path) -> XenonResult<ZarInfo> {
         compressed_size,
         block_count: reader.block_count(),
         has_default_xex,
+        xbe,
         xex,
         root_entries,
     })
 }
 
-/// Best effort: read the root `default.xex` out of the archive and parse
-/// its metadata. Any lookup, read, or parse failure yields `None`.
-fn read_default_xex<R: std::io::Read + std::io::Seek>(
+/// Best effort: `parse` the root file `name` through a seekable range over
+/// its contents. Any lookup, read, or parse failure yields `None`.
+fn read_root_file<R: Read + Seek, T>(
     reader: &mut ZarReader<R>,
-) -> Option<crate::microsoft::xex::XexInfo> {
-    let index = reader.lookup("default.xex").ok()?;
+    name: &str,
+    parse: impl FnOnce(&mut ZarFileRange<'_, R>, u64) -> Option<T>,
+) -> Option<T> {
+    let index = reader.lookup(name).ok()?;
     let size = reader.entry(index).ok()?.file_size();
     let mut range = ZarFileRange {
         reader,
@@ -134,12 +156,15 @@ fn read_default_xex<R: std::io::Read + std::io::Seek>(
         size,
         position: 0,
     };
-    read_xex_info_at(&mut range, 0, size)
+    parse(&mut range, size)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::microsoft::xbox::xbe::tests::build_xbe;
+    use crate::microsoft::xbox::{XisoCreateOptions, convert_to_xiso};
+    use crate::util::{CancelToken, NoProgress};
     use crate::zar::ZarWriter;
 
     #[test]
@@ -198,5 +223,39 @@ mod tests {
         assert_eq!(info.file_count, 1);
         assert!(!info.has_default_xex);
         assert!(info.xex.is_none());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn zar_of_an_xbox_iso_shows_the_isos_xbe_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("src");
+        std::fs::create_dir(&source).unwrap();
+        let title: Vec<u16> = "Test Game".encode_utf16().collect();
+        std::fs::write(source.join("default.xbe"), build_xbe(&title)).unwrap();
+        let iso = dir.path().join("game.iso");
+        convert_to_xiso(
+            &source,
+            &iso,
+            XisoCreateOptions::default(),
+            &NoProgress,
+            CancelToken::new(),
+        )
+        .await
+        .unwrap();
+        let zar = dir.path().join("game.zar");
+        super::super::pack_zar(&iso, &zar, &NoProgress, CancelToken::new())
+            .await
+            .unwrap();
+
+        let want = crate::microsoft::xbox::read_info(&iso)
+            .unwrap()
+            .xbe
+            .unwrap();
+        let got = read_info(&zar).unwrap().xbe.expect("default.xbe parsed");
+        assert_eq!(want.title_name, "Test Game");
+        assert_eq!(got.title_name, want.title_name);
+        assert_eq!(got.title_id_code, want.title_id_code);
+        assert!(!want.region_names.is_empty());
+        assert_eq!(got.region_names, want.region_names);
     }
 }

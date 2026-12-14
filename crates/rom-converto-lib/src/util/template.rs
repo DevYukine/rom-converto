@@ -1845,6 +1845,7 @@ mod tests {
                 compressed_size: 0,
                 block_count: 0,
                 has_default_xex: true,
+                xbe: None,
                 xex,
                 root_entries: Vec::new(),
             })
@@ -1915,6 +1916,7 @@ mod tests {
             compressed_size: 0,
             block_count: 0,
             has_default_xex: true,
+            xbe: None,
             xex: Some(xex),
             root_entries: Vec::new(),
         });

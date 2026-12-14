@@ -5,8 +5,10 @@
 use super::retro::RetroDetails;
 use super::{
     CtrInfo, DiscContent, DolInfo, Image, InfoResult, MultilingualString, NtrInfo, NxInfo,
-    NxarInfo, RvlInfo, WadInfo, WupInfo, XisoInfo, ZarInfo,
+    NxarInfo, RvlInfo, WadInfo, WupInfo,
 };
+use crate::microsoft::xbox::XbeInfo;
+use crate::microsoft::xex::XexInfo;
 use crate::nintendo::ntr::info::NtrBannerInfo;
 use crate::nintendo::nup::info::NupPackageInfo;
 use crate::util::maker_codes::lookup_maker;
@@ -64,8 +66,8 @@ impl InfoResult {
             InfoResult::Nup(info) => nup(&info.packages, &info.icon),
             InfoResult::NxRaw(info) => nup(&info.packages, &info.icon),
             InfoResult::Nxar(info) => nxar(info),
-            InfoResult::Xbox(info) => xbox(info),
-            InfoResult::Xenon(info) => xenon(info),
+            InfoResult::Xbox(info) => xbox(info.xbe.as_ref(), info.xex.as_ref()),
+            InfoResult::Xenon(info) => xbox(info.xbe.as_ref(), info.xex.as_ref()),
             InfoResult::Psp(info) => title_and_art(&info.title, &info.icon, &info.background),
             InfoResult::Pbp(info) => title_and_art(&info.title, &info.icon, &info.background),
             InfoResult::Ps3(info) => title_and_art(&info.title, &info.icon, &info.background),
@@ -261,9 +263,8 @@ fn nxar(info: &NxarInfo) -> InfoDisplay {
     }
 }
 
-fn xbox(info: &XisoInfo) -> InfoDisplay {
-    let xbe = info.xbe.as_ref();
-    let xex = info.xex.as_ref();
+// The root `default.xbe` wins over a `default.xex`.
+fn xbox(xbe: Option<&XbeInfo>, xex: Option<&XexInfo>) -> InfoDisplay {
     InfoDisplay {
         title: xbe
             .and_then(|x| clean(&x.title_name))
@@ -272,15 +273,6 @@ fn xbox(info: &XisoInfo) -> InfoDisplay {
             .and_then(|x| x.icon.as_ref())
             .or_else(|| xex.and_then(|x| x.icon.as_ref()))
             .cloned(),
-        ..Default::default()
-    }
-}
-
-fn xenon(info: &ZarInfo) -> InfoDisplay {
-    let xex = info.xex.as_ref();
-    InfoDisplay {
-        title: xex.and_then(|x| clean_opt(&x.title_name)),
-        icon: xex.and_then(|x| x.icon.clone()),
         ..Default::default()
     }
 }

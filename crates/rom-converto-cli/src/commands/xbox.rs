@@ -147,7 +147,7 @@ pub async fn run(command: XboxCommands, ctx: DispatchCtx<'_>) -> Result<()> {
             let resolved = rom_converto_lib::util::resolve_input(input, ALL_IMAGE_EXTS, &cancel)?;
             let info = rom_converto_lib::microsoft::xbox::read_info(resolved.path())?;
             if let Some(dir) = &cmd.save_icon {
-                save_xbox_icon(&info, dir)?;
+                save_xbox_icon(info.xbe.as_ref(), info.xex.as_ref(), dir)?;
             }
             info_print::print(&rom_converto_lib::info::InfoResult::Xbox(info), cmd.json)?;
         }
