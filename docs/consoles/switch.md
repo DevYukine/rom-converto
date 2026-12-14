@@ -185,7 +185,7 @@ rom-converto nx rebuild game.nx --output-dir ./out
 
 ### Inspect a Switch file
 
-`nx info` shows container metadata. On a `.nup` or `.nx` it shows the platform (Switch 1 or Switch 2), titles, versions, kinds, and contents. It also reads a firmware folder, `.zip`, or `.dnsp`. See [`info`](../library-tools.md#info-command).
+`nx info` shows container metadata. On a `.nup` or `.nx` it shows the platform (Switch 1 or Switch 2), titles, versions, kinds, and contents. It also reads a firmware folder, `.zip`, or `.dnsp`, and a RAW dump folder. See [`info`](../library-tools.md#info-command).
 
 ```sh
 # Show metadata of an NX archive
@@ -458,6 +458,8 @@ NUP and NX are decrypted, compressed archives of a game's files. They hold no en
 | `dlc/<add-on id>/<version>/romfs/` | One DLC package, add-on id in 16 lowercase hex digits |
 
 A bare folder with `exefs/` or `romfs/` at its root packs as one base. A folder with only `updates/` packs each update on its own.
+
+`info`, `nx info`, and `nx2 info` read a RAW dump folder. They show the platform, then the title, publisher, IDs, version, and NACP fields of each package, and the icon.
 
 #### NUP and NX limits
 

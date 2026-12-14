@@ -1036,6 +1036,7 @@ pub(super) fn classify(
         },
         // Decrypted Switch archives are never recompressed or DAT-matched.
         DetectedConsole::Nup | DetectedConsole::Nxar => Err("unsupported"),
+        DetectedConsole::NxRaw => Err("unrecognized"),
         DetectedConsole::Wup => match ext.as_str() {
             // A WUA is decrypted and compressed, so either flag keeps the
             // disc image.
@@ -1624,6 +1625,10 @@ mod tests {
         );
         assert_eq!(
             classify(DetectedConsole::Playlist, None, &path("m3u"), &opts),
+            Err("unrecognized")
+        );
+        assert_eq!(
+            classify(DetectedConsole::NxRaw, None, Path::new("dump"), &opts),
             Err("unrecognized")
         );
         assert_eq!(

@@ -79,6 +79,28 @@ const fixtures: Partial<{ [K in InfoKind]: InfoOf<K> }> = {
 		snapshots: [],
 		icon: null,
 	}),
+	nx_raw: fixture({
+		kind: "nx_raw",
+		platform: "Unknown",
+		physical_bytes: 4096,
+		packages: [
+			{
+				kind: "base",
+				program_id: null,
+				addon_id: null,
+				version: 0,
+				display_version: null,
+				name: null,
+				publisher: null,
+				file_count: 3,
+				logical_size: 4096,
+				raw_files: 3,
+				zstd_files: 0,
+				control: null,
+			},
+		],
+		icon: null,
+	}),
 	wup: fixture({
 		kind: "wup",
 		title_id_hex: "0005000010101010",
@@ -436,7 +458,7 @@ describe("ntr", () => {
 	});
 });
 
-describe("nup and nxar", () => {
+describe("nup, nxar and nx_raw", () => {
 	it("show the NACP of the main package or application", () => {
 		const control = {
 			titles: [{ language: "French", name: "Jeu", publisher: "" }],
@@ -448,15 +470,56 @@ describe("nup and nxar", () => {
 		} as unknown as NxControl;
 		const nup = fixtures.nup!;
 		const nxar = fixtures.nxar!;
+		const raw = fixtures.nx_raw!;
 		const roms = [
 			kindModules.nup.build(fixture({ ...nup, packages: [{ ...nup.packages[0]!, control }] })).rom,
 			kindModules.nxar.build(fixture({ ...nxar, apps: [{ ...nxar.apps[0]!, control }] })).rom,
+			kindModules.nx_raw.build(fixture({ ...raw, packages: [{ ...raw.packages[0]!, control }] })).rom,
 		];
 		for (const rom of roms) {
 			expect(rom).toContainEqual({ label: "Titles", value: "French: Jeu" });
 			expect(rom).toContainEqual({ label: "Age ratings", value: "PEGI 7+" });
 			expect(rom).toContainEqual({ label: "Video capture", value: "Manual" });
 		}
+	});
+
+	it("label the NACP of every other package or application with its owner", () => {
+		const control = (name: string) =>
+			({
+				titles: [{ language: "AmericanEnglish", name, publisher: "" }],
+				supported_languages: [],
+				age_ratings: [],
+				attributes: [],
+				parental_control_flags: [],
+			}) as unknown as NxControl;
+		const nup = fixtures.nup!;
+		const nxar = fixtures.nxar!;
+		const raw = fixtures.nx_raw!;
+		// Two versions of one update share kind and ID, so only the version
+		// keeps their row labels (the Vue keys) apart.
+		const updates = (p: (typeof nup.packages)[number]) =>
+			[65536, 131072].map((version) => ({
+				...p,
+				kind: "update",
+				program_id: "0100AAAA00BBB800",
+				version,
+				control: control(`Game Plus ${version}`),
+			}));
+		const nupRom = kindModules.nup.build(
+			fixture({ ...nup, packages: [{ ...nup.packages[0]!, control: control("Game") }, ...updates(nup.packages[0]!)] }),
+		).rom;
+		const rawRom = kindModules.nx_raw.build(
+			fixture({ ...raw, packages: [{ ...raw.packages[0]!, control: control("Game") }, ...updates(raw.packages[0]!)] }),
+		).rom;
+		for (const rom of [nupRom, rawRom]) {
+			expect(rom).toContainEqual({ label: "Titles", value: "English (US): Game" });
+			expect(rom).toContainEqual({ label: "Update 0100AAAA00BBB800 v65536: Titles", value: "English (US): Game Plus 65536" });
+			expect(rom).toContainEqual({ label: "Update 0100AAAA00BBB800 v131072: Titles", value: "English (US): Game Plus 131072" });
+			expect(new Set(rom!.map((r) => r.label)).size).toBe(rom!.length);
+		}
+		const second = { ...nxar.apps[0]!, id: "0400AAAA00CCC000", control: control("Other") };
+		const nxarRom = kindModules.nxar.build(fixture({ ...nxar, apps: [nxar.apps[0]!, second] })).rom;
+		expect(nxarRom).toContainEqual({ label: "Application 0400AAAA00CCC000: Titles", value: "English (US): Other" });
 	});
 });
 

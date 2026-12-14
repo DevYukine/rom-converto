@@ -846,11 +846,50 @@ const PLAYLIST_INFO = {
 	display: { title: null, publisher: null, description: null, icon: null, background: null },
 };
 
+const NX_RAW_INFO = {
+	kind: "nx_raw",
+	platform: "Switch 1",
+	physical_bytes: 9_900_000_000,
+	packages: [
+		{
+			kind: "base",
+			program_id: "0100AAAA00BBB000",
+			addon_id: null,
+			version: 0,
+			display_version: "1.0.0",
+			name: "Sample Switch Title",
+			publisher: "Sample Publisher",
+			file_count: 412,
+			logical_size: 9_600_000_000,
+			raw_files: 412,
+			zstd_files: 0,
+			control: NX_CONTROL,
+		},
+		{
+			kind: "update",
+			program_id: "0100AAAA00BBB000",
+			addon_id: null,
+			version: 65536,
+			display_version: "1.1.0",
+			name: "Sample Switch Title",
+			publisher: "Sample Publisher",
+			file_count: 30,
+			logical_size: 300_000_000,
+			raw_files: 30,
+			zstd_files: 0,
+			control: NX_CONTROL,
+		},
+	],
+	icon: null,
+	display: { title: "Sample Switch Title", publisher: "Sample Publisher", description: null, icon: null, background: null },
+};
+
 const INFO_SAMPLES: Record<string, unknown> = {
 	nx: NX_INFO,
 	nx_firmware: NX_FIRMWARE_INFO,
 	nup: NUP_INFO,
 	nxar: NXAR_INFO,
+	nx_raw: NX_RAW_INFO,
 	ctr: CTR_INFO,
 	"ctr-bundle": CTR_BUNDLE_INFO,
 	dol: DOL_INFO,
@@ -873,6 +912,7 @@ const INFO_SAMPLES: Record<string, unknown> = {
 
 function infoKindFor(path: string): string {
 	if (baseName(path).toLowerCase().includes("firmware")) return "nx_firmware";
+	if (/\braw\b/i.test(baseName(path))) return "nx_raw";
 	const e = extOf(path);
 	if (["nsp", "xci", "nsz", "xcz"].includes(e)) return "nx";
 	if (e === "nup") return "nup";

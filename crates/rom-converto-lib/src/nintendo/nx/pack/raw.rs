@@ -12,13 +12,18 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use serde::{Deserialize, Serialize};
+
 use super::model::{
     FileSource, Metadata, Package, PackageKind, PackageSet, expect_end, npdm_platform,
 };
+use crate::info::Image;
 use crate::nintendo::nup::TreeNode;
+use crate::nintendo::nup::info::NupPackageInfo;
 use crate::nintendo::nx::error::{NxError, NxResult};
 use crate::nintendo::nx::models::nacp::{Nacp, NacpLanguage};
 use crate::nintendo::nx::models::npdm::{MAX_NPDM_SIZE, NSO_BUILD_ID_END, Npdm, nso_build_id};
+use crate::nintendo::nxar::info::{archive_control, icon_image};
 use crate::util::fs::is_os_junk_file;
 use crate::util::{CancelToken, Cancelled, ProgressReporter, is_safe_dirent_name};
 
@@ -173,6 +178,98 @@ pub(crate) fn scan(root: &Path, warnings: &mut Vec<String>) -> NxResult<PackageS
         application_id,
         packages,
         archive: None,
+    })
+}
+
+/// Payload for [`crate::info::InfoResult::NxRaw`].
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-export", ts(export_to = "info.ts"))]
+pub struct NxRawInfo {
+    /// "Switch 1", "Switch 2" or "Unknown", from the `main.npdm` files as
+    /// for a NUP.
+    pub platform: String,
+    /// Sum of the tree file sizes.
+    pub physical_bytes: u64,
+    /// Bases and updates first, each followed by its Edition programs, then
+    /// add-ons. Every file is raw.
+    pub packages: Vec<NupPackageInfo>,
+    /// Icon of the first package that has one.
+    pub icon: Option<Image>,
+}
+
+/// Whether `root` has a layout [`scan`] reads: `exefs/` or `romfs/` at the
+/// root or in `base/`, or a version folder in `updates/`. Lists one folder
+/// at most and follows no symlinks.
+pub(crate) fn is_raw_dump(root: &Path) -> bool {
+    let is_dir = |p: &Path| fs::symlink_metadata(p).is_ok_and(|m| m.is_dir());
+    let tree = |dir: &Path| is_dir(&dir.join("exefs")) || is_dir(&dir.join("romfs"));
+    let (base, updates) = (root.join("base"), root.join("updates"));
+    tree(root)
+        || (is_dir(&base) && tree(&base))
+        || (is_dir(&updates)
+            && fs::read_dir(&updates).is_ok_and(|entries| {
+                entries.flatten().any(|entry| {
+                    entry.file_type().is_ok_and(|kind| kind.is_dir())
+                        && entry.file_name().to_str().and_then(parse_version).is_some()
+                })
+            }))
+}
+
+/// Reads the RAW dump at `root` for `info`.
+///
+/// # Errors
+///
+/// As [`scan`].
+pub fn read_raw_info(root: &Path) -> NxResult<NxRawInfo> {
+    let set = scan(root, &mut Vec::new())?;
+    let packages = set
+        .packages
+        .iter()
+        .map(|p| {
+            let id = format!("{:016X}", p.title_id);
+            let (program_id, addon_id) = match p.kind {
+                PackageKind::Addon => (None, Some(id)),
+                // 0 when no NPDM names the program.
+                _ => ((p.title_id != 0).then_some(id), None),
+            };
+            let file_count = p.tree.iter().filter(|(n, _)| n.size.is_some()).count() as u64;
+            NupPackageInfo {
+                kind: match p.kind {
+                    PackageKind::Base => "base",
+                    PackageKind::Update => "update",
+                    PackageKind::Addon => "addon",
+                }
+                .to_string(),
+                program_id,
+                addon_id,
+                version: p.version,
+                display_version: p.meta.display_version.clone(),
+                name: p.meta.name.clone(),
+                publisher: p.meta.publisher.clone(),
+                file_count,
+                logical_size: p
+                    .tree
+                    .iter()
+                    .filter_map(|(n, _)| n.size)
+                    .fold(0, u64::saturating_add),
+                raw_files: file_count,
+                zstd_files: 0,
+                control: p.meta.nacp.as_deref().and_then(|n| archive_control(n, [])),
+            }
+        })
+        .collect();
+    Ok(NxRawInfo {
+        platform: set
+            .platform
+            .map_or_else(|| "Unknown".to_string(), |p| p.to_string()),
+        physical_bytes: set.logical_size(),
+        packages,
+        icon: set
+            .packages
+            .iter()
+            .find_map(|p| p.meta.icon.as_deref())
+            .and_then(|icon| icon_image(icon.to_vec())),
     })
 }
 
@@ -606,6 +703,77 @@ mod tests {
         assert_eq!(base.meta.build_id, Some([0x42; 32]));
         assert_eq!(base.meta.localized.len(), 1);
         assert!(base.meta.icon.is_some());
+    }
+
+    #[test]
+    fn reads_switch_and_switch_2_dumps_for_info() {
+        const S1: u64 = 0x0100_0000_0000_1000;
+        for (magic, id, platform) in [(0x200, S1, "Switch 1"), (0x300, S2, "Switch 2")] {
+            let dir = tempfile::tempdir().unwrap();
+            dump(dir.path(), magic, id, true);
+            let png = crate::util::pixel::encode_png(&[0; 16], 2, 2).unwrap();
+            put(dir.path(), "base/icon_AmericanEnglish.dat", &png);
+            assert!(is_raw_dump(dir.path()));
+
+            let info = read_raw_info(dir.path()).unwrap();
+
+            assert_eq!(info.platform, platform);
+            let hex = |id: u64| Some(format!("{id:016X}"));
+            let packages: Vec<_> = info
+                .packages
+                .iter()
+                .map(|p| {
+                    let name = p.name.as_deref();
+                    (
+                        p.kind.as_str(),
+                        p.program_id.clone(),
+                        p.addon_id.clone(),
+                        p.version,
+                        name,
+                    )
+                })
+                .collect();
+            assert_eq!(
+                packages,
+                [
+                    ("base", hex(id), None, 0, Some("Test Game")),
+                    ("base", hex(id | 1), None, 0, None),
+                    ("update", hex(id), None, 65536, Some("Test Game v2")),
+                    ("update", hex(id | 1), None, 65536, None),
+                    ("addon", None, hex(id + 0x1001), 0, None),
+                ]
+            );
+            let base = &info.packages[0];
+            assert_eq!(base.display_version.as_deref(), Some("1.0.0"));
+            assert_eq!(base.publisher.as_deref(), Some("Test"));
+            assert_eq!(base.file_count, base.raw_files);
+            let control = base.control.as_ref().unwrap();
+            assert_eq!(control.titles[0].name, "Test Game");
+            assert_eq!(
+                info.icon.as_ref().map(|i| (i.width, i.height)),
+                Some((2, 2))
+            );
+            assert!(info.physical_bytes > 0);
+        }
+    }
+
+    #[test]
+    fn raw_dump_markers_need_a_tree_or_version_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        assert!(!is_raw_dump(root));
+        fs::create_dir_all(root.join("updates/latest")).unwrap();
+        fs::create_dir_all(root.join("dlc/0100000000001001/0")).unwrap();
+        fs::create_dir_all(root.join("base/data")).unwrap();
+        assert!(!is_raw_dump(root));
+        fs::create_dir(root.join("updates/65536")).unwrap();
+        assert!(is_raw_dump(root));
+        fs::remove_dir(root.join("updates/65536")).unwrap();
+        fs::create_dir(root.join("base/romfs")).unwrap();
+        assert!(is_raw_dump(root));
+        let bare = tempfile::tempdir().unwrap();
+        fs::create_dir(bare.path().join("exefs")).unwrap();
+        assert!(is_raw_dump(bare.path()));
     }
 
     #[test]

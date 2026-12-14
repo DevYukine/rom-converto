@@ -64,3 +64,32 @@ fn nx_info_refuses_another_console() {
         );
     }
 }
+
+#[test]
+fn nx_and_nx2_info_read_a_raw_dump() {
+    let env = Env::new();
+    for (family, platform, label) in [
+        ("nx", Platform::Switch1, "Switch 1"),
+        ("nx2", Platform::Switch2, "Switch 2"),
+    ] {
+        let dump = env.dir.path().join(family);
+        write_dump(&dump, platform, false);
+
+        let json = info_json(family, &dump, &env);
+        assert_eq!(json["kind"], "nx_raw", "{family}: {json}");
+        assert_eq!(json["platform"], label, "{family}: {json}");
+        let base = &json["packages"][0];
+        assert_eq!(base["name"], "Test Game", "{family}: {json}");
+        assert_eq!(
+            base["program_id"],
+            format!("{:016X}", platform.program_id()),
+            "{family}: {json}"
+        );
+
+        let output = run(&[&"info", &dump]);
+        assert_ok(&output);
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert!(text.contains("RAW dump folder"), "{text}");
+        assert!(!text.contains("Codecs"), "{text}");
+    }
+}

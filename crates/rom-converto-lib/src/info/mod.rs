@@ -34,6 +34,7 @@ pub use crate::nintendo::ntr::info::NtrInfo;
 pub use crate::nintendo::nup::info::NupInfo;
 pub use crate::nintendo::nx::firmware::NxFirmwareInfo;
 pub use crate::nintendo::nx::info::NxInfo;
+pub use crate::nintendo::nx::pack::NxRawInfo;
 pub use crate::nintendo::nxar::info::NxarInfo;
 pub use crate::nintendo::rvl::info::RvlInfo;
 pub use crate::nintendo::wup::info::WupInfo;
@@ -65,6 +66,7 @@ pub enum InfoResult {
     NxFirmware(NxFirmwareInfo),
     Nup(NupInfo),
     Nxar(NxarInfo),
+    NxRaw(NxRawInfo),
     Xbox(XisoInfo),
     Xenon(ZarInfo),
     Ps3(Ps3Info),
@@ -365,6 +367,9 @@ fn read_info_cancellable(
         DetectedConsole::Nxar => Ok(InfoResult::Nxar(crate::nintendo::nxar::info::read_info(
             path,
         )?)),
+        DetectedConsole::NxRaw => Ok(InfoResult::NxRaw(crate::nintendo::nx::pack::read_raw_info(
+            path,
+        )?)),
         DetectedConsole::Xbox => Ok(InfoResult::Xbox(crate::microsoft::xbox::read_info(path)?)),
         // sniff_xdvdfs also reports Xenon for a 360 XDVDFS *disc image*
         // (extension .iso/.rvz), not just a .zar container; only the
@@ -426,6 +431,7 @@ pub enum DetectedConsole {
     Nx,
     Nup,
     Nxar,
+    NxRaw,
     Xbox,
     Xenon,
     Ps3,
@@ -458,7 +464,10 @@ pub fn console_label(kind: DetectedConsole) -> Option<&'static str> {
         DetectedConsole::Dol => Some("GameCube"),
         DetectedConsole::Rvl => Some("Wii"),
         DetectedConsole::Wup => Some("WiiU"),
-        DetectedConsole::Nx | DetectedConsole::Nup | DetectedConsole::Nxar => Some("Switch"),
+        DetectedConsole::Nx
+        | DetectedConsole::Nup
+        | DetectedConsole::Nxar
+        | DetectedConsole::NxRaw => Some("Switch"),
         DetectedConsole::Xbox => Some("Xbox"),
         DetectedConsole::Xenon => Some("Xbox 360"),
         DetectedConsole::Ps3 => Some("PS3"),
@@ -543,6 +552,9 @@ pub fn detect_dir(path: &Path) -> Option<DetectedConsole> {
         .all(|name| path.join(name).is_file());
     if loadiine {
         return Some(DetectedConsole::Wup);
+    }
+    if crate::nintendo::nx::pack::is_raw_dump(path) {
+        return Some(DetectedConsole::NxRaw);
     }
     if crate::sony::psp::info::is_folder(path) {
         return Some(DetectedConsole::Pbp);
@@ -1442,6 +1454,29 @@ mod tests {
         assert!(info.extracted);
         assert_eq!(info.title.as_deref(), Some("Vita Game"));
         assert_eq!(info.title_id.as_deref(), Some("PCSE99999"));
+    }
+
+    #[test]
+    fn switch_raw_dumps_read_as_nx_raw() {
+        use crate::nintendo::nx::models::npdm::tests::npdm;
+        use crate::nintendo::nx::test_fixtures::titles;
+
+        let dump = tempfile::tempdir().unwrap();
+        let put = |rel: &str, data: &[u8]| {
+            let file = dump.path().join(rel);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, data).unwrap();
+        };
+        put("base/exefs/main.npdm", &npdm(0x300, 0x0400_AAAA_0001_0000));
+        put("base/control.nacp", &titles::nacp("Game", "1.0.0"));
+        assert_eq!(detect_dir(dump.path()), Some(DetectedConsole::NxRaw));
+
+        let InfoResult::NxRaw(info) = read_info(dump.path(), &InfoOptions::default()).unwrap()
+        else {
+            panic!("expected nx_raw");
+        };
+        assert_eq!(info.platform, "Switch 2");
+        assert_eq!(info.packages[0].name.as_deref(), Some("Game"));
     }
 
     #[test]

@@ -115,6 +115,7 @@ fn render(result: &InfoResult) -> String {
         InfoResult::NxFirmware(info) => render_nx_firmware(info),
         InfoResult::Nup(info) => render_nup(info),
         InfoResult::Nxar(info) => render_nxar(info),
+        InfoResult::NxRaw(info) => render_nx_raw(info),
         InfoResult::Xbox(info) => render_xbox(info),
         InfoResult::Xenon(info) => render_xenon(info),
         InfoResult::Ps3(info) => render_ps3(info),
@@ -1009,25 +1010,7 @@ fn render_nup(info: &rom_converto_lib::info::NupInfo) -> String {
     let mut out = String::new();
     section(&mut out, "Container", &c);
     for p in &info.packages {
-        let mut t = KeyValueTable::new();
-        if let Some(name) = &p.name {
-            t.push("Title", name.clone());
-        }
-        if let Some(publisher) = &p.publisher {
-            t.push("Publisher", publisher.clone());
-        }
-        if let Some(id) = &p.program_id {
-            t.push("Title ID", id.clone());
-        }
-        if let Some(id) = &p.addon_id {
-            t.push("Add-on ID", id.clone());
-        }
-        t.push(
-            "Version",
-            version_text(p.version, p.display_version.as_deref()),
-        );
-        t.push("Files", format!("{}", p.file_count));
-        t.push("Logical size", format!("{} bytes", p.logical_size));
+        let mut t = nup_package_table(p);
         t.push(
             "Codecs",
             format!("{} raw, {} zstd", p.raw_files, p.zstd_files),
@@ -1039,6 +1022,53 @@ fn render_nup(info: &rom_converto_lib::info::NupInfo) -> String {
         }
     }
     out
+}
+
+fn render_nx_raw(info: &rom_converto_lib::info::NxRawInfo) -> String {
+    let mut c = KeyValueTable::new();
+    c.push("Format", "RAW dump folder (decrypted Switch package)");
+    c.push("Platform", info.platform.clone());
+    c.push("Size", format!("{} bytes", info.physical_bytes));
+    c.push("Packages", format!("{}", info.packages.len()));
+
+    let mut out = String::new();
+    section(&mut out, "Container", &c);
+    for p in &info.packages {
+        out.push('\n');
+        section(
+            &mut out,
+            &format!("Package ({})", p.kind),
+            &nup_package_table(p),
+        );
+        if let Some(ctrl) = &p.control {
+            nested(&mut out, "Control", &nx_control_text(ctrl));
+        }
+    }
+    out
+}
+
+/// The rows a NUP and a RAW dump package share.
+fn nup_package_table(p: &rom_converto_lib::nintendo::nup::info::NupPackageInfo) -> KeyValueTable {
+    let mut t = KeyValueTable::new();
+    if let Some(name) = &p.name {
+        t.push("Title", name.clone());
+    }
+    if let Some(publisher) = &p.publisher {
+        t.push("Publisher", publisher.clone());
+    }
+    if let Some(id) = &p.program_id {
+        t.push("Title ID", id.clone());
+    }
+    if let Some(id) = &p.addon_id {
+        t.push("Add-on ID", id.clone());
+    }
+    t.push(
+        "Version",
+        version_text(p.version, p.display_version.as_deref()),
+    );
+    t.push("Files", format!("{}", p.file_count));
+    t.push("Logical size", format!("{} bytes", p.logical_size));
+    t
 }
 
 fn render_nxar(info: &rom_converto_lib::info::NxarInfo) -> String {

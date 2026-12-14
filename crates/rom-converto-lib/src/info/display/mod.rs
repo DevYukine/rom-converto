@@ -4,10 +4,11 @@
 
 use super::retro::RetroDetails;
 use super::{
-    CtrInfo, DiscContent, DolInfo, Image, InfoResult, MultilingualString, NtrInfo, NupInfo, NxInfo,
+    CtrInfo, DiscContent, DolInfo, Image, InfoResult, MultilingualString, NtrInfo, NxInfo,
     NxarInfo, RvlInfo, WupInfo, XisoInfo, ZarInfo,
 };
 use crate::nintendo::ntr::info::NtrBannerInfo;
+use crate::nintendo::nup::info::NupPackageInfo;
 use crate::util::maker_codes::lookup_maker;
 use serde::{Deserialize, Serialize};
 
@@ -59,7 +60,8 @@ impl InfoResult {
             InfoResult::Rvl(info) => rvl(info),
             InfoResult::Wup(info) => wup(info),
             InfoResult::Nx(info) => nx(info),
-            InfoResult::Nup(info) => nup(info),
+            InfoResult::Nup(info) => nup(&info.packages, &info.icon),
+            InfoResult::NxRaw(info) => nup(&info.packages, &info.icon),
             InfoResult::Nxar(info) => nxar(info),
             InfoResult::Xbox(info) => xbox(info),
             InfoResult::Xenon(info) => xenon(info),
@@ -226,16 +228,16 @@ fn nx(info: &NxInfo) -> InfoDisplay {
     }
 }
 
-fn nup(info: &NupInfo) -> InfoDisplay {
-    let package = info
-        .packages
+/// Display fields of a NUP or RAW dump: the base package, else the first.
+fn nup(packages: &[NupPackageInfo], icon: &Option<Image>) -> InfoDisplay {
+    let package = packages
         .iter()
         .find(|p| p.kind == "base")
-        .or_else(|| info.packages.first());
+        .or_else(|| packages.first());
     InfoDisplay {
         title: package.and_then(|p| clean_opt(&p.name)),
         publisher: package.and_then(|p| clean_opt(&p.publisher)),
-        icon: info.icon.clone(),
+        icon: icon.clone(),
         ..Default::default()
     }
 }

@@ -8,6 +8,7 @@ import { ntr } from "./ntr";
 import { nup } from "./nup";
 import { nx } from "./nx";
 import { nxFirmware } from "./nx-firmware";
+import { nxRaw } from "./nx-raw";
 import { nxar } from "./nxar";
 import { pbp } from "./pbp";
 import { pkg } from "./pkg";
@@ -38,6 +39,7 @@ export const kindModules: { [K in InfoKind]: KindModule<K> } = {
 	nx_firmware: nxFirmware,
 	nup,
 	nxar,
+	nx_raw: nxRaw,
 	xbox,
 	xenon,
 	ps3,

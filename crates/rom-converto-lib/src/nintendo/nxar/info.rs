@@ -65,13 +65,25 @@ pub(crate) fn platform_label(platform: Platform) -> &'static str {
     }
 }
 
+/// Switch icons are 256x256 JPEGs. The decoder refuses a larger canvas
+/// before allocating it, so a crafted icon cannot claim gigabytes.
+const MAX_ICON_SIDE: u32 = 1024;
+
 /// Wraps PNG bytes as is and re-encodes anything else the image crate
-/// decodes (JPEG icons); `None` for bytes that are no image.
+/// decodes (JPEG icons); `None` for bytes that are no image or larger than
+/// [`MAX_ICON_SIDE`] on a side.
 pub(crate) fn icon_image(bytes: Vec<u8>) -> Option<Image> {
     if bytes.starts_with(b"\x89PNG") {
         return Image::from_png(bytes);
     }
-    let rgba = image::load_from_memory(&bytes).ok()?.to_rgba8();
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(&bytes))
+        .with_guessed_format()
+        .ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_ICON_SIDE);
+    limits.max_image_height = Some(MAX_ICON_SIDE);
+    reader.limits(limits);
+    let rgba = reader.decode().ok()?.to_rgba8();
     let (w, h) = rgba.dimensions();
     let png = crate::util::pixel::encode_png(rgba.as_raw(), w, h).ok()?;
     Some(Image::new(png, w, h))
@@ -257,6 +269,25 @@ mod tests {
             .map(|t| (t.language.as_str(), t.name.as_str()))
             .collect();
         assert_eq!(names, [("AmericanEnglish", "Game"), ("Japanese", "ゲーム")]);
+    }
+
+    #[test]
+    fn icon_image_refuses_a_canvas_past_the_icon_limit() {
+        let jpeg = |width: u32| {
+            let mut out = Vec::new();
+            image::codecs::jpeg::JpegEncoder::new(&mut out)
+                .encode(
+                    &vec![0x80; width as usize * 3],
+                    width,
+                    1,
+                    image::ExtendedColorType::Rgb8,
+                )
+                .unwrap();
+            out
+        };
+        let icon = icon_image(jpeg(MAX_ICON_SIDE)).unwrap();
+        assert_eq!((icon.width, icon.height), (MAX_ICON_SIDE, 1));
+        assert!(icon_image(jpeg(MAX_ICON_SIDE + 1)).is_none());
     }
 
     #[test]

@@ -30,7 +30,8 @@ use std::path::{Path, PathBuf};
 
 pub(crate) use model::npdm_platform;
 use model::{Budget, PackageSet, check_family};
-pub(crate) use raw::is_tree_folder;
+pub use raw::{NxRawInfo, read_raw_info};
+pub(crate) use raw::{is_raw_dump, is_tree_folder};
 
 use crate::nintendo::nx::error::{NxError, NxResult};
 use crate::nintendo::nx::extract::write::publish_dirs;

@@ -25,8 +25,8 @@
 //! Unknown tokens are left as literal text.
 
 use crate::info::{
-    ContentKind, DetectedConsole, InfoResult, Ps3Info, PspInfo, PsxInfo, console_label,
-    retro::RetroDetails,
+    ContentKind, DetectedConsole, InfoResult, NupInfo, NxRawInfo, Ps3Info, PspInfo, PsxInfo,
+    console_label, retro::RetroDetails,
 };
 use crate::microsoft::xex::XexInfo;
 use crate::nintendo::nx::info::CnmtTitleKind;
@@ -227,9 +227,10 @@ impl TemplateTokens {
                 tokens.console = console_label(DetectedConsole::Nx).map(str::to_string);
                 tokens.version = non_empty(f.version.clone());
             }
-            InfoResult::Nup(n) => {
+            InfoResult::Nup(NupInfo { packages, .. })
+            | InfoResult::NxRaw(NxRawInfo { packages, .. }) => {
                 tokens.console = console_label(DetectedConsole::Nup).map(str::to_string);
-                if let Some(p) = n.packages.first() {
+                if let Some(p) = packages.first() {
                     tokens.title = p.name.clone().and_then(non_empty);
                     tokens.title_id = p.program_id.clone().and_then(non_empty);
                     tokens.version = Some(p.version.to_string());

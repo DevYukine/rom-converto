@@ -520,8 +520,9 @@ pub(crate) fn print_info(cmd: &InfoCommand, cancel: &CancelToken) -> Result<()> 
                 | InfoResult::NxFirmware(_)
                 | InfoResult::Nup(_)
                 | InfoResult::Nxar(_)
+                | InfoResult::NxRaw(_)
         ),
-        "{} is not a Switch container, NUP, NX or firmware dump",
+        "{} is not a Switch container, NUP, NX, RAW or firmware dump",
         input.display()
     );
     if let Some(dir) = &cmd.save_icon {

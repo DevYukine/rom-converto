@@ -467,6 +467,14 @@ fn icon_file_name(info: &InfoResult) -> Option<(String, &'static str)> {
             i.apps.first().map(|a| a.id.clone()).unwrap_or_default(),
             "nx-icon",
         ),
+        InfoResult::NxRaw(i) => (
+            i.packages
+                .iter()
+                .find_map(|p| p.program_id.as_deref().or(p.addon_id.as_deref()))
+                .unwrap_or_default()
+                .to_string(),
+            "nx-icon",
+        ),
         InfoResult::Xbox(i) => match &i.xbe {
             Some(xbe) if xbe.icon.is_some() => (xbe.title_id_hex.clone(), "xbox-icon"),
             _ => (xex_title_id(i.xex.as_ref()), "xex-icon"),
