@@ -576,6 +576,7 @@ type ProduceFn = Box<dyn FnMut(u64) -> WiaResult<WiaSegmentWork> + Send>;
 pub struct WiaReader {
     pipeline: PipelinedGroupReader<WiaSegmentWork, WiaError, ProduceFn>,
     iso_size: u64,
+    disc: WiaDisc,
 }
 
 impl WiaReader {
@@ -631,12 +632,18 @@ impl WiaReader {
                 workers?, spans, cap, lookahead, produce,
             ),
             iso_size,
+            disc: layout.disc,
         })
     }
 
     /// Size of the logical (decoded) disc image in bytes.
     pub fn iso_size(&self) -> u64 {
         self.iso_size
+    }
+
+    /// The disc struct of the container header.
+    pub fn disc(&self) -> &WiaDisc {
+        &self.disc
     }
 
     /// Header-only logical size, for progress totals.

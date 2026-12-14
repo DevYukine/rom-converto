@@ -275,6 +275,11 @@ impl GczReader {
         self.header.data_size
     }
 
+    /// The container header.
+    pub fn header(&self) -> &GczHeader {
+        &self.header
+    }
+
     /// The header's `sub_type` field (0 = GameCube, 1 = Wii). The
     /// reference implementation writes it but never reads it back.
     pub fn sub_type(&self) -> u32 {

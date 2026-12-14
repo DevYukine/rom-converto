@@ -201,6 +201,10 @@ Chunk size limits:
 - Partitioned containers walk one 2 MiB cluster of sectors per chunk. A larger chunk is reported as unverifiable by `verify` and refused by conversion. It is not treated as corrupt.
 - Partition data entries must also be split on a chunk boundary. When a partition has two data entries, the first entry's byte span must be a whole number of chunks. Otherwise the groups of the second entry would not start on a chunk boundary. The decoder rejects such containers, and this writer always splits there.
 
+### Container details in `info`
+
+`info`, `dol info` and `rvl info` show the header fields of a disc container. RVZ and WIA show the compression method, level and chunk size. GCZ shows its block size. WBFS shows its block size and how many files the set spans. NKit shows its source CRC and image size, plus its forced junk ID and update partition CRC when set. A `.nkit.gcz` shows the NKit fields only.
+
 ### Split WBFS sets in `info`
 
 `info` and `rvl info` accept any part of a split WBFS set (`.wbf1` to `.wbf9`) and read the whole set. The `.wbfs` part must sit beside it, or the read fails and names the missing file. The size of a WBFS image counts every part of its set.

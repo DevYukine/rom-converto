@@ -6,23 +6,29 @@
 //! peak disk + memory at a few MB even for a multi-GB Wii title.
 
 use binrw::{BinRead, Endian};
+use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::io::{BufReader, Cursor, Read, Seek};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
-use crate::nintendo::disc::gcz::GczReader;
 use crate::nintendo::disc::gcz::error::GczError;
+use crate::nintendo::disc::gcz::{GczHeader, GczReader};
 use crate::nintendo::disc::legacy::{LegacyFormat, detect_legacy_format};
 use crate::nintendo::disc::nkit::NkitReader;
 use crate::nintendo::disc::nkit::error::NkitError;
+use crate::nintendo::disc::nkit::format::NkitHeader;
 use crate::nintendo::disc::rvz::decompress::RvzDiscReader;
 use crate::nintendo::disc::rvz::error::RvzError;
-use crate::nintendo::disc::rvz::format::{WIA_FILE_HEAD_SIZE, WiaFileHead};
+use crate::nintendo::disc::rvz::format::{WIA_FILE_HEAD_SIZE, WiaDisc, WiaFileHead};
 use crate::nintendo::disc::wbfs::WbfsReader;
 use crate::nintendo::disc::wbfs::error::WbfsError;
 use crate::nintendo::disc::wia::WiaReader;
 use crate::nintendo::disc::wia::error::WiaError;
+use crate::nintendo::disc::wia::format::{
+    WIA_COMPR_BZIP2, WIA_COMPR_LZMA, WIA_COMPR_LZMA2, WIA_COMPR_NONE, WIA_COMPR_PURGE,
+};
+use crate::util::bytes::cstr_ascii;
 
 /// A disc image source that abstracts over the container format, so
 /// callers can read a plain byte stream regardless of whether the file
@@ -39,10 +45,95 @@ pub trait DiscReader: Read + Seek {
     fn physical_size(&self) -> Option<u64> {
         None
     }
+
+    /// The container's own header fields, or `None` for a plain image.
+    fn details(&self) -> Option<DiscContainerDetails> {
+        None
+    }
+}
+
+/// Header fields of a disc image container, as `info` shows them. Each
+/// field is set only by the containers that carry it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-export", ts(export_to = "info.ts"))]
+pub struct DiscContainerDetails {
+    /// RVZ and WIA compression method: `none`, `purge`, `bzip2`, `lzma`,
+    /// `lzma2` or `zstd`.
+    pub compression: Option<String>,
+    /// RVZ and WIA compression level.
+    pub compression_level: Option<i32>,
+    /// RVZ and WIA chunk size in bytes.
+    pub chunk_size: Option<u32>,
+    /// GCZ and WBFS block size in bytes.
+    pub block_size: Option<u64>,
+    /// Files a WBFS image spans, more than one for a split set.
+    pub part_count: Option<u32>,
+    /// The NKit header of an NKit image.
+    pub nkit: Option<NkitDetails>,
+}
+
+/// The NKit header of an NKit image.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-export", ts(export_to = "info.ts"))]
+pub struct NkitDetails {
+    /// CRC32 of the original disc image.
+    pub source_crc: u32,
+    /// Size of the original disc image in bytes.
+    pub image_size: u64,
+    /// The junk stream ID used in place of the disc's own.
+    pub forced_junk_id: Option<String>,
+    /// CRC32 of the Wii update partition NKit removed.
+    pub update_partition_crc: Option<u32>,
+}
+
+impl From<&WiaDisc> for DiscContainerDetails {
+    fn from(disc: &WiaDisc) -> Self {
+        // The RVZ and WIA readers refuse any other method on open.
+        let method = match disc.compression {
+            WIA_COMPR_NONE => "none",
+            WIA_COMPR_PURGE => "purge",
+            WIA_COMPR_BZIP2 => "bzip2",
+            WIA_COMPR_LZMA => "lzma",
+            WIA_COMPR_LZMA2 => "lzma2",
+            5 => "zstd",
+            _ => "unknown",
+        };
+        Self {
+            compression: Some(method.to_string()),
+            compression_level: Some(disc.compr_level),
+            chunk_size: Some(disc.chunk_size),
+            ..Self::default()
+        }
+    }
+}
+
+impl From<&GczHeader> for DiscContainerDetails {
+    fn from(header: &GczHeader) -> Self {
+        Self {
+            block_size: Some(header.block_size.into()),
+            ..Self::default()
+        }
+    }
+}
+
+impl From<&NkitHeader> for DiscContainerDetails {
+    fn from(header: &NkitHeader) -> Self {
+        Self {
+            nkit: Some(NkitDetails {
+                source_crc: header.source_crc,
+                image_size: header.image_size,
+                forced_junk_id: header.forced_junk_id.map(|id| cstr_ascii(&id)),
+                update_partition_crc: Some(header.update_partition_crc).filter(|crc| *crc != 0),
+            }),
+            ..Self::default()
+        }
+    }
 }
 
 macro_rules! impl_disc_reader {
-    ($ty:ty, $name:literal, $size:ident) => {
+    ($ty:ty, $name:literal, $size:ident, $header:ident) => {
         impl DiscReader for $ty {
             fn logical_size(&self) -> u64 {
                 self.$size()
@@ -50,14 +141,17 @@ macro_rules! impl_disc_reader {
             fn container_name(&self) -> &'static str {
                 $name
             }
+            fn details(&self) -> Option<DiscContainerDetails> {
+                Some(self.$header().into())
+            }
         }
     };
 }
 
-impl_disc_reader!(RvzDiscReader, "RVZ", iso_size);
-impl_disc_reader!(GczReader, "GCZ", data_size);
-impl_disc_reader!(WiaReader, "WIA", iso_size);
-impl_disc_reader!(NkitReader, "NKit", image_size);
+impl_disc_reader!(RvzDiscReader, "RVZ", iso_size, disc);
+impl_disc_reader!(GczReader, "GCZ", data_size, header);
+impl_disc_reader!(WiaReader, "WIA", iso_size, disc);
+impl_disc_reader!(NkitReader, "NKit", image_size, header);
 
 impl DiscReader for WbfsReader {
     fn logical_size(&self) -> u64 {
@@ -68,6 +162,13 @@ impl DiscReader for WbfsReader {
     }
     fn physical_size(&self) -> Option<u64> {
         Some(WbfsReader::physical_size(self))
+    }
+    fn details(&self) -> Option<DiscContainerDetails> {
+        Some(DiscContainerDetails {
+            block_size: Some(self.block_size()),
+            part_count: Some(self.part_count()),
+            ..DiscContainerDetails::default()
+        })
     }
 }
 

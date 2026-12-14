@@ -2,6 +2,7 @@
 //! `opening.bnr` banner and its decoded image, for the `dol info` command.
 
 use crate::info::Image;
+use crate::nintendo::disc::input::DiscContainerDetails;
 use crate::nintendo::dol::fst::FST_ENTRY_SIZE;
 use crate::nintendo::dol::models::banner::{BANNER_IMAGE_HEIGHT, BANNER_IMAGE_WIDTH, GcBanner};
 use crate::nintendo::dol::models::boot_bin::{GcBootBin, GcRegion};
@@ -26,6 +27,8 @@ type FstMetadata = (Vec<DolFstEntry>, u32, u32, Option<(u64, u64)>);
 pub struct DolInfo {
     pub physical_bytes: u64,
     pub container: String,
+    /// Header fields of a compressed container; `None` for a plain image.
+    pub container_details: Option<DiscContainerDetails>,
     pub game_id: String,
     pub maker_code: String,
     pub maker_name: Option<String>,
@@ -90,6 +93,7 @@ pub fn read_info(path: &Path) -> Result<DolInfo> {
     let mut reader = crate::nintendo::disc::input::open_disc_input_with_lookahead(path, 1)
         .with_context(|| format!("dol info: open {}", path.display()))?;
     let container = reader.container_name().to_string();
+    let container_details = reader.details();
 
     let boot = GcBootBin::read(&mut reader).context("dol info: parse boot.bin")?;
 
@@ -114,6 +118,7 @@ pub fn read_info(path: &Path) -> Result<DolInfo> {
     Ok(DolInfo {
         physical_bytes,
         container,
+        container_details,
         game_id: boot.game_id,
         maker_name,
         maker_code: boot.maker_code,
@@ -370,6 +375,79 @@ mod tests {
         f.write_all(&make_gcz(&original, 0x8000, 0)).unwrap();
         drop(f);
         assert_eq!(read_info(&gcz).unwrap().container, "GCZ");
+    }
+
+    #[tokio::test]
+    async fn info_shows_the_rvz_method_level_and_chunk_size() {
+        use crate::nintendo::disc::rvz::{RvzCompressOptions, compress_disc};
+        use crate::util::{CancelToken, NoProgress};
+
+        let dir = tempfile::tempdir().unwrap();
+        let iso = dir.path().join("game.iso");
+        let rvz = dir.path().join("game.rvz");
+        std::fs::write(&iso, make_fake_gamecube_iso(0x40000)).unwrap();
+        let options = RvzCompressOptions {
+            compression_level: 5,
+            chunk_size: 0x2_0000,
+            ..Default::default()
+        };
+        compress_disc(&iso, &rvz, options, &NoProgress, CancelToken::new())
+            .await
+            .unwrap();
+
+        let details = read_info(&rvz).unwrap().container_details.unwrap();
+        assert_eq!(details.compression.as_deref(), Some("zstd"));
+        assert_eq!(details.compression_level, Some(5));
+        assert_eq!(details.chunk_size, Some(0x2_0000));
+        assert_eq!(details.block_size, None);
+        assert!(read_info(&iso).unwrap().container_details.is_none());
+    }
+
+    #[test]
+    fn info_shows_the_wia_method_level_and_chunk_size() {
+        use crate::nintendo::disc::wia::format::WIA_COMPR_LZMA;
+        use crate::nintendo::disc::wia::test_fixtures::make_wia;
+
+        let dir = tempfile::tempdir().unwrap();
+        let wia = dir.path().join("game.wia");
+        let original = make_fake_gamecube_iso(0x40000);
+        std::fs::write(&wia, make_wia(&original, WIA_COMPR_LZMA, 0x20_0000)).unwrap();
+
+        let details = read_info(&wia).unwrap().container_details.unwrap();
+        assert_eq!(details.compression.as_deref(), Some("lzma"));
+        assert_eq!(details.compression_level, Some(0));
+        assert_eq!(details.chunk_size, Some(0x20_0000));
+    }
+
+    #[test]
+    fn info_shows_the_gcz_block_size() {
+        let dir = tempfile::tempdir().unwrap();
+        let gcz = dir.path().join("game.gcz");
+        std::fs::write(&gcz, make_gcz(&make_fake_gamecube_iso(0x40000), 0x8000, 0)).unwrap();
+
+        let details = read_info(&gcz).unwrap().container_details.unwrap();
+        assert_eq!(details.block_size, Some(0x8000));
+        assert_eq!(details.compression, None);
+    }
+
+    #[test]
+    fn info_shows_the_nkit_header() {
+        use crate::nintendo::disc::nkit::test_fixtures::{
+            crc_of, make_fake_gc_fs_iso, make_nkit_gc,
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("game.nkit.iso");
+        let iso = make_fake_gc_fs_iso();
+        std::fs::write(&path, make_nkit_gc(&iso)).unwrap();
+
+        let info = read_info(&path).unwrap();
+        assert_eq!(info.container, "NKit");
+        let nkit = info.container_details.unwrap().nkit.unwrap();
+        assert_eq!(nkit.source_crc, crc_of(&iso));
+        assert_eq!(nkit.image_size, iso.len() as u64);
+        assert_eq!(nkit.forced_junk_id, None);
+        assert_eq!(nkit.update_partition_crc, None);
     }
 
     #[test]

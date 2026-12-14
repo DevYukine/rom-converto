@@ -104,8 +104,7 @@ pub(crate) struct Span {
 /// Index-pass result.
 pub(crate) struct NkitPlan {
     pub spans: Vec<Span>,
-    pub image_size: u64,
-    pub source_crc: u32,
+    pub header: NkitHeader,
     /// False when the restoration is known to be playable-only (a
     /// removed update partition without recovery data).
     pub crc_enforce: bool,
@@ -358,8 +357,7 @@ fn build_plan<S: Read + Seek>(src: &mut S) -> NkitResult<NkitPlan> {
 
     Ok(NkitPlan {
         spans: head_spans,
-        image_size,
-        source_crc: header.source_crc,
+        header,
         crc_enforce: true,
         warning: None,
     })
@@ -542,8 +540,7 @@ type ProduceFn = Box<dyn FnMut(u64) -> NkitResult<NkitSpanWork> + Send>;
 /// consumed.
 pub struct NkitReader {
     pipeline: PipelinedGroupReader<NkitSpanWork, NkitError, ProduceFn>,
-    image_size: u64,
-    source_crc: u32,
+    header: NkitHeader,
     crc: Crc32,
     crc_pos: u64,
     crc_complete: bool,
@@ -659,8 +656,7 @@ impl NkitReader {
 
         Ok(Self {
             pipeline: PipelinedGroupReader::with_lookahead(workers, spans, cap, lookahead, produce),
-            image_size: plan.image_size,
-            source_crc: plan.source_crc,
+            header: plan.header,
             crc: Crc32::new(),
             crc_pos: 0,
             crc_complete: true,
@@ -673,7 +669,12 @@ impl NkitReader {
 
     /// Total size in bytes of the restored disc image.
     pub fn image_size(&self) -> u64 {
-        self.image_size
+        self.header.image_size
+    }
+
+    /// The NKit header of the image.
+    pub fn header(&self) -> &NkitHeader {
+        &self.header
     }
 
     /// A restoration caveat (removed update partition), if any.
@@ -705,12 +706,12 @@ impl Read for NkitReader {
         } else if read_start > self.crc_pos {
             self.crc_complete = false;
         }
-        if self.crc_complete && !self.crc_checked && self.crc_pos == self.image_size {
+        if self.crc_complete && !self.crc_checked && self.crc_pos == self.header.image_size {
             self.crc_checked = true;
-            if self.crc_enforce && self.crc.value() != self.source_crc {
+            if self.crc_enforce && self.crc.value() != self.header.source_crc {
                 return Err(io::Error::other(NkitError::CrcMismatch {
                     what: "the restored image",
-                    stored: self.source_crc,
+                    stored: self.header.source_crc,
                     computed: self.crc.value(),
                 }));
             }

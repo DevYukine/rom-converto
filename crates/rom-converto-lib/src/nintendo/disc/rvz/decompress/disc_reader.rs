@@ -128,6 +128,11 @@ impl RvzDiscReader {
         self.iso_size
     }
 
+    /// The disc struct of the container header.
+    pub fn disc(&self) -> &WiaDisc {
+        &self.disc
+    }
+
     fn read_some(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         if buf.is_empty() || self.pos >= self.iso_size {
             return Ok(0);

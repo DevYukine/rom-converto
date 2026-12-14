@@ -3,6 +3,7 @@
 
 use crate::info::{Image, MultilingualString};
 use crate::keys::console::ConsoleKey;
+use crate::nintendo::disc::input::DiscContainerDetails;
 use crate::nintendo::disc::rvz::error::RvzError;
 use crate::nintendo::disc::wbfs::reader::split_head;
 use crate::nintendo::rvl::banner;
@@ -44,6 +45,8 @@ use std::path::Path;
 pub struct RvlInfo {
     pub physical_bytes: u64,
     pub container: String,
+    /// Header fields of a compressed or WBFS container; `None` for a plain image.
+    pub container_details: Option<DiscContainerDetails>,
     pub game_id: String,
     pub maker_code: String,
     pub maker_name: Option<String>,
@@ -260,6 +263,7 @@ pub fn read_info(path: &Path) -> Result<RvlInfo> {
     let mut reader = crate::nintendo::disc::input::open_disc_input_with_lookahead(path, 1)
         .map_err(|e| anyhow!("rvl info: open input: {}", e))?;
     let container = reader.container_name().to_string();
+    let container_details = reader.details();
     let physical_bytes = match reader.physical_size() {
         Some(bytes) => bytes,
         None => std::fs::metadata(path)
@@ -294,6 +298,7 @@ pub fn read_info(path: &Path) -> Result<RvlInfo> {
     Ok(RvlInfo {
         physical_bytes,
         container,
+        container_details,
         game_id: disc_header.game_id,
         maker_name,
         maker_code: disc_header.maker_code,
@@ -1156,6 +1161,9 @@ mod split_wbfs_tests {
         assert_eq!(info.game_id, "RTST01");
         assert_eq!(info.container, "WBFS");
         assert_eq!(info.physical_bytes, bytes.len() as u64);
+        let details = info.container_details.unwrap();
+        assert_eq!(details.block_size, Some(1 << 21));
+        assert_eq!(details.part_count, Some(3));
         assert_eq!(
             read_info(&dir.path().join("game.wbfs"))
                 .unwrap()

@@ -1,5 +1,6 @@
 import { ageRatingDisplayName, contentTypeDisplayName, enumDisplayName, languageDisplayName } from "../display";
 import type {
+	DiscContainerDetails,
 	DiscContent,
 	IsoVolumeInfo,
 	LdClvTime,
@@ -33,6 +34,23 @@ export function formatBytes(n: number): string {
 
 export function formatMaker(code: string, name: string | null): string {
 	return name ? `${code} (${name})` : code;
+}
+
+// Header fields of a GameCube or Wii disc container (RVZ, WIA, GCZ, WBFS, NKit).
+export function discContainerFields(container: InspectField[], details: DiscContainerDetails | null | undefined) {
+	if (!details) return;
+	add(container, "Compression", details.compression);
+	add(container, "Compression level", details.compression_level);
+	if (details.chunk_size != null) add(container, "Chunk size", formatBytes(details.chunk_size));
+	if (details.block_size != null) add(container, "Block size", formatBytes(details.block_size));
+	add(container, "Parts", details.part_count);
+	const nkit = details.nkit;
+	if (nkit) {
+		add(container, "NKit source CRC", `0x${hex(nkit.source_crc, 8)}`);
+		add(container, "NKit image size", formatBytes(nkit.image_size));
+		add(container, "NKit junk ID", nkit.forced_junk_id);
+		if (nkit.update_partition_crc != null) add(container, "NKit update partition CRC", `0x${hex(nkit.update_partition_crc, 8)}`);
+	}
 }
 
 // PS4/PS5 CNT container helpers, shared by lib/inspect/ps4-pkg.ts and ps5-pkg.ts.

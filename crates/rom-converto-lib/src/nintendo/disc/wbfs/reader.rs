@@ -125,6 +125,16 @@ impl WbfsReader {
         self.parts.iter().map(|part| part.len).sum()
     }
 
+    /// Size of one WBFS block in bytes.
+    pub fn block_size(&self) -> u64 {
+        self.wbfs_sec_sz
+    }
+
+    /// Files the container spans: the `.wbfs` plus its split parts.
+    pub fn part_count(&self) -> u32 {
+        self.parts.len() as u32
+    }
+
     fn read_some(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         if buf.is_empty() || self.pos >= self.disc_size {
             return Ok(0);

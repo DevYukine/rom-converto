@@ -533,6 +533,39 @@ describe("nup, nxar and nx_raw", () => {
 	});
 });
 
+describe("dol and rvl", () => {
+	it("show the container details of an RVZ and a split WBFS", () => {
+		const none = { compression: null, compression_level: null, chunk_size: null, block_size: null, part_count: null, nkit: null };
+		const rvz = fixture({
+			...fixtures.dol!,
+			container: "RVZ",
+			fst_root: [],
+			fst_file_count: 0,
+			fst_dir_count: 0,
+			container_details: { ...none, compression: "zstd", compression_level: 5, chunk_size: 0x20000 },
+		});
+		const dolContainer = kindModules.dol!.build(rvz).container;
+		expect(dolContainer).toContainEqual({ label: "Compression", value: "zstd" });
+		expect(dolContainer).toContainEqual({ label: "Compression level", value: "5" });
+		expect(dolContainer).toContainEqual({ label: "Chunk size", value: formatBytes(0x20000) });
+
+		const wbfs = fixture({
+			kind: "rvl",
+			physical_bytes: 4096,
+			container: "WBFS",
+			container_details: { ...none, block_size: 0x200000, part_count: 3 },
+			game_id: "RTST01",
+			game_name: "Test",
+			partitions: [],
+			tmd: null,
+			imet_names: null,
+		});
+		const rvlContainer = kindModules.rvl!.build(wbfs).container;
+		expect(rvlContainer).toContainEqual({ label: "Block size", value: formatBytes(0x200000) });
+		expect(rvlContainer).toContainEqual({ label: "Parts", value: "3" });
+	});
+});
+
 describe("discContentRom", () => {
 	it("lists the PS3 disc details of a CHD", () => {
 		const content = {

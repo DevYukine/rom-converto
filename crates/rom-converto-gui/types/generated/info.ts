@@ -371,6 +371,37 @@ metadata: Array<CtrZ3dsMetadataItem>, };
 export type CtrZ3dsMetadataItem = { name: string, value: string, };
 
 /**
+ * Header fields of a disc image container, as `info` shows them. Each
+ * field is set only by the containers that carry it.
+ */
+export type DiscContainerDetails = { 
+/**
+ * RVZ and WIA compression method: `none`, `purge`, `bzip2`, `lzma`,
+ * `lzma2` or `zstd`.
+ */
+compression: string | null, 
+/**
+ * RVZ and WIA compression level.
+ */
+compression_level: number | null, 
+/**
+ * RVZ and WIA chunk size in bytes.
+ */
+chunk_size: number | null, 
+/**
+ * GCZ and WBFS block size in bytes.
+ */
+block_size: number | null, 
+/**
+ * Files a WBFS image spans, more than one for a split set.
+ */
+part_count: number | null, 
+/**
+ * The NKit header of an NKit image.
+ */
+nkit: NkitDetails | null, };
+
+/**
  * A PlayStation-family, Sega, or other ISO9660 disc found inside a
  * container image.
  */
@@ -433,7 +464,11 @@ export type DolFstEntry = { name: string, size: number, is_dir: boolean, };
  * Metadata read from a GameCube disc image: boot.bin fields plus the
  * decoded banner, if present.
  */
-export type DolInfo = { physical_bytes: number, container: string, game_id: string, maker_code: string, maker_name: string | null, disc_number: number, disc_version: number, audio_streaming: boolean, game_name: string, region: string, apploader_date: string | null, banner: GcBannerInfo | null, banner_image: Image | null, fst_root: Array<DolFstEntry>, fst_file_count: number, fst_dir_count: number, };
+export type DolInfo = { physical_bytes: number, container: string, 
+/**
+ * Header fields of a compressed container; `None` for a plain image.
+ */
+container_details: DiscContainerDetails | null, game_id: string, maker_code: string, maker_name: string | null, disc_number: number, disc_version: number, audio_streaming: boolean, game_name: string, region: string, apploader_date: string | null, banner: GcBannerInfo | null, banner_image: Image | null, fst_root: Array<DolFstEntry>, fst_file_count: number, fst_dir_count: number, };
 
 /**
  * Single- vs dual-layer DVD, inferred from total sector count.
@@ -636,6 +671,27 @@ original_size: number, };
  * checksum.
  */
 export type NgpInfo = { license: string, startup_address: number, catalog_id: number, subcatalog_id: number, machine: number, machine_name: string | null, title: string, };
+
+/**
+ * The NKit header of an NKit image.
+ */
+export type NkitDetails = { 
+/**
+ * CRC32 of the original disc image.
+ */
+source_crc: number, 
+/**
+ * Size of the original disc image in bytes.
+ */
+image_size: number, 
+/**
+ * The junk stream ID used in place of the disc's own.
+ */
+forced_junk_id: string | null, 
+/**
+ * CRC32 of the Wii update partition NKit removed.
+ */
+update_partition_crc: number | null, };
 
 /**
  * The rom_offset/entry_address/load_address/size quadruplet the header
@@ -1263,7 +1319,11 @@ export type RetroInfo = { file_size: number, details: RetroDetails, };
 /**
  * Metadata extracted from a Wii disc image: the disc header, partitions, TMD, and banner.
  */
-export type RvlInfo = { physical_bytes: number, container: string, game_id: string, maker_code: string, maker_name: string | null, disc_number: number, disc_version: number, game_name: string, region: string, partitions: Array<RvlPartitionSummary>, tmd: RvlTmdInfo | null, imet_names: MultilingualString | null, image: Image | null, };
+export type RvlInfo = { physical_bytes: number, container: string, 
+/**
+ * Header fields of a compressed or WBFS container; `None` for a plain image.
+ */
+container_details: DiscContainerDetails | null, game_id: string, maker_code: string, maker_name: string | null, disc_number: number, disc_version: number, game_name: string, region: string, partitions: Array<RvlPartitionSummary>, tmd: RvlTmdInfo | null, imet_names: MultilingualString | null, image: Image | null, };
 
 /**
  * One entry from the disc's partition table.

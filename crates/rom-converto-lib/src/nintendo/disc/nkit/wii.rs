@@ -728,8 +728,7 @@ pub(crate) fn build_wii_plan<S: Read + Seek>(
 
     Ok(NkitPlan {
         spans: head_spans,
-        image_size,
-        source_crc: header.source_crc,
+        header: *header,
         crc_enforce,
         warning,
     })

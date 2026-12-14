@@ -1,5 +1,5 @@
 import { languageDisplayName } from "../display";
-import { add, englishFirst, formatBytes, formatMaker, hex } from "./shared";
+import { add, discContainerFields, englishFirst, formatBytes, formatMaker, hex } from "./shared";
 import type { InspectBuild, InspectField, KindModule } from "./types";
 
 export const rvl: KindModule<"rvl"> = {
@@ -9,6 +9,7 @@ export const rvl: KindModule<"rvl"> = {
 		if (info.container.toUpperCase() !== "ISO") {
 			add(container, "Container", info.container.toUpperCase());
 			add(container, "Compressed size", formatBytes(info.physical_bytes));
+			discContainerFields(container, info.container_details);
 		}
 		const tmd = info.tmd;
 		add(rom, "Title", englishFirst(info.imet_names?.entries, (e) => e[0])?.[1] || info.game_name);

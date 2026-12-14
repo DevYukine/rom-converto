@@ -708,6 +708,9 @@ fn render_dol(info: &rom_converto_lib::info::DolInfo) -> String {
     order_rom(&mut t);
 
     let mut out = String::new();
+    if let Some(details) = &info.container_details {
+        section(&mut out, "Container", &disc_container_table(details));
+    }
     section(&mut out, "ROM", &t);
 
     if !info.fst_root.is_empty() {
@@ -786,6 +789,9 @@ fn render_rvl(info: &rom_converto_lib::info::RvlInfo) -> String {
     order_rom(&mut t);
 
     let mut out = String::new();
+    if let Some(details) = &info.container_details {
+        section(&mut out, "Container", &disc_container_table(details));
+    }
     section(&mut out, "ROM", &t);
 
     if !info.partitions.is_empty() {
@@ -810,6 +816,39 @@ fn render_rvl(info: &rom_converto_lib::info::RvlInfo) -> String {
     }
 
     out
+}
+
+/// The header fields of a GameCube or Wii disc container.
+fn disc_container_table(
+    details: &rom_converto_lib::nintendo::disc::input::DiscContainerDetails,
+) -> KeyValueTable {
+    let mut c = KeyValueTable::new();
+    if let Some(method) = &details.compression {
+        c.push("Compression", method.clone());
+    }
+    if let Some(level) = details.compression_level {
+        c.push("Compression level", format!("{level}"));
+    }
+    if let Some(size) = details.chunk_size {
+        c.push("Chunk size", format!("{size} bytes"));
+    }
+    if let Some(size) = details.block_size {
+        c.push("Block size", format!("{size} bytes"));
+    }
+    if let Some(parts) = details.part_count {
+        c.push("Parts", format!("{parts}"));
+    }
+    if let Some(nkit) = &details.nkit {
+        c.push("NKit source CRC", format!("{:08X}", nkit.source_crc));
+        c.push("NKit image size", format!("{} bytes", nkit.image_size));
+        if let Some(id) = &nkit.forced_junk_id {
+            c.push("NKit junk ID", id.clone());
+        }
+        if let Some(crc) = nkit.update_partition_crc {
+            c.push("NKit update partition CRC", format!("{crc:08X}"));
+        }
+    }
+    c
 }
 
 fn render_wad(info: &rom_converto_lib::info::WadInfo) -> String {
@@ -4303,6 +4342,64 @@ mod tests {
         };
         let out = render_rvl(&info);
         assert!(has_field(&out, "System version", "0000000100000021"));
+    }
+
+    #[test]
+    fn render_dol_and_rvl_show_the_container_details() {
+        use rom_converto_lib::info::{DolInfo, RvlInfo};
+        use rom_converto_lib::nintendo::disc::input::{DiscContainerDetails, NkitDetails};
+
+        let rvz = DolInfo {
+            container: "RVZ".to_string(),
+            container_details: Some(DiscContainerDetails {
+                compression: Some("zstd".to_string()),
+                compression_level: Some(5),
+                chunk_size: Some(0x20000),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let out = render_dol(&rvz);
+        assert!(has_field(&out, "Compression", "zstd"));
+        assert!(has_field(&out, "Compression level", "5"));
+        assert!(has_field(&out, "Chunk size", "131072 bytes"));
+
+        let nkit = DolInfo {
+            container: "NKit".to_string(),
+            container_details: Some(DiscContainerDetails {
+                nkit: Some(NkitDetails {
+                    source_crc: 0x1234_ABCD,
+                    image_size: 0x5705_8000,
+                    forced_junk_id: Some("GALE".to_string()),
+                    update_partition_crc: None,
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let out = render_dol(&nkit);
+        assert!(has_field(&out, "NKit source CRC", "1234ABCD"));
+        assert!(has_field(&out, "NKit junk ID", "GALE"));
+        assert!(!out.contains("NKit update partition CRC"));
+
+        let wbfs = RvlInfo {
+            container: "WBFS".to_string(),
+            container_details: Some(DiscContainerDetails {
+                block_size: Some(0x20_0000),
+                part_count: Some(3),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let out = render_rvl(&wbfs);
+        assert!(has_field(&out, "Block size", "2097152 bytes"));
+        assert!(has_field(&out, "Parts", "3"));
+
+        let iso = RvlInfo {
+            container: "ISO".to_string(),
+            ..Default::default()
+        };
+        assert!(!render_rvl(&iso).contains("Container:"));
     }
 
     #[test]
