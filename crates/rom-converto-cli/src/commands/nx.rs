@@ -3,17 +3,13 @@ use crate::commands::{BatchArgs, ConflictArgs, ConflictPolicyArg, OutputArgs, So
 use clap::{Parser, Subcommand};
 use std::path::{Path, PathBuf};
 
-use crate::commands::support::{
-    ALL_IMAGE_EXTS, DispatchCtx, require_dir, require_input, save_info_icon,
-};
+use crate::commands::support::{DispatchCtx, require_dir, require_input, save_info_icon};
 use crate::util::{ensure_input_exists, resolve_policy};
 use crate::{batch, config, info_print};
 use anyhow::Result;
 use rom_converto_lib::info::{InfoOptions, InfoResult};
-use rom_converto_lib::keys::console::prepare_any;
 use rom_converto_lib::nintendo::nx::{keys_dirs, verify_container_async};
 use rom_converto_lib::runner::models::{RunOptions, WupTitleInputOption};
-use rom_converto_lib::util::fs::has_ext;
 use rom_converto_lib::util::{CancelToken, ConflictPolicy, FileStatus, ProgressReporter};
 
 /// Commands specific to Nintendo Switch (NX) NSP/XCI containers
@@ -507,29 +503,27 @@ pub(crate) async fn verify_file(
     Ok(())
 }
 
-/// Prints `nx info` and `nx2 info`: a `.nup` or `.nx` through the shared
-/// info reader, anything else as a Switch container.
+/// Prints `nx info` and `nx2 info` through the shared info reader, so
+/// firmware folders and zips read as they do for `info`. Results of other
+/// consoles are refused.
 pub(crate) fn print_info(cmd: &InfoCommand, cancel: &CancelToken) -> Result<()> {
     let input = cmd.checked_input()?;
-    // `--keys` is the Switch keyset: info reads a title without it, so a
-    // missing or broken file fails here.
-    prepare_any(cmd.keys.as_deref(), Some(input))?;
-    let resolved = rom_converto_lib::util::resolve_input(input, ALL_IMAGE_EXTS, cancel)?;
-    let path = resolved.path();
-    let info = if has_ext(path, "nup") || has_ext(path, "nx") {
-        let opts = InfoOptions {
-            keys_path: cmd.keys.clone(),
-            basis: Some(input.to_path_buf()),
-            ..InfoOptions::default()
-        };
-        rom_converto_lib::info::read_info(path, &opts)?
-    } else {
-        InfoResult::Nx(rom_converto_lib::nintendo::nx::info::read_info(
-            path,
-            cmd.keys.as_deref(),
-            &keys_dirs(Some(input)),
-        )?)
+    let opts = InfoOptions {
+        keys_path: cmd.keys.clone(),
+        ..InfoOptions::default()
     };
+    let info = rom_converto_lib::info::read_input_info(input, &opts, cancel)?;
+    anyhow::ensure!(
+        matches!(
+            info,
+            InfoResult::Nx(_)
+                | InfoResult::NxFirmware(_)
+                | InfoResult::Nup(_)
+                | InfoResult::Nxar(_)
+        ),
+        "{} is not a Switch container, NUP, NX or firmware dump",
+        input.display()
+    );
     if let Some(dir) = &cmd.save_icon {
         save_info_icon(&info, dir)?;
     }
