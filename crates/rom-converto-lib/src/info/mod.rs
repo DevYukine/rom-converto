@@ -7,8 +7,8 @@
 //! supported file without knowing its format in advance.
 
 use crate::nintendo::nx::{
-    KeySet, NxError, NxResult, is_firmware_dir, is_firmware_zip, keys_dirs, load_keyset,
-    read_firmware_info, switch_keys,
+    KeySet, NxError, NxResult, is_firmware_dir, is_firmware_zip, is_nested_firmware_dir, keys_dirs,
+    load_keyset, read_firmware_info, switch_keys,
 };
 use crate::sony::ps4::CntPlatform;
 use crate::util::fs::has_ext;
@@ -278,7 +278,8 @@ fn firmware_info(
 /// Extension picks the console; magic bytes break ties for the
 /// disc-image extensions (`.iso`, `.rvz`) shared by GameCube and Wii.
 /// A folder with NCAs at its top level is read as Switch firmware, and
-/// so is a `.dnsp` holding one.
+/// so is a `.dnsp` holding one or a folder no title layout claims whose
+/// NCAs sit one level down.
 ///
 /// The console keys of `opts.keys_path` are read first; without it, a build
 /// without embedded keys searches for key files beside the basis.
@@ -300,7 +301,11 @@ fn read_info_cancellable(
     cancel: &CancelToken,
 ) -> Result<InfoResult> {
     let basis = opts.basis.as_deref().unwrap_or(path);
-    if is_firmware_dir(path) {
+    // A dump whose NCAs sit one level down is firmware only when no title
+    // layout claims the folder.
+    if is_firmware_dir(path)
+        || (path.is_dir() && detect_dir(path).is_none() && is_nested_firmware_dir(path))
+    {
         return Ok(InfoResult::NxFirmware(firmware_info(
             path,
             opts.keys_path.as_deref(),
@@ -1830,6 +1835,16 @@ mod tests {
             write_folder(&folder, &firmware_files());
 
             let result = read_info(&folder, &keys_opts(dir.path())).unwrap();
+            assert_firmware(result, false);
+        }
+
+        #[test]
+        fn firmware_folder_one_level_down_reads_as_firmware() {
+            let dir = tempfile::tempdir().unwrap();
+            let dump = dir.path().join("dump");
+            write_folder(&dump.join("Firmware 23.0.1"), &firmware_files());
+
+            let result = read_info(&dump, &keys_opts(dir.path())).unwrap();
             assert_firmware(result, false);
         }
 

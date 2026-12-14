@@ -27,7 +27,7 @@ use crate::nintendo::nx::models::pfs0::{Pfs0, Pfs0LayoutHints, build_header};
 use crate::nintendo::nx::romfs::RomfsReader;
 use crate::nintendo::nx::walker::{NcaWalker, is_plaintext_header};
 use crate::util::archive::list_members;
-use crate::util::fs::{collect_files_with_exts, has_ext, is_os_junk_file};
+use crate::util::fs::{collect_files_with_exts, has_ext, is_os_junk_dir, is_os_junk_file};
 use crate::util::pread::file_read_exact_at;
 use crate::util::{
     AtomicProgress, CancelToken, Cancelled, DEFAULT_SPACE_HEADROOM, NoProgress, ProgressReporter,
@@ -214,6 +214,22 @@ pub fn is_firmware_dir(path: &Path) -> bool {
             entry.file_type().is_ok_and(|kind| kind.is_file())
                 && has_ext(Path::new(&name), "nca")
                 && name.to_str().is_some_and(|name| !is_os_junk_file(name))
+        })
+    })
+}
+
+/// True when a non-junk folder directly below `path` passes
+/// [`is_firmware_dir`], as in a dump whose NCAs sit one level down. Only
+/// the two listings are read and links are not followed.
+pub fn is_nested_firmware_dir(path: &Path) -> bool {
+    std::fs::read_dir(path).is_ok_and(|entries| {
+        entries.flatten().any(|entry| {
+            entry.file_type().is_ok_and(|kind| kind.is_dir())
+                && entry
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|name| !is_os_junk_dir(name))
+                && is_firmware_dir(&entry.path())
         })
     })
 }

@@ -54,7 +54,8 @@ pub use extract::{
     plan_extract,
 };
 pub use firmware::{
-    NxFirmwareInfo, decrypt_firmware_async, is_firmware_dir, is_firmware_zip, read_firmware_info,
+    NxFirmwareInfo, decrypt_firmware_async, is_firmware_dir, is_firmware_zip,
+    is_nested_firmware_dir, read_firmware_info,
 };
 pub use keys::{KeyAreaKind, KeySet, find_keys_file, keys_dirs, load_keyset, switch_keys};
 pub use merge::{NxMergeFormat, merge_containers, merge_containers_async};

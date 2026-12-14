@@ -627,6 +627,23 @@ fn firmware_dir_detection_needs_a_top_level_nca() {
 }
 
 #[test]
+fn nested_firmware_dir_detection_looks_one_level_down() {
+    let tmp = TempDir::new().unwrap();
+    let dump = tmp.path().join("dump");
+    write_folder(&dump.join("Firmware 23.0.1"), &firmware_files());
+    assert!(!is_firmware_dir(&dump));
+    assert!(is_nested_firmware_dir(&dump));
+
+    let deeper = tmp.path().join("deeper");
+    write_folder(&deeper.join("a").join("b"), &firmware_files());
+    assert!(!is_nested_firmware_dir(&deeper));
+
+    let junk = tmp.path().join("junk");
+    write_folder(&junk.join("@eaDir"), &firmware_files());
+    assert!(!is_nested_firmware_dir(&junk));
+}
+
+#[test]
 fn firmware_zip_detection_needs_an_nca_member() {
     let tmp = TempDir::new().unwrap();
     let firmware = tmp.path().join("fw.zip");
