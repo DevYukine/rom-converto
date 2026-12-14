@@ -14,21 +14,26 @@ use crate::nintendo::ctr::constants::{
     NCSD_PARTITION_TABLE_OFFSET, NCSD_TITLE_ID_OFFSET, TICKET_COMMON_KEY_IDX_OFFSET,
     TICKET_SIG_BODY_OFFSET, TICKET_TITLE_ID_OFFSET, TMD_CONTENT_COUNT_OFFSET,
     TMD_CONTENT_RECORD_SIZE, TMD_CONTENT_RECORDS_OFFSET, TMD_TITLE_VERSION_OFFSET,
+    default_title_key_password,
 };
-use crate::nintendo::ctr::decrypt::util::{ContentReader, derive_title_key_from_ticket};
+use crate::nintendo::ctr::decrypt::util::{
+    ContentReader, cbc_decrypt, derive_title_key_from_ticket, gen_iv,
+};
 use crate::nintendo::ctr::error::NintendoCTRError;
 use crate::nintendo::ctr::exefs::read_icon_section;
 use crate::nintendo::ctr::models::cia::{CIA_HEADER_SIZE, CiaHeader, CiaLayout, MetaData};
 use crate::nintendo::ctr::models::ncch_header::NcchHeader;
 use crate::nintendo::ctr::models::smdh::{AgeRating, SMDH_LARGE_ICON_DIM, SMDH_TOTAL_SIZE, Smdh};
 use crate::nintendo::ctr::models::title_metadata::ContentChunkRecord;
-use crate::nintendo::ctr::read_tmd_title;
 use crate::nintendo::ctr::seed::SeedSource;
+use crate::nintendo::ctr::title_key::error::TitleKeyError;
+use crate::nintendo::ctr::title_key::generate_key;
 use crate::nintendo::ctr::util::is_twl_title_id;
 use crate::nintendo::ctr::z3ds::Z3dsReader;
 use crate::nintendo::ctr::z3ds::models::{Z3DS_HEADER_SIZE, Z3DS_MAGIC, Z3dsHeader, Z3dsMetadata};
-use crate::nintendo::ntr::info::{NtrBannerInfo, read_header_banner};
-use crate::util::bytes::cstr_ascii;
+use crate::nintendo::ctr::{probe_cdn_title, read_tmd_title};
+use crate::nintendo::ntr::info::{NtrBannerInfo, crc16, read_header_banner};
+use crate::util::bytes::{cstr_ascii, u16_le};
 use crate::util::embedded_keys::NoEmbeddedKeys;
 use crate::util::extent_end;
 use crate::util::pixel::{decode_rgb565_morton_tiled, encode_png};
@@ -38,7 +43,7 @@ use binrw::BinRead;
 use byteorder::{BE, LE, ReadBytesExt};
 use serde::{Deserialize, Serialize};
 use std::fs::File;
-use std::io::{BufReader, Cursor, Read, Seek, SeekFrom};
+use std::io::{BufReader, Cursor, ErrorKind, Read, Seek, SeekFrom};
 use std::path::Path;
 
 // Type erasure at the Z3DS recursion point so `read_info_from::<Z3dsReader<&mut dyn ReadSeek>>`
@@ -78,9 +83,12 @@ pub struct CtrInfo {
     /// Z3DS container fields when the ROM is Z3DS compressed.
     #[serde(default)]
     pub z3ds: Option<CtrZ3dsInfo>,
-    /// Key file entry of the missing key that decrypts a CIA's title key
-    /// layer, such as `common1`. When set, the NCCH fields stay empty and
-    /// `ncch_encrypted` is unknown.
+    /// Key file entry of a missing key: `common1` and the like for a CIA's
+    /// title key layer, `title key` for a CDN folder whose ticket is absent
+    /// and whose forged title key does not fit, the title key secret and
+    /// password entries when no key file or embedded key supplies them, or
+    /// `slot0x2CKeyX` (or `3ds_fixed_system_key`) for the ExeFS icon of an
+    /// encrypted NCCH.
     #[serde(default)]
     pub missing_key: Option<String>,
     /// True when the boot content of a CIA or CDN title stayed unread
@@ -125,6 +133,8 @@ pub enum CtrFormat {
     Ncsd,
     Ncch,
     Threedsx,
+    /// A CDN title folder: a TMD, an optional ticket and the content files.
+    Cdn,
 }
 
 /// Fields of a parsed SMDH relevant to `info` output.
@@ -251,9 +261,13 @@ pub struct CtrBundledTitle {
 
 /// Detects the ROM format at `path` and extracts its [`CtrInfo`] metadata,
 /// checking a seed-crypto title's seed against the local databases of
-/// `seeds`. Azahar bundle extensions are routed to [`read_bundle_info`];
-/// everything else is parsed in place.
+/// `seeds`. A folder is read as a CDN title by [`read_cdn_info`], Azahar
+/// bundle extensions are routed to [`read_bundle_info`], and everything
+/// else is parsed in place.
 pub fn read_info(path: &Path, seeds: &SeedSource) -> Result<CtrInfo> {
+    if path.is_dir() {
+        return read_cdn_info(path, seeds).with_context(|| format!("ctr info: {}", path.display()));
+    }
     let physical_bytes = std::fs::metadata(path)
         .with_context(|| format!("ctr info: stat {}", path.display()))?
         .len();
@@ -658,6 +672,107 @@ fn read_cia_info<R: Read + Seek>(reader: &mut R, seeds: &SeedSource) -> Result<C
     info.title_version = Some(title_version);
     info.cia_contents = cia_contents;
     Ok(info)
+}
+
+/// Reads the CDN title folder `dir` as [`read_cia_info`] reads the CIA
+/// `ctr cdn-to-cia` writes from it, taking the title key from the folder's
+/// ticket, or without one the key a forged ticket carries. A folder missing
+/// its boot content shows its TMD fields only. `physical_bytes` is the size
+/// of the TMD, ticket and content files.
+fn read_cdn_info(dir: &Path, seeds: &SeedSource) -> Result<CtrInfo> {
+    let title = probe_cdn_title(dir)?.ok_or_else(|| anyhow!("folder holds no 3DS TMD"))?;
+    let mut tmd = BufReader::new(File::open(&title.tmd_path)?);
+    let first_chunk = read_first_content_chunk(&mut tmd, 0)?;
+    let cia_contents = read_cia_contents(&mut tmd, 0)?;
+
+    let path = dir.join(format!("{:08x}", first_chunk.content_id));
+    let content = match File::open(&path) {
+        Ok(file) => {
+            let mut file = BufReader::new(file);
+            let title_key = match (&title.ticket_path, first_chunk.content_type.is_encrypted()) {
+                (_, false) => Ok(None),
+                (Some(ticket), true) => {
+                    ticket_title_key(&mut BufReader::new(File::open(ticket)?), 0)?.map(Some)
+                }
+                (None, true) => {
+                    forged_title_key(&mut file, title.title_id, first_chunk.content_index)?
+                        .map(Some)
+                }
+            };
+            title_key
+                .map(|title_key| {
+                    ContentReader::new(
+                        file,
+                        0,
+                        first_chunk.content_size,
+                        title_key,
+                        first_chunk.content_index,
+                    )
+                })
+                .map_err(Some)
+        }
+        Err(err) if err.kind() == ErrorKind::NotFound => Err(None),
+        Err(err) => return Err(err).with_context(|| format!("open {}", path.display())),
+    };
+    let mut info = read_title_content(content, title.title_id, None, seeds)?;
+    info.format = CtrFormat::Cdn;
+    info.title_version = Some(title.version);
+    info.cia_contents = cia_contents;
+    info.physical_bytes = std::iter::once(&title.tmd_path)
+        .chain(&title.ticket_path)
+        .chain(&title.content_paths)
+        .map(|path| Ok(std::fs::metadata(path)?.len()))
+        .sum::<Result<u64>>()?;
+    Ok(info)
+}
+
+/// The title key a ticket forged by `ctr cdn-to-cia --ensure-ticket-exists`
+/// carries for `title_id`, kept only when it decrypts the first block of
+/// `content` to an NCCH header, or for a DSiWare title to an SRL header
+/// whose CRC matches. The inner `Err` names what is missing: `title key`
+/// when the forged key does not fit, or the key file entries of the title
+/// key secret and password when no key file or embedded key supplies them.
+fn forged_title_key<R: Read>(
+    content: &mut R,
+    title_id: u64,
+    content_index: u16,
+) -> Result<Result<[u8; 16], String>> {
+    let key = match default_title_key_password()
+        .map_err(TitleKeyError::from)
+        .and_then(|password| generate_key(&format!("{title_id:016X}"), &password))
+    {
+        Ok(key) => key,
+        Err(TitleKeyError::NoEmbeddedKeys(_)) => {
+            return Ok(Err(format!(
+                "{}, {}",
+                ConsoleKey::CtrTitleKeySecret.name(),
+                ConsoleKey::CtrTitleKeyPassword.name()
+            )));
+        }
+        Err(err) => return Err(err.into()),
+    };
+    let key: [u8; 16] = hex::decode(key)?
+        .try_into()
+        .map_err(|_| anyhow!("derived title key is not 16 bytes"))?;
+    let mut block = [0u8; 0x200];
+    let fits = match content.read_exact(&mut block) {
+        Ok(()) => {
+            cbc_decrypt(&key, &gen_iv(content_index), &mut block)?;
+            if is_twl_title_id(title_id) {
+                crc16(&block[..0x15E]) == u16_le(&block, 0x15E)
+            } else {
+                &block[NCCH_MAGIC_OFFSET..NCCH_MAGIC_OFFSET + 4] == NCCH_MAGIC.as_bytes()
+            }
+        }
+        // A content shorter than a header cannot hold one.
+        Err(err) if err.kind() == ErrorKind::UnexpectedEof => false,
+        Err(err) => return Err(err.into()),
+    };
+    Ok(if fits {
+        Ok(key)
+    } else {
+        Err("title key".to_string())
+    })
 }
 
 /// Decrypts the title key in the ticket at `ticket_start`. The inner `Err`
@@ -1352,6 +1467,231 @@ mod tests {
         assert_eq!(banner.titles.primary(), Some("DSi Game\nPublisher"));
         assert!(banner.banner_crc16_valid);
         assert_eq!((banner.icon.width, banner.icon.height), (32, 32));
+    }
+
+    /// Everything but the format label and the on-disk size, which differ
+    /// between a CDN folder and its CIA.
+    #[cfg(feature = "embedded-keys")]
+    fn comparable(info: &CtrInfo) -> serde_json::Value {
+        let mut value = serde_json::to_value(info).unwrap();
+        value["format"] = serde_json::Value::Null;
+        value["physical_bytes"] = serde_json::Value::Null;
+        value
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn cdn_folder_reads_like_the_cia_cdn_to_cia_writes_from_it() {
+        use crate::nintendo::ctr::test_fixtures::write_encrypted_cdn_title_from;
+        use crate::nintendo::ctr::{CdnToCiaOptions, convert_cdn_to_cia};
+
+        let dir = tempfile::tempdir().unwrap();
+        let cdn = dir.path().join("title");
+        let cia = dir.path().join("title.cia");
+        let title_id = 0x0004_000E_0003_0000;
+        let ncch = make_ncch_with_icon(title_id, &smdh_with_icon("Update", "Publisher"));
+        write_encrypted_cdn_title_from(&cdn, title_id, 0x0412, true, ncch);
+        convert_cdn_to_cia(
+            CdnToCiaOptions {
+                cdn_dir: cdn.clone(),
+                output: Some(cia.clone()),
+                cleanup: false,
+                recursive: false,
+                ensure_ticket_exists: false,
+                decrypt: false,
+                compress: false,
+                output_dir: None,
+                on_conflict: crate::util::ConflictPolicy::Error,
+                seeds: SeedSource::default(),
+                tmd_path: None,
+                ticket_path: None,
+                forge_ticket_in_scratch: false,
+            },
+            &NoProgress,
+            &NoProgress,
+            CancelToken::new(),
+        )
+        .await
+        .unwrap();
+
+        let from_cdn = read_info(&cdn, &SeedSource::default()).unwrap();
+        let from_cia = read_info(&cia, &SeedSource::default()).unwrap();
+        assert_eq!(from_cdn.format, CtrFormat::Cdn);
+        // The NCCH header parsed, so the content decrypted.
+        assert!(from_cdn.missing_key.is_none());
+        assert_eq!(from_cdn.title_id, "0004000E00030000");
+        assert_eq!(from_cdn.title_version, Some(0x0412));
+        let title = Some(("Update".to_string(), "Publisher".to_string()));
+        assert_eq!(english_title(&from_cdn), title);
+        assert_eq!(english_title(&from_cia), title);
+        assert_eq!(comparable(&from_cdn), comparable(&from_cia));
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[test]
+    fn cdn_folder_without_a_ticket_reads_with_the_forged_title_key_that_fits() {
+        use crate::nintendo::ctr::test_fixtures::write_encrypted_cdn_title_from;
+        use crate::nintendo::ntr::info::crc16;
+
+        let dir = tempfile::tempdir().unwrap();
+        let game_id = 0x0004_0000_0003_0000;
+        let game = dir.path().join("game");
+        let ncch = make_ncch_with_icon(game_id, &smdh_with_icon("Game", "Publisher"));
+        write_encrypted_cdn_title_from(&game, game_id, 0, false, ncch);
+        let info = read_info(&game, &SeedSource::default()).unwrap();
+        assert!(info.missing_key.is_none());
+        assert_eq!(info.product_code, "CTR-P-TEST");
+        assert_eq!(
+            english_title(&info),
+            Some(("Game".to_string(), "Publisher".to_string()))
+        );
+
+        let mut srl = vec![0u8; 0x200];
+        srl[0x0C..0x10].copy_from_slice(b"KARE");
+        let crc = crc16(&srl[..0x15E]);
+        srl[0x15E..0x160].copy_from_slice(&crc.to_le_bytes());
+        let dsiware = dir.path().join("dsiware");
+        write_encrypted_cdn_title_from(&dsiware, 0x0004_8004_4B41_5245, 0, false, srl);
+        let info = read_info(&dsiware, &SeedSource::default()).unwrap();
+        assert!(info.missing_key.is_none());
+        assert_eq!(info.product_code, "KARE");
+    }
+
+    #[test]
+    fn cdn_folder_without_its_boot_content_shows_its_tmd_fields() {
+        use crate::nintendo::ctr::test_fixtures::write_cdn_title;
+
+        let dir = tempfile::tempdir().unwrap();
+        write_cdn_title(dir.path(), 0x0004_000E_0003_0000);
+        std::fs::remove_file(dir.path().join("00000000")).unwrap();
+
+        let info = read_info(dir.path(), &SeedSource::default()).unwrap();
+        assert_eq!(info.format, CtrFormat::Cdn);
+        assert_eq!(info.title_id, "0004000E00030000");
+        assert_eq!(info.content_kind, Some(ContentKind::Update));
+        assert_eq!(info.title_version, Some(0x0100));
+        assert_eq!(info.cia_contents.len(), 1);
+        assert!(info.missing_key.is_none());
+        assert!(info.content_unread);
+        assert!(info.product_code.is_empty());
+    }
+
+    /// A content shorter than a header cannot fit the forged title key, so
+    /// the folder still shows its TMD fields.
+    #[cfg(feature = "embedded-keys")]
+    #[test]
+    fn cdn_folder_without_a_ticket_and_a_short_content_names_the_title_key() {
+        let dir = tempfile::tempdir().unwrap();
+        write_ticketless_cdn(dir.path(), &[0x5A; 0x100]);
+
+        let info = read_info(dir.path(), &SeedSource::default()).unwrap();
+        assert_eq!(info.missing_key.as_deref(), Some("title key"));
+        assert_eq!(info.title_version, Some(0x0410));
+    }
+
+    #[cfg(not(feature = "embedded-keys"))]
+    #[test]
+    fn keyless_cdn_folder_without_a_ticket_names_the_title_key_secret_and_password() {
+        let dir = tempfile::tempdir().unwrap();
+        write_ticketless_cdn(dir.path(), &[0x5A; 0x200]);
+
+        let info = read_info(dir.path(), &SeedSource::default()).unwrap();
+        assert_eq!(
+            info.missing_key.as_deref(),
+            Some("3ds_title_key_secret, 3ds_title_key_password")
+        );
+        assert_eq!(info.title_version, Some(0x0410));
+    }
+
+    #[cfg(not(feature = "embedded-keys"))]
+    #[test]
+    fn keyless_cci_and_cxi_name_the_key_their_icon_needs() {
+        let dir = tempfile::tempdir().unwrap();
+        let title_id = 0x0004_0000_0003_0000;
+        let mut ncch = make_ncch_with_icon(title_id, &smdh_with_icon("Game", "Publisher"));
+        // Clear NoCrypto, so the ExeFS needs the slot 0x2C key.
+        ncch[0x18F] = 0;
+        let cxi = dir.path().join("game.cxi");
+        std::fs::write(&cxi, &ncch).unwrap();
+        let cci = dir.path().join("game.cci");
+        std::fs::write(&cci, make_ncsd_around(&ncch, title_id)).unwrap();
+
+        for path in [cxi, cci] {
+            let info = read_info(&path, &SeedSource::default()).unwrap();
+            assert!(info.ncch_encrypted, "{}", path.display());
+            assert_eq!(
+                info.missing_key.as_deref(),
+                Some("slot0x2CKeyX"),
+                "{}",
+                path.display()
+            );
+        }
+    }
+
+    /// A keyless build without a key file cannot decrypt the ExeFS of an
+    /// encrypted NCCH, so a CIA without a meta block names that key.
+    #[cfg(not(feature = "embedded-keys"))]
+    #[test]
+    fn keyless_cia_without_meta_names_the_key_its_icon_needs() {
+        use crate::nintendo::ctr::test_fixtures::synth_cia_with_content;
+        use sha2::Digest;
+
+        let title_id = 0x0004_0000_0003_0000;
+        let mut ncch = make_ncch_with_icon(title_id, &smdh_with_icon("Game", "Publisher"));
+        // Clear NoCrypto, so the ExeFS needs the slot 0x2C key.
+        ncch[0x18F] = 0;
+        let hash = sha2::Sha256::digest(&ncch).into();
+        let (_tmp, cia) =
+            synth_cia_with_content(title_id, vec![(0, 0, ncch.clone(), hash)], ncch, false);
+
+        let info = read_info(&cia, &SeedSource::default()).unwrap();
+        assert!(info.ncch_encrypted);
+        assert!(info.smdh.is_none());
+        assert_eq!(info.missing_key.as_deref(), Some("slot0x2CKeyX"));
+    }
+
+    /// Writes a ticketless CDN folder of game title 0004000000030000,
+    /// version 0x0410, whose one encrypted content is `content`, and returns
+    /// the TMD bytes.
+    fn write_ticketless_cdn(dir: &Path, content: &[u8]) -> Vec<u8> {
+        use crate::nintendo::ctr::test_fixtures::{append_be, make_cert, make_tmd};
+        use sha2::Digest;
+
+        let hash = sha2::Sha256::digest(content).into();
+        std::fs::write(dir.join("00000000"), content).unwrap();
+        let mut tmd = make_tmd(
+            0x0004_0000_0003_0000,
+            vec![(0, 0, content.to_vec(), hash)],
+            true,
+        );
+        tmd.header.title_version = 0x0410;
+        let mut tmd_bytes = Vec::new();
+        append_be(&mut tmd_bytes, &tmd);
+        append_be(&mut tmd_bytes, &make_cert(b"CP0000000b", 0xBB));
+        std::fs::write(dir.join("tmd"), &tmd_bytes).unwrap();
+        tmd_bytes
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[test]
+    fn cdn_folder_without_a_ticket_shows_its_tmd_and_names_the_title_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let content = vec![0x5A; 0x200];
+        let tmd_bytes = write_ticketless_cdn(dir.path(), &content);
+
+        let info = read_info(dir.path(), &SeedSource::default()).unwrap();
+        assert_eq!(info.format, CtrFormat::Cdn);
+        assert_eq!(info.missing_key.as_deref(), Some("title key"));
+        assert!(info.content_unread);
+        assert_eq!(info.title_id, "0004000000030000");
+        assert_eq!(info.content_kind, Some(ContentKind::Game));
+        assert_eq!(info.title_version, Some(0x0410));
+        assert_eq!(info.cia_contents.len(), 1);
+        assert!(info.cia_contents[0].encrypted);
+        assert_eq!(
+            info.physical_bytes,
+            (tmd_bytes.len() + content.len()) as u64
+        );
     }
 
     #[test]

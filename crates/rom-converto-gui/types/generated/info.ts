@@ -252,7 +252,7 @@ export type CtrContentEntry = { index: number, content_id: string, size: number,
 /**
  * Which container format a ROM was detected as.
  */
-export type CtrFormat = "unknown" | "cia" | "ncsd" | "ncch" | "threedsx";
+export type CtrFormat = "unknown" | "cia" | "ncsd" | "ncch" | "threedsx" | "cdn";
 
 /**
  * Metadata extracted from a CIA, NCSD, NCCH, or Z3DS-wrapped 3DS ROM.
@@ -272,9 +272,12 @@ title_version: number | null, smdh: CtrSmdhInfo | null, icon: Image | null, smal
  */
 z3ds: CtrZ3dsInfo | null, 
 /**
- * Key file entry of the missing key that decrypts a CIA's title key
- * layer, such as `common1`. When set, the NCCH fields stay empty and
- * `ncch_encrypted` is unknown.
+ * Key file entry of a missing key: `common1` and the like for a CIA's
+ * title key layer, `title key` for a CDN folder whose ticket is absent
+ * and whose forged title key does not fit, the title key secret and
+ * password entries when no key file or embedded key supplies them, or
+ * `slot0x2CKeyX` (or `3ds_fixed_system_key`) for the ExeFS icon of an
+ * encrypted NCCH.
  */
 missing_key: string | null, 
 /**

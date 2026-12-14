@@ -550,7 +550,8 @@ pub fn detect_dir(path: &Path) -> Option<DetectedConsole> {
     // Wii and 3DS CDN folders hold a TMD under the same names.
     match tmd_platform(&path.join(tmd)).ok()??.0 {
         Platform::Wup => Some(DetectedConsole::Wup),
-        Platform::Ctr | Platform::Rvl => None,
+        Platform::Ctr => Some(DetectedConsole::Ctr),
+        Platform::Rvl => None,
     }
 }
 
@@ -1340,7 +1341,7 @@ mod tests {
     }
 
     #[test]
-    fn detect_dir_recognizes_wii_u_layouts_only() {
+    fn detect_dir_recognizes_wii_u_and_3ds_layouts() {
         let other = tempfile::tempdir().unwrap();
         std::fs::write(other.path().join("readme.txt"), b"x").unwrap();
         assert_eq!(detect_dir(other.path()), None);
@@ -1358,10 +1359,13 @@ mod tests {
         let nus = tempfile::tempdir().unwrap();
         std::fs::write(nus.path().join("title.tmd"), tmd(0x0005_0000_1010_2000)).unwrap();
         assert_eq!(detect_dir(nus.path()), Some(DetectedConsole::Wup));
-        for title_id in [0x0004_0000_0003_0800, 0x0001_0001_4841_4141] {
+        for (title_id, console) in [
+            (0x0004_0000_0003_0800, Some(DetectedConsole::Ctr)),
+            (0x0001_0001_4841_4141, None),
+        ] {
             let cdn = tempfile::tempdir().unwrap();
             std::fs::write(cdn.path().join("tmd"), tmd(title_id)).unwrap();
-            assert_eq!(detect_dir(cdn.path()), None, "{title_id:016x}");
+            assert_eq!(detect_dir(cdn.path()), console, "{title_id:016x}");
         }
 
         let loadiine = tempfile::tempdir().unwrap();

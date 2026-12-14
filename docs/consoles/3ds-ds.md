@@ -221,6 +221,7 @@ Bundles load in [Azahar 2127.0](https://github.com/azahar-emu/azahar/releases/ta
 - A bundle lists every member with its title version, product code, region, and contents, next to its title ID and title.
 - A DSi-enhanced or DSi-only cartridge also shows its DSi header: the DSi title ID, region lock flags, TWL ROM size, the ARM9i and ARM7i binaries, and the public and private save sizes.
 - A DSiWare CIA takes its title, publisher and icon from the banner of its SRL.
+- `info` reads a 3DS CDN folder (a `tmd`, a `cetk` or `*.tik` ticket, and the content files) the way it reads the CIA `ctr cdn-to-cia` writes from it, and labels it a CDN title. Without a ticket, `info` tries the title key a forged ticket from `ctr cdn-to-cia --ensure-ticket-exists` carries, and keeps it when the first content decrypts to an NCCH or SRL header. Otherwise an encrypted title shows its TMD fields and `Missing key: title key`, or the title key secret and password entries when the build and the key file lack them. A folder missing its first content shows its TMD fields too, with its encryption unknown.
 
 ## Command reference
 

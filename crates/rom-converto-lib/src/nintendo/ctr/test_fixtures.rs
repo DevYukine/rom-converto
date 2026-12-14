@@ -639,11 +639,28 @@ pub(crate) fn write_encrypted_cia_from(
 /// that shipped no ticket.
 #[cfg(feature = "embedded-keys")]
 pub(crate) fn write_encrypted_cdn_title(dir: &Path, title_id: u64, version: u16, with_cetk: bool) {
+    write_encrypted_cdn_title_from(
+        dir,
+        title_id,
+        version,
+        with_cetk,
+        make_ncch_header_bytes(title_id),
+    );
+}
+
+/// [`write_encrypted_cdn_title`] whose content is `plain`.
+#[cfg(feature = "embedded-keys")]
+pub(crate) fn write_encrypted_cdn_title_from(
+    dir: &Path,
+    title_id: u64,
+    version: u16,
+    with_cetk: bool,
+    plain: Vec<u8>,
+) {
     use crate::nintendo::ctr::constants::CTR_DEFAULT_TITLE_KEY_PASSWORD;
     use crate::nintendo::ctr::decrypt::util::gen_iv;
 
     std::fs::create_dir_all(dir).unwrap();
-    let plain = make_ncch_header_bytes(title_id);
     let key: [u8; 16] = if with_cetk {
         ticket_title_key(title_id)
     } else {

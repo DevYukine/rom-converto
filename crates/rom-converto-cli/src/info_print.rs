@@ -448,6 +448,7 @@ fn ctr_format_label(format: rom_converto_lib::nintendo::ctr::info::CtrFormat) ->
         CtrFormat::Ncch => "3DS NCCH/CXI",
         CtrFormat::Unknown => "3DS",
         CtrFormat::Threedsx => "3DSX homebrew",
+        CtrFormat::Cdn => "3DS CDN title",
     }
 }
 
@@ -3208,6 +3209,15 @@ mod tests {
         assert!(has_field(&render_ctr(&info), "Title version", "1042"));
         let cart = rom_converto_lib::info::CtrInfo::default();
         assert!(!render_ctr(&cart).contains("Title version"));
+    }
+
+    #[test]
+    fn render_ctr_labels_a_cdn_folder() {
+        let info = rom_converto_lib::info::CtrInfo {
+            format: rom_converto_lib::nintendo::ctr::info::CtrFormat::Cdn,
+            ..Default::default()
+        };
+        assert!(has_field(&render_ctr(&info), "Format", "3DS CDN title"));
     }
 
     #[test]
