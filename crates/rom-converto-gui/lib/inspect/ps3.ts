@@ -1,4 +1,4 @@
-import { formatBytes, ps3Rom } from "./shared";
+import { ps3RootFiles, ps3Rom } from "./shared";
 import type { InspectBuild, KindModule } from "./types";
 
 export const ps3: KindModule<"ps3"> = {
@@ -6,7 +6,7 @@ export const ps3: KindModule<"ps3"> = {
 		return {
 			rom: ps3Rom(info),
 			innerTitle: "Disc files",
-			innerFiles: info.root_files.map((e) => ({ name: e.name, detail: e.is_dir ? "dir" : formatBytes(e.size) })),
+			innerFiles: ps3RootFiles(info),
 		};
 	},
 	title: (info) => info.title || info.title_id || "PS3 disc",

@@ -143,17 +143,20 @@ fn probe_sample_lbas(regions: &[Region]) -> Vec<u32> {
 /// Requiring at least two low-diversity raw samples before declaring the
 /// disc already decrypted keeps a single anomalous sector from flipping
 /// the whole verdict.
-fn probe_key_against_samples(input: &Path, regions: &[Region], key: &Ps3Key) -> Ps3Result<()> {
-    let samples = encrypted_samples(&File::open(input)?, regions)?;
+fn probe_key_against_samples<S: SectorSource>(
+    src: &mut S,
+    regions: &[Region],
+    key: &Ps3Key,
+) -> Ps3Result<()> {
+    let samples = encrypted_samples(src, regions)?;
     key_decrypts_a_sample(&samples, key)
 }
 
 /// The raw sectors at `lbas`.
-fn read_samples(
-    file: &File,
+fn read_samples<S: SectorSource>(
+    src: &mut S,
     lbas: impl IntoIterator<Item = u32>,
 ) -> Ps3Result<Vec<(u32, [u8; SECTOR_SIZE])>> {
-    let mut src = file;
     lbas.into_iter()
         .map(|lba| {
             let mut sector = [0u8; SECTOR_SIZE];
@@ -166,8 +169,11 @@ fn read_samples(
 /// The raw probe samples of `regions`' encrypted sectors that read as
 /// ciphertext, or [`Ps3Error::AlreadyDecrypted`] when the samples read as
 /// plaintext.
-fn encrypted_samples(file: &File, regions: &[Region]) -> Ps3Result<Vec<(u32, [u8; SECTOR_SIZE])>> {
-    let samples = read_samples(file, probe_sample_lbas(regions))?;
+fn encrypted_samples<S: SectorSource>(
+    src: &mut S,
+    regions: &[Region],
+) -> Ps3Result<Vec<(u32, [u8; SECTOR_SIZE])>> {
+    let samples = read_samples(src, probe_sample_lbas(regions))?;
     let low_diversity_raw = samples
         .iter()
         .filter(|(_, sector)| !looks_like_ciphertext(sector))
@@ -305,7 +311,7 @@ pub(crate) fn plan_chd_source(
     let samples = if clear {
         None
     } else {
-        match encrypted_samples(&file, &regions) {
+        match encrypted_samples(&mut &file, &regions) {
             Ok(samples) => Some(samples),
             Err(Ps3Error::AlreadyDecrypted) => None,
             Err(e) => return Err(e),
@@ -339,7 +345,7 @@ pub(crate) fn plan_chd_source(
             .filter(|r| !r.plain)
             .flat_map(|r| [r.start, r.last])
             .take(END_SAMPLES);
-        let samples = read_samples(&file, ends).map(ciphertext_only);
+        let samples = read_samples(&mut &file, ends).map(ciphertext_only);
         if let Ok(samples) = &samples
             && key::pick(&key_source, &candidates, |key| {
                 key_decrypts_a_sample(samples, key).is_ok()
@@ -874,7 +880,7 @@ mod tests {
         std::fs::write(&input, &image).unwrap();
 
         assert_eq!(
-            info::probe_encrypted(&input, &regions, Some(&key)),
+            info::probe_encrypted(&mut &File::open(&input).unwrap(), &regions, Some(&key)),
             Some(true)
         );
 
@@ -892,7 +898,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(
-            info::probe_encrypted(&output, &regions, Some(&key)),
+            info::probe_encrypted(&mut &File::open(&output).unwrap(), &regions, Some(&key)),
             Some(false)
         );
     }

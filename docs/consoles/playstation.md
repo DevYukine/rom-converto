@@ -161,7 +161,7 @@ An archive on this page is decoded as CSO, ZSO or DAX. An archive that holds onl
 
 Compress to CHD takes a decrypted PS3 `.iso` and writes a DVD-mode CHD. The page refuses an encrypted PS3 ISO unless **Decrypt PS3** is on. That toggle decrypts while compressing. It does nothing for other consoles.
 
-It needs a disc key from the built-in database, or a `.dkey`, `.key` or `ps3_disc.keys` in the search folders. The 3k3y, RPCS3 and memory rules are the same as in [PS3 ISO to CHD rules](#ps3-iso-to-chd-rules). Inspect shows the PS3 title, title ID, region, version and icon of a PS3 CHD.
+It needs a disc key from the built-in database, or a `.dkey`, `.key` or `ps3_disc.keys` in the search folders. The 3k3y, RPCS3 and memory rules are the same as in [PS3 ISO to CHD rules](#ps3-iso-to-chd-rules). Inspect shows the PS3 title, title ID, region, version, icon and root files of a PS3 CHD, and its decrypted state when its disc key is found.
 
 ### PS3 decrypt in the app
 
@@ -229,6 +229,7 @@ These rules apply when `chd compress` (or the app's Compress to CHD page) reads 
 - Without `--decrypt`, a 3k3y image whose regions are already decrypted (for example one written by `ps3 decrypt`) is accepted. Its watermark holds the 3k3y key data.
 - That watermark is zeroed in the CHD in two cases. A key for this disc finds no region still encrypted, or the regions marked encrypted read as plain data. Otherwise the image is compressed as is, watermark included.
 - The CHD map for a 50 GB disc takes about 400 MB of memory while compressing (twice that at `--hunk-size 2048`).
+- `info` on a PS3 CHD shows the same disc fields and root file list as on the ISO. It probes the encryption state the same way, with the disc key found the same way: `--key`, a `.dkey` or `.key` beside the CHD (or beside the archive it was read from), `ps3_disc.keys`, or the embedded database. Without a key the state stays open, since other tools write an encrypted ISO to CHD as it is. A PS3 CSO shows no encryption state.
 
 ### CSO and ZSO
 

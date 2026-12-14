@@ -148,6 +148,9 @@ fn render_cso(info: &rom_converto_lib::info::CsoInfo) -> String {
     let mut out = String::new();
     section(&mut out, "Container", &c);
     section(&mut out, "ROM", &disc_rom_table(info.content.as_ref()));
+    if let Some(DiscContent::Ps3(ps3)) = &info.content {
+        ps3_root_files(&mut out, ps3);
+    }
     out
 }
 
@@ -225,6 +228,9 @@ fn render_chd(info: &rom_converto_lib::info::ChdInfo) -> String {
     let mut out = String::new();
     section(&mut out, "Container", &c);
     section(&mut out, "ROM", &disc_rom_table(info.content.as_ref()));
+    if let Some(DiscContent::Ps3(ps3)) = &info.content {
+        ps3_root_files(&mut out, ps3);
+    }
 
     if let Some(ld) = &info.ld {
         out.push_str("\nLaserDisc:\n");
@@ -339,7 +345,7 @@ fn disc_rom_table(content: Option<&DiscContent>) -> KeyValueTable {
     match content {
         Some(DiscContent::Psx(psx)) => psx_rom_table(psx),
         Some(DiscContent::Psp(psp)) => psp_rom_table(psp),
-        Some(DiscContent::Ps3(ps3)) => ps3_rom_table(ps3, None),
+        Some(DiscContent::Ps3(ps3)) => ps3_rom_table(ps3, "Size"),
         Some(DiscContent::Retro(details)) => {
             let mut t = retro_rom_table(details);
             order_rom(&mut t);
@@ -1308,11 +1314,11 @@ fn render_xbox(info: &rom_converto_lib::info::XisoInfo) -> String {
     out
 }
 
-fn ps3_rom_table(info: &rom_converto_lib::info::Ps3Info, format: Option<&str>) -> KeyValueTable {
+/// `size_label` keeps the ISO's historic "Physical bytes" row apart from
+/// the "Size" a CHD or CSO shows for the disc inside.
+fn ps3_rom_table(info: &rom_converto_lib::info::Ps3Info, size_label: &str) -> KeyValueTable {
     let mut t = KeyValueTable::new();
-    if let Some(format) = format {
-        t.push("Format", format);
-    }
+    t.push("Format", "PS3 ISO");
     t.push(
         "Content type",
         match (info.content_kind, &info.category) {
@@ -1336,7 +1342,7 @@ fn ps3_rom_table(info: &rom_converto_lib::info::Ps3Info, format: Option<&str>) -
     if let Some(v) = &info.app_ver {
         t.push("App version", v.clone());
     }
-    t.push("Physical bytes", format!("{}", info.size_bytes));
+    t.push(size_label, format!("{}", info.size_bytes));
     t.push("Regions", format!("{}", info.region_count));
     t.push("Total sectors", format!("{}", info.total_sectors));
     if let Some(encrypted) = info.encrypted {
@@ -1385,24 +1391,26 @@ fn ps3_rom_table(info: &rom_converto_lib::info::Ps3Info, format: Option<&str>) -
 }
 
 fn render_ps3(info: &rom_converto_lib::info::Ps3Info) -> String {
-    let t = ps3_rom_table(info, Some("PS3 ISO"));
-
     let mut out = String::new();
-    section(&mut out, "ROM", &t);
-
-    if !info.root_files.is_empty() {
-        let mut inner = String::new();
-        for e in &info.root_files {
-            if e.is_dir {
-                inner.push_str(&format!("  {}/\n", e.name));
-            } else {
-                inner.push_str(&format!("  {}  {} bytes\n", e.name, e.size));
-            }
-        }
-        nested(&mut out, "Inner files", &inner);
-    }
-
+    section(&mut out, "ROM", &ps3_rom_table(info, "Physical bytes"));
+    ps3_root_files(&mut out, info);
     out
+}
+
+/// The root listing of a PS3 disc as its "Inner files" section.
+fn ps3_root_files(out: &mut String, info: &rom_converto_lib::info::Ps3Info) {
+    if info.root_files.is_empty() {
+        return;
+    }
+    let mut inner = String::new();
+    for e in &info.root_files {
+        if e.is_dir {
+            inner.push_str(&format!("  {}/\n", e.name));
+        } else {
+            inner.push_str(&format!("  {}  {} bytes\n", e.name, e.size));
+        }
+    }
+    nested(out, "Inner files", &inner);
 }
 
 fn psx_rom_table(info: &rom_converto_lib::info::PsxInfo) -> KeyValueTable {
@@ -3223,7 +3231,40 @@ mod tests {
         let out = disc_rom_table(Some(&DiscContent::Ps3(ps3))).render();
         assert!(has_field(&out, "Title", "Test Game"));
         assert!(has_field(&out, "Title ID", "BLUS30001"));
-        assert!(!out.contains("Format"));
+        assert!(has_field(&out, "Format", "PS3 ISO"));
+    }
+
+    #[test]
+    fn render_chd_prints_ps3_content_like_a_ps3_iso() {
+        let ps3 = rom_converto_lib::info::Ps3Info {
+            title_id: Some("BLUS30001".to_string()),
+            size_bytes: 4096,
+            encrypted_sectors: 2,
+            encrypted: Some(false),
+            root_files: vec![rom_converto_lib::sony::ps3::info::Ps3RootEntry {
+                name: "PS3_GAME".to_string(),
+                size: 0,
+                is_dir: true,
+            }],
+            ..Default::default()
+        };
+        let iso = render_ps3(&ps3);
+        let chd = render_chd(&rom_converto_lib::info::ChdInfo {
+            content: Some(DiscContent::Ps3(ps3)),
+            ..Default::default()
+        });
+        for (key, value) in [
+            ("Format", "PS3 ISO"),
+            ("Encryption", "decrypted"),
+            ("Encrypted sectors", "2"),
+        ] {
+            assert!(has_field(&iso, key, value), "{key} in {iso}");
+            assert!(has_field(&chd, key, value), "{key} in {chd}");
+        }
+        assert!(has_field(&iso, "Physical bytes", "4096"), "{iso}");
+        assert!(has_field(&chd, "Size", "4096"), "{chd}");
+        assert!(chd.contains("Inner files:\n    PS3_GAME/"), "{chd}");
+        assert!(!has_field(&chd, "Physical bytes", "4096"), "{chd}");
     }
 
     #[test]

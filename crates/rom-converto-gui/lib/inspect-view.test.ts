@@ -857,6 +857,42 @@ describe("buildInspectView chd", () => {
 		]);
 	});
 
+	it("shows a PS3 disc like the PS3 ISO view", () => {
+		const content = {
+			kind: "ps3",
+			title: "TEST GAME",
+			title_id: "BLES00000",
+			size_bytes: 4096,
+			encrypted: false,
+			encrypted_sectors: 2,
+			region_count: 3,
+			total_sectors: 2,
+			root_files: [{ name: "PS3_GAME", size: 0, is_dir: true }],
+		};
+		const info = {
+			kind: "chd",
+			version: 5,
+			compressors: ["lzma"],
+			physical_bytes: 512,
+			logical_bytes: 4096,
+			compression_ratio: 12.5,
+			hunk_bytes: 4096,
+			hunk_count: 1,
+			unit_bytes: 2048,
+			tracks: [],
+			metadata_tags: [],
+			content,
+		} as unknown as InfoResult;
+		const iso = buildInspectView({ ...content, kind: "ps3" } as unknown as InfoResult);
+		const v = buildInspectView(info);
+		expect(v.rom).toEqual(iso.rom);
+		expect(row(v.rom, "Encryption")).toBe("decrypted");
+		expect(v.innerTitle).toBe(iso.innerTitle);
+		expect(v.innerFiles).toEqual([{ name: "PS3_GAME", detail: "dir" }]);
+		expect(moduleFor(info).console(info)).toBe("PS3");
+		expect(moduleFor(info).title(info)).toBe("TEST GAME");
+	});
+
 	it("labels a GD-ROM CHD and shows the track pad and LBA", () => {
 		const info = {
 			kind: "chd" as const,

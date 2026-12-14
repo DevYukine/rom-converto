@@ -1,6 +1,6 @@
 import type { ChdLdInfo, ChdMedia } from "~/types";
 import { retroTitle, systemDef } from "./retro";
-import { add, discContentId, discContentMeta, discContentRom, formatBytes, ldClvTime, ldDiscTypeLabel } from "./shared";
+import { add, discContentId, discContentMeta, discContentRom, formatBytes, ldClvTime, ldDiscTypeLabel, ps3RootFiles } from "./shared";
 import type { InspectBuild, InspectField, KindModule } from "./types";
 
 const MEDIA_LABELS: Record<ChdMedia, string> = {
@@ -57,6 +57,10 @@ export const chd: KindModule<"chd"> = {
 		add(hashes, "MD5", info.md5);
 		add(hashes, "Parent SHA-1", info.parent_sha1);
 		add(hashes, "Parent MD5", info.parent_md5);
+		// A PS3 CHD is a DVD, so it has no tracks to list in place of its files.
+		if (info.content?.kind === "ps3") {
+			return { container, rom: discContentRom(info.content), hashes, innerTitle: "Disc files", innerFiles: ps3RootFiles(info.content) };
+		}
 		return {
 			container,
 			rom: info.content ? discContentRom(info.content) : [],
@@ -78,7 +82,9 @@ export const chd: KindModule<"chd"> = {
 	},
 	title(info) {
 		const fallback = info.version_string || `CHD v${info.version}`;
-		if (info.content?.kind === "psp") return info.content.title || info.content.title_id || fallback;
+		if (info.content?.kind === "psp" || info.content?.kind === "ps3") {
+			return info.content.title || info.content.title_id || fallback;
+		}
 		if (info.content?.kind === "psx") return info.content.volume_id || info.content.title_id || fallback;
 		if (info.content?.kind === "retro") return retroTitle(info.content) || fallback;
 		if (info.content?.kind === "volume") return info.content.volume_id || fallback;
@@ -88,6 +94,7 @@ export const chd: KindModule<"chd"> = {
 	console(info) {
 		if (info.content?.kind === "psx") return info.content.console;
 		if (info.content?.kind === "psp") return "PSP";
+		if (info.content?.kind === "ps3") return "PS3";
 		if (info.content?.kind === "retro") return systemDef(info.content).name;
 		return "CHD";
 	},
@@ -95,6 +102,7 @@ export const chd: KindModule<"chd"> = {
 	media(info) {
 		if (info.content?.kind === "psx") return info.content.media;
 		if (info.content?.kind === "psp") return "UMD";
+		if (info.content?.kind === "ps3") return "BD";
 		return info.media ? MEDIA_LABELS[info.media] : null;
 	},
 	meta: (info) => (info.content ? discContentMeta(info.content) : [info.compressors.join(", ")]),

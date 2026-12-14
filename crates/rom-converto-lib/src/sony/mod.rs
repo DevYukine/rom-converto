@@ -100,10 +100,23 @@ pub fn read_psp_info(path: &Path) -> Result<PspInfo> {
 }
 
 /// Best-effort probe of the disc a CHD holds; `None` when it carries no
-/// PlayStation-family, Sega, or ISO9660 disc or cannot be decoded.
-pub(crate) fn chd_disc_content(path: &Path) -> Option<DiscContent> {
+/// PlayStation-family, Sega, or ISO9660 disc or cannot be decoded. A PS3
+/// disc is probed with the disc key `key` finds.
+pub(crate) fn chd_disc_content(path: &Path, key: &ps3::Ps3KeySource) -> Option<DiscContent> {
     let mut src = disc_source::ChdSectors::open(path).ok()?;
-    probe_disc_content(&mut src)
+    let mut content = probe_disc_content(&mut src);
+    // Other tools write an encrypted ISO to CHD as it is, so the disc is
+    // probed as an ISO is.
+    if let Some(DiscContent::Ps3(ps3)) = &mut content {
+        let mut sector0 = [0u8; ps3::SECTOR_SIZE];
+        if src.read_sector(0, &mut sector0).is_ok()
+            && let Ok((regions, _)) = ps3::parse_region_table(&sector0)
+        {
+            ps3.encrypted =
+                ps3::info::probe_with_key(&mut src, &regions, key, ps3.title_id.as_deref());
+        }
+    }
+    content
 }
 
 /// CSO/ZSO/DAX twin of [`chd_disc_content`].
@@ -464,7 +477,7 @@ mod tests {
         .expect("compress gdi");
 
         let source = crate::info::retro::read_info(&gdi).expect("read gdi");
-        let content = retro_content(chd_disc_content(&chd));
+        let content = retro_content(chd_disc_content(&chd, &Default::default()));
         assert_eq!(sega_fields(&content), sega_fields(&source.details));
     }
 
@@ -543,15 +556,121 @@ mod tests {
         .await
         .expect("convert to chd");
 
-        match chd_disc_content(&chd).expect("chd content") {
+        match chd_disc_content(&chd, &Default::default()).expect("chd content") {
             DiscContent::Ps3(ps3) => {
                 assert_eq!(ps3.title.as_deref(), Some("Test Game"));
                 assert_eq!(ps3.title_id.as_deref(), Some("BLUS30001"));
                 assert_eq!(ps3.region.as_deref(), Some("USA"));
                 assert_eq!(ps3.version.as_deref(), Some("01.00"));
                 assert!(ps3.icon.is_some());
+                assert_eq!(ps3.encrypted, Some(false));
             }
             other => panic!("expected PS3 content, got {other:?}"),
         }
+    }
+
+    /// Writes `game.iso`, a decrypted image whose region table still marks a
+    /// region encrypted, and its `game.chd` into `dir`. Returns the CHD.
+    async fn write_plaintext_ps3_chd(dir: &Path) -> PathBuf {
+        use crate::disc::chd::{ChdOptions, convert_disc_to_chd};
+        use crate::sony::ps3::SECTOR_SIZE;
+        use crate::sony::ps3::fs::tests::{EBOOT_LBA, LIC_LBA, build_ps3_game_iso};
+        use crate::util::NoProgress;
+
+        // Plaintext that reads as plaintext behind the file magics: decrypted
+        // data the probe cannot tell from ciphertext keeps the verdict open
+        // with a key too.
+        let mut image = build_ps3_game_iso(None);
+        for (lba, magic_len) in [(LIC_LBA, 8), (EBOOT_LBA, 4)] {
+            let at = lba as usize * SECTOR_SIZE;
+            image[at + magic_len..at + SECTOR_SIZE].fill(0);
+        }
+        let iso = write(dir, "game.iso", &image);
+        let chd = dir.join("game.chd");
+        convert_disc_to_chd(
+            &NoProgress,
+            iso,
+            chd.clone(),
+            None,
+            ChdOptions::default(),
+            CancelToken::new(),
+        )
+        .await
+        .expect("convert to chd");
+        chd
+    }
+
+    fn ps3_chd_encrypted(info: crate::info::InfoResult) -> Option<bool> {
+        match info {
+            crate::info::InfoResult::Chd(chd) => match chd.content {
+                Some(DiscContent::Ps3(ps3)) => ps3.encrypted,
+                other => panic!("expected PS3 content, got {other:?}"),
+            },
+            other => panic!("expected a CHD, got {other:?}"),
+        }
+    }
+
+    /// Without a key both the ISO and its CHD keep the verdict open, since
+    /// another tool may have written an encrypted ISO to CHD. The disc key
+    /// beside the CHD proves the marked regions hold plaintext.
+    #[tokio::test]
+    async fn a_ps3_chd_reads_as_decrypted_only_with_its_disc_key() {
+        use crate::sony::ps3::{Ps3KeySource, read_ps3_info};
+
+        let dir = tempfile::tempdir().expect("temp dir");
+        let chd = write_plaintext_ps3_chd(dir.path()).await;
+        let iso = chd.with_extension("iso");
+        let key = Ps3KeySource {
+            basis: iso.clone(),
+            ..Default::default()
+        };
+        let iso_info = read_ps3_info(&iso, &key).expect("read iso");
+        assert!(iso_info.encrypted_sectors > 0);
+        assert_eq!(iso_info.encrypted, None);
+
+        let key = Ps3KeySource::new(&chd, &chd, None);
+        let encrypted = || match chd_disc_content(&chd, &key).expect("chd content") {
+            DiscContent::Ps3(ps3) => ps3.encrypted,
+            other => panic!("expected PS3 content, got {other:?}"),
+        };
+        assert_eq!(encrypted(), None);
+
+        std::fs::write(chd.with_extension("dkey"), "24".repeat(16)).expect("write dkey");
+        assert_eq!(encrypted(), Some(false));
+    }
+
+    #[tokio::test]
+    async fn info_reads_a_ps3_chd_with_the_key_option() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let chd = write_plaintext_ps3_chd(dir.path()).await;
+        let key = write(dir.path(), "other.dkey", "24".repeat(16).as_bytes());
+        let read = |key: Option<PathBuf>| {
+            let opts = crate::info::InfoOptions {
+                key,
+                ..Default::default()
+            };
+            ps3_chd_encrypted(crate::info::read_info(&chd, &opts).expect("read chd"))
+        };
+
+        assert_eq!(read(None), None);
+        assert_eq!(read(Some(key)), Some(false));
+    }
+
+    #[tokio::test]
+    async fn a_ps3_chd_in_an_archive_finds_the_disc_key_beside_the_archive() {
+        use crate::util::NoProgress;
+
+        let dir = tempfile::tempdir().expect("temp dir");
+        let source = dir.path().join("source");
+        std::fs::create_dir(&source).expect("source dir");
+        let chd = write_plaintext_ps3_chd(&source).await;
+        let zip = dir.path().join("game.zip");
+        crate::util::zip_write::write_zip(&chd, "game.chd", &zip, &NoProgress, &CancelToken::new())
+            .expect("zip chd");
+        std::fs::write(dir.path().join("game.dkey"), "24".repeat(16)).expect("write dkey");
+
+        let info = crate::info::read_input_info(&zip, &Default::default(), &CancelToken::new())
+            .expect("read zip");
+        assert_eq!(ps3_chd_encrypted(info), Some(false));
     }
 }

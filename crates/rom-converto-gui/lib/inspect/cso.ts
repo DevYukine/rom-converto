@@ -1,5 +1,5 @@
 import { retroTitle, systemDef } from "./retro";
-import { add, discContentId, discContentMeta, discContentRom, formatBytes } from "./shared";
+import { add, discContentId, discContentMeta, discContentRom, formatBytes, ps3RootFiles } from "./shared";
 import type { InspectBuild, InspectField, KindModule } from "./types";
 
 export const cso: KindModule<"cso"> = {
@@ -12,11 +12,17 @@ export const cso: KindModule<"cso"> = {
 		add(container, "Block size", formatBytes(info.block_size));
 		add(container, "Blocks", `${info.block_count} (${info.raw_block_count} raw)`);
 		add(container, "Index shift", info.index_shift);
-		return { container, rom: info.content ? discContentRom(info.content) : [] };
+		return {
+			container,
+			rom: info.content ? discContentRom(info.content) : [],
+			...(info.content?.kind === "ps3" ? { innerTitle: "Disc files", innerFiles: ps3RootFiles(info.content) } : {}),
+		};
 	},
 	title(info) {
 		const fallback = `${info.format} image`;
-		if (info.content?.kind === "psp") return info.content.title || info.content.title_id || fallback;
+		if (info.content?.kind === "psp" || info.content?.kind === "ps3") {
+			return info.content.title || info.content.title_id || fallback;
+		}
 		if (info.content?.kind === "psx") return info.content.volume_id || info.content.title_id || fallback;
 		if (info.content?.kind === "retro") return retroTitle(info.content) || fallback;
 		if (info.content?.kind === "volume") return info.content.volume_id || fallback;
@@ -26,6 +32,7 @@ export const cso: KindModule<"cso"> = {
 	console(info) {
 		if (info.content?.kind === "psx") return info.content.console;
 		if (info.content?.kind === "psp") return "PSP";
+		if (info.content?.kind === "ps3") return "PS3";
 		if (info.content?.kind === "retro") return systemDef(info.content).name;
 		return "CSO";
 	},
@@ -33,6 +40,7 @@ export const cso: KindModule<"cso"> = {
 	media(info) {
 		if (info.content?.kind === "psx") return info.content.media;
 		if (info.content?.kind === "psp") return "UMD";
+		if (info.content?.kind === "ps3") return "BD";
 		if (info.content?.kind === "retro") return systemDef(info.content).media ?? null;
 		return null;
 	},

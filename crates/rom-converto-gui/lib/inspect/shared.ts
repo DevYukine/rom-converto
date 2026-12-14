@@ -1,7 +1,7 @@
 import { contentTypeDisplayName } from "../display";
 import type { DiscContent, IsoVolumeInfo, LdClvTime, Ps3Info } from "~/types";
 import { retroRom } from "./retro";
-import type { InspectField } from "./types";
+import type { InnerFile, InspectField } from "./types";
 
 export function add(list: InspectField[], label: string, value: string | number | null | undefined) {
 	if (value === null || value === undefined || value === "") return;
@@ -93,6 +93,10 @@ export function ps3Rom(info: Ps3Info): InspectField[] {
 	if (info.encrypted !== null) add(rom, "Encryption", info.encrypted ? "encrypted" : "decrypted");
 	add(rom, "Encrypted sectors", info.encrypted_sectors);
 	return rom;
+}
+
+export function ps3RootFiles(info: Ps3Info): InnerFile[] {
+	return info.root_files.map((e) => ({ name: e.name, detail: e.is_dir ? "dir" : formatBytes(e.size) }));
 }
 
 // The title ID of the disc a CHD or CSO carries; a Sega header calls it the

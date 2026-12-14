@@ -79,14 +79,26 @@ pub fn read_ps3_info(path: &Path, key: &Ps3KeySource) -> Ps3Result<Ps3Info> {
     let (mut info, regions) = read_ps3_info_from(&mut &file, size_bytes)?;
 
     // Needs the TITLE_ID the core read, so it can't run earlier.
-    let disc_key = info_key(&file, &regions, key, info.title_id.as_deref()).ok();
-    info.encrypted = probe_encrypted(path, &regions, disc_key.as_ref());
+    info.encrypted = probe_with_key(&mut &file, &regions, key, info.title_id.as_deref());
     Ok(info)
+}
+
+/// The [`Ps3Info::encrypted`] verdict for the disc in `src`, probed with
+/// the disc key [`info_key`] finds in `key`; `None` without one. The ISO
+/// read and the CHD read share it.
+pub(crate) fn probe_with_key<S: SectorSource>(
+    src: &mut S,
+    regions: &[Region],
+    key: &Ps3KeySource,
+    title_id: Option<&str>,
+) -> Option<bool> {
+    let disc_key = info_key(src, regions, key, title_id).ok();
+    probe_encrypted(src, regions, disc_key.as_ref())
 }
 
 /// [`read_ps3_info`] over any sector source, e.g. the disc inside a CHD.
 /// Also returns the parsed regions. `encrypted` stays `None`: probing it
-/// needs a file path and a key.
+/// needs a key, see [`probe_with_key`].
 ///
 /// # Errors
 /// Returns an error if the sector 0 region table cannot be parsed.
@@ -158,15 +170,15 @@ pub(crate) fn read_ps3_info_from<S: SectorSource>(
 /// decrypt path's sample probe can tell: `None` when there is no key to
 /// probe with, or when every sample stayed high-diversity after
 /// decryption (a wrong key and a decrypted disc look alike there).
-pub(super) fn probe_encrypted(
-    path: &Path,
+pub(super) fn probe_encrypted<S: SectorSource>(
+    src: &mut S,
     regions: &[Region],
     key: Option<&Ps3Key>,
 ) -> Option<bool> {
     if !regions.iter().any(|r| !r.plain) {
         return Some(false);
     }
-    match super::probe_key_against_samples(path, regions, key?) {
+    match super::probe_key_against_samples(src, regions, key?) {
         Ok(()) => Some(true),
         Err(Ps3Error::AlreadyDecrypted) => Some(false),
         Err(_) => None,

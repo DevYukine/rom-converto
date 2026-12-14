@@ -430,6 +430,40 @@ fn info_on_ps3_chd_shows_title_and_title_id() {
 }
 
 #[test]
+fn info_on_ps3_chd_shows_root_files_and_that_it_is_decrypted() {
+    let dir = tempfile::tempdir().unwrap();
+    let iso = dir.path().join("game.iso");
+    let chd = dir.path().join("game.chd");
+    // The disc key proves a decrypted disc only from samples that read as
+    // plaintext, so the noise behind the file magics is zeroed.
+    let mut plain = build_plain_iso();
+    for lba in ENC_FIRST..=ENC_LAST {
+        let magic_len = match lba {
+            LIC_LBA => 8,
+            EBOOT_LBA => 4,
+            _ => 0,
+        };
+        let at = lba as usize * SECTOR;
+        plain[at + magic_len..at + SECTOR].fill(0);
+    }
+    fs::write(&iso, plain).unwrap();
+    let output = compress(&[], &iso, &chd);
+    assert!(output.status.success(), "{}", combined(&output));
+    write_dkey(&chd, &KEY);
+
+    let info = bin().arg("info").arg(&chd).output().unwrap();
+    assert!(info.status.success(), "{}", combined(&info));
+    let text = combined(&info);
+    assert!(text.contains("PS3_DISC.SFB"), "{text}");
+    assert!(text.contains("PS3_GAME/"), "{text}");
+    assert!(
+        text.lines()
+            .any(|l| l.trim_start().starts_with("Encryption:") && l.contains("decrypted")),
+        "{text}"
+    );
+}
+
+#[test]
 fn ps3_info_json_matches_info_json_plus_data_key() {
     let dir = tempfile::tempdir().unwrap();
     let iso = dir.path().join("game.iso");

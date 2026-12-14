@@ -19,6 +19,7 @@ use crate::keys::search::{find_files, read_capped, search_dirs};
 use crate::sony::ps3::embedded_keys::embedded_key;
 use crate::sony::ps3::error::{Ps3Error, Ps3Result};
 use crate::sony::ps3::region::Region;
+use crate::util::iso9660::SectorSource;
 
 /// The disc key list looked up in every search folder.
 const DISC_KEY_LIST: &str = "ps3_disc.keys";
@@ -103,7 +104,7 @@ pub(super) fn resolve_ps3_key(
     let samples = if skip_probe {
         None
     } else {
-        Some(super::encrypted_samples(disc, regions)?)
+        Some(super::encrypted_samples(&mut { disc }, regions)?)
     };
     let candidates = candidates(source, title_id(disc).as_deref())?;
     let found = match samples {
@@ -128,7 +129,7 @@ pub fn ps3_info_key(path: &Path, source: &Ps3KeySource) -> Ps3Result<Ps3Key> {
         Err(Ps3Error::InvalidRegionTable(_)) => Vec::new(),
         Err(err) => return Err(err),
     };
-    info_key(&file, &regions, source, title_id(&file).as_deref())
+    info_key(&mut &file, &regions, source, title_id(&file).as_deref())
 }
 
 /// The key `info` reports for `disc`, a disc with the encrypted `regions`
@@ -142,8 +143,8 @@ pub fn ps3_info_key(path: &Path, source: &Ps3KeySource) -> Ps3Result<Ps3Key> {
 /// [`Ps3Error::KeyNotInFile`] when no key in it fits,
 /// [`Ps3Error::KeyMissing`] when there is no candidate,
 /// [`Ps3Error::KeyMismatch`] when none fits, and I/O errors.
-pub(super) fn info_key(
-    disc: &File,
+pub(super) fn info_key<S: SectorSource>(
+    disc: &mut S,
     regions: &[Region],
     source: &Ps3KeySource,
     title_id: Option<&str>,

@@ -14,6 +14,7 @@ use crate::disc::chd::reader::cue_generator::parse_chd_track_metadata;
 use crate::disc::chd::reader::{chd_version, open_chd_sync};
 pub use crate::disc::laserdisc::vbi::{LdClvTime, LdDiscType};
 use crate::sony::DiscContent;
+use crate::sony::ps3::Ps3KeySource;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -184,6 +185,15 @@ pub struct ChdMetadataTagSummary {
 /// Returns an error if the file cannot be opened or is not a valid CHD of a
 /// supported format version.
 pub fn read_info(path: &Path) -> Result<ChdInfo> {
+    read_info_with_key(path, &Ps3KeySource::new(path, path, None))
+}
+
+/// [`read_info`] that probes a PS3 disc with the disc key `key` finds, as
+/// `info` on a PS3 ISO does.
+///
+/// # Errors
+/// Same as [`read_info`].
+pub fn read_info_with_key(path: &Path, key: &Ps3KeySource) -> Result<ChdInfo> {
     match chd_version(path).map_err(into_anyhow)? {
         5 => {
             let handle = open_chd_sync(path).map_err(into_anyhow)?;
@@ -192,11 +202,18 @@ pub fn read_info(path: &Path) -> Result<ChdInfo> {
                 &handle.metadata,
                 Some(&handle.metadata_tags),
                 path,
+                key,
             )
         }
         _ => {
             let chd = LegacyChd::open(path).map_err(into_anyhow)?;
-            add_metadata(legacy_header_info(chd.header()), chd.metadata(), None, path)
+            add_metadata(
+                legacy_header_info(chd.header()),
+                chd.metadata(),
+                None,
+                path,
+                key,
+            )
         }
     }
 }
@@ -208,6 +225,7 @@ fn add_metadata(
     metadata: &[ChdMetadataHeader],
     metadata_tags: Option<&[([u8; 4], u32)]>,
     path: &Path,
+    key: &Ps3KeySource,
 ) -> Result<ChdInfo> {
     info.physical_bytes = std::fs::metadata(path)?.len();
     info.compression_ratio = if info.logical_bytes > 0 {
@@ -241,7 +259,7 @@ fn add_metadata(
         track_metadata.map(|(tag, _)| tag),
         info.hard_disk.is_some(),
     );
-    info.content = crate::sony::chd_disc_content(path);
+    info.content = crate::sony::chd_disc_content(path, key);
     Ok(info)
 }
 

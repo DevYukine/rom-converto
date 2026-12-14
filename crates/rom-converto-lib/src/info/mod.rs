@@ -308,7 +308,12 @@ fn read_info_cancellable(
     }
     let kind = detect_console(path)?;
     match kind {
-        DetectedConsole::Chd => Ok(InfoResult::Chd(crate::disc::chd::info::read_info(path)?)),
+        DetectedConsole::Chd => {
+            let key = crate::sony::ps3::Ps3KeySource::new(basis, path, opts.key.clone());
+            Ok(InfoResult::Chd(crate::disc::chd::info::read_info_with_key(
+                path, &key,
+            )?))
+        }
         DetectedConsole::Cso => Ok(InfoResult::Cso(crate::cso::info::read_info(path)?)),
         DetectedConsole::Ctr => {
             let seeds = crate::nintendo::ctr::seed::SeedSource::new(basis, opts.seeddb.clone())?;
