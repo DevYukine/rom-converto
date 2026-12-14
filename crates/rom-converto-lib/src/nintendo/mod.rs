@@ -24,5 +24,6 @@ pub mod nx;
 pub mod nxar;
 pub mod rvl;
 pub mod shvc;
+pub mod tmd;
 pub mod vue;
 pub mod wup;

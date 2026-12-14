@@ -452,8 +452,9 @@ pub fn detect_console(path: &Path) -> Result<DetectedConsole> {
         .map(|s| s.to_ascii_lowercase());
 
     if path.is_dir() {
-        // Treat any directory input as Wii U (NUS or loadiine).
-        return Ok(DetectedConsole::Wup);
+        // An unrecognized folder still goes to the Wii U reader, whose
+        // error names the layouts it expected.
+        return Ok(detect_dir(path).unwrap_or(DetectedConsole::Wup));
     }
 
     match lower_ext.as_deref() {
@@ -493,6 +494,28 @@ pub fn detect_console(path: &Path) -> Result<DetectedConsole> {
         "could not detect console for path: {}",
         path.display()
     ))
+}
+
+/// The console of a title folder whose layout [`read_info`] reads, or
+/// `None` for any other folder. Only file names and one TMD header are
+/// read, so a folder walk can afford it.
+pub fn detect_dir(path: &Path) -> Option<DetectedConsole> {
+    use crate::nintendo::tmd::{Platform, tmd_platform};
+    use crate::nintendo::wup::nus::layout::{file_names, pick_nus_names};
+
+    let loadiine = ["meta/meta.xml", "code/app.xml", "code/cos.xml"]
+        .iter()
+        .all(|name| path.join(name).is_file());
+    if loadiine {
+        return Some(DetectedConsole::Wup);
+    }
+    let names = file_names(path).ok()?;
+    let tmd = pick_nus_names(&names)?.tmd;
+    // Wii and 3DS CDN folders hold a TMD under the same names.
+    match tmd_platform(&path.join(tmd)).ok()??.0 {
+        Platform::Wup => Some(DetectedConsole::Wup),
+        Platform::Ctr | Platform::Rvl => None,
+    }
 }
 
 /// A `.pkg` is either the legacy PSN package (`PKG`, PSP/PS3/Vita) or
@@ -1195,6 +1218,40 @@ mod tests {
             }
             _ => panic!("expected Retro variant"),
         }
+    }
+
+    #[test]
+    fn detect_dir_recognizes_wii_u_layouts_only() {
+        let other = tempfile::tempdir().unwrap();
+        std::fs::write(other.path().join("readme.txt"), b"x").unwrap();
+        assert_eq!(detect_dir(other.path()), None);
+        assert_eq!(detect_console(other.path()).unwrap(), DetectedConsole::Wup);
+
+        // An RSA-2048 TMD header: signature type, signature and padding,
+        // issuer and versions, then the title ID and later the version.
+        let tmd = |title_id: u64| {
+            let mut bytes = vec![0u8; 4 + 0x100 + 0x3C + 0x4C + 8 + 0x48 + 2];
+            bytes[..4].copy_from_slice(&0x0001_0004u32.to_be_bytes());
+            let at = 4 + 0x100 + 0x3C + 0x4C;
+            bytes[at..at + 8].copy_from_slice(&title_id.to_be_bytes());
+            bytes
+        };
+        let nus = tempfile::tempdir().unwrap();
+        std::fs::write(nus.path().join("title.tmd"), tmd(0x0005_0000_1010_2000)).unwrap();
+        assert_eq!(detect_dir(nus.path()), Some(DetectedConsole::Wup));
+        for title_id in [0x0004_0000_0003_0800, 0x0001_0001_4841_4141] {
+            let cdn = tempfile::tempdir().unwrap();
+            std::fs::write(cdn.path().join("tmd"), tmd(title_id)).unwrap();
+            assert_eq!(detect_dir(cdn.path()), None, "{title_id:016x}");
+        }
+
+        let loadiine = tempfile::tempdir().unwrap();
+        for name in ["meta/meta.xml", "code/app.xml", "code/cos.xml"] {
+            let file = loadiine.path().join(name);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, b"").unwrap();
+        }
+        assert_eq!(detect_dir(loadiine.path()), Some(DetectedConsole::Wup));
     }
 
     #[test]
