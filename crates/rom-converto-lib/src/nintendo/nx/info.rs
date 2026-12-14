@@ -441,8 +441,12 @@ fn try_full_info(
     keys_path: Option<&Path>,
     dirs: &[PathBuf],
 ) -> Result<Option<NxFullInfo>> {
-    let mut keys =
-        load_keyset(switch_keys(keys_path), dirs).with_context(|| "nx info: load prod.keys")?;
+    // Plaintext NCAs read without keys, so a keyset that does not load
+    // only matters once no CNMT reads without it.
+    let (mut keys, keys_err) = match load_keyset(switch_keys(keys_path), dirs) {
+        Ok(keys) => (keys, None),
+        Err(err) => (KeySet::default(), Some(err)),
+    };
     meta::merge_inline_tickets(path, listing, &mut keys);
 
     let file = Arc::new(File::open(path)?);
@@ -457,7 +461,10 @@ fn try_full_info(
         }
     }
     if cnmts.is_empty() {
-        return Ok(None);
+        return match keys_err {
+            Some(err) => Err(anyhow::Error::from(err).context("nx info: load prod.keys")),
+            None => Ok(None),
+        };
     }
 
     let primary_idx = pick_primary_cnmt(&cnmts);
@@ -963,5 +970,37 @@ mod tests {
             version: 1,
         };
         assert_eq!(related.title_id_hex, "01ABCDEF01234801");
+    }
+
+    #[test]
+    fn keyless_dnsp_reads_its_title_data() {
+        use crate::nintendo::nx::test_fixtures::{build_test_nsp, synthetic_keyset, titles};
+
+        let dir = tempfile::tempdir().unwrap();
+        let nsp = dir.path().join("game.nsp");
+        std::fs::write(&nsp, build_test_nsp(&titles::base_title())).unwrap();
+        let dnsp = dir.path().join("game.dnsp");
+        crate::nintendo::nx::decrypt_container(
+            &nsp,
+            &dnsp,
+            &synthetic_keyset(),
+            &crate::util::NoProgress,
+            None,
+        )
+        .unwrap();
+
+        // No keys file and no folder to search for one.
+        let full = read_info(&dnsp, None, &[])
+            .unwrap()
+            .full
+            .expect("full info");
+        assert_eq!(full.application_title_id, titles::APP);
+        assert_eq!(full.title_kind, CnmtTitleKind::Application);
+        assert_eq!(full.title_version, 0);
+        let control = full.control.expect("control");
+        assert_eq!(control.titles[0].name, "Game");
+        assert_eq!(control.display_version, "1.0.0");
+
+        assert!(read_info(&nsp, None, &[]).unwrap().full.is_none());
     }
 }

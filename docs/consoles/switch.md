@@ -381,7 +381,7 @@ Merge and split both take `-R`, `--max-depth`, and `--report`.
 
 Already decrypted NCAs are recognised by their plaintext header. That is either NxEmu's `DNCA` magic or [hactool](https://github.com/SciresM/hactool) `--plaintext` output, which keeps the `NCA3` magic.
 
-- `nx verify` and `nx info` read both as they are.
+- `nx verify` and `nx info` read both as they are. `info` shows the title data of a DNSP or DXCI without `prod.keys`.
 - `nx decrypt` turns an NSP of hactool plaintext NCAs into a DNSP by rewriting only the headers.
 - Compressing, merging, or splitting a decrypted container keeps its NCAs decrypted. That output is not a DNSP/DXCI, because the names and the gamecard magic stay as they are. Run `nx decrypt` on the encrypted original instead.
 
