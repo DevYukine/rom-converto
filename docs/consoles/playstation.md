@@ -9,6 +9,8 @@ rom-converto handles several PlayStation formats.
 
 For PS1 and PS2 discs as CHD, see [CD and DVD games to CHD](cd-dvd.md).
 
+`info` on a PS1 or PS2 disc, plain or inside a CHD or CSO, shows the region its serial prefix names. `SLUS` and `SCUS` are NTSC-U. `SLES`, `SCES`, `SLED` and `SCED` are PAL. `SLPS`, `SLPM` and `SCPS` are NTSC-J. Other prefixes show no region.
+
 | | |
 |---|---|
 | Recommended format | CSO for PSP ([PPSSPP](https://www.ppsspp.org/)). CHD for PS1, see [CD and DVD games to CHD](cd-dvd.md). A decrypted ISO for PS3, since no [RPCS3](https://rpcs3.net/) release loads CHD. See [Recommended formats](../formats.md#recommended-formats). |

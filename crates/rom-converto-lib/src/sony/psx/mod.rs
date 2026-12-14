@@ -23,6 +23,9 @@ pub struct PsxInfo {
     pub title_id: Option<String>,
     pub volume_id: Option<String>,
     pub version: Option<String>,
+    /// Region named by the serial prefix: `NTSC-U`, `PAL` or `NTSC-J`.
+    #[serde(default)]
+    pub region: Option<String>,
     pub total_sectors: u64,
     /// Logical size of the disc, not of the file or container it came in.
     pub size_bytes: u64,
@@ -33,11 +36,16 @@ pub(crate) fn read<S: SectorSource>(src: &mut S, volume: &Volume) -> io::Result<
     let cnf = String::from_utf8_lossy(&cnf);
     // PS2 boots through BOOT2, PS1 through BOOT; a disc carries one.
     let boot_executable = cnf_value(&cnf, "BOOT2").or_else(|| cnf_value(&cnf, "BOOT"));
+    let title_id = boot_executable.as_deref().and_then(normalize_title_id);
 
     Ok(PsxInfo {
         console: volume.kind.console_label().to_string(),
         media: volume.kind.media_label().to_string(),
-        title_id: boot_executable.as_deref().and_then(normalize_title_id),
+        region: title_id
+            .as_deref()
+            .and_then(region_from_serial)
+            .map(str::to_string),
+        title_id,
         boot_executable,
         volume_id: (!volume.volume_id.is_empty()).then(|| volume.volume_id.clone()),
         version: cnf_value(&cnf, "VER"),
@@ -71,9 +79,39 @@ fn normalize_title_id(boot: &str) -> Option<String> {
     shaped.then(|| format!("{}-{high}{low}", name.to_ascii_uppercase()))
 }
 
+/// Region of a normalized serial, read from its four-letter prefix. `None`
+/// for prefixes outside this table.
+fn region_from_serial(serial: &str) -> Option<&'static str> {
+    match serial.get(..4)? {
+        "SLUS" | "SCUS" => Some("NTSC-U"),
+        "SLES" | "SCES" | "SLED" | "SCED" => Some("PAL"),
+        "SLPS" | "SLPM" | "SCPS" => Some("NTSC-J"),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn serial_prefixes_name_their_region() {
+        for (serial, region) in [
+            ("SLUS-20312", Some("NTSC-U")),
+            ("SCUS-94301", Some("NTSC-U")),
+            ("SLES-50916", Some("PAL")),
+            ("SCES-50916", Some("PAL")),
+            ("SLED-00001", Some("PAL")),
+            ("SCED-00001", Some("PAL")),
+            ("SLPS-01567", Some("NTSC-J")),
+            ("SLPM-65001", Some("NTSC-J")),
+            ("SCPS-10001", Some("NTSC-J")),
+            ("SLKA-25001", None),
+            ("SL", None),
+        ] {
+            assert_eq!(region_from_serial(serial), region, "serial: {serial}");
+        }
+    }
 
     #[test]
     fn normalizes_boot_paths_to_title_ids() {

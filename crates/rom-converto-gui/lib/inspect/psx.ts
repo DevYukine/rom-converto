@@ -8,6 +8,6 @@ export const psx: KindModule<"psx"> = {
 	console: (info) => info.console,
 	format: () => "DISC",
 	media: (info) => info.media,
-	meta: (info) => [info.version && `v${info.version}`],
+	meta: (info) => [info.region, info.version && `v${info.version}`],
 	titleId: (info) => info.title_id ?? "",
 };

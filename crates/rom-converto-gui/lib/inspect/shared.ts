@@ -140,6 +140,7 @@ export function discContentRom(content: DiscContent): InspectField[] {
 		add(rom, "Title ID", content.title_id);
 		add(rom, "Content type", "Game");
 		add(rom, "Version", content.version);
+		add(rom, "Region", content.region);
 		add(rom, "Size", formatBytes(content.size_bytes));
 		add(rom, "Media", content.media);
 		add(rom, "Boot executable", content.boot_executable);

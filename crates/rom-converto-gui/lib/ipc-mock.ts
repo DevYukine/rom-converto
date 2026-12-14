@@ -811,6 +811,7 @@ const PLAYLIST_INFO = {
 				title_id: "SLUS-00001",
 				volume_id: "SAMPLE_DISC_1",
 				version: null,
+				region: "NTSC-U",
 				total_sectors: 300_000,
 				size_bytes: 614_400_000,
 			},

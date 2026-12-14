@@ -1040,7 +1040,11 @@ console: string,
 /**
  * Physical medium of the source disc, `"CD"` or `"DVD"`.
  */
-media: string, boot_executable: string | null, title_id: string | null, volume_id: string | null, version: string | null, total_sectors: number, 
+media: string, boot_executable: string | null, title_id: string | null, volume_id: string | null, version: string | null, 
+/**
+ * Region named by the serial prefix: `NTSC-U`, `PAL` or `NTSC-J`.
+ */
+region: string | null, total_sectors: number, 
 /**
  * Logical size of the disc, not of the file or container it came in.
  */

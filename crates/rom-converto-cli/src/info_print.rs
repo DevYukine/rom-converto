@@ -1462,6 +1462,9 @@ fn psx_rom_table(info: &rom_converto_lib::info::PsxInfo) -> KeyValueTable {
     if let Some(v) = &info.version {
         t.push("Version", v.clone());
     }
+    if let Some(v) = &info.region {
+        t.push("Region", v.clone());
+    }
     t.push("Sectors", format!("{}", info.total_sectors));
     t.push("Size", format!("{}", info.size_bytes));
     order_rom(&mut t);
@@ -3273,6 +3276,17 @@ mod tests {
         assert!(has_field(&out, "Title", "Test Game"));
         assert!(has_field(&out, "Title ID", "BLUS30001"));
         assert!(has_field(&out, "Format", "PS3 ISO"));
+    }
+
+    #[test]
+    fn render_psx_shows_the_region() {
+        let out = render_psx(&rom_converto_lib::info::PsxInfo {
+            console: "PS1".to_string(),
+            title_id: Some("SLPS-01567".to_string()),
+            region: Some("NTSC-J".to_string()),
+            ..Default::default()
+        });
+        assert!(has_field(&out, "Region", "NTSC-J"));
     }
 
     #[test]

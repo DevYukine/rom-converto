@@ -822,6 +822,20 @@ describe("buildInspectView pkg", () => {
 	});
 });
 
+describe("buildInspectView psx", () => {
+	it("shows the region named by the serial", () => {
+		const v = view({
+			kind: "psx",
+			console: "PS2",
+			media: "DVD",
+			title_id: "SLES-50916",
+			region: "PAL",
+			size_bytes: 2048,
+		});
+		expect(row(v.rom, "Region")).toBe("PAL");
+	});
+});
+
 describe("pkgPlatformBadge", () => {
 	it("badges a PSP pkg as PSP, not Vita", () => {
 		expect(pkgPlatformBadge("psp")).toBe("PSP");
