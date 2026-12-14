@@ -18,7 +18,8 @@ pub use error::{PsxPbpError, PsxPbpResult};
 #[cfg(test)]
 pub(crate) use disc::test_fixtures;
 
-use disc::{DiscImage, check_chd, read_chd_disc_id, read_playlist};
+use disc::{DiscImage, check_chd, read_chd_disc_id};
+pub(crate) use disc::{read_playlist, read_playlist_head};
 use format::{MAX_DISCS, MULTIDISC_TABLE_LEN, pops_multidisc_table};
 use writer::{Assets, Eboot, FAT32_MAX_FILE, SFO_TITLE_SLOT};
 

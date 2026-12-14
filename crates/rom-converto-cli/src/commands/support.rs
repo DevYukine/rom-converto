@@ -480,6 +480,14 @@ fn icon_file_name(info: &InfoResult) -> Option<(String, &'static str)> {
         InfoResult::Pkg(i) => (i.title_id.clone().unwrap_or_default(), "pkg-icon"),
         InfoResult::Ps4Pkg(i) => (i.title_id.clone().unwrap_or_default(), "ps4-pkg-icon"),
         InfoResult::Ps5Pkg(i) => (i.title_id.clone().unwrap_or_default(), "ps5-pkg-icon"),
+        // The display block takes its icon from the first entry that read.
+        InfoResult::Playlist(p) => {
+            return p
+                .entries
+                .iter()
+                .find_map(|e| e.info.as_deref())
+                .and_then(icon_file_name);
+        }
         InfoResult::Chd(ChdInfo { content, .. }) | InfoResult::Cso(CsoInfo { content, .. }) => {
             match content {
                 Some(DiscContent::Psp(i)) => (i.title_id.clone().unwrap_or_default(), "psp-icon"),

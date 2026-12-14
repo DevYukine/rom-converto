@@ -450,13 +450,13 @@ background: Image | null, };
  * fields plus a `display` key. `info --json`, the runner and the GUI emit
  * this shape.
  */
-export type InfoOutput = { display: InfoDisplay, } & ({ "kind": "chd" } & ChdInfo | { "kind": "cso" } & CsoInfo | { "kind": "ctr" } & CtrInfo | { "kind": "dol" } & DolInfo | { "kind": "rvl" } & RvlInfo | { "kind": "wup" } & WupInfo | { "kind": "nx" } & NxInfo | { "kind": "nx_firmware" } & NxFirmwareInfo | { "kind": "nup" } & NupInfo | { "kind": "nxar" } & NxarInfo | { "kind": "xbox" } & XisoInfo | { "kind": "xenon" } & ZarInfo | { "kind": "ps3" } & Ps3Info | { "kind": "psx" } & PsxInfo | { "kind": "psp" } & PspInfo | { "kind": "laser_disc" } & LdAviInfo | { "kind": "ntr" } & NtrInfo | { "kind": "retro" } & RetroInfo | { "kind": "pbp" } & PbpInfo | { "kind": "vpk" } & VpkInfo | { "kind": "pkg" } & PkgInfo | { "kind": "ps4_pkg" } & Ps4PkgInfo | { "kind": "ps5_pkg" } & Ps5PkgInfo | { "kind": "disc" } & DiscImageInfo);
+export type InfoOutput = { display: InfoDisplay, } & ({ "kind": "chd" } & ChdInfo | { "kind": "cso" } & CsoInfo | { "kind": "ctr" } & CtrInfo | { "kind": "dol" } & DolInfo | { "kind": "rvl" } & RvlInfo | { "kind": "wup" } & WupInfo | { "kind": "nx" } & NxInfo | { "kind": "nx_firmware" } & NxFirmwareInfo | { "kind": "nup" } & NupInfo | { "kind": "nxar" } & NxarInfo | { "kind": "xbox" } & XisoInfo | { "kind": "xenon" } & ZarInfo | { "kind": "ps3" } & Ps3Info | { "kind": "psx" } & PsxInfo | { "kind": "psp" } & PspInfo | { "kind": "laser_disc" } & LdAviInfo | { "kind": "ntr" } & NtrInfo | { "kind": "retro" } & RetroInfo | { "kind": "pbp" } & PbpInfo | { "kind": "vpk" } & VpkInfo | { "kind": "pkg" } & PkgInfo | { "kind": "ps4_pkg" } & Ps4PkgInfo | { "kind": "ps5_pkg" } & Ps5PkgInfo | { "kind": "disc" } & DiscImageInfo | { "kind": "playlist" } & PlaylistInfo);
 
 /**
  * Per-console metadata read by [`read_info`], tagged with a `kind`
  * field on the wire.
  */
-export type InfoResult = { "kind": "chd" } & ChdInfo | { "kind": "cso" } & CsoInfo | { "kind": "ctr" } & CtrInfo | { "kind": "dol" } & DolInfo | { "kind": "rvl" } & RvlInfo | { "kind": "wup" } & WupInfo | { "kind": "nx" } & NxInfo | { "kind": "nx_firmware" } & NxFirmwareInfo | { "kind": "nup" } & NupInfo | { "kind": "nxar" } & NxarInfo | { "kind": "xbox" } & XisoInfo | { "kind": "xenon" } & ZarInfo | { "kind": "ps3" } & Ps3Info | { "kind": "psx" } & PsxInfo | { "kind": "psp" } & PspInfo | { "kind": "laser_disc" } & LdAviInfo | { "kind": "ntr" } & NtrInfo | { "kind": "retro" } & RetroInfo | { "kind": "pbp" } & PbpInfo | { "kind": "vpk" } & VpkInfo | { "kind": "pkg" } & PkgInfo | { "kind": "ps4_pkg" } & Ps4PkgInfo | { "kind": "ps5_pkg" } & Ps5PkgInfo | { "kind": "disc" } & DiscImageInfo;
+export type InfoResult = { "kind": "chd" } & ChdInfo | { "kind": "cso" } & CsoInfo | { "kind": "ctr" } & CtrInfo | { "kind": "dol" } & DolInfo | { "kind": "rvl" } & RvlInfo | { "kind": "wup" } & WupInfo | { "kind": "nx" } & NxInfo | { "kind": "nx_firmware" } & NxFirmwareInfo | { "kind": "nup" } & NupInfo | { "kind": "nxar" } & NxarInfo | { "kind": "xbox" } & XisoInfo | { "kind": "xenon" } & ZarInfo | { "kind": "ps3" } & Ps3Info | { "kind": "psx" } & PsxInfo | { "kind": "psp" } & PspInfo | { "kind": "laser_disc" } & LdAviInfo | { "kind": "ntr" } & NtrInfo | { "kind": "retro" } & RetroInfo | { "kind": "pbp" } & PbpInfo | { "kind": "vpk" } & VpkInfo | { "kind": "pkg" } & PkgInfo | { "kind": "ps4_pkg" } & Ps4PkgInfo | { "kind": "ps5_pkg" } & Ps5PkgInfo | { "kind": "disc" } & DiscImageInfo | { "kind": "playlist" } & PlaylistInfo;
 
 /**
  * The identification fields of an ISO9660 primary volume descriptor.
@@ -834,6 +834,29 @@ meta_ids: Array<number>, };
  * PSX/PSP-style codes.
  */
 export type PkgPlatform = "ps3" | "psp" | "vita";
+
+/**
+ * One playlist entry and what reading it gave.
+ */
+export type PlaylistEntry = { 
+/**
+ * The entry as listed, relative to the playlist's folder unless absolute.
+ */
+path: string, 
+/**
+ * `None` when the entry could not be read; [`PlaylistEntry::error`]
+ * says why.
+ */
+info: InfoResult | null, error: string | null, };
+
+/**
+ * The entries of an `.m3u` playlist, in order.
+ */
+export type PlaylistInfo = { entries: Array<PlaylistEntry>, 
+/**
+ * True when the playlist lists more than [`MAX_PLAYLIST_ENTRIES`].
+ */
+truncated: boolean, };
 
 /**
  * Summary of a PS3 disc's region table and plaintext `PARAM.SFO`/

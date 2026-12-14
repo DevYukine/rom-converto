@@ -351,7 +351,7 @@ rom-converto psx to-pbp <INPUT> [OUTPUT] [--compression deflate|stored] [--title
 
 **Notes**
 
-- `INPUT` is a `.cue` with raw 2352-byte sectors, a CD-mode `.chd`, or an `.m3u` playlist of either. A playlist entry is relative to the playlist's folder (`..` included) or an absolute path.
+- `INPUT` is a `.cue` with raw 2352-byte sectors, a CD-mode `.chd`, or an `.m3u` playlist of either. A playlist entry is relative to the playlist's folder (`..` included) or an absolute path. A playlist over 1 MiB is refused.
 - A cue or CHD may sit inside an archive. A playlist may not, since only one member and a cue sheet's tracks are extracted from an archive.
 - It writes one game folder per EBOOT, named after the disc ID, into the folder `OUTPUT` (default `<INPUT>_psp` next to the input). Copy those folders into `PSP/GAME` on the Memory Stick, or pass `PSP/GAME` as `OUTPUT` to write there directly.
 - An `OUTPUT` ending in `.pbp` that is not a folder is written as that one file, for a tool that places the EBOOT itself. The PSP only runs it as `EBOOT.PBP` in a folder of its own. A set that needs one EBOOT per disc is refused for an output file. The error says why: more than 5 discs, no multi-disc table (it names the key to add), or over 4 GiB.

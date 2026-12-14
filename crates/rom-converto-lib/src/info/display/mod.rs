@@ -72,6 +72,13 @@ impl InfoResult {
             InfoResult::Chd(info) => disc(&info.content),
             InfoResult::Cso(info) => disc(&info.content),
             InfoResult::Retro(info) => retro(&info.details),
+            // The first entry that read stands for the playlist's game.
+            InfoResult::Playlist(info) => info
+                .entries
+                .iter()
+                .find_map(|e| e.info.as_deref())
+                .map(InfoResult::display)
+                .unwrap_or_default(),
             InfoResult::Psx(_)
             | InfoResult::NxFirmware(_)
             | InfoResult::LaserDisc(_)

@@ -1159,6 +1159,7 @@ pub(super) fn classify(
         | DetectedConsole::Pkg
         | DetectedConsole::Ps4Pkg
         | DetectedConsole::Ps5Pkg => Ok(Action::Copy),
+        DetectedConsole::Playlist => Err("unrecognized"),
     }
 }
 
@@ -1617,6 +1618,10 @@ mod tests {
         assert_eq!(
             classify(DetectedConsole::Nxar, None, &path("nx"), &opts),
             Err("unsupported")
+        );
+        assert_eq!(
+            classify(DetectedConsole::Playlist, None, &path("m3u"), &opts),
+            Err("unrecognized")
         );
         assert_eq!(
             classify(DetectedConsole::Ntr, None, &path("nds"), &opts),

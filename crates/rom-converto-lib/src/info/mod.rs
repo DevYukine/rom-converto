@@ -37,6 +37,7 @@ pub use crate::nintendo::nx::info::NxInfo;
 pub use crate::nintendo::nxar::info::NxarInfo;
 pub use crate::nintendo::rvl::info::RvlInfo;
 pub use crate::nintendo::wup::info::WupInfo;
+pub use crate::playlist::info::PlaylistInfo;
 pub use crate::sony::ps3::Ps3Info;
 pub use crate::sony::ps4::Ps4PkgInfo;
 pub use crate::sony::ps5::Ps5PkgInfo;
@@ -79,6 +80,7 @@ pub enum InfoResult {
     Ps5Pkg(Ps5PkgInfo),
     /// A cue sheet or ISO no console reader claims.
     Disc(DiscImageInfo),
+    Playlist(PlaylistInfo),
 }
 
 /// Normalized content category shared by every console that distinguishes
@@ -387,6 +389,9 @@ fn read_info_cancellable(
         DetectedConsole::Ps4Pkg => Ok(InfoResult::Ps4Pkg(crate::sony::ps4::pkg::read_info(path)?)),
         DetectedConsole::Ps5Pkg => Ok(InfoResult::Ps5Pkg(crate::sony::ps5::pkg::read_info(path)?)),
         DetectedConsole::Disc => Ok(InfoResult::Disc(crate::disc::info::read_info(path)?)),
+        DetectedConsole::Playlist => Ok(InfoResult::Playlist(crate::playlist::info::read_info(
+            path, opts, cancel,
+        )?)),
     }
 }
 
@@ -425,13 +430,15 @@ pub enum DetectedConsole {
     Ps5Pkg,
     /// A cue sheet or ISO of a disc no console reader claims.
     Disc,
+    Playlist,
 }
 
 /// The constant folder label for a detected console, shared by output-path
 /// templating and the `organize` runner's fallback naming so both spell each
 /// system the same way. Returns `None` for [`DetectedConsole::Psx`] and
 /// [`DetectedConsole::Retro`], whose labels depend on parsed metadata, and
-/// for [`DetectedConsole::Disc`], which names no console.
+/// for [`DetectedConsole::Disc`], which names no console, and for
+/// [`DetectedConsole::Playlist`], whose entries may be any console.
 pub fn console_label(kind: DetectedConsole) -> Option<&'static str> {
     match kind {
         DetectedConsole::Chd => Some("CHD"),
@@ -450,7 +457,10 @@ pub fn console_label(kind: DetectedConsole) -> Option<&'static str> {
         DetectedConsole::Vpk | DetectedConsole::Pkg => Some("Vita"),
         DetectedConsole::Ps4Pkg => Some("PS4"),
         DetectedConsole::Ps5Pkg => Some("PS5"),
-        DetectedConsole::Psx | DetectedConsole::Retro | DetectedConsole::Disc => None,
+        DetectedConsole::Psx
+        | DetectedConsole::Retro
+        | DetectedConsole::Disc
+        | DetectedConsole::Playlist => None,
     }
 }
 
@@ -494,6 +504,8 @@ pub fn detect_console(path: &Path) -> Result<DetectedConsole> {
         Some("pbp") => return Ok(DetectedConsole::Pbp),
         Some("vpk") => return Ok(DetectedConsole::Vpk),
         Some("pkg") => return sniff_pkg(path),
+        // A sheet of other images, so it stays out of SUPPORTED_INFO_EXTENSIONS.
+        Some("m3u") => return Ok(DetectedConsole::Playlist),
         Some("ngc") => return sniff_ngc(path),
         Some("iso") | Some("rvz") => return sniff_disc_magic(path),
         Some(ext) if retro::RETRO_EXTENSIONS.contains(&ext) => {
@@ -805,6 +817,41 @@ mod tests {
     fn detect_chd_by_extension() {
         let r = detect_console(Path::new("/tmp/disc.chd")).unwrap();
         assert_eq!(r, DetectedConsole::Chd);
+    }
+
+    #[test]
+    fn detect_m3u_as_a_playlist_outside_the_supported_extensions() {
+        for name in ["game.m3u", "GAME.M3U"] {
+            let r = detect_console(Path::new("/tmp").join(name).as_path()).unwrap();
+            assert_eq!(r, DetectedConsole::Playlist, "{name}");
+        }
+        assert!(!SUPPORTED_INFO_EXTENSIONS.contains(&"m3u"));
+        assert_eq!(console_label(DetectedConsole::Playlist), None);
+    }
+
+    #[test]
+    fn info_on_an_m3u_lists_its_discs() {
+        use crate::sony::psx::pbp::test_fixtures::{ps1_data_track, write_disc};
+
+        let dir = tempfile::tempdir().unwrap();
+        write_disc(dir.path(), "a", &ps1_data_track("SLUS_999.98", 40));
+        write_disc(dir.path(), "b", &ps1_data_track("SLUS_999.97", 40));
+        let m3u = dir.path().join("game.m3u");
+        std::fs::write(&m3u, "a.cue\nb.cue\n").unwrap();
+
+        let info = read_input_info(&m3u, &InfoOptions::default(), &CancelToken::new()).unwrap();
+        let InfoResult::Playlist(playlist) = info else {
+            panic!("expected a playlist, got {info:?}");
+        };
+        let ids: Vec<Option<&str>> = playlist
+            .entries
+            .iter()
+            .map(|e| match e.info.as_deref() {
+                Some(InfoResult::Psx(psx)) => psx.title_id.as_deref(),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ids, [Some("SLUS-99998"), Some("SLUS-99997")]);
     }
 
     #[test]

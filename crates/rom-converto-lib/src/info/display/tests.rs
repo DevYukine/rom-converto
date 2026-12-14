@@ -713,3 +713,34 @@ async fn runner_info_op_response_carries_the_display_title() {
     assert_eq!(value["data"]["kind"], "pbp", "{value}");
     assert_eq!(value["data"]["display"]["title"], "Display Test", "{value}");
 }
+
+#[test]
+fn playlist_shows_its_first_readable_entry() {
+    use crate::playlist::info::{PlaylistEntry, PlaylistInfo};
+
+    let entry = |info: Option<InfoResult>| PlaylistEntry {
+        path: "disc.iso".to_string(),
+        error: info.is_none().then(|| "missing".to_string()),
+        info: info.map(Box::new),
+    };
+    let psp = InfoResult::Psp(PspInfo {
+        title: Some("Disc Title".to_string()),
+        icon: Some(image(144, 80)),
+        ..Default::default()
+    });
+    let info = InfoResult::Playlist(PlaylistInfo {
+        entries: vec![entry(None), entry(Some(psp))],
+        truncated: false,
+    });
+
+    let d = info.display();
+    assert_eq!(d.title.as_deref(), Some("Disc Title"));
+    assert_eq!(size(&d.icon), Some((144, 80)));
+    assert_empty(
+        &InfoResult::Playlist(PlaylistInfo {
+            entries: vec![entry(None)],
+            truncated: false,
+        })
+        .display(),
+    );
+}

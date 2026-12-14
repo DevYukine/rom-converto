@@ -370,6 +370,8 @@ A Switch firmware folder, firmware `.zip`, or firmware `.dnsp` shows its version
 
 `chd info` and `cso info` probe an inner PS1, PS2, PSP, or PS3 disc when possible. A failed probe does not hide the outer container details.
 
+The generic `info` on an `.m3u` playlist reads each listed entry and shows its info, or why it failed. It reads the first 32 entries and says when there are more. A playlist over 1 MiB is refused. An entry outside the playlist's folder (an absolute path or one that climbs with `..`) and a playlist inside a playlist are listed but not read. Key files are looked up beside each entry. `--batch` skips `.m3u` files, since the discs they list are read on their own. The `display` block and `--save-icon` take the first entry that reads.
+
 #### JSON output
 
 Every info object keeps `kind` and the fields of its own format. It also has a `display` object with the same five keys for every console, so a script needs no per-console code. A key is `null` when the format carries nothing for it.

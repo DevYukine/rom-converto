@@ -99,7 +99,12 @@ pub fn print(result: &InfoResult, json: bool) -> Result<()> {
         println!("{}", serde_json::to_string_pretty(&output)?);
         return Ok(());
     }
-    let rendered = match result {
+    print!("{}", render(result));
+    Ok(())
+}
+
+fn render(result: &InfoResult) -> String {
+    match result {
         InfoResult::Chd(info) => render_chd(info),
         InfoResult::Cso(info) => render_cso(info),
         InfoResult::Ctr(info) => render_ctr(info),
@@ -124,9 +129,36 @@ pub fn print(result: &InfoResult, json: bool) -> Result<()> {
         InfoResult::Ps4Pkg(info) => render_ps4_pkg(info),
         InfoResult::Ps5Pkg(info) => render_ps5_pkg(info),
         InfoResult::Disc(info) => render_disc(info),
-    };
-    print!("{}", rendered);
-    Ok(())
+        InfoResult::Playlist(info) => render_playlist(info),
+    }
+}
+
+fn render_playlist(info: &rom_converto_lib::info::PlaylistInfo) -> String {
+    let mut c = KeyValueTable::new();
+    c.push("Format", "M3U playlist");
+    c.push(
+        "Entries",
+        if info.truncated {
+            format!("{} read, more not read", info.entries.len())
+        } else {
+            format!("{}", info.entries.len())
+        },
+    );
+
+    let mut out = String::new();
+    section(&mut out, "Container", &c);
+    for (n, entry) in info.entries.iter().enumerate() {
+        let body = match (&entry.info, &entry.error) {
+            (Some(inner), _) => render(inner),
+            (None, error) => format!("Error: {}\n", error.as_deref().unwrap_or("unreadable")),
+        };
+        nested(
+            &mut out,
+            &format!("Entry {}: {}", n + 1, entry.path),
+            body.trim_end(),
+        );
+    }
+    out
 }
 
 fn render_cso(info: &rom_converto_lib::info::CsoInfo) -> String {
@@ -3232,6 +3264,36 @@ mod tests {
         assert!(has_field(&out, "Title", "Test Game"));
         assert!(has_field(&out, "Title ID", "BLUS30001"));
         assert!(has_field(&out, "Format", "PS3 ISO"));
+    }
+
+    #[test]
+    fn render_playlist_lists_each_entry_with_its_info_or_error() {
+        use rom_converto_lib::playlist::info::{PlaylistEntry, PlaylistInfo};
+
+        let disc = |serial: &str| rom_converto_lib::info::PsxInfo {
+            console: "PS1".to_string(),
+            title_id: Some(serial.to_string()),
+            ..Default::default()
+        };
+        let entry = |path: &str, info: Option<InfoResult>, error: Option<&str>| PlaylistEntry {
+            path: path.to_string(),
+            info: info.map(Box::new),
+            error: error.map(str::to_string),
+        };
+        let out = render_playlist(&PlaylistInfo {
+            entries: vec![
+                entry("a.cue", Some(InfoResult::Psx(disc("SLUS-99998"))), None),
+                entry("b.cue", Some(InfoResult::Psx(disc("SLUS-99997"))), None),
+                entry("c.cue", None, Some("cannot read c.cue")),
+            ],
+            truncated: false,
+        });
+        assert!(has_field(&out, "Entries", "3"));
+        assert!(out.contains("Entry 1: a.cue:"), "{out}");
+        assert!(has_field(&out, "Title ID", "SLUS-99998"));
+        assert!(has_field(&out, "Title ID", "SLUS-99997"));
+        assert!(out.contains("Entry 3: c.cue:"), "{out}");
+        assert!(has_field(&out, "Error", "cannot read c.cue"));
     }
 
     #[test]

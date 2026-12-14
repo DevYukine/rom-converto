@@ -795,6 +795,30 @@ const DISC_INFO = {
 	display: { title: null, publisher: null, description: null, icon: null, background: null },
 };
 
+const PLAYLIST_INFO = {
+	kind: "playlist",
+	entries: [
+		{
+			path: "Sample Game (Disc 1).cue",
+			info: {
+				kind: "psx",
+				console: "PS1",
+				media: "CD",
+				boot_executable: "cdrom:\\SLUS_000.01;1",
+				title_id: "SLUS-00001",
+				volume_id: "SAMPLE_DISC_1",
+				version: null,
+				total_sectors: 300_000,
+				size_bytes: 614_400_000,
+			},
+			error: null,
+		},
+		{ path: "Sample Game (Disc 2).cue", info: null, error: "cannot read Sample Game (Disc 2).bin" },
+	],
+	truncated: false,
+	display: { title: null, publisher: null, description: null, icon: null, background: null },
+};
+
 const INFO_SAMPLES: Record<string, unknown> = {
 	nx: NX_INFO,
 	nx_firmware: NX_FIRMWARE_INFO,
@@ -817,6 +841,7 @@ const INFO_SAMPLES: Record<string, unknown> = {
 	ps4_pkg: PS4_PKG_INFO,
 	ps5_pkg: PS5_PKG_INFO,
 	disc: DISC_INFO,
+	playlist: PLAYLIST_INFO,
 };
 
 function infoKindFor(path: string): string {
@@ -839,6 +864,7 @@ function infoKindFor(path: string): string {
 	if (["vpk"].includes(e)) return "vpk";
 	if (["pkg"].includes(e)) return "pkg";
 	if (["cue", "iso"].includes(e)) return "disc";
+	if (e === "m3u") return "playlist";
 	if (
 		[
 			"nes", "sfc", "smc", "z64", "n64", "v64", "gb", "gbc", "gba", "md", "gen", "smd", "32x", "sms", "gg", "vb", "ws",

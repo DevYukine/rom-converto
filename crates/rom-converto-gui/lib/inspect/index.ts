@@ -11,6 +11,7 @@ import { nxFirmware } from "./nx-firmware";
 import { nxar } from "./nxar";
 import { pbp } from "./pbp";
 import { pkg } from "./pkg";
+import { playlist } from "./playlist";
 import { ps3 } from "./ps3";
 import { ps4Pkg } from "./ps4-pkg";
 import { ps5Pkg } from "./ps5-pkg";
@@ -51,4 +52,5 @@ export const kindModules: { [K in InfoKind]: KindModule<K> } = {
 	vpk,
 	pkg,
 	disc,
+	playlist,
 };

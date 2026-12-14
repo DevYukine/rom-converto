@@ -145,6 +145,18 @@ const fixtures: Partial<{ [K in InfoKind]: InfoOf<K> }> = {
 		tracks: [],
 		volume: null,
 	}),
+	playlist: fixture({
+		kind: "playlist",
+		entries: [
+			{
+				path: "game (Disc 1).cue",
+				info: { kind: "psx", console: "PS1", title_id: "SLUS-00001", volume_id: null, size_bytes: 2048 } as never,
+				error: null,
+			},
+			{ path: "game (Disc 2).cue", info: null, error: "missing" },
+		],
+		truncated: false,
+	}),
 	ps5_pkg: fixture({
 		kind: "ps5_pkg",
 		title: "TEST PS5 GAME",
@@ -289,5 +301,19 @@ describe("discContentRom", () => {
 				{ label: "Region", value: "Europe" },
 			]),
 		);
+	});
+});
+
+describe("playlist", () => {
+	it("lists each entry with the console and title of its own kind", () => {
+		const info = fixtures.playlist!;
+		const mod = kindModules.playlist;
+		expect(mod.build(info).innerFiles).toEqual([
+			{ name: "game (Disc 1).cue", detail: "PS1 · SLUS-00001" },
+			{ name: "game (Disc 2).cue", detail: "missing" },
+		]);
+		expect(mod.title(info)).toBe("SLUS-00001");
+		expect(mod.console(info)).toBe("PS1");
+		expect(mod.size(info)).toBe(2048);
 	});
 });

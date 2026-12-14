@@ -344,20 +344,38 @@ impl DiscId {
     }
 }
 
+/// Largest `.m3u` read, so an oversized file cannot fill memory.
+const MAX_PLAYLIST_BYTES: u64 = 1 << 20;
+
 /// Reads the discs an `.m3u` playlist lists, in order. A relative entry,
 /// `..` included, is relative to the playlist's folder; an absolute one is
 /// kept as it is.
 pub(crate) fn read_playlist(path: &Path) -> PsxPbpResult<Vec<PathBuf>> {
-    let text = std::fs::read_to_string(path).map_err(cannot_read(path))?;
-    let folder = path.parent().unwrap_or(Path::new("."));
-    let mut discs = Vec::new();
-    for line in text.trim_start_matches('\u{feff}').lines() {
-        let entry = line.trim();
-        if entry.is_empty() || entry.starts_with('#') {
-            continue;
-        }
-        discs.push(folder.join(entry));
+    read_playlist_head(path, usize::MAX)
+}
+
+/// [`read_playlist`], keeping only the first `max` discs. A playlist over
+/// [`MAX_PLAYLIST_BYTES`] is refused.
+pub(crate) fn read_playlist_head(path: &Path, max: usize) -> PsxPbpResult<Vec<PathBuf>> {
+    let mut bytes = Vec::new();
+    File::open(path)
+        .and_then(|file| file.take(MAX_PLAYLIST_BYTES + 1).read_to_end(&mut bytes))
+        .map_err(cannot_read(path))?;
+    if bytes.len() as u64 > MAX_PLAYLIST_BYTES {
+        return Err(cannot_read(path)(anyhow::anyhow!(
+            "the playlist is larger than {MAX_PLAYLIST_BYTES} bytes"
+        )));
     }
+    let text = String::from_utf8(bytes).map_err(cannot_read(path))?;
+    let folder = path.parent().unwrap_or(Path::new("."));
+    let discs: Vec<PathBuf> = text
+        .trim_start_matches('\u{feff}')
+        .lines()
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty() && !entry.starts_with('#'))
+        .take(max)
+        .map(|entry| folder.join(entry))
+        .collect();
     if discs.is_empty() {
         return Err(PsxPbpError::EmptyPlaylist(path.to_path_buf()));
     }
@@ -759,5 +777,21 @@ mod tests {
             read_playlist(&m3u),
             Err(PsxPbpError::EmptyPlaylist(_))
         ));
+    }
+
+    #[test]
+    fn playlist_reads_are_capped_in_bytes_and_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let m3u = dir.path().join("game.m3u");
+        std::fs::write(&m3u, "a.cue\nb.cue\nc.cue\n").unwrap();
+        assert_eq!(
+            read_playlist_head(&m3u, 2).unwrap(),
+            vec![dir.path().join("a.cue"), dir.path().join("b.cue")]
+        );
+
+        let comment = "#".repeat(MAX_PLAYLIST_BYTES as usize);
+        std::fs::write(&m3u, format!("a.cue\n{comment}\n")).unwrap();
+        let err = read_playlist(&m3u).unwrap_err().to_string();
+        assert!(err.contains("larger than"), "{err}");
     }
 }

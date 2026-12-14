@@ -355,6 +355,8 @@ impl TemplateTokens {
                 tokens.content_type = kind_name(p.content_kind);
                 tokens.content_id = non_empty(p.content_id.clone());
             }
+            // A playlist carries no title data of its own.
+            InfoResult::Playlist(_) => {}
             // Cartridge-era and Sega disc systems carry their console label on
             // the RetroDetails variant, and none of them is a conversion
             // target, so only the header version is derived besides it.
