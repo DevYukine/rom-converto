@@ -89,10 +89,19 @@ fps: string, width: number,
  */
 height: number, interlaced: boolean, channels: number, sample_rate: number, 
 /**
- * Field/frame count: `AVLD` record count when present, else
+ * Field count: `AVLD` record count when present, else
  * `logical_bytes` divided by hunk size (one field per hunk).
  */
 frame_count: number, 
+/**
+ * Frame rate of the source video: the field rate, halved when
+ * interlaced. Matches the AVI's `fps`.
+ */
+frame_rate: number, 
+/**
+ * Running time: the field count over the field rate.
+ */
+duration_seconds: number, 
 /**
  * VBI statistics decoded from the `AVLD` tag, when present.
  */

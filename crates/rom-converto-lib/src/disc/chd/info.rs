@@ -137,9 +137,16 @@ pub struct ChdLdInfo {
     pub interlaced: bool,
     pub channels: u32,
     pub sample_rate: u32,
-    /// Field/frame count: `AVLD` record count when present, else
+    /// Field count: `AVLD` record count when present, else
     /// `logical_bytes` divided by hunk size (one field per hunk).
     pub frame_count: u32,
+    /// Frame rate of the source video: the field rate, halved when
+    /// interlaced. Matches the AVI's `fps`.
+    #[serde(default)]
+    pub frame_rate: f64,
+    /// Running time: the field count over the field rate.
+    #[serde(default)]
+    pub duration_seconds: f64,
     /// VBI statistics decoded from the `AVLD` tag, when present.
     pub vbi: Option<ChdLdVbiInfo>,
 }
@@ -389,6 +396,7 @@ fn extract_ld_info(
 ) -> Option<ChdLdInfo> {
     let avav = metadata.iter().find(|m| m.tag == CHD_METADATA_TAG_AVAV)?;
     let (fps, width, height, interlaced, channels, sample_rate) = parse_av_metadata(&avav.data)?;
+    let field_rate: f64 = fps.parse().ok()?;
 
     let avld = metadata
         .iter()
@@ -412,6 +420,13 @@ fn extract_ld_info(
         ),
     };
 
+    // A crafted `FPS:0.000000` must not put a non-finite duration in the JSON.
+    let duration_seconds = if field_rate > 0.0 {
+        f64::from(frame_count) / field_rate
+    } else {
+        0.0
+    };
+
     Some(ChdLdInfo {
         fps,
         width,
@@ -420,6 +435,12 @@ fn extract_ld_info(
         channels,
         sample_rate,
         frame_count,
+        frame_rate: if interlaced {
+            field_rate / 2.0
+        } else {
+            field_rate
+        },
+        duration_seconds,
         vbi,
     })
 }
@@ -460,11 +481,14 @@ fn parse_av_metadata(data: &[u8]) -> Option<(String, u32, u32, bool, u32, u32)> 
 }
 
 /// Validates an `FPS:%d.%06d` value (integer part plus exactly six fraction
-/// digits) and returns it verbatim.
+/// digits) and returns it verbatim. The writer formats a `u32` rate times a
+/// million, so the integer part has at most four digits. The cap also keeps
+/// a crafted rate from parsing to infinity.
 fn parse_fps(value: &str) -> Option<String> {
     let (int_part, frac_part) = value.split_once('.')?;
     let all_digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-    if !all_digits(int_part) || frac_part.len() != 6 || !all_digits(frac_part) {
+    if !all_digits(int_part) || int_part.len() > 4 || frac_part.len() != 6 || !all_digits(frac_part)
+    {
         return None;
     }
     Some(value.to_string())
@@ -629,6 +653,8 @@ mod tests {
 
         let ld = extract_ld_info(&metadata, 4096 * 25, 4096).expect("ld info");
         assert_eq!(ld.fps, "59.940058");
+        assert!((ld.frame_rate - 29.970029).abs() < 1e-9);
+        assert!((ld.duration_seconds - 25.0 / 59.940058).abs() < 1e-9);
         assert_eq!(ld.width, 720);
         assert_eq!(ld.height, 262);
         assert!(ld.interlaced);
@@ -646,6 +672,7 @@ mod tests {
 
         let ld = extract_ld_info(&metadata, 4096 * 5, 4096).expect("ld info");
         assert_eq!(ld.fps, "29.970029");
+        assert!((ld.frame_rate - 29.970029).abs() < 1e-9);
         assert_eq!(ld.width, 640);
         assert_eq!(ld.height, 480);
         assert!(!ld.interlaced);
@@ -744,6 +771,25 @@ mod tests {
     }
 
     #[test]
+    fn ld_info_none_for_an_oversized_fps() {
+        // 309 integer digits parse to an infinite f64.
+        let fps = format!("1{}.000000", "0".repeat(308));
+        let metadata = [avav_metadata(&format!(
+            "FPS:{fps} WIDTH:640 HEIGHT:480 INTERLACED:0 CHANNELS:2 SAMPLERATE:44100"
+        ))];
+        assert!(extract_ld_info(&metadata, 4096 * 10, 4096).is_none());
+        let metadata = [avav_metadata(
+            "FPS:10000.000000 WIDTH:640 HEIGHT:480 INTERLACED:0 CHANNELS:2 SAMPLERATE:44100",
+        )];
+        assert!(extract_ld_info(&metadata, 4096 * 10, 4096).is_none());
+        let metadata = [avav_metadata(
+            "FPS:4294.967295 WIDTH:640 HEIGHT:480 INTERLACED:0 CHANNELS:2 SAMPLERATE:44100",
+        )];
+        let ld = extract_ld_info(&metadata, 4096 * 10, 4096).expect("largest u32 rate");
+        assert!(ld.frame_rate.is_finite());
+    }
+
+    #[test]
     fn media_follows_the_legacy_gd_rom_and_cd_toc_tags() {
         let entry = |tag, text: &str| ChdMetadataHeader {
             tag,
@@ -777,6 +823,64 @@ mod tests {
         let ld = [avld_metadata(Vec::new())];
         assert_eq!(extract_media(&ld, None, false), Some(ChdMedia::LaserDisc));
         assert_eq!(extract_media(&[], None, false), None);
+    }
+
+    /// A LaserDisc CHD reports the field count, frame rate and running time
+    /// of the AVI it was made from.
+    #[tokio::test]
+    async fn ld_chd_matches_the_timing_of_its_avi() {
+        use crate::disc::chd::{ChdOptions, convert_avi_to_chd};
+        use crate::disc::laserdisc::avi::test_fixtures::{AviSpec, build_avi, pattern_frame};
+        use crate::util::{CancelToken, NoProgress};
+
+        // NTSC timing and a frame tall enough to count as interlaced.
+        let frames: Vec<Vec<u8>> = (0..6).map(|i| pattern_frame(16, 480, i)).collect();
+        let dir = tempfile::tempdir().expect("temp dir");
+        let avi = dir.path().join("game.avi");
+        std::fs::write(
+            &avi,
+            build_avi(&AviSpec {
+                width: 16,
+                height: 480,
+                timescale: 30000,
+                sampletime: 1001,
+                video_format: *b"YUY2",
+                frames: &frames,
+                channels: 0,
+                sample_rate: 0,
+                sample_bits: 16,
+                samples: &[],
+                index: true,
+                block_align_override: None,
+                video_length_override: None,
+            }),
+        )
+        .expect("write avi");
+        let chd = dir.path().join("game.chd");
+        convert_avi_to_chd(
+            &NoProgress,
+            avi.clone(),
+            chd.clone(),
+            ChdOptions::default(),
+            CancelToken::new(),
+        )
+        .await
+        .expect("convert avi");
+
+        let source = crate::disc::laserdisc::info::read_info(&avi).expect("avi info");
+        let ld = read_info(&chd).expect("chd info").ld.expect("ld block");
+        assert!(ld.interlaced);
+        assert_eq!(ld.frame_count, source.fields);
+        assert!(
+            (ld.frame_rate - source.fps).abs() < 1e-5,
+            "{}",
+            ld.frame_rate
+        );
+        assert!(
+            (ld.duration_seconds - source.duration_seconds).abs() < 1e-5,
+            "{}",
+            ld.duration_seconds
+        );
     }
 
     /// The GD-ROM CHD of a `.gdi` set names its medium and lists each

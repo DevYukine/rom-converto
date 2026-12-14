@@ -301,7 +301,7 @@ Current CLI migration limits:
 - `info` on a CHD names the medium: CD, GD-ROM, DVD, LaserDisc or hard disk. For a GD-ROM it lists each track's start LBA, as the `.gdi` does, with the high-density area at LBA 45000.
 - `info` on a CHD or CSO of a Saturn, Sega CD or Dreamcast disc shows the disc header, as `info` on the `.cue`, `.iso` or `.gdi` does. The sector size row shows 2048, the size of the sector the header is read from. A GD-ROM header comes from the first data track of the high-density area.
 - `info` on a `.cue` or `.iso` of any other CD system lists the tracks and the size, plus the ISO9660 volume fields (system, volume, publisher, application, creation date, volume size) when the data track has them. `info` on a CHD or CSO of such a disc shows the same volume fields. `organize` still converts such a cue to CHD and leaves such an iso unrecognized.
-- `info` on an LD-mode CHD prints an LD block (fps, field size, interlacing, audio, frame count) decoded from the `AVAV` metadata.
+- `info` on an LD-mode CHD prints an LD block (frame rate, duration, field size, interlacing, audio, field count) decoded from the `AVAV` metadata. The frame rate, duration and field count match `info` on the source `.avi`. The JSON `fps` keeps the field rate as `AVAV` stores it, and `frame_rate` holds the frame rate.
 - It also prints a VBI summary (CAV picture numbers, CLV timecodes, chapters, white flags, lead-in/out) decoded from the `AVLD` metadata.
 - `info` on a LaserDisc rip's `.avi` prints the same container and VBI report before compression. See [info](../library-tools.md#info-command).
 

@@ -876,4 +876,40 @@ describe("buildInspectView chd", () => {
 		expect(chd.media?.(info)).toBe("GD-ROM");
 		expect(chd.media?.({ ...info, media: null })).toBeNull();
 	});
+
+	it("shows the LaserDisc frame rate, duration and field count like the AVI", () => {
+		const v = view({
+			kind: "chd",
+			version: 5,
+			compressors: ["avhu"],
+			hunk_bytes: 1024,
+			unit_bytes: 1024,
+			hunk_count: 1000,
+			logical_bytes: 1_024_000,
+			physical_bytes: 512,
+			compression_ratio: 50,
+			raw_sha1: "",
+			sha1: "",
+			parent_sha1: null,
+			tracks: [],
+			metadata_tags: [],
+			media: "laser_disc",
+			ld: {
+				fps: "59.940058",
+				width: 720,
+				height: 240,
+				interlaced: true,
+				channels: 2,
+				sample_rate: 48000,
+				frame_count: 1000,
+				frame_rate: 29.970029,
+				duration_seconds: 16.683,
+				vbi: null,
+			},
+			content: null,
+		});
+		expect(row(v.container, "LD FPS")).toBe("29.970");
+		expect(row(v.container, "LD duration")).toBe("16.7s");
+		expect(row(v.container, "LD fields")).toBe("1000");
+	});
 });

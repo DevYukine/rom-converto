@@ -43,11 +43,12 @@ export const chd: KindModule<"chd"> = {
 			add(container, "Hard disk", `${hd.cylinders}/${hd.heads}/${hd.sectors} · ${hd.sector_bytes} B/sector`);
 		}
 		if (info.ld) {
-			add(container, "LD FPS", info.ld.fps);
+			add(container, "LD FPS", info.ld.frame_rate.toFixed(3));
+			add(container, "LD duration", `${info.ld.duration_seconds.toFixed(1)}s`);
 			add(container, "LD field size", `${info.ld.width}x${info.ld.height}`);
 			add(container, "LD interlaced", info.ld.interlaced ? "yes" : "no");
 			add(container, "LD audio", `${info.ld.channels} ch · ${info.ld.sample_rate} Hz`);
-			add(container, "LD frames", info.ld.frame_count);
+			add(container, "LD fields", info.ld.frame_count);
 			if (info.ld.vbi) add(container, "LD VBI", ldVbiSummary(info.ld.vbi));
 		}
 		add(container, "Metadata", info.metadata_tags.map((t) => t.tag).join(", "));

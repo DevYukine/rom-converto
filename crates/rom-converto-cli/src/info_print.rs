@@ -229,14 +229,15 @@ fn render_chd(info: &rom_converto_lib::info::ChdInfo) -> String {
     if let Some(ld) = &info.ld {
         out.push_str("\nLaserDisc:\n");
         let mut l = KeyValueTable::new();
-        l.push("FPS", ld.fps.clone());
+        l.push("FPS", format!("{:.3}", ld.frame_rate));
+        l.push("Duration", format!("{:.1}s", ld.duration_seconds));
         l.push("Field size", format!("{}x{}", ld.width, ld.height));
         l.push("Interlaced", if ld.interlaced { "yes" } else { "no" });
         l.push(
             "Audio",
             format!("{} ch, {} Hz", ld.channels, ld.sample_rate),
         );
-        l.push("Frames", format!("{}", ld.frame_count));
+        l.push("Fields", format!("{}", ld.frame_count));
         out.push_str(&l.render());
 
         if let Some(vbi) = &ld.vbi {
@@ -2807,6 +2808,8 @@ mod tests {
                 channels: 2,
                 sample_rate: 48000,
                 frame_count: 1000,
+                frame_rate: 29.970029,
+                duration_seconds: 16.683,
                 vbi: Some(ChdLdVbiInfo {
                     disc_type: LdDiscType::Clv,
                     white_flag_count: 12,
@@ -2829,7 +2832,9 @@ mod tests {
         };
         let out = render_chd(&info);
         assert!(out.contains("LaserDisc:"));
-        assert!(out.contains("59.940058"));
+        assert!(out.contains("FPS:         29.970"), "{out}");
+        assert!(out.contains("Duration:    16.7s"), "{out}");
+        assert!(out.contains("Fields:      1000"), "{out}");
         assert!(out.contains("720x240"));
         assert!(out.contains("VBI:"));
         assert!(out.contains("CLV"));
