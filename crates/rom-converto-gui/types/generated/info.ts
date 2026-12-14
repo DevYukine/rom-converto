@@ -1402,13 +1402,34 @@ disc_partitions: Array<WupDiscPartition>,
  * title, that could not be read or parsed, each with its error. The
  * other fields are still filled.
  */
-warnings: Array<string>, };
+warnings: Array<string>, 
+/**
+ * Container details of a `.wux` input; `None` for every other input.
+ */
+wux: WuxContainerInfo | null, };
 
 /**
  * Fields parsed from `meta/meta.xml`, plus a maker name resolved
  * from the company code.
  */
 export type WupMetaInfo = { long_names: MultilingualString, short_names: MultilingualString, publishers: MultilingualString, product_code: string | null, company_code: string | null, company_name: string | null, region: number | null, region_names: Array<string>, title_id: number | null, os_version: number | null, app_size: number | null, group_id: number | null, boss_id: number | null, mastering_date: string | null, content_platform: string | null, logo_type: number | null, app_launch_type: number | null, invisible_flag: boolean | null, no_managed_flag: boolean | null, eula_version: number | null, drc_use: boolean | null, e_manual: boolean | null, e_manual_version: number | null, ext_dev_nunchaku: boolean | null, ext_dev_classic: boolean | null, ext_dev_urcc: boolean | null, ext_dev_board: boolean | null, ext_dev_usb_keyboard: boolean | null, ext_dev_etc: boolean | null, ext_dev_etc_name: string | null, save_size: number | null, common_save_size: number | null, account_save_size: number | null, boss_size: number | null, common_boss_size: number | null, account_boss_size: number | null, network_use: boolean | null, online_account_use: boolean | null, age_ratings: { [key in string]: number }, };
+
+/**
+ * Header fields of a WUX disc image and its size on disk.
+ */
+export type WuxContainerInfo = { 
+/**
+ * Bytes per disc sector.
+ */
+sector_size: number, 
+/**
+ * Size of the disc image the WUX restores, in bytes.
+ */
+logical_size: number, 
+/**
+ * Size of the `.wux` file, in bytes.
+ */
+stored_size: number, };
 
 /**
  * Title metadata parsed from a `default.xbe`'s certificate.

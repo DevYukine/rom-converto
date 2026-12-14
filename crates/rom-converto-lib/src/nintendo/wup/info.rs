@@ -9,8 +9,9 @@ use crate::nintendo::wup::disc::compress::{
 use crate::nintendo::wup::disc::meta_source::DiscMetaSource;
 use crate::nintendo::wup::disc::partition::PartitionContentSource;
 use crate::nintendo::wup::disc::partition_table::{PartitionEntry, PartitionKind};
+use crate::nintendo::wup::disc::sector_stream::is_wux_file;
 use crate::nintendo::wup::disc::{
-    DiscKeySource, open_disc, parse_partition_table, resolve_disc_key,
+    DiscKeySource, SECTOR_SIZE, open_disc, parse_partition_table, resolve_disc_key,
 };
 use crate::nintendo::wup::loadiine::LoadiineTitle;
 use crate::nintendo::wup::meta_image::decode_meta_tga;
@@ -65,6 +66,22 @@ pub struct WupInfo {
     /// other fields are still filled.
     #[serde(default)]
     pub warnings: Vec<String>,
+    /// Container details of a `.wux` input; `None` for every other input.
+    #[serde(default)]
+    pub wux: Option<WuxContainerInfo>,
+}
+
+/// Header fields of a WUX disc image and its size on disk.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-export", ts(export_to = "info.ts"))]
+pub struct WuxContainerInfo {
+    /// Bytes per disc sector.
+    pub sector_size: u32,
+    /// Size of the disc image the WUX restores, in bytes.
+    pub logical_size: u64,
+    /// Size of the `.wux` file, in bytes.
+    pub stored_size: u64,
 }
 
 /// One entry from a Wii U disc's partition table (TOC), as surfaced
@@ -257,6 +274,15 @@ fn read_disc(path: &Path, key: &DiscKeySource) -> Result<WupInfo> {
         .iter()
         .map(disc_partition_from_entry)
         .collect();
+    // The WUX reader opens only a header with SECTOR_SIZE sectors and a
+    // whole number of them, so these are the header's own values.
+    if is_wux_file(path) {
+        info.wux = Some(WuxContainerInfo {
+            sector_size: SECTOR_SIZE as u32,
+            logical_size: disc.total_sectors() * SECTOR_SIZE as u64,
+            stored_size: std::fs::metadata(path)?.len(),
+        });
+    }
     Ok(info)
 }
 
@@ -442,6 +468,7 @@ fn read_loadiine(
         background,
         disc_partitions: Vec::new(),
         warnings: Vec::new(),
+        wux: None,
     })
 }
 
@@ -551,6 +578,7 @@ fn read_nus(dir: &Path) -> Result<WupInfo> {
         background,
         disc_partitions: Vec::new(),
         warnings,
+        wux: None,
     })
 }
 
@@ -975,5 +1003,40 @@ mod tests {
         assert_eq!(info.warnings.len(), 2, "{:?}", info.warnings);
         assert!(info.warnings[0].starts_with("meta/meta.xml"));
         assert!(info.warnings[1].starts_with("code/app.xml"));
+    }
+
+    // The disc's ticket is encrypted under the embedded common key.
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn read_disc_shows_wux_container_details() {
+        use crate::nintendo::wup::disc::wud_to_wux;
+        use crate::nintendo::wup::test_fixtures::write_wup_test_wud;
+        use crate::util::{CancelToken, NoProgress};
+
+        const DISC_KEY: [u8; 16] = [0x3C; 16];
+        let dir = tempfile::tempdir().unwrap();
+        let wud = dir.path().join("game.wud");
+        write_wup_test_wud(&wud, 0x0005_0000_1010_2000, &DISC_KEY);
+        let wux = dir.path().join("game.wux");
+        wud_to_wux(&NoProgress, wud.clone(), wux.clone(), CancelToken::new())
+            .await
+            .expect("to wux");
+        std::fs::write(dir.path().join("game.key"), DISC_KEY).unwrap();
+
+        let info = read_info(&wux, &DiscKeySource::new(&wux, &wux, None)).expect("read wux");
+        assert_eq!(info.title_id, 0x0005_0000_1010_2000);
+        let container = info.wux.expect("wux details");
+        assert_eq!(container.sector_size, SECTOR_SIZE as u32);
+        assert_eq!(
+            container.logical_size,
+            std::fs::metadata(&wud).unwrap().len()
+        );
+        assert_eq!(
+            container.stored_size,
+            std::fs::metadata(&wux).unwrap().len()
+        );
+
+        let info = read_info(&wud, &DiscKeySource::new(&wud, &wud, None)).expect("read wud");
+        assert!(info.wux.is_none());
     }
 }

@@ -872,6 +872,14 @@ fn render_wup(info: &rom_converto_lib::info::WupInfo) -> String {
     order_rom(&mut t);
 
     let mut out = String::new();
+    if let Some(wux) = &info.wux {
+        let mut c = KeyValueTable::new();
+        c.push("Format", "WUX");
+        c.push("Sector size", format!("{} bytes", wux.sector_size));
+        c.push("Logical bytes", format!("{}", wux.logical_size));
+        c.push("Stored bytes", format!("{}", wux.stored_size));
+        section(&mut out, "Container", &c);
+    }
     section(&mut out, "ROM", &t);
 
     let mut inner = String::new();
@@ -3583,6 +3591,25 @@ mod tests {
         assert!(has_field(&out, "Group ID", "0x1234"), "{out}");
         assert!(has_field(&out, "Access rights", "0x00000000"), "{out}");
         assert!(has_field(&out, "Warning", "meta/meta.xml"), "{out}");
+    }
+
+    #[test]
+    fn render_wup_shows_wux_container() {
+        let info = rom_converto_lib::info::WupInfo {
+            wux: Some(rom_converto_lib::nintendo::wup::info::WuxContainerInfo {
+                sector_size: 0x8000,
+                logical_size: 327_680,
+                stored_size: 131_104,
+            }),
+            ..Default::default()
+        };
+        let out = render_wup(&info);
+        assert!(has_field(&out, "Sector size", "32768 bytes"), "{out}");
+        assert!(has_field(&out, "Logical bytes", "327680"), "{out}");
+        assert!(has_field(&out, "Stored bytes", "131104"), "{out}");
+
+        let out = render_wup(&rom_converto_lib::info::WupInfo::default());
+        assert!(!out.contains("Container:"), "{out}");
     }
 
     #[test]

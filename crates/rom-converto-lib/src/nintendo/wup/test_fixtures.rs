@@ -138,39 +138,7 @@ pub(crate) fn write_wup_cdn_title(
         (true, "meta", 0, 8),
         (false, "meta.xml", offsets[3], files[3].1.len() as u32),
     ];
-    let num_clusters: u32 = 2;
-    let mut name_table = Vec::new();
-    let mut name_offsets = Vec::new();
-    for (_, name, _, _) in &entries {
-        name_offsets.push(name_table.len() as u32);
-        name_table.extend_from_slice(name.as_bytes());
-        name_table.push(0);
-    }
-    let cluster_table_size = num_clusters as usize * FST_CLUSTER_ENTRY_SIZE;
-    let entries_start = FST_HEADER_SIZE + cluster_table_size;
-    let entries_size = entries.len() * FST_FILE_ENTRY_SIZE;
-    let fst_total = entries_start + entries_size + name_table.len();
-    let mut fst = vec![0u8; fst_total.div_ceil(16) * 16];
-
-    fst[0..4].copy_from_slice(&FST_MAGIC.to_be_bytes());
-    fst[4..8].copy_from_slice(&1u32.to_be_bytes());
-    fst[8..12].copy_from_slice(&num_clusters.to_be_bytes());
-    for cluster in 0..num_clusters as usize {
-        let at = FST_HEADER_SIZE + cluster * FST_CLUSTER_ENTRY_SIZE;
-        fst[at + 0x08..at + 0x10].copy_from_slice(&title_id.to_be_bytes());
-        fst[at + 0x14] = 0;
-    }
-    for (idx, &(is_dir, _, a, b)) in entries.iter().enumerate() {
-        let at = entries_start + idx * FST_FILE_ENTRY_SIZE;
-        let type_and_name = (u32::from(is_dir) << 24) | (name_offsets[idx] & 0x00FF_FFFF);
-        let cluster: u16 = if is_dir { 0 } else { 1 };
-        fst[at..at + 4].copy_from_slice(&type_and_name.to_be_bytes());
-        fst[at + 4..at + 8].copy_from_slice(&a.to_be_bytes());
-        fst[at + 8..at + 12].copy_from_slice(&b.to_be_bytes());
-        fst[at + 14..at + 16].copy_from_slice(&cluster.to_be_bytes());
-    }
-    let names_start = entries_start + entries_size;
-    fst[names_start..names_start + name_table.len()].copy_from_slice(&name_table);
+    let mut fst = build_fst(title_id, &entries);
 
     // A raw content's TMD hash is the SHA-1 of its decrypted bytes.
     let content = |content_id: u32, plain: &[u8]| {
@@ -217,4 +185,112 @@ pub(crate) fn write_wup_cdn_title(
     }
 
     plaintext
+}
+
+/// A plaintext FST, padded to 16 bytes, with two clusters owned by
+/// `title_id` and every file in cluster 1. Each entry is `(is_dir, name,
+/// a, b)`: a directory holds its parent index and the index just past its
+/// last child, a file its offset and size. On a disc cluster 0 starts the
+/// content area and cluster 1 sits one sector later; NUS reads ignore the
+/// cluster offsets.
+fn build_fst(title_id: u64, entries: &[(bool, &str, u32, u32)]) -> Vec<u8> {
+    let num_clusters: u32 = 2;
+    let mut name_table = Vec::new();
+    let mut name_offsets = Vec::new();
+    for (_, name, _, _) in entries {
+        name_offsets.push(name_table.len() as u32);
+        name_table.extend_from_slice(name.as_bytes());
+        name_table.push(0);
+    }
+    let cluster_table_size = num_clusters as usize * FST_CLUSTER_ENTRY_SIZE;
+    let entries_start = FST_HEADER_SIZE + cluster_table_size;
+    let entries_size = entries.len() * FST_FILE_ENTRY_SIZE;
+    let fst_total = entries_start + entries_size + name_table.len();
+    let mut fst = vec![0u8; fst_total.div_ceil(16) * 16];
+
+    fst[0..4].copy_from_slice(&FST_MAGIC.to_be_bytes());
+    fst[4..8].copy_from_slice(&1u32.to_be_bytes());
+    fst[8..12].copy_from_slice(&num_clusters.to_be_bytes());
+    for (cluster, sector) in [0u32, 2].into_iter().enumerate() {
+        let at = FST_HEADER_SIZE + cluster * FST_CLUSTER_ENTRY_SIZE;
+        fst[at..at + 4].copy_from_slice(&sector.to_be_bytes());
+        fst[at + 0x08..at + 0x10].copy_from_slice(&title_id.to_be_bytes());
+        fst[at + 0x14] = 0;
+    }
+    for (idx, &(is_dir, _, a, b)) in entries.iter().enumerate() {
+        let at = entries_start + idx * FST_FILE_ENTRY_SIZE;
+        let type_and_name = (u32::from(is_dir) << 24) | (name_offsets[idx] & 0x00FF_FFFF);
+        let cluster: u16 = if is_dir { 0 } else { 1 };
+        fst[at..at + 4].copy_from_slice(&type_and_name.to_be_bytes());
+        fst[at + 4..at + 8].copy_from_slice(&a.to_be_bytes());
+        fst[at + 8..at + 12].copy_from_slice(&b.to_be_bytes());
+        fst[at + 14..at + 16].copy_from_slice(&cluster.to_be_bytes());
+    }
+    let names_start = entries_start + entries_size;
+    fst[names_start..names_start + name_table.len()].copy_from_slice(&name_table);
+    fst
+}
+
+/// Write a one-title WUD at `path`: the title [`write_wup_cdn_title`] makes,
+/// in a game partition at TOC index 1, with its ticket and TMD in the SI
+/// partition. The TOC, SI FST and SI files are encrypted under `disc_key`.
+#[cfg(feature = "embedded-keys")]
+pub(crate) fn write_wup_test_wud(path: &Path, title_id: u64, disc_key: &[u8; 16]) {
+    use crate::nintendo::wup::disc::SECTOR_SIZE;
+    use crate::nintendo::wup::disc::partition::{PARTITION_HEADER_SIGNATURE, file_offset_iv};
+    use crate::nintendo::wup::disc::partition_table::DECRYPTED_AREA_SIGNATURE;
+
+    const SI: usize = 4;
+    const GM: usize = 7;
+    let cdn = tempfile::tempdir().unwrap();
+    write_wup_cdn_title(cdn.path(), title_id, WupTicketMode::Ticket, false);
+    let read = |name: &str| std::fs::read(cdn.path().join(name)).unwrap();
+    let mut disc = vec![0u8; (GM + 3) * SECTOR_SIZE];
+    let mut put = |at: usize, bytes: &[u8]| disc[at..at + bytes.len()].copy_from_slice(bytes);
+
+    // The TOC holds a count at 0x1C and 0x80-byte entries from 0x800.
+    let mut toc = vec![0u8; SECTOR_SIZE];
+    toc[0..4].copy_from_slice(&DECRYPTED_AREA_SIGNATURE);
+    toc[0x1C..0x20].copy_from_slice(&2u32.to_be_bytes());
+    for (i, (name, start)) in [("SI".to_string(), SI), (format!("GM{title_id:016X}"), GM)]
+        .iter()
+        .enumerate()
+    {
+        let at = 0x800 + i * 0x80;
+        toc[at..at + name.len()].copy_from_slice(name.as_bytes());
+        toc[at + 0x20..at + 0x24].copy_from_slice(&(*start as u32).to_be_bytes());
+    }
+    encrypt_in_place(disc_key, &[0u8; 16], &mut toc);
+    put(3 * SECTOR_SIZE, &toc);
+
+    let (tik, tmd) = (read("title.tik"), read("title.tmd"));
+    let mut si_fst = build_fst(
+        title_id,
+        &[
+            (true, "", 0, 4),
+            (true, "01", 0, 4),
+            (false, "title.tik", 0, tik.len() as u32),
+            (false, "title.tmd", 0x1000, tmd.len() as u32),
+        ],
+    );
+    for (start, fst_size) in [(SI, si_fst.len() as u32), (GM, 0)] {
+        let mut header = [0u8; 0x18];
+        header[0..4].copy_from_slice(&PARTITION_HEADER_SIGNATURE);
+        header[4..8].copy_from_slice(&(SECTOR_SIZE as u32).to_be_bytes());
+        header[0x14..0x18].copy_from_slice(&fst_size.to_be_bytes());
+        put(start * SECTOR_SIZE, &header);
+    }
+    encrypt_in_place(disc_key, &[0u8; 16], &mut si_fst);
+    put((SI + 1) * SECTOR_SIZE, &si_fst);
+    for (offset, bytes) in [(0, tik), (0x1000, tmd)] {
+        let at = (SI + 2) * SECTOR_SIZE + offset;
+        let mut padded = bytes;
+        padded.resize(padded.len().next_multiple_of(16), 0);
+        encrypt_in_place(disc_key, &file_offset_iv(at as u64), &mut padded);
+        put(at, &padded);
+    }
+
+    put((GM + 1) * SECTOR_SIZE, &read("00000000.app"));
+    put((GM + 2) * SECTOR_SIZE, &read("00000001.app"));
+    std::fs::write(path, disc).unwrap();
 }

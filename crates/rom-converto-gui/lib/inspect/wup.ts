@@ -11,6 +11,13 @@ export function wupEncryption(sourceKind: string): string | null {
 
 export const wup: KindModule<"wup"> = {
 	build(info): InspectBuild {
+		const container: InspectField[] = [];
+		if (info.wux) {
+			add(container, "Container", "WUX");
+			add(container, "Sector size", formatBytes(info.wux.sector_size));
+			add(container, "Logical size", formatBytes(info.wux.logical_size));
+			add(container, "Stored size", formatBytes(info.wux.stored_size));
+		}
 		const rom: InspectField[] = [];
 		let innerTitle: string;
 		let innerFiles: InnerFile[];
@@ -95,7 +102,7 @@ export const wup: KindModule<"wup"> = {
 				detail: `${b.title_id_hex} · v${b.title_version}`,
 			}));
 		}
-		return { rom, innerTitle, innerFiles };
+		return { container, rom, innerTitle, innerFiles };
 	},
 	title: (info) => englishFirst(info.meta?.long_names?.entries, (e) => e[0])?.[1] || info.title_id_hex,
 	size: (info) => info.total_content_size,

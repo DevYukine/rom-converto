@@ -526,6 +526,29 @@ describe("buildInspectView wup", () => {
 		expect(row(nus.rom, "Warning")).toBe("meta/meta.xml: parse fst: bad magic");
 	});
 
+	it("shows the WUX container details", () => {
+		const v = view({
+			kind: "wup",
+			title_id_hex: "0005000010101010",
+			title_type: "Game",
+			title_version: 0,
+			source_kind: "disc (GM0005000010101010)",
+			meta: null,
+			disc_partitions: [],
+			bundled_titles: [],
+			access_rights: 0,
+			group_id: 0,
+			total_content_size: 0,
+			content_count: 2,
+			warnings: [],
+			wux: { sector_size: 0x8000, logical_size: 327_680, stored_size: 131_104 },
+		});
+		expect(row(v.container, "Container")).toBe("WUX");
+		expect(row(v.container, "Sector size")).toBe("32 KiB");
+		expect(row(v.container, "Logical size")).toBe("320 KiB");
+		expect(row(v.container, "Stored size")).toBe("128 KiB");
+	});
+
 	it("names bundled titles that carry a meta.xml", () => {
 		const v = view({
 			kind: "wup",

@@ -388,6 +388,7 @@ const WUP_INFO = {
 	},
 	disc_partitions: [],
 	warnings: [],
+	wux: null,
 	display: { title: "Sample Wii U Title", publisher: "Sample Publisher", description: null, icon: null, background: null },
 };
 

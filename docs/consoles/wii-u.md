@@ -117,6 +117,8 @@ WUA is the Wii U archive used by Cemu. One archive can hold the base game, updat
 
 WUX is a lossless container for Wii U disc images. It stores each 32 KiB sector once and points repeated sectors at the first copy. `wup to-wud` restores a plain `.wud`, and WUX to WUD to WUX reproduces the original file.
 
+`info` on a `.wux` adds a Container section. It shows the sector size, the logical size (the `.wud` it restores) and the stored size (the `.wux` file).
+
 A split `.wud` set must be complete. `wup to-wux` reads the `game_part1.wud` part and skips the continuation parts.
 
 ### NUS and loadiine
