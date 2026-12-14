@@ -1034,6 +1034,9 @@ fn render_nup(info: &rom_converto_lib::info::NupInfo) -> String {
         );
         out.push('\n');
         section(&mut out, &format!("Package ({})", p.kind), &t);
+        if let Some(ctrl) = &p.control {
+            nested(&mut out, "Control", &nx_control_text(ctrl));
+        }
     }
     out
 }
@@ -1060,6 +1063,9 @@ fn render_nxar(info: &rom_converto_lib::info::NxarInfo) -> String {
         t.push("Platform", app.platform.clone());
         out.push('\n');
         section(&mut out, "Application", &t);
+        if let Some(ctrl) = &app.control {
+            nested(&mut out, "Control", &nx_control_text(ctrl));
+        }
     }
     for s in &info.snapshots {
         let mut t = KeyValueTable::new();
@@ -1237,80 +1243,88 @@ fn render_nx(info: &rom_converto_lib::info::NxInfo) -> String {
             out.push('\n');
         }
         if let Some(ctrl) = &full.control {
-            out.push_str(&format!("Display version: {}\n", ctrl.display_version));
-            out.push_str(&format!(
-                "Startup user account: {}\n",
-                ctrl.startup_user_account_name
-            ));
-            out.push_str(&format!("Video capture: {}\n", ctrl.video_capture_name));
-            out.push_str(&format!(
-                "Screen orientation: {}\n",
-                ctrl.screen_orientation_name
-            ));
-            out.push_str(&format!(
-                "Add-on install policy: {}\n",
-                ctrl.addon_install_policy_name
-            ));
-            if !ctrl.attributes.is_empty() {
-                out.push_str(&format!("Attributes: {}\n", ctrl.attributes.join(", ")));
-            }
-            if !ctrl.parental_control_flags.is_empty() {
-                out.push_str(&format!(
-                    "Parental control: {}\n",
-                    ctrl.parental_control_flags.join(", ")
-                ));
-            }
-            if !ctrl.supported_languages.is_empty() {
-                out.push_str(&format!(
-                    "Languages: {}\n",
-                    ctrl.supported_languages.join(", ")
-                ));
-            }
-            out.push('\n');
-            if !ctrl.age_ratings.is_empty() {
-                out.push_str("Age ratings:\n");
-                for r in &ctrl.age_ratings {
-                    out.push_str(&format!("  {:<14}  {}\n", r.organization, r.age));
-                }
-                out.push('\n');
-            }
-            if !ctrl.titles.is_empty() {
-                out.push_str("Titles:\n");
-                for t in &ctrl.titles {
-                    out.push_str(&format!(
-                        "  {:<22}  {}  ({})\n",
-                        t.language, t.name, t.publisher
-                    ));
-                }
-                out.push('\n');
-            }
-            out.push_str("Save data sizes (bytes):\n");
-            out.push_str(&format!("  user             {}\n", ctrl.user_account_save));
-            out.push_str(&format!(
-                "  user journal     {}\n",
-                ctrl.user_account_save_journal
-            ));
-            out.push_str(&format!("  device           {}\n", ctrl.device_save));
-            out.push_str(&format!(
-                "  device journal   {}\n",
-                ctrl.device_save_journal
-            ));
-            out.push_str(&format!("  bcat             {}\n", ctrl.bcat_save));
-            out.push('\n');
-            if let Some(lang) = &ctrl.icon_language
-                && let Some(img) = &ctrl.icon
-            {
-                out.push_str(&format!(
-                    "Icon: {}x{} PNG ({} bytes, language {})\n\n",
-                    img.width,
-                    img.height,
-                    img.png_bytes.len(),
-                    lang
-                ));
-            }
+            out.push_str(&nx_control_text(ctrl));
         }
     }
 
+    out
+}
+
+/// The NACP fields and icon of a Switch title, as `info` prints them for
+/// an NSP, XCI, NUP package or NX application.
+fn nx_control_text(ctrl: &rom_converto_lib::nintendo::nx::info::NxControl) -> String {
+    let mut out = String::new();
+    out.push_str(&format!("Display version: {}\n", ctrl.display_version));
+    out.push_str(&format!(
+        "Startup user account: {}\n",
+        ctrl.startup_user_account_name
+    ));
+    out.push_str(&format!("Video capture: {}\n", ctrl.video_capture_name));
+    out.push_str(&format!(
+        "Screen orientation: {}\n",
+        ctrl.screen_orientation_name
+    ));
+    out.push_str(&format!(
+        "Add-on install policy: {}\n",
+        ctrl.addon_install_policy_name
+    ));
+    if !ctrl.attributes.is_empty() {
+        out.push_str(&format!("Attributes: {}\n", ctrl.attributes.join(", ")));
+    }
+    if !ctrl.parental_control_flags.is_empty() {
+        out.push_str(&format!(
+            "Parental control: {}\n",
+            ctrl.parental_control_flags.join(", ")
+        ));
+    }
+    if !ctrl.supported_languages.is_empty() {
+        out.push_str(&format!(
+            "Languages: {}\n",
+            ctrl.supported_languages.join(", ")
+        ));
+    }
+    out.push('\n');
+    if !ctrl.age_ratings.is_empty() {
+        out.push_str("Age ratings:\n");
+        for r in &ctrl.age_ratings {
+            out.push_str(&format!("  {:<14}  {}\n", r.organization, r.age));
+        }
+        out.push('\n');
+    }
+    if !ctrl.titles.is_empty() {
+        out.push_str("Titles:\n");
+        for t in &ctrl.titles {
+            out.push_str(&format!(
+                "  {:<22}  {}  ({})\n",
+                t.language, t.name, t.publisher
+            ));
+        }
+        out.push('\n');
+    }
+    out.push_str("Save data sizes (bytes):\n");
+    out.push_str(&format!("  user             {}\n", ctrl.user_account_save));
+    out.push_str(&format!(
+        "  user journal     {}\n",
+        ctrl.user_account_save_journal
+    ));
+    out.push_str(&format!("  device           {}\n", ctrl.device_save));
+    out.push_str(&format!(
+        "  device journal   {}\n",
+        ctrl.device_save_journal
+    ));
+    out.push_str(&format!("  bcat             {}\n", ctrl.bcat_save));
+    out.push('\n');
+    if let Some(lang) = &ctrl.icon_language
+        && let Some(img) = &ctrl.icon
+    {
+        out.push_str(&format!(
+            "Icon: {}x{} PNG ({} bytes, language {})\n\n",
+            img.width,
+            img.height,
+            img.png_bytes.len(),
+            lang
+        ));
+    }
     out
 }
 
@@ -3588,6 +3602,48 @@ mod tests {
     }
 
     #[test]
+    fn render_nup_and_nxar_show_the_control() {
+        use rom_converto_lib::nintendo::nup::info::NupPackageInfo;
+        use rom_converto_lib::nintendo::nx::info::{NxControl, NxNacpTitle};
+        use rom_converto_lib::nintendo::nxar::info::NxarAppInfo;
+
+        let control = NxControl {
+            titles: vec![NxNacpTitle {
+                language: "French".to_string(),
+                name: "Jeu".to_string(),
+                publisher: "Editeur".to_string(),
+            }],
+            video_capture_name: "Manual".to_string(),
+            user_account_save: 4096,
+            ..Default::default()
+        };
+        let nup = render_nup(&rom_converto_lib::info::NupInfo {
+            packages: vec![NupPackageInfo {
+                kind: "base".to_string(),
+                control: Some(control.clone()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        let nxar = render_nxar(&rom_converto_lib::info::NxarInfo {
+            apps: vec![NxarAppInfo {
+                control: Some(control),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        for out in [nup, nxar] {
+            assert!(out.contains("Control:"), "{out}");
+            assert!(has_field(&out, "Video capture", "Manual"), "{out}");
+            assert!(
+                out.contains("French") && out.contains("Jeu  (Editeur)"),
+                "{out}"
+            );
+            assert!(out.contains("user             4096"), "{out}");
+        }
+    }
+
+    #[test]
     fn render_nxar_shows_apps_and_snapshots() {
         use rom_converto_lib::nintendo::nxar::info::{NxarAppInfo, NxarSnapshotInfo};
 
@@ -3599,6 +3655,7 @@ mod tests {
                 platform: "Switch 1".to_string(),
                 title: Some("Sample".to_string()),
                 publisher: None,
+                control: None,
             }],
             snapshots: vec![NxarSnapshotInfo {
                 kind: "update".to_string(),

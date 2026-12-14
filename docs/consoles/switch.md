@@ -295,7 +295,7 @@ Under Compress, **Switch** with the hint `→ NUP/NX` opens **Pack to NUP / NX**
 
 Under Extract, **Switch** and **Switch 2** with the hint `NUP/NX →` open **Unpack NUP / NX**. It writes a RAW dump folder and has On conflict (no Rename, since the output is a directory). See [RAW dump layout](#raw-dump-layout) and [NUP and NX limits](#nup-and-nx-limits).
 
-Verify takes `.nup` and `.nx` on **Switch**, and has a **Verify Switch 2 files** entry. Inspect shows the platform, the packages or snapshots, and the icon of a `.nup` or `.nx`. Quick verify routes each file by its platform.
+Verify takes `.nup` and `.nx` on **Switch**, and has a **Verify Switch 2 files** entry. Inspect shows the platform, the packages or snapshots, the NACP fields of each package or application, and the icon of a `.nup` or `.nx`. Quick verify routes each file by its platform.
 
 ## Format notes
 
@@ -441,6 +441,8 @@ NUP and NX are decrypted, compressed archives of a game's files. They hold no en
 **Platform check.** `nx pack` refuses Switch 2 content and `nx2 pack` refuses Switch 1 content, before writing anything. The platform comes from `exefs/main.npdm`, or from the command family when there is none. `unpack`, `verify`, and `info` take either platform.
 
 `verify` and `info` accept `.nup` and `.nx`. Corruption in a stored file or block fails `verify` with a nonzero exit code.
+
+`info` shows the NACP fields (languages, age ratings, save sizes and the like) and the title per language of each NUP package and NX application that holds them.
 
 #### RAW dump layout
 

@@ -515,6 +515,7 @@ fn nxar_takes_first_app_title_and_top_level_icon() {
             platform: "Switch 1".to_string(),
             title: Some("NX Title".to_string()),
             publisher: Some("NX Publisher".to_string()),
+            control: None,
         }],
         icon: Some(image(256, 256)),
         ..Default::default()

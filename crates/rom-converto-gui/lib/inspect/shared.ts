@@ -1,5 +1,12 @@
-import { contentTypeDisplayName } from "../display";
-import type { DiscContent, IsoVolumeInfo, LdClvTime, Ps3Info } from "~/types";
+import { ageRatingDisplayName, contentTypeDisplayName, enumDisplayName, languageDisplayName } from "../display";
+import type {
+	DiscContent,
+	IsoVolumeInfo,
+	LdClvTime,
+	NupPackageInfo,
+	NxControl,
+	Ps3Info,
+} from "~/types";
 import { retroRom } from "./retro";
 import type { InnerFile, InspectField } from "./types";
 
@@ -54,6 +61,50 @@ export function englishFirst<T>(items: T[] | undefined, lang: (item: T) => strin
 		if (hit) return hit;
 	}
 	return items[0];
+}
+
+// NACP rows the Switch modules share, from attributes to save sizes.
+export function nxControlRows(rom: InspectField[], ctrl: NxControl) {
+	add(rom, "Attributes", ctrl.attributes.join(", "));
+	add(rom, "Startup account", ctrl.startup_user_account_name);
+	add(rom, "Screenshot", ctrl.screenshot === 0 ? "Allowed" : "Blocked");
+	add(rom, "Video capture", ctrl.video_capture_name);
+	add(rom, "Screen orientation", ctrl.screen_orientation_name);
+	add(rom, "Parental control", ctrl.parental_control_flags.join(", "));
+	add(rom, "Add-on policy", ctrl.addon_install_policy_name);
+	add(
+		rom,
+		"Save data",
+		[
+			ctrl.user_account_save && `${formatBytes(ctrl.user_account_save)} user`,
+			ctrl.device_save && `${formatBytes(ctrl.device_save)} device`,
+			ctrl.bcat_save && `${formatBytes(ctrl.bcat_save)} bcat`,
+		]
+			.filter(Boolean)
+			.join(" · "),
+	);
+}
+
+// The NACP of a NUP package or NX application: its languages, ratings and
+// per-language titles, then the rows NSP and XCI show.
+export function nxArchiveControlRows(rom: InspectField[], ctrl: NxControl) {
+	add(rom, "Languages", ctrl.supported_languages.map((l) => languageDisplayName(l)).join(", "));
+	add(rom, "Age ratings", ctrl.age_ratings.map((r) => `${ageRatingDisplayName(r.organization)} ${r.age}+`).join(", "));
+	add(rom, "Titles", ctrl.titles.map((t) => `${languageDisplayName(t.language)}: ${t.name}`).join("; "));
+	nxControlRows(rom, ctrl);
+}
+
+// A NUP or RAW dump package by kind and ID.
+export function nupPackageName(p: NupPackageInfo): string {
+	return `${enumDisplayName(p.kind)} ${p.program_id ?? p.addon_id ?? ""}`.trim();
+}
+
+// The NACP of a package or application besides the main one, each row
+// labelled with the package it belongs to.
+export function nxOtherControlRows(rom: InspectField[], owner: string, ctrl: NxControl) {
+	const rows: InspectField[] = [];
+	nxArchiveControlRows(rows, ctrl);
+	for (const r of rows) rom.push({ label: `${owner}: ${r.label}`, value: r.value });
 }
 
 export function crcField(

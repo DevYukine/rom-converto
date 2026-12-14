@@ -1,5 +1,4 @@
-import { enumDisplayName } from "../display";
-import { add, formatBytes, versionLabel } from "./shared";
+import { add, formatBytes, nupPackageName, nxArchiveControlRows, nxOtherControlRows, versionLabel } from "./shared";
 import type { InspectBuild, InspectField, KindModule } from "./types";
 
 export const nup: KindModule<"nup"> = {
@@ -17,12 +16,16 @@ export const nup: KindModule<"nup"> = {
 		if (main) add(rom, "Version", versionLabel(main.version, main.display_version));
 		add(rom, "Publisher", main?.publisher);
 		add(rom, "Size", formatBytes(info.packages.reduce((n, p) => n + p.logical_size, 0)));
+		if (main?.control) nxArchiveControlRows(rom, main.control);
+		for (const p of info.packages) {
+			if (p !== main && p.control) nxOtherControlRows(rom, `${nupPackageName(p)} v${p.version}`, p.control);
+		}
 		return {
 			container,
 			rom,
 			innerTitle: "Packages",
 			innerFiles: info.packages.map((p) => ({
-				name: `${enumDisplayName(p.kind)} ${p.program_id ?? p.addon_id ?? ""}`.trim(),
+				name: nupPackageName(p),
 				detail: [
 					versionLabel(p.version, p.display_version),
 					`${p.file_count} files`,

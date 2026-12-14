@@ -1,5 +1,5 @@
 import { ageRatingDisplayName, contentTypeDisplayName, enumDisplayName, languageDisplayName } from "../display";
-import { add, englishFirst, formatBytes } from "./shared";
+import { add, englishFirst, formatBytes, nxControlRows } from "./shared";
 import type { InspectBuild, InspectField, KindModule } from "./types";
 
 export const nx: KindModule<"nx"> = {
@@ -58,26 +58,7 @@ export const nx: KindModule<"nx"> = {
 			if (req > 0) add(rom, "Required system", `${(req >> 26) & 0x3f}.${(req >> 20) & 0x3f}.${(req >> 16) & 0xf}`);
 			add(rom, "Storage ID", full.storage_id);
 		}
-		if (ctrl) {
-			add(rom, "Attributes", ctrl.attributes.join(", "));
-			add(rom, "Startup account", ctrl.startup_user_account_name);
-			add(rom, "Screenshot", ctrl.screenshot === 0 ? "Allowed" : "Blocked");
-			add(rom, "Video capture", ctrl.video_capture_name);
-			add(rom, "Screen orientation", ctrl.screen_orientation_name);
-			add(rom, "Parental control", ctrl.parental_control_flags.join(", "));
-			add(rom, "Add-on policy", ctrl.addon_install_policy_name);
-			add(
-				rom,
-				"Save data",
-				[
-					ctrl.user_account_save && `${formatBytes(ctrl.user_account_save)} user`,
-					ctrl.device_save && `${formatBytes(ctrl.device_save)} device`,
-					ctrl.bcat_save && `${formatBytes(ctrl.bcat_save)} bcat`,
-				]
-					.filter(Boolean)
-					.join(" · "),
-			);
-		}
+		if (ctrl) nxControlRows(rom, ctrl);
 		if (full?.related_titles.length) {
 			add(
 				rom,

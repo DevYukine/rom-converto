@@ -7,13 +7,14 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    CODEC_ZSTD, NupKind, NupReader, TLV_DISPLAY_VERSION, TLV_ICON, TLV_NPDM, TLV_PUBLISHER,
-    TLV_TITLE_NAME,
+    CODEC_ZSTD, NupKind, NupReader, TLV_DISPLAY_VERSION, TLV_ICON, TLV_LOCALIZED_TITLES, TLV_NACP,
+    TLV_NPDM, TLV_PUBLISHER, TLV_TITLE_NAME, decode_localized,
 };
 use crate::info::Image;
+use crate::nintendo::nx::info::NxControl;
 use crate::nintendo::nx::models::npdm::Npdm;
 use crate::nintendo::nx::pack::npdm_platform;
-use crate::nintendo::nxar::info::icon_image;
+use crate::nintendo::nxar::info::{archive_control, icon_image};
 
 /// Payload for [`crate::info::InfoResult::Nup`].
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -48,6 +49,8 @@ pub struct NupPackageInfo {
     pub logical_size: u64,
     pub raw_files: u64,
     pub zstd_files: u64,
+    /// NACP fields, plus the localized titles of languages the NACP lacks.
+    pub control: Option<NxControl>,
 }
 
 fn utf8(bytes: &[u8]) -> Option<String> {
@@ -82,6 +85,20 @@ pub fn read_info(path: &Path) -> Result<NupInfo> {
             logical_size = logical_size.saturating_add(size);
             zstd_files += u64::from(codec == CODEC_ZSTD);
         }
+        let localized = tlv(TLV_LOCALIZED_TITLES)
+            .and_then(|payload| decode_localized(payload).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|(tag, name)| Some((tag, utf8(&name)?)))
+            .collect::<Vec<_>>();
+        let control = tlv(TLV_NACP).and_then(|nacp| {
+            archive_control(
+                nacp,
+                localized
+                    .iter()
+                    .map(|(tag, name)| (tag.as_str(), name.as_str())),
+            )
+        });
         let (program_id, addon_id) = match pkg.kind {
             NupKind::Addon => (None, Some(format!("{:016X}", pkg.title_id))),
             NupKind::Base | NupKind::Update => (Some(format!("{:016X}", pkg.title_id)), None),
@@ -103,6 +120,7 @@ pub fn read_info(path: &Path) -> Result<NupInfo> {
             logical_size,
             raw_files: file_count - zstd_files,
             zstd_files,
+            control,
         });
         metas.push(meta);
     }
@@ -178,6 +196,103 @@ mod tests {
         assert_eq!(dlc.kind, "addon");
         assert_eq!(dlc.addon_id.as_deref(), Some("0100000000001001"));
         assert_eq!(dlc.version, 3);
+    }
+
+    #[test]
+    fn nacp_and_localized_titles_fill_the_control() {
+        use crate::nintendo::nup::encode_localized;
+        use crate::nintendo::nx::test_fixtures::titles;
+
+        let mut base = pkg(NupKind::Base, 0x0100_0000_0000_1000, &[("romfs/a", b"a")]);
+        base.spec.meta = vec![
+            (TLV_NACP, titles::nacp("Game", "1.0.0")),
+            (
+                TLV_LOCALIZED_TITLES,
+                encode_localized(&[
+                    ("en-us".into(), b"Other".to_vec()),
+                    ("fr".into(), b"Jeu".to_vec()),
+                ])
+                .unwrap(),
+            ),
+        ];
+        let plain = pkg(NupKind::Update, 0x0100_0000_0000_1800, &[("romfs/b", b"b")]);
+        let mut file = write(vec![base, plain]);
+        file.rewind().unwrap();
+        let mut tmp = tempfile::NamedTempFile::new().unwrap();
+        std::io::copy(&mut file, &mut tmp).unwrap();
+        tmp.flush().unwrap();
+
+        let info = read_info(tmp.path()).unwrap();
+        let control = info.packages[0].control.as_ref().expect("control");
+        assert_eq!(control.display_version, "1.0.0");
+        let titles: Vec<(&str, &str, &str)> = control
+            .titles
+            .iter()
+            .map(|t| (t.language.as_str(), t.name.as_str(), t.publisher.as_str()))
+            .collect();
+        assert_eq!(
+            titles,
+            [
+                ("AmericanEnglish", "Game", "Pub"),
+                ("Japanese", "ゲーム", ""),
+                ("French", "Jeu", ""),
+            ]
+        );
+        assert!(info.packages[1].control.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_packed_nsp_keeps_the_control_its_source_shows() {
+        use crate::nintendo::nx::pack::{PackFormat, pack_async, plan_pack};
+        use crate::nintendo::nx::test_fixtures::{
+            TEST_HEADER_KEY, TEST_KAK_APPLICATION_00, build_test_nsp, synthetic_keyset, titles,
+        };
+        use crate::util::{CancelToken, NoProgress};
+
+        let dir = tempfile::tempdir().unwrap();
+        let nsp = dir.path().join("game.nsp");
+        std::fs::write(&nsp, build_test_nsp(&titles::base_title())).unwrap();
+        let keys = dir.path().join("prod.keys");
+        std::fs::write(
+            &keys,
+            format!(
+                "header_key = {}\nkey_area_key_application_00 = {}\n",
+                hex::encode(TEST_HEADER_KEY),
+                hex::encode(TEST_KAK_APPLICATION_00)
+            ),
+        )
+        .unwrap();
+        let nup = dir.path().join("game.nup");
+        let plan = plan_pack(
+            std::slice::from_ref(&nsp),
+            nup.clone(),
+            PackFormat::Nup,
+            crate::nintendo::nx::Platform::Switch1,
+            Some(synthetic_keyset()),
+        )
+        .unwrap();
+        pack_async(plan, 3, false, &NoProgress, CancelToken::new())
+            .await
+            .unwrap();
+
+        let source = crate::nintendo::nx::info::read_info(&nsp, Some(&keys), &[]).unwrap();
+        let source = source.full.unwrap().control.unwrap();
+        assert!(source.titles.len() > 1, "{:?}", source.titles);
+        let packed = read_info(&nup).unwrap().packages[0]
+            .control
+            .clone()
+            .unwrap();
+
+        // The NUP keeps its icon beside the NACP, so only the NACP fields compare.
+        let without_icon = NxControl {
+            icon: None,
+            icon_language: None,
+            ..source
+        };
+        assert_eq!(
+            serde_json::to_value(&packed).unwrap(),
+            serde_json::to_value(&without_icon).unwrap()
+        );
     }
 
     #[test]

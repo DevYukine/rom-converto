@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 
 use super::{NxReader, Platform, SnapshotType};
 use crate::info::Image;
+use crate::nintendo::nx::info::{NxControl, NxNacpTitle, control_from_nacp};
+use crate::nintendo::nx::models::nacp::{Nacp, NacpLanguage};
 
 /// Payload for [`crate::info::InfoResult::Nxar`].
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -32,6 +34,8 @@ pub struct NxarAppInfo {
     pub platform: String,
     pub title: Option<String>,
     pub publisher: Option<String>,
+    /// NACP fields, plus the localized titles of languages the NACP lacks.
+    pub control: Option<NxControl>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -73,6 +77,28 @@ pub(crate) fn icon_image(bytes: Vec<u8>) -> Option<Image> {
     Some(Image::new(png, w, h))
 }
 
+/// The fields of the NACP in `nacp` plus a title for each `(language tag,
+/// name)` of `localized` whose language the NACP has none for; `None`
+/// when `nacp` is no NACP.
+pub(crate) fn archive_control<'a>(
+    nacp: &[u8],
+    localized: impl IntoIterator<Item = (&'a str, &'a str)>,
+) -> Option<NxControl> {
+    let mut control = control_from_nacp(Nacp::parse(nacp).ok()?);
+    for (tag, name) in localized {
+        let language =
+            NacpLanguage::from_tag(tag).map_or_else(|| tag.to_string(), |l| format!("{l:?}"));
+        if !control.titles.iter().any(|t| t.language == language) {
+            control.titles.push(NxNacpTitle {
+                language,
+                name: name.to_string(),
+                publisher: String::new(),
+            });
+        }
+    }
+    Some(control)
+}
+
 /// Reads the catalog of the NX archive at `path`.
 ///
 /// # Errors
@@ -91,6 +117,17 @@ pub fn read_info(path: &Path) -> Result<NxarInfo> {
             platform: platform_label(app.platform).to_string(),
             title: app.title.clone(),
             publisher: app.publisher.clone(),
+            control: app
+                .nacp
+                .and_then(|media| reader.media(media).ok())
+                .and_then(|nacp| {
+                    archive_control(
+                        &nacp,
+                        app.localized
+                            .iter()
+                            .filter_map(|(tag, name, _)| Some((tag.as_str(), name.as_deref()?))),
+                    )
+                }),
         })
         .collect::<Vec<_>>();
     let icon = reader
@@ -178,6 +215,48 @@ mod tests {
         assert_eq!(info.snapshots[0].storage, "tree");
         assert!(info.snapshots[0].file_count > 0);
         assert!(info.snapshots[0].logical_size > 0);
+    }
+
+    #[tokio::test]
+    async fn a_packed_nacp_fills_the_app_control() {
+        use crate::nintendo::nx::models::npdm::tests::npdm;
+        use crate::nintendo::nx::test_fixtures::titles;
+        use crate::nintendo::nx::{PackFormat, pack_async, plan_pack};
+        use crate::util::{CancelToken, NoProgress};
+
+        let dir = tempfile::tempdir().unwrap();
+        let raw = dir.path().join("raw");
+        for (rel, data) in [
+            ("exefs/main.npdm", npdm(0x200, 0x0100_0000_0000_1000)),
+            ("romfs/a.bin", vec![1; 0x100]),
+            ("control.nacp", titles::nacp("Game", "1.0.0")),
+        ] {
+            let path = raw.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, data).unwrap();
+        }
+        let out = dir.path().join("game.nx");
+        let plan = plan_pack(
+            &[raw],
+            out.clone(),
+            PackFormat::Nx,
+            crate::nintendo::nx::Platform::Switch1,
+            None,
+        )
+        .unwrap();
+        pack_async(plan, 3, false, &NoProgress, CancelToken::new())
+            .await
+            .unwrap();
+
+        let info = read_info(&out).unwrap();
+        let control = info.apps[0].control.as_ref().expect("control");
+        assert_eq!(control.display_version, "1.0.0");
+        let names: Vec<(&str, &str)> = control
+            .titles
+            .iter()
+            .map(|t| (t.language.as_str(), t.name.as_str()))
+            .collect();
+        assert_eq!(names, [("AmericanEnglish", "Game"), ("Japanese", "ゲーム")]);
     }
 
     #[test]

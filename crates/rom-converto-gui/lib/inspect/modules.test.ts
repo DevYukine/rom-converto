@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { kindModules } from "./index";
 import { discContentRom, formatBytes } from "./shared";
 import type { InfoKind, InfoOf } from "./types";
-import type { DiscContent } from "~/types";
+import type { DiscContent, NxControl } from "~/types";
 
 function fixture<K extends InfoKind>(info: Partial<InfoOf<K>> & { kind: K }): InfoOf<K> {
 	return info as InfoOf<K>;
@@ -66,6 +66,7 @@ const fixtures: Partial<{ [K in InfoKind]: InfoOf<K> }> = {
 				logical_size: 4096,
 				raw_files: 1,
 				zstd_files: 2,
+				control: null,
 			},
 		],
 		icon: null,
@@ -74,7 +75,7 @@ const fixtures: Partial<{ [K in InfoKind]: InfoOf<K> }> = {
 		kind: "nxar",
 		platform: "Switch 2",
 		file_size: 2048,
-		apps: [{ id: "0400AAAA00BBB000", platform: "Switch 2", title: "Test", publisher: null }],
+		apps: [{ id: "0400AAAA00BBB000", platform: "Switch 2", title: "Test", publisher: null, control: null }],
 		snapshots: [],
 		icon: null,
 	}),
@@ -432,6 +433,30 @@ describe("ntr", () => {
 		expect(built.rom).toContainEqual({ label: "DSi title ID", value: "000300044B415245" });
 		expect(built.rom).toContainEqual({ label: "Region flags", value: "0x00000002" });
 		expect(built.innerFiles).toContainEqual({ name: "ARM9i", detail: `${formatBytes(0x1000)} · load 0x02800000` });
+	});
+});
+
+describe("nup and nxar", () => {
+	it("show the NACP of the main package or application", () => {
+		const control = {
+			titles: [{ language: "French", name: "Jeu", publisher: "" }],
+			supported_languages: ["French"],
+			age_ratings: [{ organization: "PEGI", age: 7 }],
+			attributes: [],
+			parental_control_flags: [],
+			video_capture_name: "Manual",
+		} as unknown as NxControl;
+		const nup = fixtures.nup!;
+		const nxar = fixtures.nxar!;
+		const roms = [
+			kindModules.nup.build(fixture({ ...nup, packages: [{ ...nup.packages[0]!, control }] })).rom,
+			kindModules.nxar.build(fixture({ ...nxar, apps: [{ ...nxar.apps[0]!, control }] })).rom,
+		];
+		for (const rom of roms) {
+			expect(rom).toContainEqual({ label: "Titles", value: "French: Jeu" });
+			expect(rom).toContainEqual({ label: "Age ratings", value: "PEGI 7+" });
+			expect(rom).toContainEqual({ label: "Video capture", value: "Manual" });
+		}
 	});
 });
 

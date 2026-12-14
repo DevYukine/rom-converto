@@ -1,5 +1,5 @@
 import { enumDisplayName } from "../display";
-import { add, formatBytes, versionLabel } from "./shared";
+import { add, formatBytes, nxArchiveControlRows, nxOtherControlRows, versionLabel } from "./shared";
 import type { InspectBuild, InspectField, KindModule } from "./types";
 
 export const nxar: KindModule<"nxar"> = {
@@ -17,6 +17,10 @@ export const nxar: KindModule<"nxar"> = {
 		add(rom, "Title ID", app?.id);
 		add(rom, "Publisher", app?.publisher);
 		add(rom, "Size", formatBytes(info.snapshots.reduce((n, s) => n + s.logical_size, 0)));
+		if (app?.control) nxArchiveControlRows(rom, app.control);
+		for (const a of info.apps.slice(1)) {
+			if (a.control) nxOtherControlRows(rom, `Application ${a.id}`, a.control);
+		}
 		return {
 			container,
 			rom,

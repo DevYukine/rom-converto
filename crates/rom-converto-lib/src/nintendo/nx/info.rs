@@ -672,7 +672,15 @@ fn read_control_payload(walker: &NcaWalker) -> Result<NxControl> {
     let nacp = Nacp::parse(&nacp_bytes)?;
 
     let (icon, icon_language) = extract_icon(&reader, &nacp).unwrap_or((None, None));
+    Ok(NxControl {
+        icon,
+        icon_language,
+        ..control_from_nacp(nacp)
+    })
+}
 
+/// Decodes the fields of `nacp` that [`NxControl`] shows, without an icon.
+pub(crate) fn control_from_nacp(nacp: Nacp) -> NxControl {
     let titles = nacp
         .titles
         .iter()
@@ -688,7 +696,7 @@ fn read_control_payload(walker: &NcaWalker) -> Result<NxControl> {
     let parental_control_flags = decode_parental_control_flags(nacp.parental_control_flag);
     let age_ratings = decode_age_ratings(&nacp.rating_age);
 
-    Ok(NxControl {
+    NxControl {
         titles,
         display_version: nacp.display_version,
         startup_user_account: nacp.startup_user_account,
@@ -713,9 +721,9 @@ fn read_control_payload(walker: &NcaWalker) -> Result<NxControl> {
         addon_install_policy_name: addon_install_policy_name(nacp.addon_install_policy).to_string(),
         screen_orientation: nacp.screen_orientation,
         screen_orientation_name: screen_orientation_name(nacp.screen_orientation).to_string(),
-        icon,
-        icon_language,
-    })
+        icon: None,
+        icon_language: None,
+    }
 }
 
 fn decode_supported_languages(mask: u32) -> Vec<String> {

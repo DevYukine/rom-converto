@@ -699,7 +699,11 @@ program_id: string | null,
 /**
  * Add-on id as 16 hex digits; `None` for a program.
  */
-addon_id: string | null, version: number, display_version: string | null, name: string | null, publisher: string | null, file_count: number, logical_size: number, raw_files: number, zstd_files: number, };
+addon_id: string | null, version: number, display_version: string | null, name: string | null, publisher: string | null, file_count: number, logical_size: number, raw_files: number, zstd_files: number, 
+/**
+ * NACP fields, plus the localized titles of languages the NACP lacks.
+ */
+control: NxControl | null, };
 
 /**
  * Fields of the N64 cartridge header, with the boot code CRC used to
@@ -807,7 +811,11 @@ export type NxarAppInfo = {
 /**
  * Application id as 16 hex digits.
  */
-id: string, platform: string, title: string | null, publisher: string | null, };
+id: string, platform: string, title: string | null, publisher: string | null, 
+/**
+ * NACP fields, plus the localized titles of languages the NACP lacks.
+ */
+control: NxControl | null, };
 
 /**
  * Payload for [`crate::info::InfoResult::Nxar`].
