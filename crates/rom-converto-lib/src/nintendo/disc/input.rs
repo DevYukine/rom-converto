@@ -33,6 +33,12 @@ pub trait DiscReader: Read + Seek {
 
     /// Name of the underlying container format, for display in info and verify output.
     fn container_name(&self) -> &'static str;
+
+    /// Bytes on disk across every file of a container split over several
+    /// files, or `None` when the opened file holds it all.
+    fn physical_size(&self) -> Option<u64> {
+        None
+    }
 }
 
 macro_rules! impl_disc_reader {
@@ -49,10 +55,21 @@ macro_rules! impl_disc_reader {
 }
 
 impl_disc_reader!(RvzDiscReader, "RVZ", iso_size);
-impl_disc_reader!(WbfsReader, "WBFS", disc_size);
 impl_disc_reader!(GczReader, "GCZ", data_size);
 impl_disc_reader!(WiaReader, "WIA", iso_size);
 impl_disc_reader!(NkitReader, "NKit", image_size);
+
+impl DiscReader for WbfsReader {
+    fn logical_size(&self) -> u64 {
+        self.disc_size()
+    }
+    fn container_name(&self) -> &'static str {
+        "WBFS"
+    }
+    fn physical_size(&self) -> Option<u64> {
+        Some(WbfsReader::physical_size(self))
+    }
+}
 
 /// A plain `.iso` / `.gcm`: buffered file bytes plus the length taken
 /// at open time.

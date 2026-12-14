@@ -120,6 +120,11 @@ impl WbfsReader {
         self.disc_size
     }
 
+    /// Bytes of every part of the container on disk.
+    pub fn physical_size(&self) -> u64 {
+        self.parts.iter().map(|part| part.len).sum()
+    }
+
     fn read_some(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         if buf.is_empty() || self.pos >= self.disc_size {
             return Ok(0);
@@ -184,6 +189,18 @@ pub(crate) fn sibling_path(path: &Path, idx: u8) -> Option<PathBuf> {
     let mut bytes = s.as_bytes().to_vec();
     *bytes.last_mut()? = b'0' + idx;
     String::from_utf8(bytes).ok().map(PathBuf::from)
+}
+
+/// The `.wbfs` head of a `.wbf1` .. `.wbf9` split part, the inverse of
+/// [`sibling_path`], or `None` for any other path.
+pub(crate) fn split_head(path: &Path) -> Option<PathBuf> {
+    let ext = path.extension()?.to_str()?;
+    let (stem, idx) = ext.split_at_checked(3)?;
+    if !stem.eq_ignore_ascii_case("wbf") || !matches!(idx.as_bytes(), [b'1'..=b'9']) {
+        return None;
+    }
+    let head = if stem.ends_with('F') { "S" } else { "s" };
+    Some(path.with_extension(format!("{stem}{head}")))
 }
 
 /// Read `buf.len()` bytes starting at concatenated offset `off`,

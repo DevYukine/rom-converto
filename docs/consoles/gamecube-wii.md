@@ -201,6 +201,10 @@ Chunk size limits:
 - Partitioned containers walk one 2 MiB cluster of sectors per chunk. A larger chunk is reported as unverifiable by `verify` and refused by conversion. It is not treated as corrupt.
 - Partition data entries must also be split on a chunk boundary. When a partition has two data entries, the first entry's byte span must be a whole number of chunks. Otherwise the groups of the second entry would not start on a chunk boundary. The decoder rejects such containers, and this writer always splits there.
 
+### Split WBFS sets in `info`
+
+`info` and `rvl info` accept any part of a split WBFS set (`.wbf1` to `.wbf9`) and read the whole set. The `.wbfs` part must sit beside it, or the read fails and names the missing file. The size of a WBFS image counts every part of its set.
+
 ### WAD files and Wii CDN folders in `info`
 
 [`info`](../library-tools.md#info-command) reads a `.wad` or a Wii CDN title folder as a Wii title. It shows the title ID, version, IOS, region, the ticket's common key and the content list. When content 0 holds a channel banner, it also shows the channel names and icon.

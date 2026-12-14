@@ -4,6 +4,7 @@
 use crate::info::{Image, MultilingualString};
 use crate::keys::console::ConsoleKey;
 use crate::nintendo::disc::rvz::error::RvzError;
+use crate::nintendo::disc::wbfs::reader::split_head;
 use crate::nintendo::rvl::banner;
 use crate::nintendo::rvl::constants::{
     WII_MAGIC, WII_MAGIC_OFFSET, WII_PARTITION_HEADER_TMD_SIZE_OFFSET,
@@ -28,7 +29,7 @@ use crate::util::extent_end;
 use crate::util::pixel::{
     decode_cmpr_tiled, decode_i4_tiled, decode_rgb5a3_tiled, decode_rgba32_tiled, encode_png,
 };
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, bail};
 use byteorder::BE as BE_;
 use byteorder::{BE, ReadBytesExt};
 use serde::{Deserialize, Serialize};
@@ -243,14 +244,28 @@ fn read_wad_banner(
 }
 
 /// Reads disc header, partition table, TMD, and banner metadata from a Wii disc image.
+/// A `.wbf1` .. `.wbf9` split part reads the whole set from its `.wbfs` head.
 pub fn read_info(path: &Path) -> Result<RvlInfo> {
-    let physical_bytes = std::fs::metadata(path)
-        .with_context(|| format!("rvl info: stat {}", path.display()))?
-        .len();
+    let head = split_head(path);
+    let path = match &head {
+        Some(head) if !head.is_file() => bail!(
+            "rvl info: {} is a split WBFS part, and its first part {} is missing",
+            path.display(),
+            head.display()
+        ),
+        Some(head) => head.as_path(),
+        None => path,
+    };
 
     let mut reader = crate::nintendo::disc::input::open_disc_input_with_lookahead(path, 1)
         .map_err(|e| anyhow!("rvl info: open input: {}", e))?;
     let container = reader.container_name().to_string();
+    let physical_bytes = match reader.physical_size() {
+        Some(bytes) => bytes,
+        None => std::fs::metadata(path)
+            .with_context(|| format!("rvl info: stat {}", path.display()))?
+            .len(),
+    };
 
     let disc_header = read_disc_header(&mut reader)?;
 
@@ -1097,6 +1112,63 @@ mod container_tests {
             access_rights: 0,
         };
         assert_eq!(tmd.title_id_hex, "01ABCDEF01234801");
+    }
+}
+
+#[cfg(test)]
+mod split_wbfs_tests {
+    use super::*;
+    use crate::info::{InfoOptions, InfoResult};
+    use crate::nintendo::disc::rvz::decompress::sink::{DiscSink, WbfsSink};
+    use crate::nintendo::disc::wbfs::DiscUsage;
+
+    #[test]
+    fn a_split_wbfs_part_reads_its_set_and_counts_every_part() {
+        let mut disc = vec![0u8; 0x50000];
+        disc[..6].copy_from_slice(b"RTST01");
+        disc[WII_MAGIC_OFFSET..WII_MAGIC_OFFSET + 4].copy_from_slice(&WII_MAGIC.to_be_bytes());
+        let mut usage = DiscUsage::new(disc.len() as u64);
+        usage.mark_all();
+
+        let dir = tempfile::tempdir().unwrap();
+        let whole = dir.path().join("whole.wbfs");
+        let mut sink = WbfsSink::create(
+            File::create(&whole).unwrap(),
+            &usage,
+            disc.len() as u64,
+            9,
+            21,
+        )
+        .unwrap();
+        sink.write_at(0, &disc).unwrap();
+        sink.finish().unwrap();
+        let bytes = std::fs::read(&whole).unwrap();
+        let names = ["game.wbfs", "game.wbf1", "game.wbf2"];
+        for (name, part) in names.iter().zip(bytes.chunks(bytes.len().div_ceil(3))) {
+            std::fs::write(dir.path().join(name), part).unwrap();
+        }
+
+        let part = dir.path().join("game.wbf1");
+        let InfoResult::Rvl(info) = crate::info::read_info(&part, &InfoOptions::default()).unwrap()
+        else {
+            panic!("a split WBFS part reads as a Wii disc");
+        };
+        assert_eq!(info.game_id, "RTST01");
+        assert_eq!(info.container, "WBFS");
+        assert_eq!(info.physical_bytes, bytes.len() as u64);
+        assert_eq!(
+            read_info(&dir.path().join("game.wbfs"))
+                .unwrap()
+                .physical_bytes,
+            bytes.len() as u64
+        );
+
+        std::fs::remove_file(dir.path().join("game.wbfs")).unwrap();
+        let err = read_info(&part).unwrap_err().to_string();
+        assert!(
+            err.contains("game.wbfs") && err.contains("missing"),
+            "{err}"
+        );
     }
 }
 

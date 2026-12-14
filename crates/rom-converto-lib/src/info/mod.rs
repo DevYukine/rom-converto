@@ -537,6 +537,9 @@ pub fn detect_console(path: &Path) -> Result<DetectedConsole> {
         Some(ext) if retro::RETRO_EXTENSIONS.contains(&ext) => {
             return Ok(DetectedConsole::Retro);
         }
+        _ if crate::nintendo::disc::wbfs::reader::split_head(path).is_some() => {
+            return Ok(DetectedConsole::Rvl);
+        }
         _ => {}
     }
 
@@ -1492,6 +1495,21 @@ mod tests {
             detect_console(Path::new("/tmp/channel.WAD")).unwrap(),
             DetectedConsole::Wad
         );
+    }
+
+    #[test]
+    fn split_wbfs_parts_read_as_wii_but_stay_out_of_the_info_extensions() {
+        for idx in 1..=9 {
+            let ext = format!("wbf{idx}");
+            assert!(!SUPPORTED_INFO_EXTENSIONS.contains(&ext.as_str()));
+            let part = PathBuf::from(format!("/tmp/game.{ext}"));
+            assert_eq!(detect_console(&part).unwrap(), DetectedConsole::Rvl);
+        }
+        assert_eq!(
+            detect_console(Path::new("/tmp/GAME.WBF2")).unwrap(),
+            DetectedConsole::Rvl
+        );
+        assert!(detect_console(Path::new("/tmp/game.wbf0")).is_err());
     }
 
     #[test]

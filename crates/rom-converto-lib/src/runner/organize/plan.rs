@@ -1736,6 +1736,19 @@ mod tests {
         );
     }
 
+    #[test]
+    fn classify_leaves_a_split_wbfs_part_unrecognized() {
+        assert_eq!(
+            classify(
+                DetectedConsole::Rvl,
+                None,
+                &PathBuf::from("game.wbf1"),
+                &RunOptions::default()
+            ),
+            Err("unrecognized")
+        );
+    }
+
     /// `no_trim` copies an Xbox full disc image and `no_migrate` copies a
     /// CHD v1-4, GameCube GCZ, and Wii GCZ or WIA; each flag leaves the
     /// other's rows converting.
