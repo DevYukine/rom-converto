@@ -87,7 +87,7 @@ export const wup: KindModule<"wup"> = {
 		} else {
 			innerTitle = "Bundled titles";
 			innerFiles = info.bundled_titles.map((b) => ({
-				name: b.title_type,
+				name: b.name ? `${b.title_type} · ${b.name}` : b.title_type,
 				detail: `${b.title_id_hex} · v${b.title_version}`,
 			}));
 		}

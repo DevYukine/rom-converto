@@ -874,10 +874,14 @@ fn render_wup(info: &rom_converto_lib::info::WupInfo) -> String {
     if !info.bundled_titles.is_empty() {
         inner.push_str("Bundled titles:\n");
         for bt in &info.bundled_titles {
-            inner.push_str(&format!(
-                "  {}  {:<8}  v{}\n",
+            let line = format!(
+                "  {}  {:<8}  v{}",
                 bt.title_id_hex, bt.title_type, bt.title_version
-            ));
+            );
+            match &bt.name {
+                Some(name) => inner.push_str(&format!("{line}  {name}\n")),
+                None => inner.push_str(&format!("{line}\n")),
+            }
         }
     }
     if !info.disc_partitions.is_empty() {
@@ -3507,6 +3511,32 @@ mod tests {
         };
         let out = render_wup(&info);
         assert!(out.contains("GM_DISC  Game  sector 100"));
+    }
+
+    #[test]
+    fn render_wup_names_bundled_titles() {
+        let title = |title_id_hex: &str, title_type: &str, name: Option<&str>| {
+            rom_converto_lib::nintendo::wup::info::BundledTitle {
+                title_id: 0,
+                title_id_hex: title_id_hex.to_string(),
+                title_type: title_type.to_string(),
+                title_version: 48,
+                name: name.map(str::to_string),
+            }
+        };
+        let info = rom_converto_lib::info::WupInfo {
+            bundled_titles: vec![
+                title("0005000010102000", "Game", Some("Test Game")),
+                title("0005000E10102000", "Update", None),
+            ],
+            ..Default::default()
+        };
+        let out = render_wup(&info);
+        assert!(
+            out.contains("0005000010102000  Game      v48  Test Game"),
+            "{out}"
+        );
+        assert!(out.contains("0005000E10102000  Update    v48\n"), "{out}");
     }
 
     #[test]

@@ -111,6 +111,8 @@ On the **Bundle to WUA** page, you can set a disc key file for each `.wud` or `.
 
 WUA is the Wii U archive used by Cemu. One archive can hold the base game, update and DLC. It does not replace a disc image. Give `wup compress` only a loadiine folder, a NUS folder, or a `.wud`/`.wux` disc image.
 
+`info` on a `.wua` shows the base game when the archive holds one, else the first title. It also reads an archive that holds only an update or DLC. Such a title often has no `meta/meta.xml`, so `info` takes its title ID and version from `code/app.xml`, and the TMD fields from `code/title.tmd` when present. Every bundled title is listed with its version, and with its name when it has a `meta.xml`.
+
 ### WUX
 
 WUX is a lossless container for Wii U disc images. It stores each 32 KiB sector once and points repeated sectors at the first copy. `wup to-wud` restores a plain `.wud`, and WUX to WUD to WUX reproduces the original file.

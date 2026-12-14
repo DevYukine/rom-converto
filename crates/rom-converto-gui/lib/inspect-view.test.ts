@@ -495,6 +495,30 @@ describe("buildInspectView wup", () => {
 		});
 		expect(row(v.rom, "Encryption")).toBe("encrypted");
 	});
+
+	it("names bundled titles that carry a meta.xml", () => {
+		const v = view({
+			kind: "wup",
+			title_id_hex: "0005000010101010",
+			title_type: "Game",
+			title_version: 0,
+			source_kind: "wua (2 titles, showing 0005000010101010_v0)",
+			meta: null,
+			disc_partitions: [],
+			bundled_titles: [
+				{ title_id: 0, title_id_hex: "0005000010101010", title_type: "Game", title_version: 0, name: "Test Game" },
+				{ title_id: 0, title_id_hex: "0005000E10101010", title_type: "Update", title_version: 48, name: null },
+			],
+			access_rights: 0,
+			group_id: 0,
+			total_content_size: 0,
+			content_count: 0,
+		});
+		expect(v.innerFiles).toEqual([
+			{ name: "Game · Test Game", detail: "0005000010101010 · v0" },
+			{ name: "Update", detail: "0005000E10101010 · v48" },
+		]);
+	});
 });
 
 describe("buildInspectView ps3", () => {

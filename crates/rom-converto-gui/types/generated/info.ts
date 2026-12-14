@@ -26,7 +26,13 @@ export type BundleKind = "cia" | "cci" | "cxi";
  * One title bundled alongside the primary title in a multi-title
  * `.wua` archive or disc (base game, update, or DLC).
  */
-export type BundledTitle = { title_id: number, title_id_hex: string, title_type: string, title_version: number, };
+export type BundledTitle = { title_id: number, title_id_hex: string, title_type: string, title_version: number, 
+/**
+ * Long name from the title's `meta/meta.xml`, English first. `None`
+ * when the title carries no `meta.xml`, for disc titles, and for the
+ * titles of a `.wua` past the first 16.
+ */
+name: string | null, };
 
 /**
  * DVD-only geometry derived from a CHD's `DVD ` metadata tag.

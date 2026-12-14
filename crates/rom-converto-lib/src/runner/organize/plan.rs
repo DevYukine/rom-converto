@@ -2478,6 +2478,89 @@ mod tests {
         );
     }
 
+    /// An update-only WUA reads its title ID, version and content type, so
+    /// it borrows the base game's title like any update. It is still copied.
+    #[tokio::test]
+    async fn update_only_wua_borrows_the_base_game_title_and_is_copied() {
+        let dir = tempfile::tempdir().unwrap();
+        let wuas = [
+            (
+                "game.wua",
+                0x0005_0000_1010_2000u64,
+                0u16,
+                Some("<menu><longname_en>Game</longname_en></menu>"),
+            ),
+            ("update.wua", 0x0005_000E_1010_2000, 32, None),
+        ];
+        for (name, title_id, version, meta) in wuas {
+            let file = std::fs::File::create(dir.path().join(name)).unwrap();
+            let mut writer = crate::zar::ZarWriter::new(file, 1).unwrap();
+            let folder = format!("{title_id:016x}_v{version}");
+            let app = format!(
+                "<app><title_id>{title_id:016X}</title_id><title_version>{version:04X}</title_version></app>"
+            );
+            writer
+                .start_file(&format!("{folder}/code/app.xml"))
+                .unwrap();
+            writer.append_data(app.as_bytes()).unwrap();
+            if let Some(meta) = meta {
+                writer
+                    .start_file(&format!("{folder}/meta/meta.xml"))
+                    .unwrap();
+                writer.append_data(meta.as_bytes()).unwrap();
+            }
+            writer.finish().unwrap();
+        }
+        let req = crate::runner::models::RunRequest {
+            schema: None,
+            operation: "organize".to_string(),
+            input: Some(dir.path().to_path_buf()),
+            output: None,
+            config: None,
+            preset: None,
+            options: crate::runner::models::RunOptions::default(),
+            dry_run: false,
+            ctx: Default::default(),
+        };
+        let mut plans = Vec::new();
+        for (index, (name, ..)) in wuas.into_iter().enumerate() {
+            let (plan, _) = plan_unit(
+                &req,
+                index,
+                &DatUnit::File(dir.path().join(name)),
+                dir.path(),
+                None,
+                &HashSet::new(),
+                Ok(None),
+                None,
+                &super::super::patch::PatchIndex::default(),
+                &crate::util::NoProgress,
+                &crate::util::NoProgress,
+                &CancelToken::new(),
+            )
+            .await
+            .unwrap();
+            plans.push(plan);
+        }
+
+        let update = &plans[1];
+        assert_eq!(update.decision, Decision::Keep, "{:?}", update.decision);
+        assert_eq!(update.action, Action::Copy);
+        assert_eq!(update.tokens.title, None);
+        assert_eq!(update.tokens.title_id.as_deref(), Some("0005000E10102000"));
+        assert_eq!(
+            update.tokens.base_title_id.as_deref(),
+            Some("0005000010102000")
+        );
+        assert_eq!(update.tokens.version.as_deref(), Some("32"));
+        assert_eq!(update.tokens.content_type.as_deref(), Some("Update"));
+        borrow_and_resolve(&mut plans, "{title} [{titleId}].{ext}");
+        assert_eq!(
+            desired(&plans[1]),
+            Path::new("out/Game [0005000E10102000].wua")
+        );
+    }
+
     #[test]
     fn dlc_borrows_an_update_title_without_a_base_game() {
         let mut plans = vec![

@@ -87,6 +87,11 @@ pub struct BundledTitle {
     pub title_id_hex: String,
     pub title_type: String,
     pub title_version: u32,
+    /// Long name from the title's `meta/meta.xml`, English first. `None`
+    /// when the title carries no `meta.xml`, for disc titles, and for the
+    /// titles of a `.wua` past the first 16.
+    #[serde(default)]
+    pub name: Option<String>,
 }
 
 /// Fields parsed from `meta/meta.xml`, plus a maker name resolved
@@ -223,6 +228,7 @@ fn read_disc(path: &Path, key: &DiscKeySource) -> Result<WupInfo> {
             title_version: WupTmd::parse(&t.tmd_bytes)
                 .map(|m| m.title_version as u32)
                 .unwrap_or(0),
+            name: None,
         })
         .collect();
 
@@ -274,7 +280,7 @@ fn read_wua(path: &Path) -> Result<WupInfo> {
     let mut reader =
         ZArchiveReader::open(path).map_err(|e| anyhow!("wup info: open .wua: {}", e))?;
     let titles = reader.top_level_names();
-    let bundled = parse_bundled_titles(&titles);
+    let bundled = parse_bundled_titles(&mut reader, &titles);
     let title_dir = pick_primary_title_dir(&titles, &bundled)
         .ok_or_else(|| anyhow!("wup info: .wua archive contains no titles"))?;
 
@@ -284,25 +290,38 @@ fn read_wua(path: &Path) -> Result<WupInfo> {
         format!("wua ({})", title_dir)
     };
 
+    // An update or DLC folder holds only the files it changes, so
+    // meta.xml and cos.xml may be absent; app.xml is always rewritten.
     let mut src = WuaSource::new(&mut reader, &title_dir);
-    let loadiine = detect_loadiine_from_source(&mut src)?.ok_or_else(|| {
-        anyhow!(
-            "wup info: WUA archive title {} is not loadiine layout (NUS-in-WUA is not yet supported)",
-            title_dir
-        )
-    })?;
-
+    let app = read_app_xml(&mut src)?;
+    let loadiine = LoadiineTitle {
+        dir: PathBuf::new(),
+        title_id: app.title_id,
+        title_version: app.title_version,
+    };
     let mut info = read_loadiine(&mut src, loadiine, &source_kind)?;
+    if let Some(bytes) = src.read("code/title.tmd")? {
+        let tmd = WupTmd::parse(&bytes).context("wup info: parse code/title.tmd")?;
+        info.group_id = tmd.group_id;
+        info.access_rights = tmd.access_rights;
+        info.content_count = tmd.contents.len();
+        info.total_content_size = tmd.contents.iter().map(|c| c.size).sum();
+    }
     info.update_version = bundled
         .iter()
-        .filter(|t| is_update_title_id(t.title_id))
+        .filter(|t| t.title_id != info.title_id && is_update_title_id(t.title_id))
         .map(|t| t.title_version)
         .max();
     info.bundled_titles = bundled;
     Ok(info)
 }
 
-fn parse_bundled_titles(top_level: &[String]) -> Vec<BundledTitle> {
+/// Bundled `.wua` titles whose `meta.xml` is read for a name. Each read can
+/// decompress up to the metadata cap, and a crafted archive can list many
+/// titles sharing one file, so the rest are listed without a name.
+const MAX_NAMED_BUNDLED_TITLES: usize = 16;
+
+fn parse_bundled_titles(reader: &mut ZArchiveReader, top_level: &[String]) -> Vec<BundledTitle> {
     let mut out = Vec::with_capacity(top_level.len());
     for name in top_level {
         let Some((tid_hex, version_str)) = name.split_once("_v") else {
@@ -322,9 +341,27 @@ fn parse_bundled_titles(top_level: &[String]) -> Vec<BundledTitle> {
             title_id_hex: format!("{:016X}", title_id),
             title_type: title_type_name(title_id),
             title_version,
+            name: (out.len() < MAX_NAMED_BUNDLED_TITLES)
+                .then(|| bundled_title_name(&mut WuaSource::new(reader, name)))
+                .flatten(),
         });
     }
     out
+}
+
+/// English-first long name from a bundled title's `meta/meta.xml`, or
+/// `None` when the title has none or it cannot be read.
+fn bundled_title_name(src: &mut dyn MetaSource) -> Option<String> {
+    let meta = src
+        .read("meta/meta.xml")
+        .and_then(|bytes| bytes.map(|b| MetaXml::from_bytes(&b)).transpose());
+    match meta {
+        Ok(meta) => meta?.long_names.primary().map(str::to_string),
+        Err(e) => {
+            log::warn!("wup info: read bundled meta/meta.xml failed: {}", e);
+            None
+        }
+    }
 }
 
 fn pick_primary_title_dir(top_level: &[String], bundled: &[BundledTitle]) -> Option<String> {
@@ -357,16 +394,11 @@ fn read_loadiine(
     loadiine: LoadiineTitle,
     source_kind: &str,
 ) -> Result<WupInfo> {
-    let app_bytes = src
-        .read("code/app.xml")?
-        .ok_or_else(|| anyhow!("wup info: code/app.xml missing"))?;
-    let app = AppXml::from_bytes(&app_bytes, Path::new("code/app.xml"))
-        .context("wup info: parse code/app.xml")?;
-
-    let meta_bytes = src
+    let app = read_app_xml(src)?;
+    let meta = src
         .read("meta/meta.xml")?
-        .ok_or_else(|| anyhow!("wup info: meta/meta.xml missing"))?;
-    let meta = MetaXml::from_bytes(&meta_bytes).context("wup info: parse meta/meta.xml")?;
+        .map(|bytes| MetaXml::from_bytes(&bytes).context("wup info: parse meta/meta.xml"))
+        .transpose()?;
 
     let image = read_meta_image(src, "meta/iconTex.tga");
     let background = read_meta_image(src, "meta/bootTvTex.tga");
@@ -384,7 +416,7 @@ fn read_loadiine(
         total_content_size: 0,
         os_version: app.os_version,
         sdk_version: app.sdk_version,
-        meta: Some(meta_info_from_parsed(meta)),
+        meta: meta.map(meta_info_from_parsed),
         source_kind: source_kind.to_string(),
         bundled_titles: Vec::new(),
         update_version: None,
@@ -392,6 +424,13 @@ fn read_loadiine(
         background,
         disc_partitions: Vec::new(),
     })
+}
+
+fn read_app_xml(src: &mut dyn MetaSource) -> Result<AppXml> {
+    let bytes = src
+        .read("code/app.xml")?
+        .ok_or_else(|| anyhow!("wup info: code/app.xml missing"))?;
+    AppXml::from_bytes(&bytes, Path::new("code/app.xml")).context("wup info: parse code/app.xml")
 }
 
 fn read_meta_image(src: &mut dyn MetaSource, path: &str) -> Option<Image> {
@@ -662,5 +701,112 @@ mod tests {
         let background = info.background.expect("bootTvTex.tga");
         assert_eq!((background.width, background.height), (1280, 720));
         assert!(info.image.is_none());
+    }
+
+    fn app_xml(title_id: u64, version: u16) -> String {
+        format!(
+            "<app><title_id>{title_id:016X}</title_id><title_version>{version:04X}</title_version></app>"
+        )
+    }
+
+    /// Writes a `.wua` holding `files`, each a `(path, bytes)` pair.
+    fn write_wua(path: &Path, files: &[(String, Vec<u8>)]) {
+        let mut writer = crate::zar::ZarWriter::new(std::fs::File::create(path).unwrap(), 1)
+            .expect("zar writer");
+        for (name, bytes) in files {
+            writer.start_file(name).expect("start file");
+            writer.append_data(bytes).expect("append");
+        }
+        writer.finish().expect("finish wua");
+    }
+
+    #[test]
+    fn read_wua_reads_an_update_or_dlc_without_meta_xml() {
+        use crate::nintendo::wup::models::tmd::{WUP_TMD_CONTENT_ENTRY_SIZE, WUP_TMD_HEADER_SIZE};
+
+        let dir = tempfile::tempdir().unwrap();
+        for (title_id, version) in [
+            (0x0005_000E_1010_2000u64, 32u16),
+            (0x0005_000C_1010_2000, 16),
+        ] {
+            let folder = format!("{title_id:016x}_v{version}");
+            let mut tmd = vec![0u8; WUP_TMD_HEADER_SIZE + WUP_TMD_CONTENT_ENTRY_SIZE];
+            tmd[0x18C..0x194].copy_from_slice(&title_id.to_be_bytes());
+            tmd[0x198..0x19A].copy_from_slice(&0x1234u16.to_be_bytes());
+            tmd[0x1DE..0x1E0].copy_from_slice(&1u16.to_be_bytes());
+            tmd[WUP_TMD_HEADER_SIZE + 8..WUP_TMD_HEADER_SIZE + 16]
+                .copy_from_slice(&0x8000u64.to_be_bytes());
+            let wua = dir.path().join(format!("{folder}.wua"));
+            write_wua(
+                &wua,
+                &[
+                    (
+                        format!("{folder}/code/app.xml"),
+                        app_xml(title_id, version).into_bytes(),
+                    ),
+                    (format!("{folder}/code/title.tmd"), tmd),
+                    (format!("{folder}/content/data.bin"), vec![0x42; 16]),
+                ],
+            );
+
+            let info = read_info(&wua, &DiscKeySource::default()).expect("read wua");
+            assert_eq!(info.title_id, title_id);
+            assert_eq!(info.title_version, u32::from(version));
+            assert!(info.meta.is_none());
+            assert_eq!(info.update_version, None);
+            assert_eq!(info.group_id, 0x1234);
+            assert_eq!(info.content_count, 1);
+            assert_eq!(info.total_content_size, 0x8000);
+            assert_eq!(info.bundled_titles.len(), 1);
+            assert_eq!(info.bundled_titles[0].name, None);
+        }
+    }
+
+    #[test]
+    fn read_wua_lists_the_bundled_update_version_and_names() {
+        use crate::nintendo::wup::compress::{TitleInput, WupCompressOptions, compress_titles};
+
+        let dir = tempfile::tempdir().unwrap();
+        let base_id = 0x0005_0000_1010_2000u64;
+        let update_id = 0x0005_000E_1010_2000u64;
+        let mut inputs = Vec::new();
+        for (title_id, version, meta) in [
+            (
+                base_id,
+                0u16,
+                "<menu><longname_en>Test Game</longname_en></menu>",
+            ),
+            (update_id, 48, "<menu/>"),
+        ] {
+            let root = dir.path().join(format!("{title_id:016x}"));
+            std::fs::create_dir_all(root.join("meta")).unwrap();
+            std::fs::create_dir_all(root.join("code")).unwrap();
+            std::fs::write(root.join("meta/meta.xml"), meta).unwrap();
+            std::fs::write(root.join("code/app.xml"), app_xml(title_id, version)).unwrap();
+            std::fs::write(root.join("code/cos.xml"), b"<cos/>").unwrap();
+            inputs.push(TitleInput::auto(root));
+        }
+        let wua = dir.path().join("bundle.wua");
+        compress_titles(
+            &inputs,
+            &wua,
+            WupCompressOptions::default(),
+            &crate::util::NoProgress,
+        )
+        .expect("compress");
+
+        let info = read_info(&wua, &DiscKeySource::default()).expect("read wua");
+        assert_eq!(info.title_id, base_id);
+        assert_eq!(info.update_version, Some(48));
+        let listed: Vec<_> = info
+            .bundled_titles
+            .iter()
+            .map(|t| (t.title_id, t.title_version, t.name.as_deref()))
+            .collect();
+        assert!(
+            listed.contains(&(base_id, 0, Some("Test Game"))),
+            "{listed:?}"
+        );
+        assert!(listed.contains(&(update_id, 48, None)), "{listed:?}");
     }
 }
