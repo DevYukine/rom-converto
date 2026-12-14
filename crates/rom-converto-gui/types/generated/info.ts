@@ -515,6 +515,19 @@ track_count: number, tracks: Array<GdiTrack>, };
 export type GdiTrack = { number: number, lba: number, track_type: number, sector_size: number, filename: string, };
 
 /**
+ * Title fields of a Games on Demand install.
+ */
+export type GodInfo = { title_id: number, media_id: number, title_name: string | null, 
+/**
+ * The header's PNG thumbnail, else its title thumbnail.
+ */
+icon: Image | null, 
+/**
+ * The header file plus the part files beside it.
+ */
+physical_bytes: number, };
+
+/**
  * Fields of the LNX header. The format defines no checksum.
  */
 export type HandyInfo = { bank0_page_size: number, bank1_page_size: number, version: number, cart_name: string, manufacturer: string, rotation: number, rotation_name: string | null, };
@@ -563,13 +576,13 @@ background: Image | null, };
  * fields plus a `display` key. `info --json`, the runner and the GUI emit
  * this shape.
  */
-export type InfoOutput = { display: InfoDisplay, } & ({ "kind": "chd" } & ChdInfo | { "kind": "cso" } & CsoInfo | { "kind": "ctr" } & CtrInfo | { "kind": "dol" } & DolInfo | { "kind": "rvl" } & RvlInfo | { "kind": "wad" } & WadInfo | { "kind": "wup" } & WupInfo | { "kind": "nx" } & NxInfo | { "kind": "nx_firmware" } & NxFirmwareInfo | { "kind": "nup" } & NupInfo | { "kind": "nxar" } & NxarInfo | { "kind": "nx_raw" } & NxRawInfo | { "kind": "xbox" } & XisoInfo | { "kind": "xenon" } & ZarInfo | { "kind": "xbox_folder" } & XboxFolderInfo | { "kind": "ps3" } & Ps3Info | { "kind": "psx" } & PsxInfo | { "kind": "psp" } & PspInfo | { "kind": "laser_disc" } & LdAviInfo | { "kind": "ntr" } & NtrInfo | { "kind": "retro" } & RetroInfo | { "kind": "pbp" } & PbpInfo | { "kind": "vpk" } & VpkInfo | { "kind": "pkg" } & PkgInfo | { "kind": "ps4_pkg" } & Ps4PkgInfo | { "kind": "ps5_pkg" } & Ps5PkgInfo | { "kind": "disc" } & DiscImageInfo | { "kind": "playlist" } & PlaylistInfo);
+export type InfoOutput = { display: InfoDisplay, } & ({ "kind": "chd" } & ChdInfo | { "kind": "cso" } & CsoInfo | { "kind": "ctr" } & CtrInfo | { "kind": "dol" } & DolInfo | { "kind": "rvl" } & RvlInfo | { "kind": "wad" } & WadInfo | { "kind": "wup" } & WupInfo | { "kind": "nx" } & NxInfo | { "kind": "nx_firmware" } & NxFirmwareInfo | { "kind": "nup" } & NupInfo | { "kind": "nxar" } & NxarInfo | { "kind": "nx_raw" } & NxRawInfo | { "kind": "xbox" } & XisoInfo | { "kind": "xenon" } & ZarInfo | { "kind": "xbox_folder" } & XboxFolderInfo | { "kind": "god" } & GodInfo | { "kind": "ps3" } & Ps3Info | { "kind": "psx" } & PsxInfo | { "kind": "psp" } & PspInfo | { "kind": "laser_disc" } & LdAviInfo | { "kind": "ntr" } & NtrInfo | { "kind": "retro" } & RetroInfo | { "kind": "pbp" } & PbpInfo | { "kind": "vpk" } & VpkInfo | { "kind": "pkg" } & PkgInfo | { "kind": "ps4_pkg" } & Ps4PkgInfo | { "kind": "ps5_pkg" } & Ps5PkgInfo | { "kind": "disc" } & DiscImageInfo | { "kind": "playlist" } & PlaylistInfo);
 
 /**
  * Per-console metadata read by [`read_info`], tagged with a `kind`
  * field on the wire.
  */
-export type InfoResult = { "kind": "chd" } & ChdInfo | { "kind": "cso" } & CsoInfo | { "kind": "ctr" } & CtrInfo | { "kind": "dol" } & DolInfo | { "kind": "rvl" } & RvlInfo | { "kind": "wad" } & WadInfo | { "kind": "wup" } & WupInfo | { "kind": "nx" } & NxInfo | { "kind": "nx_firmware" } & NxFirmwareInfo | { "kind": "nup" } & NupInfo | { "kind": "nxar" } & NxarInfo | { "kind": "nx_raw" } & NxRawInfo | { "kind": "xbox" } & XisoInfo | { "kind": "xenon" } & ZarInfo | { "kind": "xbox_folder" } & XboxFolderInfo | { "kind": "ps3" } & Ps3Info | { "kind": "psx" } & PsxInfo | { "kind": "psp" } & PspInfo | { "kind": "laser_disc" } & LdAviInfo | { "kind": "ntr" } & NtrInfo | { "kind": "retro" } & RetroInfo | { "kind": "pbp" } & PbpInfo | { "kind": "vpk" } & VpkInfo | { "kind": "pkg" } & PkgInfo | { "kind": "ps4_pkg" } & Ps4PkgInfo | { "kind": "ps5_pkg" } & Ps5PkgInfo | { "kind": "disc" } & DiscImageInfo | { "kind": "playlist" } & PlaylistInfo;
+export type InfoResult = { "kind": "chd" } & ChdInfo | { "kind": "cso" } & CsoInfo | { "kind": "ctr" } & CtrInfo | { "kind": "dol" } & DolInfo | { "kind": "rvl" } & RvlInfo | { "kind": "wad" } & WadInfo | { "kind": "wup" } & WupInfo | { "kind": "nx" } & NxInfo | { "kind": "nx_firmware" } & NxFirmwareInfo | { "kind": "nup" } & NupInfo | { "kind": "nxar" } & NxarInfo | { "kind": "nx_raw" } & NxRawInfo | { "kind": "xbox" } & XisoInfo | { "kind": "xenon" } & ZarInfo | { "kind": "xbox_folder" } & XboxFolderInfo | { "kind": "god" } & GodInfo | { "kind": "ps3" } & Ps3Info | { "kind": "psx" } & PsxInfo | { "kind": "psp" } & PspInfo | { "kind": "laser_disc" } & LdAviInfo | { "kind": "ntr" } & NtrInfo | { "kind": "retro" } & RetroInfo | { "kind": "pbp" } & PbpInfo | { "kind": "vpk" } & VpkInfo | { "kind": "pkg" } & PkgInfo | { "kind": "ps4_pkg" } & Ps4PkgInfo | { "kind": "ps5_pkg" } & Ps5PkgInfo | { "kind": "disc" } & DiscImageInfo | { "kind": "playlist" } & PlaylistInfo;
 
 /**
  * The identification fields of an ISO9660 primary volume descriptor.

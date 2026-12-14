@@ -1166,7 +1166,7 @@ pub(super) fn classify(
         | DetectedConsole::Ps4Pkg
         | DetectedConsole::Ps5Pkg => Ok(Action::Copy),
         DetectedConsole::Playlist => Err("unrecognized"),
-        DetectedConsole::XboxFolder => Err("unrecognized"),
+        DetectedConsole::XboxFolder | DetectedConsole::God => Err("unrecognized"),
     }
 }
 
@@ -1556,6 +1556,22 @@ mod tests {
             ),
             Err("unrecognized")
         );
+    }
+
+    #[test]
+    fn classify_leaves_god_trees_and_headers_unrecognized() {
+        for source in ["/roms/4D5307E6", "/roms/4D5307E6/00007000/11223344"] {
+            assert_eq!(
+                classify(
+                    DetectedConsole::God,
+                    None,
+                    Path::new(source),
+                    &RunOptions::default()
+                ),
+                Err("unrecognized"),
+                "{source}"
+            );
+        }
     }
 
     #[test]

@@ -275,6 +275,15 @@ impl TemplateTokens {
                 tokens.console = Some(f.platform.clone());
                 fill_xbe_or_xex(&mut tokens, f.xbe.as_ref(), f.xex.as_ref());
             }
+            InfoResult::God(g) => {
+                tokens.console = console_label(DetectedConsole::God).map(str::to_string);
+                fill_title_meta(
+                    &mut tokens,
+                    g.title_name.clone().and_then(non_empty),
+                    &format!("{:08X}", g.title_id),
+                    &[],
+                );
+            }
             InfoResult::Xenon(z) => {
                 tokens.console = console_label(DetectedConsole::Xenon).map(str::to_string);
                 if let Some(xex) = &z.xex {
@@ -1934,6 +1943,65 @@ mod tests {
             meta(zar),
             strings(["Halo 3", "4D5307E6", "4D5307E6", "NTSC-U"])
         );
+    }
+
+    #[test]
+    fn xbox_folder_and_god_tokens_name_their_console_and_title() {
+        let console = |info: &InfoResult| {
+            TemplateTokens::new(Some(info), Path::new("g"), "out")
+                .console
+                .unwrap_or_default()
+        };
+        let xbe = XbeInfo {
+            title_name: "Halo".to_string(),
+            title_id_code: "MS-004".to_string(),
+            version: 3,
+            disc_number: 0,
+            ..Default::default()
+        };
+        let xbox = InfoResult::XboxFolder(crate::info::XboxFolderInfo {
+            platform: "Xbox".to_string(),
+            total_file_bytes: 0,
+            xbe: Some(xbe),
+            xex: None,
+        });
+        assert_eq!(console(&xbox), "Xbox");
+        assert_eq!(
+            meta(xbox.clone()),
+            strings(["Halo", "MS-004", "MS-004", ""])
+        );
+        assert_eq!(
+            resolved(xbox, "g"),
+            strings(["3", "3", "", "MS-004", "1", ""])
+        );
+
+        let xex = XexInfo {
+            title_name: Some("Halo 3".to_string()),
+            title_id_hex: "4D5307E6".to_string(),
+            region_names: vec!["NTSC-U".to_string()],
+            ..xex_info(1)
+        };
+        let x360 = InfoResult::XboxFolder(crate::info::XboxFolderInfo {
+            platform: "Xbox 360".to_string(),
+            total_file_bytes: 0,
+            xbe: None,
+            xex: Some(xex),
+        });
+        assert_eq!(console(&x360), "Xbox 360");
+        assert_eq!(
+            meta(x360),
+            strings(["Halo 3", "4D5307E6", "4D5307E6", "NTSC-U"])
+        );
+
+        let god = InfoResult::God(crate::info::GodInfo {
+            title_id: 0x4D53_07E6,
+            media_id: 0x1122_3344,
+            title_name: Some("Halo 3".to_string()),
+            icon: None,
+            physical_bytes: 0,
+        });
+        assert_eq!(console(&god), "Xbox 360");
+        assert_eq!(meta(god), strings(["Halo 3", "4D5307E6", "4D5307E6", ""]));
     }
 
     #[test]

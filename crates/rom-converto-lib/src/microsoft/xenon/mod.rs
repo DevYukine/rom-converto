@@ -15,7 +15,10 @@ pub(crate) mod test_fixtures;
 
 pub use error::{XenonError, XenonResult};
 pub use extract::XenonExtractSummary;
-pub use god::{GodError, GodResult, GodSummary, convert_to_god};
+pub use god::{
+    GodError, GodInfo, GodResult, GodSummary, convert_to_god, holds_god_header, is_god_header,
+    read_god_info,
+};
 pub use info::{ZarInfo, read_info};
 pub use pack::{XenonPackSummary, total_input_bytes};
 pub use verify::ZarVerifyResult;

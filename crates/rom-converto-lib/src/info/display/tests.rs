@@ -534,6 +534,23 @@ fn xbox_folder_title_and_icon_fall_back_from_xbe_to_xex() {
 }
 
 #[test]
+fn god_takes_title_and_icon_from_the_header() {
+    let info = InfoResult::God(crate::info::GodInfo {
+        title_id: 0x4D53_07E6,
+        media_id: 0x1122_3344,
+        title_name: Some(" GoD  Title ".to_string()),
+        icon: Some(image(64, 64)),
+        physical_bytes: 0,
+    });
+
+    let d = info.display();
+
+    assert_eq!(d.title.as_deref(), Some("GoD Title"));
+    assert_eq!(size(&d.icon), Some((64, 64)));
+    assert!(d.publisher.is_none());
+}
+
+#[test]
 fn nxar_takes_first_app_title_and_top_level_icon() {
     let info = InfoResult::Nxar(NxarInfo {
         apps: vec![NxarAppInfo {

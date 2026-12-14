@@ -22,7 +22,7 @@ const HASHED_LEN: usize = 0xACBC;
 const METADATA_SIZE: u32 = 0x0000_AD0E;
 
 /// Games on Demand content type.
-const CONTENT_TYPE: u32 = 0x7000;
+pub(super) const CONTENT_TYPE: u32 = 0x7000;
 
 /// First license entry: unrestricted licensee id, unlocked for anyone.
 const LICENSE_OFFSET: usize = 0x022C;
@@ -34,11 +34,11 @@ const SVOD_DESCRIPTOR_OFFSET: usize = 0x0379;
 const SVOD_DESCRIPTOR_PREFIX: [u8; 4] = [0x24, 0x05, 0x05, 0x11];
 
 /// Bytes reserved for one UTF-16BE, NUL-terminated title string.
-const TITLE_FIELD_SIZE: usize = 0x80;
+pub(super) const TITLE_FIELD_SIZE: usize = 0x80;
 
 /// The title string is stored twice: once as the display name, once as
 /// the description.
-const TITLE_OFFSETS: [usize; 2] = [0x0411, 0x1691];
+pub(super) const TITLE_OFFSETS: [usize; 2] = [0x0411, 0x1691];
 
 /// Fixed installer blurb shown for a disc-based Games on Demand title.
 const INSTALLED_GAME_DESCRIPTION_OFFSET: usize = 0x0D11;

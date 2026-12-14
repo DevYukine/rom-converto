@@ -509,6 +509,16 @@ const XBOX_FOLDER_INFO = {
 	display: XENON_INFO.display,
 };
 
+const GOD_INFO = {
+	kind: "god",
+	title_id: 0x4d5308e3,
+	media_id: 0x4a3c1f02,
+	title_name: "Gears of War",
+	icon: XENON_ICON,
+	physical_bytes: 7_300_000_000,
+	display: XENON_INFO.display,
+};
+
 const NTR_INFO = {
 	kind: "ntr",
 	physical_bytes: 33_554_432,
@@ -936,6 +946,7 @@ const INFO_SAMPLES: Record<string, unknown> = {
 	xbox: XBOX_INFO,
 	xenon: XENON_INFO,
 	xbox_folder: XBOX_FOLDER_INFO,
+	god: GOD_INFO,
 	ntr: NTR_INFO,
 	retro: RETRO_INFO,
 	pbp: PBP_INFO,
@@ -964,6 +975,8 @@ function infoKindFor(path: string): string {
 	if (["cso", "zso", "dax"].includes(e)) return "cso";
 	if (["xiso"].includes(e)) return "xbox";
 	if (["zar"].includes(e)) return "xenon";
+	// A GoD title folder, its 00007000 folder and its header are all named by 8 hex digits.
+	if (/^[0-9a-f]{8}$/i.test(baseName(path))) return "god";
 	// What `xenon extract` writes in the docs example.
 	if (baseName(path).toLowerCase().endsWith("_files")) return "xbox_folder";
 	if (["nds", "dsi"].includes(e)) return "ntr";

@@ -3,6 +3,7 @@ import { cso } from "./cso";
 import { ctr } from "./ctr";
 import { disc } from "./disc";
 import { dol } from "./dol";
+import { god } from "./god";
 import { laserDisc } from "./laser-disc";
 import { ntr } from "./ntr";
 import { nup } from "./nup";
@@ -46,6 +47,7 @@ export const kindModules: { [K in InfoKind]: KindModule<K> } = {
 	xbox,
 	xenon,
 	xbox_folder: xboxFolder,
+	god,
 	ps3,
 	ps4_pkg: ps4Pkg,
 	ps5_pkg: ps5Pkg,

@@ -126,6 +126,14 @@ const fixtures: Partial<{ [K in InfoKind]: InfoOf<K> }> = {
 		xbe: null,
 		xex: null,
 	}),
+	god: fixture({
+		kind: "god",
+		title_id: 0x4d5307e6,
+		media_id: 0x11223344,
+		title_name: "Test GoD Game",
+		icon: null,
+		physical_bytes: 4096,
+	}),
 	ps3: fixture({
 		kind: "ps3",
 		title: "TEST GAME",

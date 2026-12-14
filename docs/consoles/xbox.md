@@ -84,6 +84,8 @@ rom-converto xenon extract game.zar ./game_files
 
 `rom-converto info` also reads a folder written by `xbox extract` or `xenon extract`. It shows the title metadata of the root `default.xbe` or `default.xex`, as info on the disc does.
 
+It also reads a Games on Demand install: the `<stem>_god` folder `xenon convert` writes, the `<TITLEID>` folder in it, its `00007000` folder, or the header file. It shows the title ID, media ID, title name, and icon from the `LIVE`, `CON`, or `PIRS` header. A folder with several headers shows the first by name. Only files without an extension are checked for a header. Other packages with the same header, such as DLC, title updates, and arcade titles, are not read.
+
 ```sh
 # Verify a ZAR archive
 rom-converto xenon verify game.zar
@@ -96,6 +98,9 @@ rom-converto xenon info game.iso --save-icon ./icons
 
 # Inspect an extracted game folder
 rom-converto info ./game_files
+
+# Inspect a Games on Demand install
+rom-converto info ./game_god/4D5307E6
 ```
 
 ## Desktop app

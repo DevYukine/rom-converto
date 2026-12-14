@@ -28,7 +28,7 @@ pub use crate::disc::info::DiscImageInfo;
 pub use crate::disc::laserdisc::info::LdAviInfo;
 pub use crate::microsoft::folder::XboxFolderInfo;
 pub use crate::microsoft::xbox::XisoInfo;
-pub use crate::microsoft::xenon::ZarInfo;
+pub use crate::microsoft::xenon::{GodInfo, ZarInfo};
 pub use crate::nintendo::ctr::info::CtrInfo;
 pub use crate::nintendo::dol::info::DolInfo;
 pub use crate::nintendo::ntr::info::NtrInfo;
@@ -72,6 +72,7 @@ pub enum InfoResult {
     Xbox(XisoInfo),
     Xenon(ZarInfo),
     XboxFolder(XboxFolderInfo),
+    God(GodInfo),
     Ps3(Ps3Info),
     Psx(PsxInfo),
     Psp(PspInfo),
@@ -387,6 +388,9 @@ fn read_info_cancellable(
         DetectedConsole::XboxFolder => Ok(InfoResult::XboxFolder(
             crate::microsoft::folder::read_info(path)?,
         )),
+        DetectedConsole::God => Ok(InfoResult::God(crate::microsoft::xenon::read_god_info(
+            path,
+        )?)),
         DetectedConsole::Ps3 => {
             let key = crate::sony::ps3::Ps3KeySource::new(basis, path, opts.key.clone());
             Ok(InfoResult::Ps3(
@@ -445,6 +449,7 @@ pub enum DetectedConsole {
     Xbox,
     Xenon,
     XboxFolder,
+    God,
     Ps3,
     Psx,
     Psp,
@@ -481,7 +486,7 @@ pub fn console_label(kind: DetectedConsole) -> Option<&'static str> {
         | DetectedConsole::Nxar
         | DetectedConsole::NxRaw => Some("Switch"),
         DetectedConsole::Xbox => Some("Xbox"),
-        DetectedConsole::Xenon => Some("Xbox 360"),
+        DetectedConsole::Xenon | DetectedConsole::God => Some("Xbox 360"),
         DetectedConsole::Ps3 => Some("PS3"),
         DetectedConsole::Psp | DetectedConsole::Pbp => Some("PSP"),
         DetectedConsole::LaserDisc => Some("LaserDisc"),
@@ -548,6 +553,11 @@ pub fn detect_console(path: &Path) -> Result<DetectedConsole> {
         _ if crate::nintendo::disc::wbfs::reader::split_head(path).is_some() => {
             return Ok(DetectedConsole::Rvl);
         }
+        // A Games on Demand header is named after its media id, so only a
+        // file without an extension is worth sniffing.
+        None if crate::microsoft::xenon::is_god_header(path) => {
+            return Ok(DetectedConsole::God);
+        }
         _ => {}
     }
 
@@ -575,6 +585,10 @@ pub fn detect_dir(path: &Path) -> Option<DetectedConsole> {
     }
     if path.join("default.xbe").is_file() || path.join("default.xex").is_file() {
         return Some(DetectedConsole::XboxFolder);
+    }
+    // A Games on Demand title folder, or its content-type folder.
+    if path.file_name().is_some_and(|name| name == "00007000") || path.join("00007000").is_dir() {
+        return Some(DetectedConsole::God);
     }
     if crate::sony::psp::info::is_folder(path) {
         return Some(DetectedConsole::Pbp);
@@ -1538,6 +1552,28 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("default.xbe")).unwrap();
         assert_eq!(detect_dir(dir.path()), None);
+    }
+
+    #[test]
+    fn detect_routes_god_trees_and_only_extensionless_headers() {
+        let title = tempfile::tempdir().unwrap();
+        let content = title.path().join("00007000");
+        std::fs::create_dir(&content).unwrap();
+        assert_eq!(detect_dir(title.path()), Some(DetectedConsole::God));
+        assert_eq!(detect_dir(&content), Some(DetectedConsole::God));
+
+        let mut live = vec![0u8; 0x348];
+        live[..4].copy_from_slice(b"LIVE");
+        live[0x344..].copy_from_slice(&0x7000u32.to_be_bytes());
+        let header = content.join("11223344");
+        std::fs::write(&header, &live).unwrap();
+        assert_eq!(detect_console(&header).unwrap(), DetectedConsole::God);
+        let named = content.join("header.bin");
+        std::fs::write(&named, &live).unwrap();
+        assert!(detect_console(&named).is_err());
+        let other = content.join("Data0000");
+        std::fs::write(&other, b"\0\0\0\0").unwrap();
+        assert!(detect_console(&other).is_err());
     }
 
     #[test]

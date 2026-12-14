@@ -120,6 +120,7 @@ fn render(result: &InfoResult) -> String {
         InfoResult::Xbox(info) => render_xbox(info),
         InfoResult::Xenon(info) => render_xenon(info),
         InfoResult::XboxFolder(info) => render_xbox_folder(info),
+        InfoResult::God(info) => render_god(info),
         InfoResult::Ps3(info) => render_ps3(info),
         InfoResult::Psx(info) => render_psx(info),
         InfoResult::Psp(info) => render_psp(info),
@@ -1970,6 +1971,37 @@ fn render_xbox_folder(info: &rom_converto_lib::info::XboxFolderInfo) -> String {
     out
 }
 
+fn render_god(info: &rom_converto_lib::info::GodInfo) -> String {
+    let mut c = KeyValueTable::new();
+    c.push("Format", "Xbox 360 Games on Demand");
+    c.push("Size", format!("{} bytes", info.physical_bytes));
+
+    let mut t = KeyValueTable::new();
+    t.push("Content type", "Game");
+    if let Some(name) = &info.title_name {
+        t.push("Title name", name.clone());
+    }
+    t.push("Title ID", format!("{:08X}", info.title_id));
+    t.push("Media ID", format!("{:08X}", info.media_id));
+    if let Some(img) = &info.icon {
+        t.push(
+            "Icon",
+            format!(
+                "{}x{} PNG ({} bytes)",
+                img.width,
+                img.height,
+                img.png_bytes.len()
+            ),
+        );
+    }
+    order_rom(&mut t);
+
+    let mut out = String::new();
+    section(&mut out, "Container", &c);
+    section(&mut out, "ROM", &t);
+    out
+}
+
 fn push_xex_rows(t: &mut KeyValueTable, xex: &XexInfo, include_shared: bool) {
     if let Some(name) = &xex.title_name {
         t.push("Title name", name.clone());
@@ -3433,6 +3465,21 @@ mod tests {
         assert!(has_field(&out, "Format", "Xbox 360 game folder"));
         assert!(has_field(&out, "Title name", "Test Xenon Game"));
         assert!(has_field(&out, "Title ID", "4D5307E6"));
+    }
+
+    #[test]
+    fn render_god_shows_the_header_ids_and_title() {
+        let info = rom_converto_lib::info::GodInfo {
+            title_id: 0x4D53_07E6,
+            media_id: 0x1122_3344,
+            title_name: Some("Test GoD Game".to_string()),
+            icon: None,
+            physical_bytes: 100,
+        };
+        let out = render_god(&info);
+        assert!(has_field(&out, "Title name", "Test GoD Game"));
+        assert!(has_field(&out, "Title ID", "4D5307E6"));
+        assert!(has_field(&out, "Media ID", "11223344"));
     }
 
     #[test]

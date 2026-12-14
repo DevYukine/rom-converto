@@ -10,11 +10,13 @@
 
 mod error;
 mod header;
+mod info;
 mod layout;
 mod parts;
 mod xex;
 
 pub use error::{GodError, GodResult};
+pub use info::{GodInfo, holds_god_header, is_god_header, read_god_info};
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -260,6 +262,37 @@ mod tests {
             Sha1::digest(&part[..0x1000]).as_slice()
         );
         assert_eq!(summary.total_bytes, part.len() as u64 + header.len() as u64);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn info_reads_the_tree_its_content_folder_and_its_header() {
+        let work = tempfile::tempdir().unwrap();
+        let iso = work.path().join("game.iso");
+        write_source_iso(&iso);
+        let out = work.path().join("out");
+        let summary = convert_to_god(
+            &iso,
+            &out,
+            Some("Test Title"),
+            &NoProgress,
+            CancelToken::new(),
+        )
+        .await
+        .unwrap();
+
+        let title = title_dir(&out, TITLE_ID);
+        let content = title.join(CONTENT_DIR);
+        let header = content.join(format!("{MEDIA_ID:08X}"));
+        for path in [&out, &title, &content, &header] {
+            let info = crate::info::read_info(path, &crate::info::InfoOptions::default());
+            let Ok(crate::info::InfoResult::God(info)) = info else {
+                panic!("{}: {info:?}", path.display());
+            };
+            assert_eq!(info.title_id, TITLE_ID);
+            assert_eq!(info.media_id, MEDIA_ID);
+            assert_eq!(info.title_name.as_deref(), Some("Test Title"));
+            assert_eq!(info.physical_bytes, summary.total_bytes);
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]
