@@ -150,16 +150,28 @@ fn disc_details(path: &Path, ext: &str) -> Result<RetroDetails> {
     } else {
         path.to_path_buf()
     };
-    let head = read_disc_head(&source)?;
-    match probe_sega_disc(&head).map(|h| h.system) {
-        Some(SegaDiscSystem::SegaSaturn) => Ok(RetroDetails::SegaSaturn(saturn::parse(&head)?)),
-        Some(SegaDiscSystem::SegaCd) => Ok(RetroDetails::SegaCd(mcd::parse(&head)?)),
-        Some(SegaDiscSystem::Dreamcast) => Ok(RetroDetails::Dreamcast(katana::parse(&head)?)),
-        None => Err(anyhow!(
+    sega_disc_details(&read_disc_head(&source)?)?.ok_or_else(|| {
+        anyhow!(
             "retro info: {} carries no Sega disc hardware id",
             source.display()
-        )),
-    }
+        )
+    })
+}
+
+/// Parses the Saturn, Sega CD, or Dreamcast header in `head`, the first
+/// sector of a data track. `Ok(None)` when it carries no Sega disc
+/// hardware id.
+///
+/// # Errors
+/// Returns an error when the hardware id is there but the sector is too
+/// short for the header it implies.
+pub(crate) fn sega_disc_details(head: &[u8]) -> Result<Option<RetroDetails>> {
+    Ok(Some(match probe_sega_disc(head).map(|h| h.system) {
+        Some(SegaDiscSystem::SegaSaturn) => RetroDetails::SegaSaturn(saturn::parse(head)?),
+        Some(SegaDiscSystem::SegaCd) => RetroDetails::SegaCd(mcd::parse(head)?),
+        Some(SegaDiscSystem::Dreamcast) => RetroDetails::Dreamcast(katana::parse(head)?),
+        None => return Ok(None),
+    }))
 }
 
 #[cfg(test)]

@@ -332,12 +332,17 @@ fn render_chd(info: &rom_converto_lib::info::ChdInfo) -> String {
     out
 }
 
-/// ROM table for the PlayStation-family disc a CHD or CSO carries.
+/// ROM table for the PlayStation-family or Sega disc a CHD or CSO carries.
 fn disc_rom_table(content: Option<&DiscContent>) -> KeyValueTable {
     match content {
         Some(DiscContent::Psx(psx)) => psx_rom_table(psx),
         Some(DiscContent::Psp(psp)) => psp_rom_table(psp),
         Some(DiscContent::Ps3(ps3)) => ps3_rom_table(ps3, None),
+        Some(DiscContent::Retro(details)) => {
+            let mut t = retro_rom_table(details);
+            order_rom(&mut t);
+            t
+        }
         None => KeyValueTable::new(),
     }
 }
@@ -1712,9 +1717,20 @@ fn yes_no(v: bool) -> &'static str {
 }
 
 fn render_retro(info: &rom_converto_lib::info::RetroInfo) -> String {
+    let mut t = retro_rom_table(&info.details);
+    t.push("Size", format!("{}", info.file_size));
+    order_rom(&mut t);
+
+    let mut out = String::new();
+    section(&mut out, "ROM", &t);
+    out
+}
+
+/// Header rows of a cartridge or Sega disc, with its system as the format.
+fn retro_rom_table(details: &rom_converto_lib::info::retro::RetroDetails) -> KeyValueTable {
     use rom_converto_lib::info::retro::RetroDetails;
 
-    let (system, mut t) = match &info.details {
+    let (system, mut t) = match details {
         RetroDetails::Nes(n) => ("NES", retro_nes(n)),
         RetroDetails::Snes(s) => ("SNES", retro_snes(s)),
         RetroDetails::N64(n) => ("Nintendo 64", retro_n64(n)),
@@ -1736,12 +1752,7 @@ fn render_retro(info: &rom_converto_lib::info::RetroInfo) -> String {
     };
     t.push("Format", system);
     t.push("Content type", "Game");
-    t.push("Size", format!("{}", info.file_size));
-    order_rom(&mut t);
-
-    let mut out = String::new();
-    section(&mut out, "ROM", &t);
-    out
+    t
 }
 
 fn retro_nes(info: &rom_converto_lib::nintendo::hvc::HvcInfo) -> KeyValueTable {
@@ -3364,6 +3375,37 @@ mod tests {
             ..Default::default()
         };
         assert!(!render_chd(&info).contains("pad="));
+    }
+
+    #[test]
+    fn render_chd_shows_the_sega_disc_header_it_carries() {
+        use rom_converto_lib::info::retro::RetroDetails;
+        use rom_converto_lib::sega::saturn::SaturnInfo;
+
+        let saturn = SaturnInfo {
+            sector_size: 2048,
+            hardware_id: "SEGA SEGASATURN".to_string(),
+            maker_id: "SEGA TP T-000".to_string(),
+            product_number: "T-0001G".to_string(),
+            version: "V1.000".to_string(),
+            release_date: "19950301".to_string(),
+            device_info: "CD-1/1".to_string(),
+            area_symbols: "JU".to_string(),
+            regions: vec!["Japan".to_string(), "North America".to_string()],
+            peripheral_symbols: "J".to_string(),
+            peripherals: vec!["Control pad".to_string()],
+            title: "TEST GAME".to_string(),
+        };
+        let info = rom_converto_lib::info::ChdInfo {
+            version: 5,
+            content: Some(DiscContent::Retro(RetroDetails::SegaSaturn(saturn))),
+            ..Default::default()
+        };
+        let out = render_chd(&info);
+        assert!(has_field(&out, "Format", "Sega Saturn"));
+        assert!(has_field(&out, "Title", "TEST GAME"));
+        assert!(has_field(&out, "Title ID", "T-0001G"));
+        assert!(has_field(&out, "Region", "Japan, North America (JU)"));
     }
 
     #[test]

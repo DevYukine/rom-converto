@@ -191,6 +191,43 @@ describe("ctr", () => {
 	});
 });
 
+describe("Sega disc content", () => {
+	const saturn = {
+		kind: "retro",
+		system: "sega_saturn",
+		title: "TEST GAME",
+		product_number: "T-0001G",
+		version: "V1.000",
+		maker_id: "SEGA TP T-000",
+		release_date: "19950301",
+		device_info: "CD-1/1",
+		regions: ["Japan"],
+		peripherals: [],
+	} as unknown as DiscContent;
+
+	it("names the system and title of a Sega CHD and CSO", () => {
+		const chd = fixture({ ...fixtures.chd!, media: "cd", content: saturn });
+		expect(kindModules.chd.title(chd)).toBe("TEST GAME");
+		expect(kindModules.chd.console(chd)).toBe("Sega Saturn");
+		expect(kindModules.chd.media?.(chd)).toBe("CD");
+		expect(kindModules.chd.meta?.(chd)).toEqual(["T-0001G", "V1.000"]);
+		const cso = fixture({ kind: "cso", format: "cso", block_size: 2048, content: saturn });
+		expect(kindModules.cso.console(cso)).toBe("Sega Saturn");
+		expect(kindModules.cso.media?.(cso)).toBe("CD");
+	});
+
+	it("lists the header rows like a Saturn image", () => {
+		expect(discContentRom(saturn)).toEqual(
+			expect.arrayContaining([
+				{ label: "Title", value: "TEST GAME" },
+				{ label: "System", value: "Sega Saturn" },
+				{ label: "Product number", value: "T-0001G" },
+				{ label: "Region", value: "Japan" },
+			]),
+		);
+	});
+});
+
 describe("discContentRom", () => {
 	it("lists the PS3 disc details of a CHD", () => {
 		const content = {

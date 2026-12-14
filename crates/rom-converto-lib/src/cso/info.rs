@@ -23,8 +23,8 @@ pub struct CsoInfo {
     pub compression_ratio: f64,
     pub block_count: u64,
     pub raw_block_count: u64,
-    /// Metadata of the PlayStation-family disc the image carries, when it
-    /// carries one.
+    /// Metadata of the PlayStation-family or Sega disc the image carries,
+    /// when it carries one.
     pub content: Option<DiscContent>,
 }
 

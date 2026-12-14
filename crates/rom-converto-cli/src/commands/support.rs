@@ -484,7 +484,7 @@ fn icon_file_name(info: &InfoResult) -> Option<(String, &'static str)> {
             match content {
                 Some(DiscContent::Psp(i)) => (i.title_id.clone().unwrap_or_default(), "psp-icon"),
                 Some(DiscContent::Ps3(i)) => (i.title_id.clone().unwrap_or_default(), "ps3-icon"),
-                Some(DiscContent::Psx(_)) | None => return None,
+                Some(DiscContent::Psx(_) | DiscContent::Retro(_)) | None => return None,
             }
         }
         InfoResult::NxFirmware(_)

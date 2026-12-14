@@ -539,7 +539,7 @@ fn fill_disc_content(tokens: &mut TemplateTokens, content: Option<&DiscContent>)
         Some(DiscContent::Psx(p)) => fill_psx(tokens, p),
         Some(DiscContent::Psp(p)) => fill_psp(tokens, p),
         Some(DiscContent::Ps3(p)) => fill_ps3(tokens, p),
-        None => {}
+        Some(DiscContent::Retro(_)) | None => {}
     }
 }
 

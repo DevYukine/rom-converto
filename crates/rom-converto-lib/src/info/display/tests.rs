@@ -553,6 +553,21 @@ fn cso_with_ps3_content_takes_icon_and_background() {
 }
 
 #[test]
+fn chd_with_dreamcast_content_takes_the_header_title_and_maker() {
+    let dreamcast =
+        crate::sega::katana::parse(&crate::sega::katana::tests::cooked_sector()).expect("ip");
+    let info = InfoResult::Chd(ChdInfo {
+        content: Some(DiscContent::Retro(RetroDetails::Dreamcast(dreamcast))),
+        ..Default::default()
+    });
+
+    let d = info.display();
+
+    assert_eq!(d.title.as_deref(), Some("TEST GAME"));
+    assert_eq!(d.publisher.as_deref(), Some("TEST PUBLISHER"));
+}
+
+#[test]
 fn chd_with_psx_content_or_no_content_has_no_display_fields() {
     let psx = InfoResult::Chd(ChdInfo {
         content: Some(DiscContent::Psx(PsxInfo {

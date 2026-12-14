@@ -1,5 +1,6 @@
 import type { ChdLdInfo, ChdMedia } from "~/types";
-import { add, discContentRom, formatBytes, ldClvTime, ldDiscTypeLabel } from "./shared";
+import { retroTitle, systemDef } from "./retro";
+import { add, discContentId, discContentMeta, discContentRom, formatBytes, ldClvTime, ldDiscTypeLabel } from "./shared";
 import type { InspectBuild, InspectField, KindModule } from "./types";
 
 const MEDIA_LABELS: Record<ChdMedia, string> = {
@@ -78,12 +79,14 @@ export const chd: KindModule<"chd"> = {
 		const fallback = info.version_string || `CHD v${info.version}`;
 		if (info.content?.kind === "psp") return info.content.title || info.content.title_id || fallback;
 		if (info.content?.kind === "psx") return info.content.volume_id || info.content.title_id || fallback;
+		if (info.content?.kind === "retro") return retroTitle(info.content) || fallback;
 		return fallback;
 	},
 	size: (info) => info.physical_bytes,
 	console(info) {
 		if (info.content?.kind === "psx") return info.content.console;
 		if (info.content?.kind === "psp") return "PSP";
+		if (info.content?.kind === "retro") return systemDef(info.content).name;
 		return "CHD";
 	},
 	format: () => "CHD",
@@ -92,13 +95,13 @@ export const chd: KindModule<"chd"> = {
 		if (info.content?.kind === "psp") return "UMD";
 		return info.media ? MEDIA_LABELS[info.media] : null;
 	},
-	meta: (info) =>
-		info.content
-			? [info.content.title_id, info.content.version && `v${info.content.version}`]
-			: [info.compressors.join(", ")],
-	stats: (info) => [
-		...(info.content?.title_id ? [{ label: "Title ID", value: info.content.title_id }] : []),
-		{ label: "Ratio", value: `${info.compression_ratio.toFixed(1)}%`, color: "green" as const },
-		{ label: "Hunks", value: String(info.hunk_count) },
-	],
+	meta: (info) => (info.content ? discContentMeta(info.content) : [info.compressors.join(", ")]),
+	stats(info) {
+		const id = info.content && discContentId(info.content);
+		return [
+			...(id ? [{ label: "Title ID", value: id }] : []),
+			{ label: "Ratio", value: `${info.compression_ratio.toFixed(1)}%`, color: "green" as const },
+			{ label: "Hunks", value: String(info.hunk_count) },
+		];
+	},
 };

@@ -242,27 +242,29 @@ const RETRO_SYSTEMS: { [S in RetroSystem]: RetroSystemDef<S> } = {
 	},
 };
 
-function systemDef(d: RetroDetails): RetroSystemDef<RetroSystem> {
+export function systemDef(d: RetroDetails): RetroSystemDef<RetroSystem> {
 	// The map is correlated with `system`; TypeScript can't track that through the union.
 	return RETRO_SYSTEMS[d.system] as RetroSystemDef<RetroSystem>;
 }
 
-function retroTitle(d: RetroDetails): string | undefined {
+export function retroTitle(d: RetroDetails): string | undefined {
 	return systemDef(d).title?.(d);
 }
 
+// The ROM rows of a header; a disc inside a CHD or CSO has no size of its own.
+export function retroRom(d: RetroDetails, size?: number): InspectField[] {
+	const def = systemDef(d);
+	const rom: InspectField[] = [];
+	add(rom, "Title", retroTitle(d));
+	add(rom, "Content type", "Game");
+	add(rom, "System", def.name);
+	if (size !== undefined) add(rom, "Size", formatBytes(size));
+	def.fields?.(rom, d);
+	return rom;
+}
+
 export const retro: KindModule<"retro"> = {
-	build(info) {
-		const d = info.details;
-		const def = systemDef(d);
-		const rom: InspectField[] = [];
-		add(rom, "Title", retroTitle(d));
-		add(rom, "Content type", "Game");
-		add(rom, "System", def.name);
-		add(rom, "Size", formatBytes(info.file_size));
-		def.fields?.(rom, d);
-		return { rom };
-	},
+	build: (info) => ({ rom: retroRom(info.details, info.file_size) }),
 	title: (info) => retroTitle(info.details) || systemDef(info.details).name,
 	size: (info) => info.file_size,
 	console: (info) => systemDef(info.details).name,

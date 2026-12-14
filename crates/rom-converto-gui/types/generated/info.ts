@@ -69,8 +69,8 @@ hard_disk: ChdHardDiskInfo | null,
  */
 ld: ChdLdInfo | null, 
 /**
- * Metadata of the PlayStation-family disc the CHD carries, when it
- * carries one.
+ * Metadata of the PlayStation-family or Sega disc the CHD carries,
+ * when it carries one.
  */
 content: DiscContent | null, };
 
@@ -193,8 +193,8 @@ export type ContentKind = "game" | "update" | "dlc" | "demo" | "system";
  */
 export type CsoInfo = { format: string, version: number, block_size: number, index_shift: number, uncompressed_size: number, physical_bytes: number, compression_ratio: number, block_count: number, raw_block_count: number, 
 /**
- * Metadata of the PlayStation-family disc the image carries, when it
- * carries one.
+ * Metadata of the PlayStation-family or Sega disc the image carries,
+ * when it carries one.
  */
 content: DiscContent | null, };
 
@@ -284,9 +284,9 @@ export type CtrSmdhInfo = { titles: Array<CtrSmdhTitle>, region_lock: number, re
 export type CtrSmdhTitle = { language: string, short_description: string, long_description: string, publisher: string, };
 
 /**
- * A PlayStation-family disc found inside a container image.
+ * A PlayStation-family or Sega disc found inside a container image.
  */
-export type DiscContent = { "kind": "psx" } & PsxInfo | { "kind": "psp" } & PspInfo | { "kind": "ps3" } & Ps3Info;
+export type DiscContent = { "kind": "psx" } & PsxInfo | { "kind": "psp" } & PspInfo | { "kind": "ps3" } & Ps3Info | { "kind": "retro" } & RetroDetails;
 
 /**
  * Fields of the Game Boy cartridge header, with both checksums the format

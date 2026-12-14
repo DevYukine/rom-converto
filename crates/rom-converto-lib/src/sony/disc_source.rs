@@ -12,6 +12,8 @@ use std::path::Path;
 use crate::cso::compression::BlockDecompressor;
 use crate::cso::reader::{CsoSyncHandle, block_spec, open_cso_sync};
 use crate::disc::cd::FRAME_SIZE;
+use crate::disc::chd::gdi::{HIGH_DENSITY_LBA, gd_track_lbas};
+use crate::disc::chd::layout::{CHD_METADATA_TAG_GD_TRACK, CHD_METADATA_TAG_GD_TRACK_LEGACY};
 use crate::disc::chd::legacy::LegacyChd;
 use crate::disc::chd::models::{CHD_METADATA_TAG_DVD, ChdMetadataHeader};
 use crate::disc::chd::padded_track_frames;
@@ -216,7 +218,8 @@ impl ChdSource {
 }
 
 /// The disc inside a CHD, decoded a hunk at a time. CD images expose the
-/// first data track only.
+/// first data track only, GD-ROM images the first one of the
+/// high-density area.
 pub(crate) struct ChdSectors {
     source: ChdSource,
     layout: ChdLayout,
@@ -366,23 +369,34 @@ impl SectorSource for ChdSectors {
 /// First MODE1/MODE2 track of a CD CHD: its cue-side mode, its start
 /// frame in the hunk stream, and its frame count.
 fn first_data_track(metadata: &[ChdMetadataHeader]) -> io::Result<(TrackType, u64, u64)> {
-    let text = crate::disc::chd::cd_track_metadata_text(metadata)
+    let (tag, text) = crate::disc::chd::cd_track_metadata(metadata)
         .ok_or_else(|| invalid("CHD carries neither DVD nor track metadata"))?;
     let tracks = parse_chd_track_metadata(&text).map_err(io::Error::other)?;
-    pick_data_track(&tracks)
+    pick_data_track(
+        &tracks,
+        matches!(
+            tag,
+            CHD_METADATA_TAG_GD_TRACK | CHD_METADATA_TAG_GD_TRACK_LEGACY
+        ),
+    )
 }
 
-/// [`first_data_track`] over already-parsed CHT2 tracks.
+/// [`first_data_track`] over already-parsed CHT2 tracks. With `gd_rom`
+/// the single-density tracks are skipped: a GD-ROM boots from the
+/// high-density area, and its first data track only holds a notice for
+/// CD players.
 ///
 /// Two CHD layout rules drive the arithmetic: every track is padded to
 /// a 4-frame boundary in the hunk stream, and a cue `INDEX 00` pregap is
 /// stored inside the track's own `FRAMES:`, flagged by a `V` prefix on
 /// `PGTYPE:`. A pregap that is not stored carries no frames to skip. GD-ROM
 /// `PAD:` zero frames at the end of a track are not data either.
-fn pick_data_track(tracks: &[ChdTrackInfo]) -> io::Result<(TrackType, u64, u64)> {
+fn pick_data_track(tracks: &[ChdTrackInfo], gd_rom: bool) -> io::Result<(TrackType, u64, u64)> {
     let mut frame = 0u64;
-    for track in tracks {
-        if let Some(track_type) = cue_track_type(&track.track_type) {
+    for (track, lba) in tracks.iter().zip(gd_track_lbas(tracks)) {
+        if let Some(track_type) = cue_track_type(&track.track_type)
+            && (!gd_rom || lba >= u64::from(HIGH_DENSITY_LBA))
+        {
             let stored_pregap = match track.pgtype.as_deref() {
                 Some(t) if t.starts_with('V') => track.pregap,
                 _ => 0,
@@ -436,7 +450,7 @@ mod tests {
             track("MODE1_RAW", 300, 0, Some("MODE1")),
         ];
         let (track_type, first_frame, frames) =
-            pick_data_track(&tracks).expect("data track present");
+            pick_data_track(&tracks, false).expect("data track present");
         assert_eq!(track_type.cue_string(), "MODE1/2352");
         assert_eq!(first_frame, 16);
         assert_eq!(frames, 300);
@@ -445,14 +459,14 @@ mod tests {
     #[test]
     fn stored_pregap_frames_are_skipped() {
         let tracks = [track("MODE2_RAW", 450, 150, Some("VMODE2"))];
-        let (_, first_frame, frames) = pick_data_track(&tracks).expect("data track present");
+        let (_, first_frame, frames) = pick_data_track(&tracks, false).expect("data track present");
         assert_eq!((first_frame, frames), (150, 300));
     }
 
     #[test]
     fn synthesized_pregap_frames_are_kept() {
         let tracks = [track("MODE2_RAW", 300, 150, Some("MODE2"))];
-        let (_, first_frame, frames) = pick_data_track(&tracks).expect("data track present");
+        let (_, first_frame, frames) = pick_data_track(&tracks, false).expect("data track present");
         assert_eq!((first_frame, frames), (0, 300));
     }
 
@@ -462,7 +476,8 @@ mod tests {
     fn gd_rom_pad_frames_are_excluded_from_the_data_track() {
         let mut padded = track("MODE1_RAW", 450, 0, Some("MODE1"));
         padded.pad_frames = 150;
-        let (_, first_frame, frames) = pick_data_track(&[padded]).expect("data track present");
+        let (_, first_frame, frames) =
+            pick_data_track(&[padded], false).expect("data track present");
         assert_eq!((first_frame, frames), (0, 300));
     }
 
@@ -474,8 +489,26 @@ mod tests {
         let mut audio = track("AUDIO", 10, 0, None);
         audio.pad_frames = 6;
         let tracks = [audio, track("MODE1_RAW", 300, 0, Some("MODE1"))];
-        let (_, first_frame, frames) = pick_data_track(&tracks).expect("data track present");
+        let (_, first_frame, frames) = pick_data_track(&tracks, false).expect("data track present");
         assert_eq!((first_frame, frames), (12, 300));
+    }
+
+    /// A GD-ROM reads the first data track of the high-density area:
+    /// track 3 starts at LBA 45000 and, with every track padded to four
+    /// frames in the hunk stream, at frame 452 + 44552.
+    #[test]
+    fn gd_rom_reads_the_first_high_density_data_track() {
+        let mut data = track("MODE1_RAW", 450, 0, Some("MODE1"));
+        data.pad_frames = 150;
+        let mut audio = track("AUDIO", 44550, 0, None);
+        audio.pad_frames = 44350;
+        let tracks = [data, audio, track("MODE1", 100, 0, Some("MODE1"))];
+        let (track_type, first_frame, frames) =
+            pick_data_track(&tracks, true).expect("data track present");
+        assert_eq!(track_type.cue_string(), "MODE1/2048");
+        assert_eq!((first_frame, frames), (452 + 44552, 100));
+        let (_, first_frame, _) = pick_data_track(&tracks, false).expect("data track present");
+        assert_eq!(first_frame, 0);
     }
 
     #[test]

@@ -1,5 +1,6 @@
 import { contentTypeDisplayName } from "../display";
 import type { DiscContent, LdClvTime, Ps3Info } from "~/types";
+import { retroRom } from "./retro";
 import type { InspectField } from "./types";
 
 export function add(list: InspectField[], label: string, value: string | number | null | undefined) {
@@ -94,8 +95,26 @@ export function ps3Rom(info: Ps3Info): InspectField[] {
 	return rom;
 }
 
+// The title ID of the disc a CHD or CSO carries; a Sega header calls it the
+// product number or serial.
+export function discContentId(content: DiscContent): string | null | undefined {
+	if (content.kind !== "retro") return content.title_id;
+	if (content.system === "sega_cd") return content.serial;
+	if (content.system === "sega_saturn" || content.system === "dreamcast") return content.product_number;
+	return null;
+}
+
+// The title ID and version badges of a CHD or CSO's disc; a Sega version
+// already reads "V1.000".
+export function discContentMeta(content: DiscContent): (string | null | undefined)[] {
+	if (content.kind !== "retro") return [content.title_id, content.version && `v${content.version}`];
+	const version = content.system === "sega_saturn" || content.system === "dreamcast" ? content.version : null;
+	return [discContentId(content), version];
+}
+
 export function discContentRom(content: DiscContent): InspectField[] {
 	if (content.kind === "ps3") return ps3Rom(content);
+	if (content.kind === "retro") return retroRom(content);
 	const rom: InspectField[] = [];
 	if (content.kind === "psx") {
 		add(rom, "Title", content.volume_id);

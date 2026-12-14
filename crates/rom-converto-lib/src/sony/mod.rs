@@ -8,7 +8,9 @@
 //! [`crate::util::iso9660::SectorSource`], so the same reader serves a
 //! plain `.iso`, a `.cue`/`.bin` pair, and the discs carried inside CSO
 //! and CHD containers. Missing or malformed metadata leaves fields `None`
-//! rather than failing the read; only real I/O errors propagate.
+//! rather than failing the read; only real I/O errors propagate. A
+//! container whose disc is not PlayStation falls back to the Sega header
+//! in its data track's first sector.
 
 use std::io;
 use std::path::Path;
@@ -16,6 +18,7 @@ use std::path::Path;
 use anyhow::{Result, anyhow};
 use serde::{Deserialize, Serialize};
 
+use crate::info::retro::RetroDetails;
 use crate::util::iso9660::{DiscKind, SectorSource, Volume, read_volume};
 
 mod disc_source;
@@ -30,7 +33,7 @@ pub use ps3::info::Ps3Info;
 pub use psp::disc::PspInfo;
 pub use psx::PsxInfo;
 
-/// A PlayStation-family disc found inside a container image.
+/// A PlayStation-family or Sega disc found inside a container image.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
@@ -39,6 +42,8 @@ pub enum DiscContent {
     Psx(PsxInfo),
     Psp(PspInfo),
     Ps3(Ps3Info),
+    /// A Saturn, Sega CD, or Dreamcast header.
+    Retro(RetroDetails),
 }
 
 /// Reads PS1/PS2/PSP/PS3 metadata from a logical-sector source. `Ok(None)`
@@ -90,16 +95,29 @@ pub fn read_psp_info(path: &Path) -> Result<PspInfo> {
 }
 
 /// Best-effort probe of the disc a CHD holds; `None` when it carries no
-/// PlayStation-family disc or cannot be decoded.
+/// PlayStation-family or Sega disc or cannot be decoded.
 pub(crate) fn chd_disc_content(path: &Path) -> Option<DiscContent> {
     let mut src = disc_source::ChdSectors::open(path).ok()?;
-    read_disc_content(&mut src).ok().flatten()
+    probe_disc_content(&mut src)
 }
 
 /// CSO/ZSO/DAX twin of [`chd_disc_content`].
 pub(crate) fn cso_disc_content(path: &Path) -> Option<DiscContent> {
     let mut src = disc_source::CsoSectors::open(path).ok()?;
-    read_disc_content(&mut src).ok().flatten()
+    probe_disc_content(&mut src)
+}
+
+/// PlayStation metadata first, else the Sega header in the first sector.
+fn probe_disc_content<S: SectorSource>(src: &mut S) -> Option<DiscContent> {
+    if let Some(content) = read_disc_content(src).ok().flatten() {
+        return Some(content);
+    }
+    let mut head = [0u8; 2048];
+    src.read_sector(0, &mut head).ok()?;
+    crate::info::retro::sega_disc_details(&head)
+        .ok()
+        .flatten()
+        .map(DiscContent::Retro)
 }
 
 fn is_cue(path: &Path) -> bool {
@@ -354,6 +372,132 @@ mod tests {
                 DiscContent::Psx(psx) => assert_eq!(psx.title_id.as_deref(), Some(want)),
                 other => panic!("expected PSX content, got {other:?}"),
             }
+        }
+    }
+
+    /// Title, product number and regions of a Sega disc header: what a
+    /// container must show as its source does.
+    fn sega_fields(details: &RetroDetails) -> (String, String, Vec<String>) {
+        match details {
+            RetroDetails::SegaSaturn(s) => {
+                (s.title.clone(), s.product_number.clone(), s.regions.clone())
+            }
+            RetroDetails::SegaCd(s) => {
+                (s.overseas_title.clone(), s.serial.clone(), s.region.clone())
+            }
+            RetroDetails::Dreamcast(d) => {
+                (d.title.clone(), d.product_number.clone(), d.regions.clone())
+            }
+            other => panic!("expected a Sega disc, got {other:?}"),
+        }
+    }
+
+    fn retro_content(content: Option<DiscContent>) -> RetroDetails {
+        match content {
+            Some(DiscContent::Retro(details)) => details,
+            other => panic!("expected Sega content, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn reads_sega_discs_inside_a_chd_like_their_source() {
+        use crate::disc::chd::{ChdOptions, convert_gdi_to_chd, convert_to_chd};
+        use crate::util::NoProgress;
+
+        let dir = tempfile::tempdir().expect("temp dir");
+        for (name, sector) in [
+            ("saturn", crate::sega::saturn::tests::cooked_sector()),
+            ("segacd", crate::sega::mcd::tests::cooked_sector()),
+        ] {
+            let sub = dir.path().join(name);
+            std::fs::create_dir(&sub).expect("create dir");
+            let mut iso = sector;
+            iso.resize(32 * 2048, 0);
+            write(&sub, "game.bin", &wrap_sectors(&iso, TrackType::Mode1_2352));
+            let cue = write(
+                &sub,
+                "game.cue",
+                b"FILE \"game.bin\" BINARY\r\n  TRACK 01 MODE1/2352\r\n    INDEX 01 00:00:00\r\n",
+            );
+            let chd = sub.join("game.chd");
+            convert_to_chd(
+                &NoProgress,
+                cue.clone(),
+                chd.clone(),
+                ChdOptions::default(),
+                CancelToken::new(),
+            )
+            .await
+            .expect("compress cue");
+
+            let source = crate::info::retro::read_info(&cue).expect("read cue");
+            let info = crate::disc::chd::info::read_info(&chd).expect("read chd info");
+            assert_eq!(
+                sega_fields(&retro_content(info.content)),
+                sega_fields(&source.details),
+                "{name}"
+            );
+        }
+
+        let sub = dir.path().join("dreamcast");
+        std::fs::create_dir(&sub).expect("create dir");
+        let gdi = crate::sega::katana::tests::gd_rom_fixture(&sub);
+        let chd = sub.join("game.chd");
+        convert_gdi_to_chd(
+            &NoProgress,
+            gdi.clone(),
+            chd.clone(),
+            ChdOptions::default(),
+            CancelToken::new(),
+        )
+        .await
+        .expect("compress gdi");
+
+        let source = crate::info::retro::read_info(&gdi).expect("read gdi");
+        let content = retro_content(chd_disc_content(&chd));
+        assert_eq!(sega_fields(&content), sega_fields(&source.details));
+    }
+
+    #[tokio::test]
+    async fn reads_a_saturn_disc_inside_a_cso_like_its_iso() {
+        use crate::cso::CsoCompressOptions;
+        use crate::util::NoProgress;
+
+        let dir = tempfile::tempdir().expect("temp dir");
+        let mut sector = crate::sega::saturn::tests::cooked_sector();
+        sector.resize(32 * 2048, 0);
+        for (name, iso) in [("saturn", sector), ("blank", vec![0u8; 32 * 2048])] {
+            let iso_path = write(dir.path(), &format!("{name}.iso"), &iso);
+            let cso = dir.path().join(format!("{name}.cso"));
+            crate::cso::compress_to_cso(
+                &NoProgress,
+                iso_path.clone(),
+                cso.clone(),
+                CsoCompressOptions::default(),
+                CancelToken::new(),
+            )
+            .await
+            .expect("compress to cso");
+
+            let content = crate::cso::info::read_info(&cso)
+                .expect("read cso info")
+                .content;
+            if name == "blank" {
+                assert!(content.is_none(), "{content:?}");
+                continue;
+            }
+            let source = crate::info::retro::read_info(&iso_path).expect("read iso");
+            let details = retro_content(content);
+            assert_eq!(sega_fields(&details), sega_fields(&source.details));
+
+            // The Sega header rides next to the `kind` tag in the JSON.
+            let json = serde_json::to_value(DiscContent::Retro(details)).expect("serialize");
+            assert_eq!(json["kind"], "retro");
+            assert_eq!(json["system"], "sega_saturn");
+            assert!(matches!(
+                serde_json::from_value::<DiscContent>(json),
+                Ok(DiscContent::Retro(RetroDetails::SegaSaturn(_)))
+            ));
         }
     }
 

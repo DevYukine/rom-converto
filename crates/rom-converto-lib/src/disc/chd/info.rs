@@ -50,8 +50,8 @@ pub struct ChdInfo {
     pub hard_disk: Option<ChdHardDiskInfo>,
     /// LaserDisc-only fields derived when an `AVAV` metadata tag is present.
     pub ld: Option<ChdLdInfo>,
-    /// Metadata of the PlayStation-family disc the CHD carries, when it
-    /// carries one.
+    /// Metadata of the PlayStation-family or Sega disc the CHD carries,
+    /// when it carries one.
     pub content: Option<DiscContent>,
 }
 

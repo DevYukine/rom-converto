@@ -1,4 +1,5 @@
-import { add, discContentRom, formatBytes } from "./shared";
+import { retroTitle, systemDef } from "./retro";
+import { add, discContentId, discContentMeta, discContentRom, formatBytes } from "./shared";
 import type { InspectBuild, InspectField, KindModule } from "./types";
 
 export const cso: KindModule<"cso"> = {
@@ -17,27 +18,30 @@ export const cso: KindModule<"cso"> = {
 		const fallback = `${info.format} image`;
 		if (info.content?.kind === "psp") return info.content.title || info.content.title_id || fallback;
 		if (info.content?.kind === "psx") return info.content.volume_id || info.content.title_id || fallback;
+		if (info.content?.kind === "retro") return retroTitle(info.content) || fallback;
 		return fallback;
 	},
 	size: (info) => info.physical_bytes,
 	console(info) {
 		if (info.content?.kind === "psx") return info.content.console;
 		if (info.content?.kind === "psp") return "PSP";
+		if (info.content?.kind === "retro") return systemDef(info.content).name;
 		return "CSO";
 	},
 	format: (info) => info.format.toUpperCase(),
 	media(info) {
 		if (info.content?.kind === "psx") return info.content.media;
 		if (info.content?.kind === "psp") return "UMD";
+		if (info.content?.kind === "retro") return systemDef(info.content).media ?? null;
 		return null;
 	},
-	meta: (info) =>
-		info.content
-			? [info.content.title_id, info.content.version && `v${info.content.version}`]
-			: [`block ${info.block_size}`],
-	stats: (info) => [
-		...(info.content?.title_id ? [{ label: "Title ID", value: info.content.title_id }] : []),
-		{ label: "Ratio", value: `${info.compression_ratio.toFixed(1)}%`, color: "green" as const },
-		{ label: "Blocks", value: String(info.block_count) },
-	],
+	meta: (info) => (info.content ? discContentMeta(info.content) : [`block ${info.block_size}`]),
+	stats(info) {
+		const id = info.content && discContentId(info.content);
+		return [
+			...(id ? [{ label: "Title ID", value: id }] : []),
+			{ label: "Ratio", value: `${info.compression_ratio.toFixed(1)}%`, color: "green" as const },
+			{ label: "Blocks", value: String(info.block_count) },
+		];
+	},
 };

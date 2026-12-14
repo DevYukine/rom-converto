@@ -259,6 +259,7 @@ fn disc(content: &Option<DiscContent>) -> InfoDisplay {
     match content {
         Some(DiscContent::Psp(info)) => title_and_art(&info.title, &info.icon, &info.background),
         Some(DiscContent::Ps3(info)) => title_and_art(&info.title, &info.icon, &info.background),
+        Some(DiscContent::Retro(details)) => retro(details),
         Some(DiscContent::Psx(_)) | None => InfoDisplay::default(),
     }
 }
