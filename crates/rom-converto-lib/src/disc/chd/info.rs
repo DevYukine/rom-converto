@@ -1,7 +1,10 @@
-//! `info` extractor for CHD files. Surfaces the header, hashes,
-//! per-track metadata, optional DVD or hard disk geometry, and the
-//! CHD producer's build string when present, for every format version.
+//! `info` extractor for CHD files. Surfaces the header, hashes, the
+//! stored medium, per-track metadata, optional DVD or hard disk geometry,
+//! and the CHD producer's build string when present, for every format
+//! version.
 
+use crate::disc::chd::gdi::gd_track_lbas;
+use crate::disc::chd::layout::{CHD_METADATA_TAG_GD_TRACK, CHD_METADATA_TAG_GD_TRACK_LEGACY};
 use crate::disc::chd::legacy::{LegacyChd, LegacyChdHeader};
 use crate::disc::chd::models::{
     CHD_METADATA_TAG_AV as CHD_METADATA_TAG_AVAV, CHD_METADATA_TAG_AV_LD as CHD_METADATA_TAG_AVLD,
@@ -34,6 +37,9 @@ pub struct ChdInfo {
     pub md5: Option<String>,
     pub parent_sha1: Option<String>,
     pub parent_md5: Option<String>,
+    /// Medium the CHD stores, named from its metadata tags; `None` when
+    /// no tag names one.
+    pub media: Option<ChdMedia>,
     pub tracks: Vec<ChdTrack>,
     pub metadata_tags: Vec<ChdMetadataTagSummary>,
     /// CHD producer tool's build string from the optional `VERS` metadata tag.
@@ -47,6 +53,19 @@ pub struct ChdInfo {
     /// Metadata of the PlayStation-family disc the CHD carries, when it
     /// carries one.
     pub content: Option<DiscContent>,
+}
+
+/// Medium a CHD stores.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-export", ts(export_to = "info.ts"))]
+pub enum ChdMedia {
+    Cd,
+    GdRom,
+    Dvd,
+    LaserDisc,
+    HardDisk,
 }
 
 /// Hard disk geometry, from a V1/V2 header or a `GDDD` metadata entry.
@@ -77,6 +96,9 @@ pub struct ChdTrack {
     pub pgtype: Option<String>,
     pub pgsub: Option<String>,
     pub postgap: Option<u32>,
+    /// Disc LBA the track starts at, set for GD-ROM tracks, whose
+    /// high-density area starts at LBA 45000.
+    pub lba: Option<u64>,
 }
 
 /// DVD-only geometry derived from a CHD's `DVD ` metadata tag.
@@ -186,7 +208,8 @@ fn add_metadata(
     } else {
         0.0
     };
-    info.tracks = extract_tracks(metadata);
+    let track_metadata = crate::disc::chd::cd_track_metadata(metadata);
+    info.tracks = extract_tracks(track_metadata.as_ref());
     let summarize = |(tag, length): ([u8; 4], u32)| ChdMetadataTagSummary {
         tag: fourcc_to_string(&tag).unwrap_or_else(|| hex::encode(tag)),
         length,
@@ -206,6 +229,11 @@ fn add_metadata(
     if let Some(geometry) = extract_hard_disk_info(metadata) {
         info.hard_disk = Some(geometry);
     }
+    info.media = extract_media(
+        metadata,
+        track_metadata.map(|(tag, _)| tag),
+        info.hard_disk.is_some(),
+    );
     info.content = crate::sony::chd_disc_content(path);
     Ok(info)
 }
@@ -273,6 +301,31 @@ fn non_zero_hash(bytes: &[u8]) -> Option<String> {
 
 const CHD_METADATA_TAG_VERS: [u8; 4] = *b"VERS";
 const CHD_METADATA_TAG_DVD: [u8; 4] = *b"DVD ";
+/// The binary CD table of contents of v3 and older files.
+const CHD_METADATA_TAG_CD_TOC: [u8; 4] = *b"CHCD";
+
+/// Names the medium from the metadata tags: `track_tag` is the track
+/// family [`crate::disc::chd::cd_track_metadata`] chose, and `hard_disk`
+/// says whether a header or `GDDD` entry carried disk geometry.
+fn extract_media(
+    metadata: &[ChdMetadataHeader],
+    track_tag: Option<[u8; 4]>,
+    hard_disk: bool,
+) -> Option<ChdMedia> {
+    let has = |tag: [u8; 4]| metadata.iter().any(|m| m.tag == tag);
+    if has(CHD_METADATA_TAG_DVD) {
+        return Some(ChdMedia::Dvd);
+    }
+    if has(CHD_METADATA_TAG_AVAV) || has(CHD_METADATA_TAG_AVLD) {
+        return Some(ChdMedia::LaserDisc);
+    }
+    match track_tag {
+        Some(CHD_METADATA_TAG_GD_TRACK | CHD_METADATA_TAG_GD_TRACK_LEGACY) => Some(ChdMedia::GdRom),
+        Some(_) => Some(ChdMedia::Cd),
+        None if has(CHD_METADATA_TAG_CD_TOC) => Some(ChdMedia::Cd),
+        None => hard_disk.then_some(ChdMedia::HardDisk),
+    }
+}
 
 /// Reads a `GDDD` hard disk entry, formatted
 /// `CYLS:%d,HEADS:%d,SECS:%d,BPS:%d`.
@@ -476,29 +529,37 @@ fn get_u24be(bytes: &[u8]) -> u32 {
     (u32::from(bytes[0]) << 16) | (u32::from(bytes[1]) << 8) | u32::from(bytes[2])
 }
 
-fn extract_tracks(metadata: &[ChdMetadataHeader]) -> Vec<ChdTrack> {
-    let Some(meta_str) = crate::disc::chd::cd_track_metadata_text(metadata) else {
+/// Parses the chosen track family's text; GD-ROM tracks also get the
+/// disc LBA they start at.
+fn extract_tracks(track_metadata: Option<&([u8; 4], String)>) -> Vec<ChdTrack> {
+    let Some((tag, text)) = track_metadata else {
         return Vec::new();
     };
+    let Ok(tracks) = parse_chd_track_metadata(text) else {
+        return Vec::new();
+    };
+    let lbas = matches!(
+        *tag,
+        CHD_METADATA_TAG_GD_TRACK | CHD_METADATA_TAG_GD_TRACK_LEGACY
+    )
+    .then(|| gd_track_lbas(&tracks));
 
-    parse_chd_track_metadata(&meta_str)
-        .map(|tracks| {
-            tracks
-                .into_iter()
-                .map(|t| ChdTrack {
-                    number: t.track_number,
-                    track_type: t.track_type,
-                    frames: t.frames,
-                    pad_frames: t.pad_frames,
-                    pregap: t.pregap,
-                    subtype: t.subtype,
-                    pgtype: t.pgtype,
-                    pgsub: t.pgsub,
-                    postgap: t.postgap,
-                })
-                .collect()
+    tracks
+        .into_iter()
+        .enumerate()
+        .map(|(i, t)| ChdTrack {
+            number: t.track_number,
+            track_type: t.track_type,
+            frames: t.frames,
+            pad_frames: t.pad_frames,
+            pregap: t.pregap,
+            subtype: t.subtype,
+            pgtype: t.pgtype,
+            pgsub: t.pgsub,
+            postgap: t.postgap,
+            lba: lbas.as_ref().map(|lbas| lbas[i]),
         })
-        .unwrap_or_default()
+        .collect()
 }
 
 fn fourcc_to_string(bytes: &[u8; 4]) -> Option<String> {
@@ -683,6 +744,71 @@ mod tests {
     }
 
     #[test]
+    fn media_follows_the_legacy_gd_rom_and_cd_toc_tags() {
+        let entry = |tag, text: &str| ChdMetadataHeader {
+            tag,
+            flags: 0,
+            reserved: [0; CHD_METADATA_RESERVED_BYTES],
+            data: text.as_bytes().to_vec(),
+        };
+        let chgt = [entry(
+            CHD_METADATA_TAG_GD_TRACK_LEGACY,
+            "TRACK:1 TYPE:MODE1 SUBTYPE:NONE FRAMES:300",
+        )];
+        let track_tag = crate::disc::chd::cd_track_metadata(&chgt).map(|(tag, _)| tag);
+        assert_eq!(
+            extract_media(&chgt, track_tag, false),
+            Some(ChdMedia::GdRom)
+        );
+        let chcd = [entry(CHD_METADATA_TAG_CD_TOC, "")];
+        assert_eq!(crate::disc::chd::cd_track_metadata(&chcd), None);
+        assert_eq!(extract_media(&chcd, None, false), Some(ChdMedia::Cd));
+    }
+
+    #[test]
+    fn media_follows_the_dvd_and_laserdisc_tags() {
+        let dvd = ChdMetadataHeader {
+            tag: CHD_METADATA_TAG_DVD,
+            flags: 0,
+            reserved: [0; CHD_METADATA_RESERVED_BYTES],
+            data: Vec::new(),
+        };
+        assert_eq!(extract_media(&[dvd], None, false), Some(ChdMedia::Dvd));
+        let ld = [avld_metadata(Vec::new())];
+        assert_eq!(extract_media(&ld, None, false), Some(ChdMedia::LaserDisc));
+        assert_eq!(extract_media(&[], None, false), None);
+    }
+
+    /// The GD-ROM CHD of a `.gdi` set names its medium and lists each
+    /// track at the LBA the sheet gives it, high-density area included.
+    #[tokio::test]
+    async fn gd_rom_chd_lists_the_track_lbas_of_its_gdi() {
+        use crate::disc::chd::{ChdOptions, convert_gdi_to_chd};
+        use crate::util::{CancelToken, NoProgress};
+
+        let dir = tempfile::tempdir().expect("temp dir");
+        let gdi = crate::sega::katana::tests::gd_rom_fixture(dir.path());
+        let chd = dir.path().join("game.chd");
+        convert_gdi_to_chd(
+            &NoProgress,
+            gdi.clone(),
+            chd.clone(),
+            ChdOptions::default(),
+            CancelToken::new(),
+        )
+        .await
+        .expect("compress gdi");
+
+        let info = read_info(&chd).expect("info reads");
+        assert_eq!(info.media, Some(ChdMedia::GdRom));
+        let sheet = crate::sega::katana::parse_gdi_index(&gdi).expect("parse gdi");
+        let want: Vec<_> = sheet.tracks.iter().map(|t| Some(t.lba)).collect();
+        let got: Vec<_> = info.tracks.iter().map(|t| t.lba).collect();
+        assert_eq!(got, want);
+        assert_eq!(got[2], Some(45000));
+    }
+
+    #[test]
     fn fourcc_skips_zero_slot() {
         assert_eq!(fourcc_to_string(&[0, 0, 0, 0]), None);
     }
@@ -715,6 +841,7 @@ mod tests {
         assert_eq!(info.version, 1);
         assert_eq!(info.compressors, ["zlib"]);
         assert_eq!(info.md5.as_deref(), Some("11".repeat(16).as_str()));
+        assert_eq!(info.media, Some(ChdMedia::HardDisk));
         assert_eq!(info.sha1, None);
         assert_eq!(info.raw_sha1, None);
         assert_eq!(info.parent_md5, None);
@@ -788,9 +915,11 @@ mod tests {
         );
 
         assert_eq!(info.unit_bytes, 2448);
+        assert_eq!(info.media, Some(ChdMedia::Cd));
         assert_eq!(info.tracks.len(), 1);
         assert_eq!(info.tracks[0].track_type, "MODE1_RAW");
         assert_eq!(info.tracks[0].frames, 1);
+        assert_eq!(info.tracks[0].lba, None);
         assert_eq!(info.metadata_tags[0].tag, "CHTR");
     }
 }

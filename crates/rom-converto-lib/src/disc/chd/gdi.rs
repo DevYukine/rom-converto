@@ -7,7 +7,7 @@
 
 use crate::disc::cd::{IO_BUFFER_SIZE, MAX_TRACKS, SECTOR_SIZE};
 use crate::disc::chd::error::{ChdError, ChdResult};
-use crate::disc::chd::reader::cue_generator::MAX_TRACK_FRAMES;
+use crate::disc::chd::reader::cue_generator::{ChdTrackInfo, MAX_TRACK_FRAMES};
 use crate::disc::cue::models::{CueSheet, TrackType};
 use crate::sega::katana::{GdiIndex, GdiTrack};
 use std::io::Read;
@@ -18,7 +18,22 @@ use std::path::PathBuf;
 const MAX_GDI_LBA: u64 = 600_000;
 
 /// LBA of the first high-density track on a GD-ROM.
-const HIGH_DENSITY_LBA: u32 = 45_000;
+pub(crate) const HIGH_DENSITY_LBA: u32 = 45_000;
+
+/// Disc LBA each track of a GD-ROM CHD starts at, in metadata order. The
+/// writer pads every track with `PAD:` frames up to the next track's LBA,
+/// so a track starts where the `FRAMES:` of the tracks before it end, and
+/// the high-density area lands at [`HIGH_DENSITY_LBA`].
+pub(crate) fn gd_track_lbas(tracks: &[ChdTrackInfo]) -> Vec<u64> {
+    tracks
+        .iter()
+        .scan(0u64, |next, track| {
+            let start = *next;
+            *next += u64::from(track.frames);
+            Some(start)
+        })
+        .collect()
+}
 
 /// Rejects a sheet whose track list is empty, declares more entries
 /// than a disc can hold, or disagrees with its declared count, before

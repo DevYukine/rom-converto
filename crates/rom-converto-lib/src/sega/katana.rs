@@ -289,6 +289,35 @@ pub(crate) mod tests {
         gdi
     }
 
+    /// Writes a four-track `.gdi` set of whole sectors that `chd
+    /// compress` takes, with the IP header opening the 2048-byte data
+    /// track 3 at LBA 45000 and zeros everywhere else, and returns the
+    /// sheet's path.
+    pub(crate) fn gd_rom_fixture(dir: &Path) -> std::path::PathBuf {
+        let mut track3 = cooked_sector();
+        track3.resize(100 * 2048, 0);
+        for (name, bytes) in [
+            ("track01.bin", vec![0u8; 300 * 2352]),
+            ("track02.raw", vec![0u8; 200 * 2352]),
+            ("track03.bin", track3),
+            ("track04.raw", vec![0u8; 50 * 2352]),
+        ] {
+            std::fs::write(dir.join(name), bytes).expect("write track");
+        }
+
+        let gdi = dir.join("game.gdi");
+        std::fs::write(
+            &gdi,
+            "4\n\
+             1 0 4 2352 track01.bin 0\n\
+             2 450 0 2352 track02.raw 0\n\
+             3 45000 4 2048 track03.bin 0\n\
+             4 45350 0 2352 track04.raw 0\n",
+        )
+        .expect("write gdi");
+        gdi
+    }
+
     #[test]
     fn reads_ip_header() {
         let info = parse(&cooked_sector()).unwrap();

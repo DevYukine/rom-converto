@@ -46,7 +46,12 @@ export type ChdHardDiskInfo = { cylinders: number, heads: number, sectors: numbe
  * Summary of a CHD file's header, hashes, tracks, and optional DVD
  * geometry, for the `info` command.
  */
-export type ChdInfo = { version: number, compressors: Array<string>, hunk_bytes: number, unit_bytes: number, hunk_count: number, logical_bytes: number, physical_bytes: number, compression_ratio: number, raw_sha1: string | null, sha1: string | null, md5: string | null, parent_sha1: string | null, parent_md5: string | null, tracks: Array<ChdTrack>, metadata_tags: Array<ChdMetadataTagSummary>, 
+export type ChdInfo = { version: number, compressors: Array<string>, hunk_bytes: number, unit_bytes: number, hunk_count: number, logical_bytes: number, physical_bytes: number, compression_ratio: number, raw_sha1: string | null, sha1: string | null, md5: string | null, parent_sha1: string | null, parent_md5: string | null, 
+/**
+ * Medium the CHD stores, named from its metadata tags; `None` when
+ * no tag names one.
+ */
+media: ChdMedia | null, tracks: Array<ChdTrack>, metadata_tags: Array<ChdMetadataTagSummary>, 
 /**
  * CHD producer tool's build string from the optional `VERS` metadata tag.
  */
@@ -100,6 +105,11 @@ vbi: ChdLdVbiInfo | null, };
 export type ChdLdVbiInfo = { disc_type: LdDiscType, white_flag_count: number, cav_picture_min: number | null, cav_picture_max: number | null, clv_start_time: LdClvTime | null, clv_end_time: LdClvTime | null, chapter_min: number | null, chapter_max: number | null, lead_in: boolean, lead_out: boolean, };
 
 /**
+ * Medium a CHD stores.
+ */
+export type ChdMedia = "cd" | "gd_rom" | "dvd" | "laser_disc" | "hard_disk";
+
+/**
  * One CHD metadata tag's fourcc and byte length.
  */
 export type ChdMetadataTagSummary = { tag: string, length: number, };
@@ -116,7 +126,12 @@ frames: number,
  * Zero frames a GD-ROM track ends with (`PAD:`), absent from the
  * track data; always 0 for CD tracks.
  */
-pad_frames: number, pregap: number, subtype: string | null, pgtype: string | null, pgsub: string | null, postgap: number | null, };
+pad_frames: number, pregap: number, subtype: string | null, pgtype: string | null, pgsub: string | null, postgap: number | null, 
+/**
+ * Disc LBA the track starts at, set for GD-ROM tracks, whose
+ * high-density area starts at LBA 45000.
+ */
+lba: number | null, };
 
 /**
  * One content entry from a CNMT's content table: the content ID as hex,

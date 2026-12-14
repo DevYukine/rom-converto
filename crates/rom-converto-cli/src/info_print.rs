@@ -151,8 +151,22 @@ fn render_cso(info: &rom_converto_lib::info::CsoInfo) -> String {
 }
 
 fn render_chd(info: &rom_converto_lib::info::ChdInfo) -> String {
+    use rom_converto_lib::disc::chd::info::ChdMedia;
+
     let mut c = KeyValueTable::new();
     c.push("Format", format!("CHD v{}", info.version));
+    if let Some(media) = info.media {
+        c.push(
+            "Media",
+            match media {
+                ChdMedia::Cd => "CD",
+                ChdMedia::GdRom => "GD-ROM",
+                ChdMedia::Dvd => "DVD",
+                ChdMedia::LaserDisc => "LaserDisc",
+                ChdMedia::HardDisk => "Hard disk",
+            },
+        );
+    }
     if info.compressors.is_empty() {
         c.push("Compressors", "(none)");
     } else {
@@ -289,8 +303,9 @@ fn render_chd(info: &rom_converto_lib::info::ChdInfo) -> String {
             } else {
                 String::new()
             };
+            let lba = tr.lba.map(|l| format!(" lba={}", l)).unwrap_or_default();
             inner.push_str(&format!(
-                "  {:>2}  {:<12}  frames={:<8} pregap={}{}{}{}{}{}\n",
+                "  {:>2}  {:<12}  frames={:<8} pregap={}{}{}{}{}{}{}\n",
                 tr.number,
                 tr.track_type,
                 tr.frames,
@@ -298,6 +313,7 @@ fn render_chd(info: &rom_converto_lib::info::ChdInfo) -> String {
                 pgtype,
                 pgsub,
                 pad,
+                lba,
                 subtype,
                 postgap
             ));
@@ -3318,6 +3334,7 @@ mod tests {
                 pgtype: Some("MODE1".to_string()),
                 pgsub: Some("RW".to_string()),
                 postgap: None,
+                lba: None,
             }],
             ..Default::default()
         };
@@ -3347,6 +3364,27 @@ mod tests {
             ..Default::default()
         };
         assert!(!render_chd(&info).contains("pad="));
+    }
+
+    #[test]
+    fn render_chd_names_the_media_and_gd_rom_track_lbas() {
+        use rom_converto_lib::disc::chd::info::{ChdMedia, ChdTrack};
+
+        let info = rom_converto_lib::info::ChdInfo {
+            version: 5,
+            media: Some(ChdMedia::GdRom),
+            tracks: vec![ChdTrack {
+                number: 3,
+                track_type: "MODE1_RAW".to_string(),
+                frames: 350,
+                lba: Some(45000),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let out = render_chd(&info);
+        assert!(has_field(&out, "Media", "GD-ROM"));
+        assert!(out.contains("lba=45000"));
     }
 
     #[test]

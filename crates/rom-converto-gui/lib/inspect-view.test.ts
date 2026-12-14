@@ -820,9 +820,11 @@ describe("buildInspectView chd", () => {
 					pgtype: "MODE1",
 					pgsub: "RW_RAW",
 					postgap: 75,
+					lba: null,
 				},
 			],
 			metadata_tags: [],
+			media: "cd",
 			version_string: null,
 			dvd: null,
 			content: null,
@@ -835,7 +837,7 @@ describe("buildInspectView chd", () => {
 		]);
 	});
 
-	it("labels a GD-ROM CHD and shows the track pad", () => {
+	it("labels a GD-ROM CHD and shows the track pad and LBA", () => {
 		const info = {
 			kind: "chd" as const,
 			version: 5,
@@ -860,17 +862,18 @@ describe("buildInspectView chd", () => {
 					pgtype: null,
 					pgsub: null,
 					postgap: null,
+					lba: 450,
 				},
 			],
 			metadata_tags: [{ tag: "CHGD", length: 98 }],
+			media: "gd_rom",
 			version_string: null,
 			dvd: null,
 			content: null,
 		} as InfoOf<"chd">;
 		const v = view(info);
-		expect(v.innerFiles).toEqual([{ name: "Track 2", detail: "AUDIO · 44550 frames · pad 44350" }]);
+		expect(v.innerFiles).toEqual([{ name: "Track 2", detail: "AUDIO · 44550 frames · LBA 450 · pad 44350" }]);
 		expect(chd.media?.(info)).toBe("GD-ROM");
-		const legacy = { ...info, metadata_tags: [{ tag: "CHGT", length: 98 }] } as InfoOf<"chd">;
-		expect(chd.media?.(legacy)).toBe("GD-ROM");
+		expect(chd.media?.({ ...info, media: null })).toBeNull();
 	});
 });

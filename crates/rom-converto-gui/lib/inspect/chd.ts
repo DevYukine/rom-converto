@@ -1,6 +1,14 @@
-import type { ChdLdInfo } from "~/types";
+import type { ChdLdInfo, ChdMedia } from "~/types";
 import { add, discContentRom, formatBytes, ldClvTime, ldDiscTypeLabel } from "./shared";
 import type { InspectBuild, InspectField, KindModule } from "./types";
+
+const MEDIA_LABELS: Record<ChdMedia, string> = {
+	cd: "CD",
+	gd_rom: "GD-ROM",
+	dvd: "DVD",
+	laser_disc: "LaserDisc",
+	hard_disk: "Hard disk",
+};
 
 function ldVbiSummary(vbi: NonNullable<ChdLdInfo["vbi"]>): string {
 	const parts = [ldDiscTypeLabel(vbi.disc_type)];
@@ -54,6 +62,7 @@ export const chd: KindModule<"chd"> = {
 			innerTitle: "Tracks",
 			innerFiles: info.tracks.map((t) => {
 				let detail = `${t.track_type} · ${t.frames} frames`;
+				if (t.lba != null) detail += ` · LBA ${t.lba}`;
 				if (t.pregap > 0) {
 					detail += ` · pregap ${t.pregap}`;
 					if (t.pgtype) detail += ` (${t.pgtype}${t.pgsub ? `/${t.pgsub}` : ""})`;
@@ -81,11 +90,7 @@ export const chd: KindModule<"chd"> = {
 	media(info) {
 		if (info.content?.kind === "psx") return info.content.media;
 		if (info.content?.kind === "psp") return "UMD";
-		if (info.ld) return "LaserDisc";
-		if (info.dvd) return "DVD";
-		if (info.hard_disk) return "Hard disk";
-		if (info.metadata_tags.some((t) => t.tag === "CHGD" || t.tag === "CHGT")) return "GD-ROM";
-		return info.tracks.length ? "CD" : null;
+		return info.media ? MEDIA_LABELS[info.media] : null;
 	},
 	meta: (info) =>
 		info.content
