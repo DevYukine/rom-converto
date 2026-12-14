@@ -1682,6 +1682,7 @@ mod tests {
             segments: Vec::new(),
             psar_kind: None,
             discs: Vec::new(),
+            extracted: false,
         });
         assert_eq!(
             resolved(pbp, "EBOOT.PBP")[..3],

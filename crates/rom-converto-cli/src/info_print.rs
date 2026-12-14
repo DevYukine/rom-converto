@@ -2304,7 +2304,11 @@ fn psar_kind_label(kind: &rom_converto_lib::sony::psp::PsarKind) -> String {
 
 fn render_pbp(info: &rom_converto_lib::info::PbpInfo) -> String {
     let mut c = KeyValueTable::new();
-    c.push("Format", format!("PSP PBP v0x{:X}", info.version));
+    if info.extracted {
+        c.push("Format", "PSP PBP segments, extracted");
+    } else {
+        c.push("Format", format!("PSP PBP v0x{:X}", info.version));
+    }
     c.push("Physical bytes", format!("{}", info.physical_bytes));
     c.push(
         "DATA.PSAR",
@@ -2394,7 +2398,9 @@ fn render_pbp(info: &rom_converto_lib::info::PbpInfo) -> String {
     if !info.segments.is_empty() {
         let mut inner = String::new();
         for s in &info.segments {
-            if s.present {
+            if s.present && info.extracted {
+                inner.push_str(&format!("  {:<10}  {} bytes\n", s.name, s.size));
+            } else if s.present {
                 inner.push_str(&format!(
                     "  {:<10}  offset=0x{:X}  {} bytes\n",
                     s.name, s.offset, s.size
@@ -2411,7 +2417,14 @@ fn render_pbp(info: &rom_converto_lib::info::PbpInfo) -> String {
 
 fn render_vpk(info: &rom_converto_lib::info::VpkInfo) -> String {
     let mut c = KeyValueTable::new();
-    c.push("Format", "PS Vita VPK");
+    c.push(
+        "Format",
+        if info.extracted {
+            "PS Vita title folder"
+        } else {
+            "PS Vita VPK"
+        },
+    );
     c.push("Files", format!("{}", info.file_count));
     c.push("Total size", format!("{} bytes", info.total_size));
 
@@ -3787,6 +3800,7 @@ mod tests {
             ],
             psar_kind: Some(PsarKind::Npumdimg),
             discs: Vec::new(),
+            extracted: false,
         };
         let out = render_pbp(&info);
         assert!(has_field(
@@ -3828,6 +3842,7 @@ mod tests {
             segments: Vec::new(),
             psar_kind: Some(PsarKind::Pstitleimg),
             discs: vec![disc("SLPS99998", 0x8000), disc("SLPS99997", 0x11_0000)],
+            extracted: false,
         };
         let out = render_pbp(&info);
         assert!(has_field(&out, "Discs", "2"));
@@ -3862,6 +3877,53 @@ mod tests {
         };
         let out = render_vpk(&info);
         assert!(has_field(&out, "Content type", "Update (gp)"));
+    }
+
+    #[test]
+    fn render_vpk_names_a_title_folder() {
+        let info = rom_converto_lib::info::VpkInfo {
+            extracted: true,
+            ..Default::default()
+        };
+        assert!(has_field(
+            &render_vpk(&info),
+            "Format",
+            "PS Vita title folder"
+        ));
+    }
+
+    #[test]
+    fn render_pbp_of_extracted_segments_shows_no_version_or_offsets() {
+        use rom_converto_lib::sony::psp::PbpSegmentInfo;
+
+        let info = rom_converto_lib::info::PbpInfo {
+            physical_bytes: 100,
+            version: 0,
+            title: Some("Test EBOOT".to_string()),
+            disc_id: None,
+            disc_version: None,
+            category: None,
+            category_label: None,
+            content_kind: None,
+            psp_system_ver: None,
+            parental_level: None,
+            region: None,
+            icon: None,
+            background: None,
+            segments: vec![PbpSegmentInfo {
+                name: "PARAM.SFO".to_string(),
+                offset: 0,
+                size: 100,
+                present: true,
+            }],
+            psar_kind: None,
+            discs: Vec::new(),
+            extracted: true,
+        };
+        let out = render_pbp(&info);
+        assert!(has_field(&out, "Format", "PSP PBP segments, extracted"));
+        assert!(out.contains("PARAM.SFO   100 bytes"), "{out}");
+        assert!(!out.contains("offset="), "{out}");
     }
 
     #[test]

@@ -773,7 +773,12 @@ psar_kind: PsarKind | null,
 /**
  * Every disc of a PS1 Classic EBOOT, in order; empty for other kinds.
  */
-discs: Array<PbpDiscInfo>, };
+discs: Array<PbpDiscInfo>, 
+/**
+ * Read from the segment files `psp extract` writes, not from an
+ * `EBOOT.PBP`, so `version` and the segment offsets are unknown and 0.
+ */
+extracted: boolean, };
 
 /**
  * One PBP segment as reported by [`read_info`].
@@ -1141,7 +1146,12 @@ file_count: number,
 /**
  * Total uncompressed size of all file members.
  */
-total_size: number, };
+total_size: number, 
+/**
+ * Read from a title folder, such as the one `vita extract` writes,
+ * not from a `.vpk`.
+ */
+extracted: boolean, };
 
 /**
  * Fields of the Virtual Boy ROM header. The format defines no checksum.

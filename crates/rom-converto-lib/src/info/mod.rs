@@ -383,7 +383,13 @@ fn read_info_cancellable(
             path,
         )?)),
         DetectedConsole::Retro => Ok(InfoResult::Retro(retro::read_info(path)?)),
+        DetectedConsole::Pbp if path.is_dir() => Ok(InfoResult::Pbp(
+            crate::sony::psp::info::read_folder_info(path)?,
+        )),
         DetectedConsole::Pbp => Ok(InfoResult::Pbp(crate::sony::psp::read_info(path)?)),
+        DetectedConsole::Vpk if path.is_dir() => Ok(InfoResult::Vpk(
+            crate::sony::vita::vpk::read_folder_info(path, cancel)?,
+        )),
         DetectedConsole::Vpk => Ok(InfoResult::Vpk(crate::sony::vita::vpk::read_info(path)?)),
         DetectedConsole::Pkg => Ok(InfoResult::Pkg(crate::sony::vita::pkg::read_info(path)?)),
         DetectedConsole::Ps4Pkg => Ok(InfoResult::Ps4Pkg(crate::sony::ps4::pkg::read_info(path)?)),
@@ -532,6 +538,12 @@ pub fn detect_dir(path: &Path) -> Option<DetectedConsole> {
         .all(|name| path.join(name).is_file());
     if loadiine {
         return Some(DetectedConsole::Wup);
+    }
+    if crate::sony::psp::info::is_folder(path) {
+        return Some(DetectedConsole::Pbp);
+    }
+    if crate::sony::vita::vpk::is_folder(path) {
+        return Some(DetectedConsole::Vpk);
     }
     let names = file_names(path).ok()?;
     let tmd = pick_nus_names(&names)?.tmd;
@@ -1359,6 +1371,68 @@ mod tests {
             std::fs::write(file, b"").unwrap();
         }
         assert_eq!(detect_dir(loadiine.path()), Some(DetectedConsole::Wup));
+    }
+
+    #[tokio::test]
+    async fn info_on_a_psx_to_pbp_folder_reads_its_eboot() {
+        use crate::sony::psx::pbp::test_fixtures::{ps1_data_track, write_disc};
+        use crate::sony::psx::pbp::{PbpOptions, to_pbp};
+
+        let dir = tempfile::tempdir().unwrap();
+        let cue = write_disc(dir.path(), "My Game", &ps1_data_track("SLUS_999.99", 40));
+        let out = dir.path().join("out");
+        let options = PbpOptions::default();
+        to_pbp(
+            &crate::util::NoProgress,
+            &cue,
+            &out,
+            &options,
+            CancelToken::new(),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(detect_dir(&out), Some(DetectedConsole::Pbp));
+        let InfoResult::Pbp(info) = read_info(&out, &InfoOptions::default()).unwrap() else {
+            panic!("expected PBP info");
+        };
+        assert_eq!(info.title.as_deref(), Some("My Game"));
+        assert_eq!(info.disc_id.as_deref(), Some("SLUS99999"));
+    }
+
+    #[test]
+    fn info_on_psp_and_vita_extract_folders_reads_their_param_sfo() {
+        use crate::util::sfo::test_fixtures::{Val, build_sfo};
+
+        let psp = tempfile::tempdir().unwrap();
+        let sfo = build_sfo(&[
+            ("DISC_ID", Val::Str("ULUS99999")),
+            ("TITLE", Val::Str("PSP Game")),
+        ]);
+        std::fs::write(psp.path().join("PARAM.SFO"), sfo).unwrap();
+        std::fs::write(psp.path().join("DATA.PSP"), b"~PSP").unwrap();
+        assert_eq!(detect_dir(psp.path()), Some(DetectedConsole::Pbp));
+        let InfoResult::Pbp(info) = read_info(psp.path(), &InfoOptions::default()).unwrap() else {
+            panic!("expected PBP info");
+        };
+        assert!(info.extracted);
+        assert_eq!(info.title.as_deref(), Some("PSP Game"));
+        assert_eq!(info.disc_id.as_deref(), Some("ULUS99999"));
+
+        let vita = tempfile::tempdir().unwrap();
+        let sfo = build_sfo(&[
+            ("TITLE", Val::Str("Vita Game")),
+            ("TITLE_ID", Val::Str("PCSE99999")),
+        ]);
+        std::fs::create_dir(vita.path().join("sce_sys")).unwrap();
+        std::fs::write(vita.path().join("sce_sys/param.sfo"), sfo).unwrap();
+        assert_eq!(detect_dir(vita.path()), Some(DetectedConsole::Vpk));
+        let InfoResult::Vpk(info) = read_info(vita.path(), &InfoOptions::default()).unwrap() else {
+            panic!("expected VPK info");
+        };
+        assert!(info.extracted);
+        assert_eq!(info.title.as_deref(), Some("Vita Game"));
+        assert_eq!(info.title_id.as_deref(), Some("PCSE99999"));
     }
 
     #[test]

@@ -600,6 +600,7 @@ fn pbp_background_is_the_pic1_image() {
         psar_kind: None,
         background: Some(image(480, 272)),
         discs: Vec::new(),
+        extracted: false,
     });
 
     let d = info.display();

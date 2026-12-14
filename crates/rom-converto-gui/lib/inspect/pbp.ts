@@ -37,13 +37,16 @@ export const pbp: KindModule<"pbp"> = {
 			innerTitle: "Segments",
 			innerFiles: info.segments
 				.filter((s) => s.present)
-				.map((s) => ({ name: s.name, detail: `${formatBytes(s.size)} · 0x${hex(s.offset, 8)}` })),
+				.map((s) => ({
+					name: s.name,
+					detail: info.extracted ? formatBytes(s.size) : `${formatBytes(s.size)} · 0x${hex(s.offset, 8)}`,
+				})),
 		};
 	},
 	title: (info) => info.title || info.disc_id || "PSP image",
 	size: (info) => info.physical_bytes,
 	console: () => "PSP",
-	format: () => "EBOOT.PBP",
+	format: (info) => (info.extracted ? "FOLDER" : "EBOOT.PBP"),
 	meta: (info) => [
 		info.content_kind ? contentTypeDisplayName(info.content_kind) : (info.category_label ?? info.category),
 		info.disc_version && `v${info.disc_version}`,

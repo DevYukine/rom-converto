@@ -330,6 +330,7 @@ rom-converto psp to-iso <INPUT> [OUTPUT] [--output-template TEMPLATE]
 - `info` on an `EBOOT.PBP` reports the `PARAM.SFO` fields, the embedded icon, the `PIC1.PNG` background, the segment layout, and what `DATA.PSAR` holds (`NPUMDIMG` is an encrypted PSN image). See [JSON output](../library-tools.md#json-output) for the `display` block.
 - For a PS1 EBOOT, `info` also lists every disc with its own serial, title, offset and size, read from each disc's header. `PARAM.SFO` names only disc 1.
 - `extract` writes each present segment (`PARAM.SFO`, `ICON0.PNG`, ..., `DATA.PSAR`) into `OUTPUT_DIR` under its standard name. `DATA.PSAR` is written as stored, so it stays encrypted for an `NPUMDIMG` image.
+- `rom-converto info` also reads a folder. A game folder that holds an `EBOOT.PBP` reads as that EBOOT. A folder of game folders, the way `psx to-pbp` writes them, reads as the first game by name. A folder of the segments `psp extract` writes reads the same fields as the EBOOT, but the PBP version and segment offsets are unknown.
 - `to-iso` decrypts an `NPUMDIMG` EBOOT into a plain ISO, and also accepts a PSN `.pkg` directly, reading the EBOOT out of the decrypted package. `OUTPUT` defaults to `<INPUT>.iso`. `--output-template` takes the same tokens as the other commands.
 
 ### `psx` command
@@ -382,3 +383,5 @@ rom-converto vita extract <INPUT> <OUTPUT_DIR>
 - For a PSN `.pkg`, `info` also shows the version, app version and system version from the package's `PARAM.SFO`. The system version is `PS3_SYSTEM_VER` on PS3, `PSP_SYSTEM_VER` on PSP and `PSP2_DISP_VER` on Vita.
 - `extract` decrypts a PKG with its embedded key index. It writes every file item into `OUTPUT_DIR`, keeping the paths from the item table.
 - Vita file items stay PFS-encrypted as stored. The package structure and plaintext items extract as-is.
+- `info` also reads a Vita title folder that holds `sce_sys/param.sfo`, such as the one `extract` writes. It shows the same fields as for a `.vpk` when `param.sfo` and the images are plaintext, as in a decrypted dump. A PS4 app folder (title ID `CUSA` or `PLAS`) is not read as Vita.
+- On `extract` output, `info` shows only the file count and size. `extract` keeps `param.sfo`, `icon0.png` and `pic0.png` PFS-encrypted and writes no license or package header, so no plaintext title or title ID is left in the folder. Run `info` on the `.pkg` for those.

@@ -564,6 +564,7 @@ const PBP_INFO = {
 	],
 	psar_kind: { kind: "npumdimg" },
 	discs: [],
+	extracted: false,
 	display: { title: "Sample PSP Title", publisher: null, description: null, icon: null, background: null },
 };
 
@@ -579,6 +580,7 @@ const VPK_INFO = {
 	icon: null,
 	file_count: 420,
 	total_size: 900_000_000,
+	extracted: false,
 	display: { title: "Sample Vita Title", publisher: null, description: null, icon: null, background: null },
 };
 

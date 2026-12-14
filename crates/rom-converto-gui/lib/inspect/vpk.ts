@@ -17,7 +17,7 @@ export const vpk: KindModule<"vpk"> = {
 	title: (info) => info.title || info.title_id || "Vita package",
 	size: (info) => info.total_size,
 	console: () => "PS Vita",
-	format: () => "VPK",
+	format: (info) => (info.extracted ? "FOLDER" : "VPK"),
 	meta: (info) => [
 		info.content_kind ? contentTypeDisplayName(info.content_kind) : (info.category_label ?? info.category),
 		info.app_ver && `v${info.app_ver}`,

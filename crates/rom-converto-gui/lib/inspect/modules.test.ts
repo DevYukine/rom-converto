@@ -317,3 +317,23 @@ describe("playlist", () => {
 		expect(mod.size(info)).toBe(2048);
 	});
 });
+
+describe("extracted folders", () => {
+	it("labels PSP segment files as a folder and drops their offsets", () => {
+		const info = fixture({
+			kind: "pbp",
+			title: "Test EBOOT",
+			segments: [{ name: "PARAM.SFO", offset: 0, size: 1024, present: true }],
+			discs: [],
+			extracted: true,
+		});
+		const mod = kindModules.pbp;
+		expect(mod.format(info)).toBe("FOLDER");
+		expect(mod.build(info).innerFiles).toEqual([{ name: "PARAM.SFO", detail: "1.0 KiB" }]);
+	});
+
+	it("labels a Vita title folder as a folder", () => {
+		expect(kindModules.vpk.format(fixture({ kind: "vpk", extracted: true }))).toBe("FOLDER");
+		expect(kindModules.vpk.format(fixture({ kind: "vpk", extracted: false }))).toBe("VPK");
+	});
+});

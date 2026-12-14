@@ -3,14 +3,14 @@
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
 use crate::info::{ContentKind, Image};
 use crate::sony::psp::pbp::{
-    DATA_PSAR, ICON0_PNG, PARAM_SFO, PIC1_PNG, Pbp, SEGMENT_NAMES, Segment,
+    DATA_PSAR, DATA_PSP, ICON0_PNG, PARAM_SFO, PIC1_PNG, Pbp, SEGMENT_COUNT, SEGMENT_NAMES, Segment,
 };
 use crate::sony::psx::pbp::DiscId;
 use crate::sony::psx::pbp::format::{
@@ -94,6 +94,10 @@ pub struct PbpInfo {
     /// Every disc of a PS1 Classic EBOOT, in order; empty for other kinds.
     #[serde(default)]
     pub discs: Vec<PbpDiscInfo>,
+    /// Read from the segment files `psp extract` writes, not from an
+    /// `EBOOT.PBP`, so `version` and the segment offsets are unknown and 0.
+    #[serde(default)]
+    pub extracted: bool,
 }
 
 /// Reads `EBOOT.PBP` metadata from `path`.
@@ -107,9 +111,86 @@ pub fn read_info(path: &Path) -> Result<PbpInfo> {
         File::open(path).with_context(|| format!("pbp info: open {}", path.display()))?;
     let pbp =
         Pbp::read(&mut file).with_context(|| format!("pbp info: parse {}", path.display()))?;
+    read_segments(pbp.file_size, pbp.version, &pbp.segments, |_| {
+        Ok(file.try_clone()?)
+    })
+}
 
-    let sfo =
-        read_capped(&mut file, pbp.segments[PARAM_SFO])?.and_then(|bytes| Sfo::parse(&bytes).ok());
+/// Whether `dir` is a folder [`read_folder_info`] reads: a game folder
+/// holding an `EBOOT.PBP`, a folder of such game folders the way
+/// `psx to-pbp` writes them, or the segment files `psp extract` writes.
+/// Only checks that files exist.
+pub fn is_folder(dir: &Path) -> bool {
+    find_eboot(dir).is_some() || is_extracted(dir)
+}
+
+/// Reads a folder [`is_folder`] accepts. A folder of game folders reads
+/// the first game by name.
+pub fn read_folder_info(dir: &Path) -> Result<PbpInfo> {
+    if let Some(eboot) = find_eboot(dir) {
+        return read_info(&eboot);
+    }
+    if !is_extracted(dir) {
+        bail!(
+            "pbp info: {} holds no EBOOT.PBP and no extracted PBP segments",
+            dir.display()
+        );
+    }
+    let segments = SEGMENT_NAMES.map(|name| Segment {
+        offset: 0,
+        size: std::fs::metadata(dir.join(name))
+            .ok()
+            .filter(|meta| meta.is_file())
+            .map_or(0, |meta| meta.len()),
+    });
+    let physical_bytes = segments.iter().map(|s| s.size).sum();
+    let info = read_segments(physical_bytes, 0, &segments, |index| {
+        let path = dir.join(SEGMENT_NAMES[index]);
+        File::open(&path).with_context(|| format!("pbp info: open {}", path.display()))
+    })?;
+    Ok(PbpInfo {
+        extracted: true,
+        ..info
+    })
+}
+
+fn find_eboot(dir: &Path) -> Option<PathBuf> {
+    let own = dir.join("EBOOT.PBP");
+    if own.is_file() {
+        return Some(own);
+    }
+    std::fs::read_dir(dir)
+        .ok()?
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_type().is_ok_and(|t| t.is_dir()))
+        .map(|entry| entry.path().join("EBOOT.PBP"))
+        .filter(|eboot| eboot.is_file())
+        .min()
+}
+
+/// `psp extract` writes only the segments an EBOOT carries; every EBOOT
+/// carries `PARAM.SFO` and code in `DATA.PSP` or `DATA.PSAR`.
+fn is_extracted(dir: &Path) -> bool {
+    let has = |index: usize| dir.join(SEGMENT_NAMES[index]).is_file();
+    has(PARAM_SFO) && (has(DATA_PSP) || has(DATA_PSAR))
+}
+
+/// Reads every field from the segments; `open(index)` gives a file in
+/// which `segments[index]` lies.
+fn read_segments(
+    physical_bytes: u64,
+    version: u32,
+    segments: &[Segment; SEGMENT_COUNT],
+    open: impl Fn(usize) -> Result<File>,
+) -> Result<PbpInfo> {
+    let read = |index: usize| -> Result<Option<Vec<u8>>> {
+        let segment = segments[index];
+        if segment.size == 0 {
+            return Ok(None);
+        }
+        read_capped(&mut open(index)?, segment)
+    };
+    let sfo = read(PARAM_SFO)?.and_then(|bytes| Sfo::parse(&bytes).ok());
     let category = sfo
         .as_ref()
         .and_then(|s| s.get_str("CATEGORY"))
@@ -119,13 +200,19 @@ pub fn read_info(path: &Path) -> Result<PbpInfo> {
         .and_then(category_label)
         .map(str::to_string);
     let content_kind = category.as_deref().and_then(content_kind_from_category);
-    let psar = pbp.segments[DATA_PSAR];
-    let psar_kind = read_psar_kind(&mut file, psar)?;
-    let discs = read_discs(&mut file, psar, psar_kind.as_ref())?;
+    let psar = segments[DATA_PSAR];
+    let (psar_kind, discs) = if psar.size == 0 {
+        (None, Vec::new())
+    } else {
+        let mut file = open(DATA_PSAR)?;
+        let kind = read_psar_kind(&mut file, psar)?;
+        let discs = read_discs(&mut file, psar, kind.as_ref())?;
+        (kind, discs)
+    };
 
     Ok(PbpInfo {
-        physical_bytes: pbp.file_size,
-        version: pbp.version,
+        physical_bytes,
+        version,
         title: sfo
             .as_ref()
             .and_then(|s| s.get_str("TITLE"))
@@ -147,11 +234,11 @@ pub fn read_info(path: &Path) -> Result<PbpInfo> {
             .map(str::to_string),
         parental_level: sfo.as_ref().and_then(|s| s.get_u32("PARENTAL_LEVEL")),
         region: sfo.as_ref().and_then(|s| s.get_u32("REGION")),
-        icon: read_capped(&mut file, pbp.segments[ICON0_PNG])?.and_then(Image::from_png),
-        background: read_capped(&mut file, pbp.segments[PIC1_PNG])?.and_then(Image::from_png),
+        icon: read(ICON0_PNG)?.and_then(Image::from_png),
+        background: read(PIC1_PNG)?.and_then(Image::from_png),
         segments: SEGMENT_NAMES
             .iter()
-            .zip(pbp.segments.iter())
+            .zip(segments.iter())
             .map(|(name, s)| PbpSegmentInfo {
                 name: (*name).to_string(),
                 offset: s.offset,
@@ -161,6 +248,7 @@ pub fn read_info(path: &Path) -> Result<PbpInfo> {
             .collect(),
         psar_kind,
         discs,
+        extracted: false,
     })
 }
 
@@ -319,6 +407,54 @@ mod tests {
         let path = dir.path().join("EBOOT.PBP");
         std::fs::write(&path, bytes).expect("write eboot");
         (dir, path)
+    }
+
+    #[test]
+    fn reads_the_segments_psp_extract_writes_like_their_eboot() {
+        let (dir, path) = write(&eboot("UG", b"NPUMDIMG\0\0\0\0\0\0\0\0"));
+        let out = dir.path().join("out");
+        crate::sony::psp::extract_segments(&crate::util::NoProgress, &path, &out).unwrap();
+
+        assert!(is_folder(&out));
+        let eboot = read_info(&path).unwrap();
+        let folder = read_folder_info(&out).unwrap();
+        assert!(folder.extracted);
+        assert_eq!(folder.version, 0);
+        assert_eq!(folder.title.as_deref(), Some("Test EBOOT"));
+        assert_eq!(folder.disc_id.as_deref(), Some("NPUH10041"));
+        assert_eq!(folder.disc_version, eboot.disc_version);
+        assert_eq!(folder.psp_system_ver, eboot.psp_system_ver);
+        assert_eq!(folder.region, eboot.region);
+        assert_eq!(folder.psar_kind, Some(PsarKind::Npumdimg));
+        assert_eq!(folder.icon.as_ref().expect("icon").width, 144);
+        assert_eq!(folder.background.as_ref().expect("pic1").width, 480);
+        let sizes = |info: &PbpInfo| info.segments.iter().map(|s| s.size).collect::<Vec<_>>();
+        assert_eq!(sizes(&folder), sizes(&eboot));
+        assert_eq!(folder.physical_bytes, sizes(&eboot).iter().sum::<u64>());
+    }
+
+    #[test]
+    fn a_folder_of_game_folders_reads_the_first_eboot_by_name() {
+        let dir = tempfile::tempdir().unwrap();
+        for (game, category) in [("SLUS99999", "UG"), ("SLES99998", "MG")] {
+            std::fs::create_dir(dir.path().join(game)).unwrap();
+            std::fs::write(
+                dir.path().join(game).join("EBOOT.PBP"),
+                eboot(category, b""),
+            )
+            .unwrap();
+        }
+
+        assert!(is_folder(dir.path()));
+        let info = read_folder_info(dir.path()).unwrap();
+        assert!(!info.extracted);
+        assert_eq!(info.version, 0x10000);
+        assert_eq!(info.category.as_deref(), Some("MG"));
+
+        let empty = tempfile::tempdir().unwrap();
+        std::fs::write(empty.path().join("PARAM.SFO"), b"").unwrap();
+        assert!(!is_folder(empty.path()));
+        assert!(read_folder_info(empty.path()).is_err());
     }
 
     #[test]
