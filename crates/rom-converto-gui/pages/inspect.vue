@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { invoke, open } from "~/lib/ipc";
-import { opDef } from "~/lib/opdefs";
+import { quickActionDef } from "~/lib/inspect-view";
 import { useQueueStore } from "~/stores/queue";
 import { useToast } from "~/composables/useToast";
+import { useFolderScan } from "~/composables/useFolderScan";
 import { basename } from "~/composables/useDerivedPath";
 import DropZone from "~/components/op/DropZone.vue";
 import InspectCard from "~/components/op/InspectCard.vue";
@@ -29,8 +30,11 @@ const input = ref("");
 const keysPath = ref(readPersistedKeys());
 const rawJson = ref("");
 const info = ref<InfoOutput | null>(null);
+const isDir = ref(false);
 const loading = ref(false);
 const error = ref("");
+// An empty extension list matches nothing: the scan only tells a folder from a file.
+const folderProbe = useFolderScan([], false);
 
 watch(keysPath, (v) => {
 	try {
@@ -53,9 +57,13 @@ async function load() {
 	info.value = null;
 	rawJson.value = "";
 	try {
-		// The backend tells a console or Switch key file from a disc key.
-		const json = await invoke<string>("cmd_read_info", { input: input.value, keys: keysPath.value || null });
+		const [json, listing] = await Promise.all([
+			// The backend tells a console or Switch key file from a disc key.
+			invoke<string>("cmd_read_info", { input: input.value, keys: keysPath.value || null }),
+			folderProbe.expand(input.value, 1),
+		]);
 		if (seq !== loadSeq) return;
+		isDir.value = listing !== null;
 		rawJson.value = json;
 		info.value = JSON.parse(json) as InfoOutput;
 	} catch (e) {
@@ -95,16 +103,8 @@ function sizeOf(i: InfoResult): number {
 	return i.physical_bytes;
 }
 
-// A bundle is not an input for the 3DS compress/verify ops, only for unbundle.
-const isBundle = computed(() => info.value?.kind === "ctr" && !!info.value.bundle_kind);
-const compressDef = computed(() => (info.value && !isBundle.value ? opDef("compress", info.value.kind) : undefined));
-// NUP and NX archives verify under the family of the platform they hold.
-const verifyConsole = computed(() => {
-	const i = info.value;
-	if (i?.kind === "nup" || i?.kind === "nxar") return i.platform === "Switch 2" ? "nx2" : "nx";
-	return i?.kind;
-});
-const verifyDef = computed(() => (verifyConsole.value && !isBundle.value ? opDef("verify", verifyConsole.value) : undefined));
+const compressDef = computed(() => (info.value ? quickActionDef("compress", info.value, input.value, isDir.value) : undefined));
+const verifyDef = computed(() => (info.value ? quickActionDef("verify", info.value, input.value, isDir.value) : undefined));
 
 function runQuick(kind: "compress" | "verify") {
 	const def = kind === "compress" ? compressDef.value : verifyDef.value;

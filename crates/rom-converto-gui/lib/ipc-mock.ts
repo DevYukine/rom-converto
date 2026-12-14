@@ -58,6 +58,16 @@ function extOf(path: string): string {
 	return dot === -1 ? "" : name.slice(dot + 1).toLowerCase();
 }
 
+// Image, ROM and archive extensions the mock treats as files.
+const FILE_EXTS = new Set([
+	"chd", "cso", "zso", "dax", "cia", "3ds", "cci", "cxi", "ncch", "zcia", "zcci", "zcxi", "bcia", "bcci", "bcxi",
+	"z3dsx", "3dsx", "nsp", "nsz", "xci", "xcz", "dnsp", "dxci", "nca", "ncz", "nup", "nx", "wud", "wux", "wua",
+	"gcm", "wbfs", "gcz", "wia", "xiso", "zar", "cue", "bin", "iso", "rvz", "nds", "dsi", "pbp", "vpk", "pkg", "nes",
+	"sfc", "smc", "z64", "n64", "v64", "gb", "gbc", "gba", "md", "gen", "smd", "32x", "sms", "gg", "vb", "ws", "wsc",
+	"ngp", "ngc", "lnx", "lyx", "a78", "fds", "gdi", "avi", "wad", "m3u", "zip", "7z", "rar", "tar", "tgz", "gz",
+	"wbf1", "wbf2", "wbf3", "wbf4", "wbf5", "wbf6", "wbf7", "wbf8", "wbf9",
+]);
+
 // A path containing "fail", or setting `__mockFailNext = true` on window,
 // rejects the next invoke so the queue's failed state and Retry flow are
 // exercisable in the browser.
@@ -1294,8 +1304,8 @@ export const handlers: Record<string, Handler> = {
 	cmd_file_size: async () => 12_400_000_000,
 	cmd_scan_dir: async (a) => {
 		const dir = typeof a.dir === "string" ? a.dir : FAKE_DIR;
-		// A path with an extension is a file, not a directory: no expansion.
-		if (extOf(dir)) return [];
+		// A file, which the Tauri command rejects. A folder name may hold a dot ("Game v1.0").
+		if (FILE_EXTS.has(extOf(dir))) throw new Error(`${dir} is not a directory`);
 		// An empty extension list matches nothing, as the Tauri command does,
 		// so folder-input ops (dat, organize) stage the directory itself.
 		if (Array.isArray(a.exts) && a.exts.length === 0) return [];

@@ -1,6 +1,8 @@
 import { kindModules } from "./inspect";
 import { add } from "./inspect/shared";
-import type { ArchiveMemberInfo, InfoResult } from "~/types";
+import { acceptsInput } from "./staging";
+import { opDef, type OpDef } from "~/lib/opdefs";
+import type { ArchiveMemberInfo, InfoOutput, InfoResult } from "~/types";
 import type { InfoKind, InspectField, InspectView, KindModule } from "./inspect/types";
 
 export * from "./inspect/types";
@@ -30,4 +32,18 @@ export function buildInspectView(info: InfoResult & { archive_member?: ArchiveMe
 		hashes: build.hashes ?? [],
 		contentType: rom.find((f) => f.label === "Content type")?.value ?? null,
 	};
+}
+
+/**
+ * The compress or verify op the inspect page offers for the input at `path`,
+ * or undefined when that op would not take it. `dir` is true for a folder.
+ */
+export function quickActionDef(op: "compress" | "verify", info: InfoOutput, path: string, dir: boolean): OpDef | undefined {
+	// A bundle is not an input for the 3DS compress/verify ops, only for unbundle.
+	if (info.kind === "ctr" && info.bundle_kind) return undefined;
+	let family: string = info.kind;
+	// NUP and NX archives verify under the family of the platform they hold.
+	if (op === "verify" && (info.kind === "nup" || info.kind === "nxar")) family = info.platform === "Switch 2" ? "nx2" : "nx";
+	const def = opDef(op, family);
+	return def && acceptsInput(def, path, dir, info.archive_member?.name) ? def : undefined;
 }

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { buildInspectView, moduleFor, pkgPlatformBadge, wupEncryption } from "./inspect-view";
+import { buildInspectView, moduleFor, pkgPlatformBadge, quickActionDef, wupEncryption } from "./inspect-view";
 import { chd } from "./inspect/chd";
 import type { InfoOf } from "./inspect/types";
-import type { InfoResult, NxFullInfo, XciHeaderSummary } from "~/types";
+import type { InfoOutput, InfoResult, NxFullInfo, XciHeaderSummary } from "~/types";
 
 function view(info: Partial<InfoResult> & { kind: InfoResult["kind"] }) {
 	return buildInspectView(info as InfoResult);
@@ -685,6 +685,43 @@ describe("buildInspectView archive member", () => {
 	it("adds no archive rows for a plain file", () => {
 		const v = view({ kind: "retro", file_size: 0x8000, details: { system: "nes_headerless" } });
 		expect(row(v.container, "Archive member")).toBeUndefined();
+	});
+});
+
+// The quick actions the inspect page offers for an input.
+function quickActions(info: Partial<InfoOutput> & { kind: InfoResult["kind"] }, path: string, dir = false) {
+	return (["compress", "verify"] as const).filter((op) => quickActionDef(op, info as InfoOutput, path, dir));
+}
+
+describe("quickActionDef", () => {
+	it("offers nothing for a 3DS CDN folder", () => {
+		expect(quickActions({ kind: "ctr", bundle_kind: null }, "/roms/0004000000030800", true)).toEqual([]);
+	});
+
+	it("offers nothing for a Switch RAW dump folder", () => {
+		expect(quickActions({ kind: "nx_raw" }, "/roms/Game raw", true)).toEqual([]);
+	});
+
+	it("offers nothing for a .wbf1 part", () => {
+		expect(quickActions({ kind: "rvl" }, "/roms/Game.wbf1")).toEqual([]);
+		expect(quickActions({ kind: "rvl" }, "/roms/Game.wbfs")).toEqual(["compress", "verify"]);
+	});
+
+	it("keeps both actions for a Wii U title folder", () => {
+		expect(quickActions({ kind: "wup" }, "/roms/Game [0005000010101D00]", true)).toEqual(["compress", "verify"]);
+		expect(quickActions({ kind: "wup" }, "/roms/Game.wua")).toEqual(["verify"]);
+	});
+
+	it("offers only the op that takes the file's extension", () => {
+		expect(quickActions({ kind: "chd" }, "/roms/Game.chd")).toEqual(["verify"]);
+		expect(quickActions({ kind: "nx" }, "/roms/Game.nsz")).toEqual(["verify"]);
+	});
+
+	it("checks an archive by the member info read", () => {
+		const member = { name: "Game.nsp", candidates: 1 };
+		expect(quickActions({ kind: "nx", archive_member: member }, "/roms/Game.zip")).toEqual(["compress", "verify"]);
+		// An archived CDN title is read as a folder, with no member to hand an op.
+		expect(quickActions({ kind: "wup" }, "/roms/Game.zip")).toEqual([]);
 	});
 });
 

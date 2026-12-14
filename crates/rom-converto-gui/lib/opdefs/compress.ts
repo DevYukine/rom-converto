@@ -613,6 +613,7 @@ export const compressOps: OpDef[] = [
 			"Drop NUS or loadiine title folders, or .wud / .wux disc images. Base, update and DLC are detected by title ID. Disc master keys are optional: the built-in key database is used if none is set",
 		acceptedExts: ["wud", "wux"],
 		browseFilters: [{ name: "Disc image", extensions: ["wud", "wux"] }],
+		browseAlsoDirectory: true,
 		progressKey: "wup-compress",
 		fields: [],
 		outputRows: [],

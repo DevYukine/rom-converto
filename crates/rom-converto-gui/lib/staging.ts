@@ -1,13 +1,30 @@
 import { ref } from "vue";
 import { invoke } from "~/lib/ipc";
 import { useFolderScan } from "~/composables/useFolderScan";
-import { basename } from "~/composables/useDerivedPath";
+import { basename, hasArchiveExt } from "~/composables/useDerivedPath";
 import type { OpDef, StagedItem } from "~/lib/opdefs/types";
 
 function extOf(path: string): string {
 	const name = basename(path);
 	const dot = name.lastIndexOf(".");
 	return dot === -1 ? "" : name.slice(dot + 1).toLowerCase();
+}
+
+// Ops with a folder picker take a directory (NUS/CDN trees, hash). File-input
+// ops must never get one: their commands open the path as a regular file.
+function takesFolder(def: OpDef): boolean {
+	return !!(def.browseDirectory || def.browseAlsoDirectory);
+}
+
+/**
+ * True when `def` takes `path` as its input. A folder needs an op that takes
+ * folders. A file needs an accepted extension, and an archive also needs its
+ * `member` to carry one, since the op picks the member by extension.
+ */
+export function acceptsInput(def: OpDef, path: string, dir: boolean, member?: string): boolean {
+	if (dir) return takesFolder(def);
+	const accepted = (p: string) => def.acceptedExts.includes(extOf(p));
+	return accepted(path) && (!hasArchiveExt(path) || (member !== undefined && accepted(member)));
 }
 
 // The immediate subfolders of `base` that hold at least one of the scanned
@@ -40,10 +57,8 @@ export function useStaging(def: OpDef) {
 		const store = def.useStore();
 		const recursive = store.recursive !== false;
 		const maxDepth = (store.maxDepth as number | null | undefined) ?? null;
-		// Ops with a folder picker take the directory itself when it holds no
-		// eligible files (NUS/CDN trees, hash). File-input ops must never stage
-		// a directory: their commands open the path as a regular file.
-		const folderInput = !!(def.browseDirectory || def.browseAlsoDirectory);
+		// Ops that take folders get the directory itself when it holds no eligible files.
+		const folderInput = takesFolder(def);
 		const subfolders = !!def.subfolderItems?.(store);
 		const files: string[] = [];
 		const dirs = new Set<string>();
