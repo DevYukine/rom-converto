@@ -56,7 +56,8 @@ export const ctr: KindModule<"ctr"> = {
 		add(rom, "Product code", info.product_code);
 		add(rom, "Maker", formatMaker(info.maker_code, info.maker_name));
 		if (info.cartridge_size) add(rom, "Cartridge", formatBytes(info.cartridge_size));
-		add(rom, "Encryption", info.ncch_encrypted ? "encrypted" : "decrypted");
+		add(rom, "Encryption", info.ncch_encrypted ? "encrypted" : info.content_unread ? "unknown" : "decrypted");
+		add(rom, "Missing key", info.missing_key);
 		if (smdh) {
 			add(rom, "EULA", `v${smdh.eula_version_major}.${smdh.eula_version_minor}`);
 			add(rom, "Flags", `0x${hex(smdh.flags, 8)}`);
@@ -90,7 +91,10 @@ export const ctr: KindModule<"ctr"> = {
 	meta: (info) => [formatMaker(info.maker_code, info.maker_name), info.smdh?.region_names.join(", ")],
 	stats: (info) => [
 		{ label: "Title ID", value: info.title_id },
-		{ label: "Encryption", value: info.ncch_encrypted ? "encrypted" : "decrypted ✓" },
+		{
+			label: "Encryption",
+			value: info.ncch_encrypted ? "encrypted" : info.content_unread ? "unknown" : "decrypted ✓",
+		},
 		...(info.compressed ? [{ label: "Compressed", value: "zstd" }] : []),
 		...(info.bundle_kind ? [{ label: "Members", value: membersLabel(info) }] : []),
 	],

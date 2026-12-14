@@ -256,6 +256,18 @@ title_version: number | null, smdh: CtrSmdhInfo | null, icon: Image | null, smal
  */
 z3ds: CtrZ3dsInfo | null, 
 /**
+ * Key file entry of the missing key that decrypts a CIA's title key
+ * layer, such as `common1`. When set, the NCCH fields stay empty and
+ * `ncch_encrypted` is unknown.
+ */
+missing_key: string | null, 
+/**
+ * True when the boot content of a CIA or CDN title stayed unread
+ * because its title key or its file is missing. The NCCH fields are
+ * then empty and `ncch_encrypted` is unknown.
+ */
+content_unread: boolean, 
+/**
  * NCSD partition table entries. Empty for non-NCSD inputs.
  */
 ncsd_partitions: Array<CtrPartitionEntry>, 

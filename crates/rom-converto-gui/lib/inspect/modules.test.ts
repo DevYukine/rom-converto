@@ -210,6 +210,27 @@ describe("ctr", () => {
 		expect(ctr.build(cart).rom?.map((field) => field.label)).not.toContain("Version");
 	});
 
+	it("names the missing key of a CIA it cannot decrypt", () => {
+		const ctr = kindModules.ctr!;
+		const info = fixture({
+			...fixtures.ctr!,
+			bundled_titles: [],
+			ncsd_partitions: [],
+			cia_contents: [],
+			missing_key: "common1",
+			content_unread: true,
+		});
+		const rom = ctr.build(info).rom;
+		expect(rom).toContainEqual({ label: "Missing key", value: "common1" });
+		expect(rom).toContainEqual({ label: "Encryption", value: "unknown" });
+		expect(ctr.stats?.(info)).toContainEqual({ label: "Encryption", value: "unknown" });
+		const absentContent = fixture({ ...info, missing_key: null });
+		expect(ctr.build(absentContent).rom).toContainEqual({ label: "Encryption", value: "unknown" });
+		expect(ctr.stats?.(absentContent)).toContainEqual({ label: "Encryption", value: "unknown" });
+		const encrypted = fixture({ ...info, ncch_encrypted: true, missing_key: "slot0x2CKeyX" });
+		expect(ctr.build(encrypted).rom).toContainEqual({ label: "Encryption", value: "encrypted" });
+	});
+
 	it("lists the Z3DS header and metadata of a compressed ROM", () => {
 		const ctr = kindModules.ctr!;
 		const info = fixture({

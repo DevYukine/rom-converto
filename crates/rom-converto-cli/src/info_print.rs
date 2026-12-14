@@ -497,10 +497,18 @@ fn render_ctr(info: &rom_converto_lib::info::CtrInfo) -> String {
         t.push("Cartridge size", format!("{} bytes", sz));
     }
     t.push("Physical bytes", format!("{}", info.physical_bytes));
-    t.push(
-        "NCCH encrypted",
-        if info.ncch_encrypted { "yes" } else { "no" },
-    );
+    // An unread boot content leaves a false `ncch_encrypted` unknown.
+    let ncch_encrypted = if info.ncch_encrypted {
+        "yes"
+    } else if info.content_unread {
+        "unknown"
+    } else {
+        "no"
+    };
+    t.push("NCCH encrypted", ncch_encrypted);
+    if let Some(key) = &info.missing_key {
+        t.push("Missing key", key.clone());
+    }
     if info.compressed {
         t.push("Compressed", "yes");
     }
@@ -3141,6 +3149,34 @@ mod tests {
         assert!(has_field(&render_ctr(&info), "Title version", "1042"));
         let cart = rom_converto_lib::info::CtrInfo::default();
         assert!(!render_ctr(&cart).contains("Title version"));
+    }
+
+    #[test]
+    fn render_ctr_names_the_missing_key_of_a_cia() {
+        let info = rom_converto_lib::info::CtrInfo {
+            missing_key: Some("common1".to_string()),
+            content_unread: true,
+            ..Default::default()
+        };
+        let out = render_ctr(&info);
+        assert!(has_field(&out, "Missing key", "common1"));
+        assert!(has_field(&out, "NCCH encrypted", "unknown"));
+        let absent_content = render_ctr(&rom_converto_lib::info::CtrInfo {
+            content_unread: true,
+            ..Default::default()
+        });
+        assert!(!absent_content.contains("Missing key"));
+        assert!(has_field(&absent_content, "NCCH encrypted", "unknown"));
+        let decrypted = render_ctr(&rom_converto_lib::info::CtrInfo::default());
+        assert!(!decrypted.contains("Missing key"));
+        assert!(has_field(&decrypted, "NCCH encrypted", "no"));
+        let keyless_icon = render_ctr(&rom_converto_lib::info::CtrInfo {
+            ncch_encrypted: true,
+            missing_key: Some("slot0x2CKeyX".to_string()),
+            ..Default::default()
+        });
+        assert!(has_field(&keyless_icon, "NCCH encrypted", "yes"));
+        assert!(has_field(&keyless_icon, "Missing key", "slot0x2CKeyX"));
     }
 
     #[test]

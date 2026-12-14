@@ -975,11 +975,14 @@ pub(super) fn classify(
                 // with decrypt on (`run_conversion`); under `no_decrypt` it is
                 // compressed as it is. Under `no_compress` it is only
                 // decrypted, to the source's own extension, and anything else
-                // is copied.
+                // is copied. A CIA whose title key is missing cannot decrypt,
+                // so it is compressed or copied as it is; a missing NCCH key
+                // leaves the action alone.
                 let encrypted = matches!(
                     info,
                     Some(InfoResult::Ctr(ctr))
-                        if ctr.ncch_encrypted || ctr.cia_contents.iter().any(|c| c.encrypted)
+                        if !ctr.content_unread
+                            && (ctr.ncch_encrypted || ctr.cia_contents.iter().any(|c| c.encrypted))
                 );
                 let decrypt =
                     encrypted && !no_decrypt && matches!(ext.as_str(), "cia" | "cci" | "3ds");
@@ -1808,6 +1811,85 @@ mod tests {
         for (kind, info, ext, decrypting, kept) in rows {
             assert_eq!(op(kind, info, ext, &off), decrypting, "{kind:?} {ext}");
             assert_eq!(op(kind, info, ext, &on), kept, "{kind:?} {ext}");
+        }
+    }
+
+    /// An encrypted CIA whose common key is missing reads through info but
+    /// cannot decrypt, so it keeps the action it had when its info read
+    /// failed: compressed as it is, or copied under `no_compress`.
+    #[test]
+    fn classify_never_decrypts_a_cia_with_a_missing_key() {
+        use crate::nintendo::ctr::info::{CtrContentEntry, CtrInfo};
+
+        let path = PathBuf::from("game.cia");
+        let keyless = InfoResult::Ctr(CtrInfo {
+            missing_key: Some("common1".to_string()),
+            content_unread: true,
+            cia_contents: vec![CtrContentEntry {
+                index: 0,
+                content_id: "00000000".to_string(),
+                size: 0x200,
+                encrypted: true,
+            }],
+            ..Default::default()
+        });
+        let op = |info, no_compress| match classify(
+            DetectedConsole::Ctr,
+            info,
+            &path,
+            &RunOptions {
+                no_compress: Some(no_compress),
+                ..Default::default()
+            },
+        ) {
+            Ok(Action::Convert { op, .. }) => op,
+            Ok(Action::Copy) => "copy",
+            other => panic!("{other:?}"),
+        };
+        for no_compress in [false, true] {
+            assert_eq!(op(Some(&keyless), no_compress), op(None, no_compress));
+        }
+        assert_eq!(op(Some(&keyless), false), "ctr.compress");
+        assert_eq!(op(Some(&keyless), true), "copy");
+    }
+
+    /// A missing NCCH key named from the ExeFS icon read leaves the decrypt
+    /// a CIA without a meta block or a cartridge image always had.
+    #[test]
+    fn classify_decrypts_an_image_whose_ncch_key_is_missing() {
+        use crate::nintendo::ctr::info::CtrInfo;
+
+        for name in ["game.cia", "game.cci"] {
+            let path = PathBuf::from(name);
+            let info = |missing_key: Option<&str>| {
+                InfoResult::Ctr(CtrInfo {
+                    ncch_encrypted: true,
+                    missing_key: missing_key.map(str::to_string),
+                    ..Default::default()
+                })
+            };
+            let op = |info, no_compress| match classify(
+                DetectedConsole::Ctr,
+                Some(&info),
+                &path,
+                &RunOptions {
+                    no_compress: Some(no_compress),
+                    ..Default::default()
+                },
+            ) {
+                Ok(Action::Convert { op, .. }) => op,
+                other => panic!("{other:?}"),
+            };
+            for no_compress in [false, true] {
+                for key in ["slot0x2CKeyX", "3ds_fixed_system_key"] {
+                    assert_eq!(
+                        op(info(Some(key)), no_compress),
+                        "ctr.decrypt",
+                        "{name} {key}"
+                    );
+                }
+                assert_eq!(op(info(None), no_compress), "ctr.decrypt", "{name}");
+            }
         }
     }
 

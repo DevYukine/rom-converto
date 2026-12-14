@@ -6,14 +6,17 @@
 //! MetaData block fall back to ExeFS extraction from the boot content.
 
 use crate::info::{ContentKind, Image};
+use crate::keys::console::ConsoleKey;
 use crate::nintendo::ctr::bundle::{BundleEntry, BundleKind, list_bundle};
 use crate::nintendo::ctr::constants::{
-    CTR_MEDIA_UNIT_SIZE, NCCH_FLAGS7_SEED_CRYPTO, NCCH_MAGIC, NCCH_MAGIC_OFFSET,
-    NCSD_PARTITION_COUNT, NCSD_PARTITION_ENTRY_SIZE, NCSD_PARTITION_TABLE_OFFSET,
-    NCSD_TITLE_ID_OFFSET, TICKET_SIG_BODY_OFFSET, TICKET_TITLE_ID_OFFSET, TMD_CONTENT_COUNT_OFFSET,
+    CTR_MEDIA_UNIT_SIZE, NCCH_FLAGS7_FIXED_KEY, NCCH_FLAGS7_SEED_CRYPTO, NCCH_MAGIC,
+    NCCH_MAGIC_OFFSET, NCSD_PARTITION_COUNT, NCSD_PARTITION_ENTRY_SIZE,
+    NCSD_PARTITION_TABLE_OFFSET, NCSD_TITLE_ID_OFFSET, TICKET_COMMON_KEY_IDX_OFFSET,
+    TICKET_SIG_BODY_OFFSET, TICKET_TITLE_ID_OFFSET, TMD_CONTENT_COUNT_OFFSET,
     TMD_CONTENT_RECORD_SIZE, TMD_CONTENT_RECORDS_OFFSET, TMD_TITLE_VERSION_OFFSET,
 };
 use crate::nintendo::ctr::decrypt::util::{ContentReader, derive_title_key_from_ticket};
+use crate::nintendo::ctr::error::NintendoCTRError;
 use crate::nintendo::ctr::exefs::read_icon_section;
 use crate::nintendo::ctr::models::cia::{CIA_HEADER_SIZE, CiaHeader, CiaLayout, MetaData};
 use crate::nintendo::ctr::models::ncch_header::NcchHeader;
@@ -25,6 +28,7 @@ use crate::nintendo::ctr::util::is_twl_title_id;
 use crate::nintendo::ctr::z3ds::Z3dsReader;
 use crate::nintendo::ctr::z3ds::models::{Z3DS_HEADER_SIZE, Z3DS_MAGIC, Z3dsHeader, Z3dsMetadata};
 use crate::util::bytes::cstr_ascii;
+use crate::util::embedded_keys::NoEmbeddedKeys;
 use crate::util::extent_end;
 use crate::util::pixel::{decode_rgb565_morton_tiled, encode_png};
 use crate::util::positional_reader::PositionalReader;
@@ -73,6 +77,16 @@ pub struct CtrInfo {
     /// Z3DS container fields when the ROM is Z3DS compressed.
     #[serde(default)]
     pub z3ds: Option<CtrZ3dsInfo>,
+    /// Key file entry of the missing key that decrypts a CIA's title key
+    /// layer, such as `common1`. When set, the NCCH fields stay empty and
+    /// `ncch_encrypted` is unknown.
+    #[serde(default)]
+    pub missing_key: Option<String>,
+    /// True when the boot content of a CIA or CDN title stayed unread
+    /// because its title key or its file is missing. The NCCH fields are
+    /// then empty and `ncch_encrypted` is unknown.
+    #[serde(default)]
+    pub content_unread: bool,
     /// NCSD partition table entries. Empty for non-NCSD inputs.
     #[serde(default)]
     pub ncsd_partitions: Vec<CtrPartitionEntry>,
@@ -595,17 +609,21 @@ fn read_cia_info<R: Read + Seek>(reader: &mut R, seeds: &SeedSource) -> Result<C
     };
 
     let title_key = if first_chunk.content_type.is_encrypted() {
-        Some(derive_title_key_from_ticket(reader, ticket_start)?)
+        ticket_title_key(reader, ticket_start)?.map(Some)
     } else {
-        None
+        Ok(None)
     };
-    let content = ContentReader::new(
-        &mut *reader,
-        content_start,
-        first_chunk.content_size,
-        title_key,
-        first_chunk.content_index,
-    );
+    let content = title_key
+        .map(|title_key| {
+            ContentReader::new(
+                &mut *reader,
+                content_start,
+                first_chunk.content_size,
+                title_key,
+                first_chunk.content_index,
+            )
+        })
+        .map_err(Some);
     let mut info = read_title_content(content, ticket_title_id, smdh, seeds)?;
     info.format = CtrFormat::Cia;
     info.title_version = Some(title_version);
@@ -613,18 +631,66 @@ fn read_cia_info<R: Read + Seek>(reader: &mut R, seeds: &SeedSource) -> Result<C
     Ok(info)
 }
 
+/// Decrypts the title key in the ticket at `ticket_start`. The inner `Err`
+/// names the common key the ticket needs, as its key file entry (`common0`
+/// to `common5`), when no key file or embedded key supplies it.
+fn ticket_title_key<R: Read + Seek>(
+    reader: &mut R,
+    ticket_start: u64,
+) -> Result<Result<[u8; 16], String>> {
+    reader.seek(SeekFrom::Start(
+        ticket_start + TICKET_SIG_BODY_OFFSET + TICKET_COMMON_KEY_IDX_OFFSET,
+    ))?;
+    let index = reader.read_u8()?;
+    match derive_title_key_from_ticket(reader, ticket_start) {
+        Ok(key) => Ok(Ok(key)),
+        Err(err)
+            if matches!(
+                err.downcast_ref(),
+                Some(
+                    NintendoCTRError::NoEmbeddedKeys(_) | NintendoCTRError::TicketCommonKeyIndex(_)
+                )
+            ) =>
+        {
+            Ok(Err(format!("common{index}")))
+        }
+        Err(err) => Err(err),
+    }
+}
+
 /// Builds the [`CtrInfo`] of the CIA or CDN title `title_id` from its boot
 /// `content`: the SRL header of a DSiWare title, else the NCCH header and,
-/// when `smdh` is `None`, the SMDH in the NCCH's ExeFS.
+/// when `smdh` is `None`, the SMDH in the NCCH's ExeFS. When `content` is
+/// unreadable, only `title_id`, `smdh` and [`CtrInfo::missing_key`] are
+/// filled, the key being the one that would decrypt it, or `None` for an
+/// absent content file.
 fn read_title_content<R: Read + Seek>(
-    mut content: ContentReader<R>,
+    content: Result<ContentReader<R>, Option<String>>,
     title_id: u64,
     smdh: Option<Smdh>,
     seeds: &SeedSource,
 ) -> Result<CtrInfo> {
+    let mut content = match content {
+        Ok(content) => content,
+        Err(missing_key) => {
+            let title_id = hex::encode_upper(title_id.to_be_bytes());
+            let (icon, small_icon) = smdh.as_ref().map_or((None, None), decode_smdh_icons);
+            return Ok(CtrInfo {
+                content_kind: content_kind_from_title_id(&title_id),
+                title_id,
+                smdh: smdh.map(smdh_to_info),
+                icon,
+                small_icon,
+                missing_key,
+                content_unread: true,
+                ..Default::default()
+            });
+        }
+    };
     let mut block = [0u8; 0x200];
     content.read_exact(&mut block)?;
 
+    let mut missing_key = None;
     let (summary, smdh, (seed_crypto, seed_found, seed_keyy)) = if is_twl_title_id(title_id) {
         (
             info_from_srl_header(&block, title_id),
@@ -634,7 +700,14 @@ fn read_title_content<R: Read + Seek>(
     } else {
         let ncch_hdr =
             NcchHeader::read(&mut Cursor::new(&block)).context("ctr info: parse NCCH header")?;
-        let smdh = smdh.or_else(|| read_ncch_smdh(&mut content, &ncch_hdr, 0));
+        let smdh = match smdh {
+            Some(smdh) => Some(smdh),
+            None => {
+                let (smdh, icon_key) = read_ncch_smdh(&mut content, &ncch_hdr, 0);
+                missing_key = icon_key;
+                smdh
+            }
+        };
         (
             info_from_ncch_header(&ncch_hdr),
             smdh,
@@ -661,6 +734,7 @@ fn read_title_content<R: Read + Seek>(
         smdh: smdh.map(smdh_to_info),
         icon,
         small_icon,
+        missing_key,
         ..Default::default()
     })
 }
@@ -689,7 +763,7 @@ fn read_ncsd_info<R: Read + Seek>(reader: &mut R, seeds: &SeedSource) -> Result<
 
     let cartridge_size = read_ncsd_image_size(reader).ok();
 
-    let smdh = read_ncch_smdh(reader, &ncch_hdr, first_offset);
+    let (smdh, missing_key) = read_ncch_smdh(reader, &ncch_hdr, first_offset);
 
     let (icon, small_icon) = match &smdh {
         Some(s) => decode_smdh_icons(s),
@@ -702,6 +776,8 @@ fn read_ncsd_info<R: Read + Seek>(reader: &mut R, seeds: &SeedSource) -> Result<
         format: CtrFormat::Ncsd,
         compressed: false,
         z3ds: None,
+        missing_key,
+        content_unread: false,
         physical_bytes: 0,
         bundle_kind: None,
         bundled_titles: Vec::new(),
@@ -732,7 +808,7 @@ fn read_ncch_info<R: Read + Seek>(reader: &mut R, seeds: &SeedSource) -> Result<
     let info_from_ncch = info_from_ncch_header(&ncch_hdr);
     let (seed_crypto, seed_found, seed_keyy) = seed_fields(&ncch_hdr, seeds);
 
-    let smdh = read_ncch_smdh(reader, &ncch_hdr, 0);
+    let (smdh, missing_key) = read_ncch_smdh(reader, &ncch_hdr, 0);
 
     let (icon, small_icon) = match &smdh {
         Some(s) => decode_smdh_icons(s),
@@ -745,6 +821,8 @@ fn read_ncch_info<R: Read + Seek>(reader: &mut R, seeds: &SeedSource) -> Result<
         format: CtrFormat::Ncch,
         compressed: false,
         z3ds: None,
+        missing_key,
+        content_unread: false,
         physical_bytes: 0,
         bundle_kind: None,
         bundled_titles: Vec::new(),
@@ -810,6 +888,8 @@ fn read_3dsx_info<R: Read + Seek>(reader: &mut R) -> Result<CtrInfo> {
         format: CtrFormat::Threedsx,
         compressed: false,
         z3ds: None,
+        missing_key: None,
+        content_unread: false,
         physical_bytes: 0,
         bundle_kind: None,
         bundled_titles: Vec::new(),
@@ -1014,21 +1094,35 @@ fn read_ncsd_image_size<R: Read + Seek>(reader: &mut R) -> Result<u64> {
 }
 
 /// The SMDH in the ExeFS `icon` of the NCCH whose header `hdr` sits at
-/// `ncch_start` in `reader`. `None` when the NCCH has no ExeFS or the read
-/// fails, since an unreadable icon must not fail the info read.
+/// `ncch_start` in `reader`, and the key file entry of the NCCH key the
+/// icon needs when no key file or embedded key supplies it. The SMDH is
+/// `None` when the NCCH has no ExeFS or the read fails, since an
+/// unreadable icon must not fail the info read.
 fn read_ncch_smdh<R: Read + Seek>(
     reader: &mut R,
     hdr: &NcchHeader,
     ncch_start: u64,
-) -> Option<Smdh> {
+) -> (Option<Smdh>, Option<String>) {
     if hdr.exefssize == 0 {
-        return None;
+        return (None, None);
     }
     let exefs_abs = ncch_start + u64::from(hdr.exefsoffset) * u64::from(CTR_MEDIA_UNIT_SIZE);
-    read_icon_section(reader, hdr, exefs_abs)
-        .and_then(|icon| Smdh::parse(&icon))
-        .inspect_err(|e| log::debug!("ctr info: ExeFS read skipped ({e})"))
-        .ok()
+    match read_icon_section(reader, hdr, exefs_abs).and_then(|icon| Smdh::parse(&icon)) {
+        Ok(smdh) => (Some(smdh), None),
+        // Only a fixed-key system title uses a fixed key that is not zero.
+        Err(e) if e.is::<NoEmbeddedKeys>() => {
+            let key = if hdr.flags[7] & NCCH_FLAGS7_FIXED_KEY != 0 {
+                ConsoleKey::CtrFixedSystemKey
+            } else {
+                ConsoleKey::CtrKeyX2C
+            };
+            (None, Some(key.name().to_string()))
+        }
+        Err(e) => {
+            log::debug!("ctr info: ExeFS read skipped ({e})");
+            (None, None)
+        }
+    }
 }
 
 fn smdh_to_info(s: Smdh) -> CtrSmdhInfo {
@@ -1398,6 +1492,37 @@ mod tests {
         std::fs::write(&seeddb, make_seeddb(&[(title_id, seed)])).unwrap();
         let seeds = SeedSource::new(&cxi, Some(seeddb)).unwrap();
         (cxi, seeds)
+    }
+
+    /// A CIA whose ticket asks for a common key no key file or build
+    /// supplies still shows its ticket and TMD fields and names the key.
+    #[test]
+    fn cia_without_its_common_key_shows_ticket_and_tmd_and_names_the_key() {
+        use crate::nintendo::ctr::test_fixtures::synth_cia_with_content;
+        use sha2::Digest;
+
+        let title_id = 0x0004_000E_0003_0000;
+        let content = vec![0x5A; 0x200];
+        let hash = sha2::Sha256::digest(&content).into();
+        let (_tmp, cia_path) =
+            synth_cia_with_content(title_id, vec![(0, 0, content.clone(), hash)], content, true);
+        let mut cia = std::fs::read(&cia_path).unwrap();
+        let header = CiaHeader::read_le(&mut Cursor::new(&cia)).unwrap();
+        let index_at =
+            header.layout().ticket_start + TICKET_SIG_BODY_OFFSET + TICKET_COMMON_KEY_IDX_OFFSET;
+        cia[index_at as usize] = 9;
+        std::fs::write(&cia_path, cia).unwrap();
+
+        let info = read_info(&cia_path, &SeedSource::default()).unwrap();
+        assert_eq!(info.missing_key.as_deref(), Some("common9"));
+        assert!(info.content_unread);
+        assert_eq!(info.format, CtrFormat::Cia);
+        assert_eq!(info.title_id, "0004000E00030000");
+        assert_eq!(info.content_kind, Some(ContentKind::Update));
+        assert_eq!(info.title_version, Some(0x0100));
+        assert_eq!(info.cia_contents.len(), 1);
+        assert!(info.cia_contents[0].encrypted);
+        assert!(info.product_code.is_empty());
     }
 
     #[test]
