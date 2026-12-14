@@ -1,6 +1,7 @@
 import { chd } from "./chd";
 import { cso } from "./cso";
 import { ctr } from "./ctr";
+import { disc } from "./disc";
 import { dol } from "./dol";
 import { laserDisc } from "./laser-disc";
 import { ntr } from "./ntr";
@@ -49,4 +50,5 @@ export const kindModules: { [K in InfoKind]: KindModule<K> } = {
 	pbp,
 	vpk,
 	pkg,
+	disc,
 };

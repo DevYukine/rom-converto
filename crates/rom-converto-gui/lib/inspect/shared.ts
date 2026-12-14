@@ -1,5 +1,5 @@
 import { contentTypeDisplayName } from "../display";
-import type { DiscContent, LdClvTime, Ps3Info } from "~/types";
+import type { DiscContent, IsoVolumeInfo, LdClvTime, Ps3Info } from "~/types";
 import { retroRom } from "./retro";
 import type { InspectField } from "./types";
 
@@ -98,6 +98,7 @@ export function ps3Rom(info: Ps3Info): InspectField[] {
 // The title ID of the disc a CHD or CSO carries; a Sega header calls it the
 // product number or serial.
 export function discContentId(content: DiscContent): string | null | undefined {
+	if (content.kind === "volume") return null;
 	if (content.kind !== "retro") return content.title_id;
 	if (content.system === "sega_cd") return content.serial;
 	if (content.system === "sega_saturn" || content.system === "dreamcast") return content.product_number;
@@ -107,14 +108,28 @@ export function discContentId(content: DiscContent): string | null | undefined {
 // The title ID and version badges of a CHD or CSO's disc; a Sega version
 // already reads "V1.000".
 export function discContentMeta(content: DiscContent): (string | null | undefined)[] {
+	if (content.kind === "volume") return [content.system_id];
 	if (content.kind !== "retro") return [content.title_id, content.version && `v${content.version}`];
 	const version = content.system === "sega_saturn" || content.system === "dreamcast" ? content.version : null;
 	return [discContentId(content), version];
 }
 
+// The ISO9660 volume fields of a disc no console reader claims.
+export function volumeRom(volume: IsoVolumeInfo): InspectField[] {
+	const rom: InspectField[] = [];
+	add(rom, "Volume ID", volume.volume_id);
+	add(rom, "System ID", volume.system_id);
+	add(rom, "Publisher", volume.publisher);
+	add(rom, "Application ID", volume.application_id);
+	add(rom, "Created", volume.creation_date);
+	add(rom, "Volume size", `${volume.volume_sectors} sectors`);
+	return rom;
+}
+
 export function discContentRom(content: DiscContent): InspectField[] {
 	if (content.kind === "ps3") return ps3Rom(content);
 	if (content.kind === "retro") return retroRom(content);
+	if (content.kind === "volume") return volumeRom(content);
 	const rom: InspectField[] = [];
 	if (content.kind === "psx") {
 		add(rom, "Title", content.volume_id);

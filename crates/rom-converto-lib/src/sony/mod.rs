@@ -10,7 +10,7 @@
 //! and CHD containers. Missing or malformed metadata leaves fields `None`
 //! rather than failing the read; only real I/O errors propagate. A
 //! container whose disc is not PlayStation falls back to the Sega header
-//! in its data track's first sector.
+//! in its data track's first sector, then to its ISO9660 volume fields.
 
 use std::io;
 use std::path::Path;
@@ -19,9 +19,11 @@ use anyhow::{Result, anyhow};
 use serde::{Deserialize, Serialize};
 
 use crate::info::retro::RetroDetails;
-use crate::util::iso9660::{DiscKind, SectorSource, Volume, read_volume};
+use crate::util::iso9660::{
+    DiscKind, IsoVolumeInfo, SectorSource, Volume, read_volume, read_volume_info,
+};
 
-mod disc_source;
+pub(crate) mod disc_source;
 pub mod ps3;
 pub mod ps4;
 pub mod ps5;
@@ -33,7 +35,8 @@ pub use ps3::info::Ps3Info;
 pub use psp::disc::PspInfo;
 pub use psx::PsxInfo;
 
-/// A PlayStation-family or Sega disc found inside a container image.
+/// A PlayStation-family, Sega, or other ISO9660 disc found inside a
+/// container image.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
@@ -44,6 +47,8 @@ pub enum DiscContent {
     Ps3(Ps3Info),
     /// A Saturn, Sega CD, or Dreamcast header.
     Retro(RetroDetails),
+    /// The primary volume fields of any other ISO9660 disc.
+    Volume(IsoVolumeInfo),
 }
 
 /// Reads PS1/PS2/PSP/PS3 metadata from a logical-sector source. `Ok(None)`
@@ -95,7 +100,7 @@ pub fn read_psp_info(path: &Path) -> Result<PspInfo> {
 }
 
 /// Best-effort probe of the disc a CHD holds; `None` when it carries no
-/// PlayStation-family or Sega disc or cannot be decoded.
+/// PlayStation-family, Sega, or ISO9660 disc or cannot be decoded.
 pub(crate) fn chd_disc_content(path: &Path) -> Option<DiscContent> {
     let mut src = disc_source::ChdSectors::open(path).ok()?;
     probe_disc_content(&mut src)
@@ -107,17 +112,22 @@ pub(crate) fn cso_disc_content(path: &Path) -> Option<DiscContent> {
     probe_disc_content(&mut src)
 }
 
-/// PlayStation metadata first, else the Sega header in the first sector.
+/// PlayStation metadata first, else the Sega header in the first sector,
+/// else the ISO9660 volume fields.
 fn probe_disc_content<S: SectorSource>(src: &mut S) -> Option<DiscContent> {
     if let Some(content) = read_disc_content(src).ok().flatten() {
         return Some(content);
     }
     let mut head = [0u8; 2048];
-    src.read_sector(0, &mut head).ok()?;
-    crate::info::retro::sega_disc_details(&head)
+    if src.read_sector(0, &mut head).is_ok()
+        && let Ok(Some(details)) = crate::info::retro::sega_disc_details(&head)
+    {
+        return Some(DiscContent::Retro(details));
+    }
+    read_volume_info(src)
         .ok()
         .flatten()
-        .map(DiscContent::Retro)
+        .map(DiscContent::Volume)
 }
 
 fn is_cue(path: &Path) -> bool {

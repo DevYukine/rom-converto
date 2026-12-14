@@ -123,6 +123,7 @@ pub fn print(result: &InfoResult, json: bool) -> Result<()> {
         InfoResult::Pkg(info) => render_pkg(info),
         InfoResult::Ps4Pkg(info) => render_ps4_pkg(info),
         InfoResult::Ps5Pkg(info) => render_ps5_pkg(info),
+        InfoResult::Disc(info) => render_disc(info),
     };
     print!("{}", rendered);
     Ok(())
@@ -343,8 +344,61 @@ fn disc_rom_table(content: Option<&DiscContent>) -> KeyValueTable {
             order_rom(&mut t);
             t
         }
+        Some(DiscContent::Volume(volume)) => volume_table(volume),
         None => KeyValueTable::new(),
     }
+}
+
+/// The ISO9660 primary volume fields of a disc no console reader claims.
+fn volume_table(volume: &rom_converto_lib::util::iso9660::IsoVolumeInfo) -> KeyValueTable {
+    let mut t = KeyValueTable::new();
+    for (key, value) in [
+        ("System ID", &volume.system_id),
+        ("Volume ID", &volume.volume_id),
+        ("Publisher", &volume.publisher),
+        ("Application ID", &volume.application_id),
+        ("Created", &volume.creation_date),
+    ] {
+        if let Some(value) = value {
+            t.push(key, value.clone());
+        }
+    }
+    t.push(
+        "Volume size",
+        format!(
+            "{} sectors ({} bytes)",
+            volume.volume_sectors,
+            u64::from(volume.volume_sectors) * 2048
+        ),
+    );
+    t
+}
+
+fn render_disc(info: &rom_converto_lib::info::DiscImageInfo) -> String {
+    let mut c = KeyValueTable::new();
+    c.push("Format", info.format.clone());
+    c.push("Size", format!("{}", info.physical_bytes));
+
+    let mut out = String::new();
+    section(&mut out, "Container", &c);
+    if let Some(volume) = &info.volume {
+        section(&mut out, "Volume", &volume_table(volume));
+    }
+    if !info.tracks.is_empty() {
+        let mut inner = String::from("Tracks:\n");
+        for tr in &info.tracks {
+            let sectors = tr
+                .sectors
+                .map(|s| format!(" sectors={s}"))
+                .unwrap_or_default();
+            inner.push_str(&format!(
+                "  {:>2}  {:<12}  sector={}{}  {}\n",
+                tr.number, tr.mode, tr.sector_size, sectors, tr.file
+            ));
+        }
+        nested(&mut out, "Inner files", &inner);
+    }
+    out
 }
 
 fn ctr_format_label(format: rom_converto_lib::nintendo::ctr::info::CtrFormat) -> &'static str {
@@ -3406,6 +3460,36 @@ mod tests {
         assert!(has_field(&out, "Title", "TEST GAME"));
         assert!(has_field(&out, "Title ID", "T-0001G"));
         assert!(has_field(&out, "Region", "Japan, North America (JU)"));
+    }
+
+    #[test]
+    fn render_disc_lists_the_tracks_and_volume_fields() {
+        use rom_converto_lib::disc::info::DiscTrack;
+        use rom_converto_lib::util::iso9660::IsoVolumeInfo;
+
+        let track = |number, mode: &str, sector_size| DiscTrack {
+            number,
+            mode: mode.to_string(),
+            sector_size,
+            sectors: Some(300),
+            file: "game.bin".to_string(),
+        };
+        let info = rom_converto_lib::info::DiscImageInfo {
+            format: "CUE/BIN".to_string(),
+            tracks: vec![track(1, "MODE1/2352", 2352), track(2, "AUDIO", 2352)],
+            physical_bytes: 600 * 2352,
+            volume: Some(IsoVolumeInfo {
+                volume_id: Some("GAME_DISC".to_string()),
+                volume_sectors: 300,
+                ..Default::default()
+            }),
+        };
+        let out = render_disc(&info);
+        assert!(has_field(&out, "Format", "CUE/BIN"));
+        assert!(has_field(&out, "Volume ID", "GAME_DISC"));
+        assert!(has_field(&out, "Volume size", "300 sectors"));
+        assert!(out.contains("MODE1/2352") && out.contains("AUDIO"));
+        assert!(out.contains("sectors=300"));
     }
 
     #[test]

@@ -1064,6 +1064,17 @@ pub(super) fn classify(
             }),
             _ => Err("unrecognized"),
         },
+        // A generic cue keeps the CHD route it had as a PlayStation
+        // fallback; a generic iso stays unrecognized.
+        DetectedConsole::Disc => match ext.as_str() {
+            "cue" if no_compress => Ok(Action::Copy),
+            "cue" => Ok(Action::Convert {
+                op: "chd.compress",
+                ext: "chd".to_string(),
+                format: None,
+            }),
+            _ => Err("unrecognized"),
+        },
         DetectedConsole::Psp => match ext.as_str() {
             "iso" if no_compress => Ok(Action::Copy),
             "iso" => Ok(Action::Convert {
@@ -1798,6 +1809,41 @@ mod tests {
     /// `no_compress` copies every file or cue or gdi set a row would
     /// compress or zip, and only decrypts an encrypted 3DS image, to its own
     /// extension. The migrate, trim, and decrypt rows still convert.
+    /// A generic cue keeps the action it had as a PlayStation fallback,
+    /// its read info included, and a generic iso stays unrecognized.
+    #[test]
+    fn classify_keeps_the_old_actions_for_generic_discs() {
+        let path = |ext: &str| PathBuf::from(format!("game.{ext}"));
+        let disc = InfoResult::Disc(crate::disc::info::DiscImageInfo::default());
+        let no_compress = RunOptions {
+            no_compress: Some(true),
+            ..Default::default()
+        };
+        for (options, info) in [
+            (RunOptions::default(), None),
+            (RunOptions::default(), Some(&disc)),
+            (no_compress.clone(), Some(&disc)),
+        ] {
+            assert_eq!(
+                classify(DetectedConsole::Disc, info, &path("cue"), &options),
+                classify(DetectedConsole::Psx, None, &path("cue"), &options)
+            );
+        }
+        assert_eq!(
+            classify(
+                DetectedConsole::Disc,
+                Some(&disc),
+                &path("iso"),
+                &RunOptions::default()
+            ),
+            Err("unrecognized")
+        );
+        assert_eq!(
+            classify(DetectedConsole::Disc, None, &path("iso"), &no_compress),
+            Err("unrecognized")
+        );
+    }
+
     #[test]
     fn classify_copies_with_no_compress() {
         let path = |ext: &str| PathBuf::from(format!("game.{ext}"));

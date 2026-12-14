@@ -137,6 +137,13 @@ const fixtures: Partial<{ [K in InfoKind]: InfoOf<K> }> = {
 		entry_count: 2,
 		entries: [],
 	}),
+	disc: fixture({
+		kind: "disc",
+		format: "CUE/BIN",
+		physical_bytes: 4096,
+		tracks: [],
+		volume: null,
+	}),
 	ps5_pkg: fixture({
 		kind: "ps5_pkg",
 		title: "TEST PS5 GAME",
@@ -225,6 +232,40 @@ describe("Sega disc content", () => {
 				{ label: "Region", value: "Japan" },
 			]),
 		);
+	});
+});
+
+describe("disc", () => {
+	it("lists the tracks and the volume of a generic cue", () => {
+		const info = fixture({
+			...fixtures.disc!,
+			tracks: [
+				{ number: 1, mode: "MODE1/2352", sector_size: 2352, sectors: 300, file: "game.bin" },
+				{ number: 2, mode: "AUDIO", sector_size: 2352, sectors: null, file: "game.bin" },
+			],
+			volume: {
+				system_id: "WIN32",
+				volume_id: "GAME_DISC",
+				publisher: null,
+				application_id: null,
+				creation_date: null,
+				volume_sectors: 300,
+			},
+		});
+		const view = kindModules.disc.build(info);
+		expect(kindModules.disc.title(info)).toBe("GAME_DISC");
+		expect(view.innerFiles).toEqual([
+			{ name: "Track 1", detail: "MODE1/2352 · 2352 B/sector · 300 sectors · game.bin" },
+			{ name: "Track 2", detail: "AUDIO · 2352 B/sector · game.bin" },
+		]);
+		expect(view.rom).toContainEqual({ label: "System ID", value: "WIN32" });
+	});
+
+	it("titles a CHD after the volume it carries", () => {
+		const content = { kind: "volume", volume_id: "GAME_DISC", system_id: "WIN32", volume_sectors: 300 } as DiscContent;
+		const chd = fixture({ ...fixtures.chd!, content });
+		expect(kindModules.chd.title(chd)).toBe("GAME_DISC");
+		expect(discContentRom(content)).toContainEqual({ label: "Volume ID", value: "GAME_DISC" });
 	});
 });
 

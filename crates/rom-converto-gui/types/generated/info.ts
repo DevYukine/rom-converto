@@ -284,9 +284,51 @@ export type CtrSmdhInfo = { titles: Array<CtrSmdhTitle>, region_lock: number, re
 export type CtrSmdhTitle = { language: string, short_description: string, long_description: string, publisher: string, };
 
 /**
- * A PlayStation-family or Sega disc found inside a container image.
+ * A PlayStation-family, Sega, or other ISO9660 disc found inside a
+ * container image.
  */
-export type DiscContent = { "kind": "psx" } & PsxInfo | { "kind": "psp" } & PspInfo | { "kind": "ps3" } & Ps3Info | { "kind": "retro" } & RetroDetails;
+export type DiscContent = { "kind": "psx" } & PsxInfo | { "kind": "psp" } & PspInfo | { "kind": "ps3" } & Ps3Info | { "kind": "retro" } & RetroDetails | { "kind": "volume" } & IsoVolumeInfo;
+
+/**
+ * A `.cue` or `.iso` disc image read without a console reader.
+ */
+export type DiscImageInfo = { 
+/**
+ * `CUE/BIN` or `ISO`.
+ */
+format: string, 
+/**
+ * The cue sheet's tracks; empty for an ISO.
+ */
+tracks: Array<DiscTrack>, 
+/**
+ * Bytes of the files the image is made of: every file the cue sheet
+ * names, or the ISO itself.
+ */
+physical_bytes: number, 
+/**
+ * Primary volume fields of the data track, when it holds an ISO9660
+ * volume.
+ */
+volume: IsoVolumeInfo | null, };
+
+/**
+ * One track of a cue sheet.
+ */
+export type DiscTrack = { number: number, 
+/**
+ * Track mode as the sheet names it, such as `MODE1/2352` or `AUDIO`.
+ */
+mode: string, sector_size: number, 
+/**
+ * Sectors from the track's start to the next track's, `None` when
+ * the sheet's indexes do not lay out over its files.
+ */
+sectors: number | null, 
+/**
+ * The file the track's sectors sit in.
+ */
+file: string, };
 
 /**
  * Fields of the Game Boy cartridge header, with both checksums the format
@@ -399,13 +441,27 @@ background: Image | null, };
  * fields plus a `display` key. `info --json`, the runner and the GUI emit
  * this shape.
  */
-export type InfoOutput = { display: InfoDisplay, } & ({ "kind": "chd" } & ChdInfo | { "kind": "cso" } & CsoInfo | { "kind": "ctr" } & CtrInfo | { "kind": "dol" } & DolInfo | { "kind": "rvl" } & RvlInfo | { "kind": "wup" } & WupInfo | { "kind": "nx" } & NxInfo | { "kind": "nx_firmware" } & NxFirmwareInfo | { "kind": "nup" } & NupInfo | { "kind": "nxar" } & NxarInfo | { "kind": "xbox" } & XisoInfo | { "kind": "xenon" } & ZarInfo | { "kind": "ps3" } & Ps3Info | { "kind": "psx" } & PsxInfo | { "kind": "psp" } & PspInfo | { "kind": "laser_disc" } & LdAviInfo | { "kind": "ntr" } & NtrInfo | { "kind": "retro" } & RetroInfo | { "kind": "pbp" } & PbpInfo | { "kind": "vpk" } & VpkInfo | { "kind": "pkg" } & PkgInfo | { "kind": "ps4_pkg" } & Ps4PkgInfo | { "kind": "ps5_pkg" } & Ps5PkgInfo);
+export type InfoOutput = { display: InfoDisplay, } & ({ "kind": "chd" } & ChdInfo | { "kind": "cso" } & CsoInfo | { "kind": "ctr" } & CtrInfo | { "kind": "dol" } & DolInfo | { "kind": "rvl" } & RvlInfo | { "kind": "wup" } & WupInfo | { "kind": "nx" } & NxInfo | { "kind": "nx_firmware" } & NxFirmwareInfo | { "kind": "nup" } & NupInfo | { "kind": "nxar" } & NxarInfo | { "kind": "xbox" } & XisoInfo | { "kind": "xenon" } & ZarInfo | { "kind": "ps3" } & Ps3Info | { "kind": "psx" } & PsxInfo | { "kind": "psp" } & PspInfo | { "kind": "laser_disc" } & LdAviInfo | { "kind": "ntr" } & NtrInfo | { "kind": "retro" } & RetroInfo | { "kind": "pbp" } & PbpInfo | { "kind": "vpk" } & VpkInfo | { "kind": "pkg" } & PkgInfo | { "kind": "ps4_pkg" } & Ps4PkgInfo | { "kind": "ps5_pkg" } & Ps5PkgInfo | { "kind": "disc" } & DiscImageInfo);
 
 /**
  * Per-console metadata read by [`read_info`], tagged with a `kind`
  * field on the wire.
  */
-export type InfoResult = { "kind": "chd" } & ChdInfo | { "kind": "cso" } & CsoInfo | { "kind": "ctr" } & CtrInfo | { "kind": "dol" } & DolInfo | { "kind": "rvl" } & RvlInfo | { "kind": "wup" } & WupInfo | { "kind": "nx" } & NxInfo | { "kind": "nx_firmware" } & NxFirmwareInfo | { "kind": "nup" } & NupInfo | { "kind": "nxar" } & NxarInfo | { "kind": "xbox" } & XisoInfo | { "kind": "xenon" } & ZarInfo | { "kind": "ps3" } & Ps3Info | { "kind": "psx" } & PsxInfo | { "kind": "psp" } & PspInfo | { "kind": "laser_disc" } & LdAviInfo | { "kind": "ntr" } & NtrInfo | { "kind": "retro" } & RetroInfo | { "kind": "pbp" } & PbpInfo | { "kind": "vpk" } & VpkInfo | { "kind": "pkg" } & PkgInfo | { "kind": "ps4_pkg" } & Ps4PkgInfo | { "kind": "ps5_pkg" } & Ps5PkgInfo;
+export type InfoResult = { "kind": "chd" } & ChdInfo | { "kind": "cso" } & CsoInfo | { "kind": "ctr" } & CtrInfo | { "kind": "dol" } & DolInfo | { "kind": "rvl" } & RvlInfo | { "kind": "wup" } & WupInfo | { "kind": "nx" } & NxInfo | { "kind": "nx_firmware" } & NxFirmwareInfo | { "kind": "nup" } & NupInfo | { "kind": "nxar" } & NxarInfo | { "kind": "xbox" } & XisoInfo | { "kind": "xenon" } & ZarInfo | { "kind": "ps3" } & Ps3Info | { "kind": "psx" } & PsxInfo | { "kind": "psp" } & PspInfo | { "kind": "laser_disc" } & LdAviInfo | { "kind": "ntr" } & NtrInfo | { "kind": "retro" } & RetroInfo | { "kind": "pbp" } & PbpInfo | { "kind": "vpk" } & VpkInfo | { "kind": "pkg" } & PkgInfo | { "kind": "ps4_pkg" } & Ps4PkgInfo | { "kind": "ps5_pkg" } & Ps5PkgInfo | { "kind": "disc" } & DiscImageInfo;
+
+/**
+ * The identification fields of an ISO9660 primary volume descriptor.
+ * A blank text field is `None`.
+ */
+export type IsoVolumeInfo = { system_id: string | null, volume_id: string | null, publisher: string | null, application_id: string | null, 
+/**
+ * Creation time as `YYYY-MM-DD HH:MM:SS`, `None` when unset.
+ */
+creation_date: string | null, 
+/**
+ * Volume size the descriptor declares, in 2048-byte sectors.
+ */
+volume_sectors: number, };
 
 /**
  * Fields of the Dreamcast IP header, with the area and peripheral fields

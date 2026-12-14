@@ -293,6 +293,8 @@ impl TemplateTokens {
             InfoResult::LaserDisc(_) => {
                 tokens.console = console_label(DetectedConsole::LaserDisc).map(str::to_string);
             }
+            // A generic disc names no console and carries no title metadata.
+            InfoResult::Disc(_) => {}
             InfoResult::Ntr(n) => {
                 tokens.title = n
                     .banner
@@ -539,7 +541,7 @@ fn fill_disc_content(tokens: &mut TemplateTokens, content: Option<&DiscContent>)
         Some(DiscContent::Psx(p)) => fill_psx(tokens, p),
         Some(DiscContent::Psp(p)) => fill_psp(tokens, p),
         Some(DiscContent::Ps3(p)) => fill_ps3(tokens, p),
-        Some(DiscContent::Retro(_)) | None => {}
+        Some(DiscContent::Retro(_) | DiscContent::Volume(_)) | None => {}
     }
 }
 

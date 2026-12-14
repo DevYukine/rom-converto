@@ -775,6 +775,25 @@ const NXAR_INFO = {
 	display: { title: "Sample Switch 2 Title", publisher: "Sample Publisher", description: null, icon: null, background: null },
 };
 
+const DISC_INFO = {
+	kind: "disc",
+	format: "CUE/BIN",
+	tracks: [
+		{ number: 1, mode: "MODE1/2352", sector_size: 2352, sectors: 300_000, file: "Sample Disc (Track 1).bin" },
+		{ number: 2, mode: "AUDIO", sector_size: 2352, sectors: 20_000, file: "Sample Disc (Track 2).bin" },
+	],
+	physical_bytes: 752_640_000,
+	volume: {
+		system_id: "WIN32",
+		volume_id: "SAMPLE_DISC",
+		publisher: null,
+		application_id: null,
+		creation_date: "1998-11-20 12:00:00",
+		volume_sectors: 300_000,
+	},
+	display: { title: null, publisher: null, description: null, icon: null, background: null },
+};
+
 const INFO_SAMPLES: Record<string, unknown> = {
 	nx: NX_INFO,
 	nx_firmware: NX_FIRMWARE_INFO,
@@ -796,6 +815,7 @@ const INFO_SAMPLES: Record<string, unknown> = {
 	pkg: PKG_INFO,
 	ps4_pkg: PS4_PKG_INFO,
 	ps5_pkg: PS5_PKG_INFO,
+	disc: DISC_INFO,
 };
 
 function infoKindFor(path: string): string {
@@ -817,6 +837,7 @@ function infoKindFor(path: string): string {
 	if (["pbp"].includes(e)) return "pbp";
 	if (["vpk"].includes(e)) return "vpk";
 	if (["pkg"].includes(e)) return "pkg";
+	if (["cue", "iso"].includes(e)) return "disc";
 	if (
 		[
 			"nes", "sfc", "smc", "z64", "n64", "v64", "gb", "gbc", "gba", "md", "gen", "smd", "32x", "sms", "gg", "vb", "ws",

@@ -80,6 +80,7 @@ export const chd: KindModule<"chd"> = {
 		if (info.content?.kind === "psp") return info.content.title || info.content.title_id || fallback;
 		if (info.content?.kind === "psx") return info.content.volume_id || info.content.title_id || fallback;
 		if (info.content?.kind === "retro") return retroTitle(info.content) || fallback;
+		if (info.content?.kind === "volume") return info.content.volume_id || fallback;
 		return fallback;
 	},
 	size: (info) => info.physical_bytes,

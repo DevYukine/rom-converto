@@ -24,6 +24,7 @@ pub mod retro;
 
 pub use crate::cso::info::CsoInfo;
 pub use crate::disc::chd::info::ChdInfo;
+pub use crate::disc::info::DiscImageInfo;
 pub use crate::disc::laserdisc::info::LdAviInfo;
 pub use crate::microsoft::xbox::XisoInfo;
 pub use crate::microsoft::xenon::ZarInfo;
@@ -76,6 +77,8 @@ pub enum InfoResult {
     Pkg(PkgInfo),
     Ps4Pkg(Ps4PkgInfo),
     Ps5Pkg(Ps5PkgInfo),
+    /// A cue sheet or ISO no console reader claims.
+    Disc(DiscImageInfo),
 }
 
 /// Normalized content category shared by every console that distinguishes
@@ -378,6 +381,7 @@ fn read_info_cancellable(
         DetectedConsole::Pkg => Ok(InfoResult::Pkg(crate::sony::vita::pkg::read_info(path)?)),
         DetectedConsole::Ps4Pkg => Ok(InfoResult::Ps4Pkg(crate::sony::ps4::pkg::read_info(path)?)),
         DetectedConsole::Ps5Pkg => Ok(InfoResult::Ps5Pkg(crate::sony::ps5::pkg::read_info(path)?)),
+        DetectedConsole::Disc => Ok(InfoResult::Disc(crate::disc::info::read_info(path)?)),
     }
 }
 
@@ -414,12 +418,15 @@ pub enum DetectedConsole {
     Pkg,
     Ps4Pkg,
     Ps5Pkg,
+    /// A cue sheet or ISO of a disc no console reader claims.
+    Disc,
 }
 
 /// The constant folder label for a detected console, shared by output-path
 /// templating and the `organize` runner's fallback naming so both spell each
 /// system the same way. Returns `None` for [`DetectedConsole::Psx`] and
-/// [`DetectedConsole::Retro`], whose labels depend on parsed metadata.
+/// [`DetectedConsole::Retro`], whose labels depend on parsed metadata, and
+/// for [`DetectedConsole::Disc`], which names no console.
 pub fn console_label(kind: DetectedConsole) -> Option<&'static str> {
     match kind {
         DetectedConsole::Chd => Some("CHD"),
@@ -438,7 +445,7 @@ pub fn console_label(kind: DetectedConsole) -> Option<&'static str> {
         DetectedConsole::Vpk | DetectedConsole::Pkg => Some("Vita"),
         DetectedConsole::Ps4Pkg => Some("PS4"),
         DetectedConsole::Ps5Pkg => Some("PS5"),
-        DetectedConsole::Psx | DetectedConsole::Retro => None,
+        DetectedConsole::Psx | DetectedConsole::Retro | DetectedConsole::Disc => None,
     }
 }
 
@@ -590,17 +597,24 @@ fn sniff_legacy_disc(path: &Path) -> Result<DetectedConsole> {
     ))
 }
 
-/// A cue sheet is a PlayStation disc unless the file its first `FILE`
-/// entry names opens with a Sega disc hardware id. Anything that keeps
-/// the sheet from being read falls back to PlayStation.
+/// A cue sheet is a Sega disc when the file its first `FILE` entry names
+/// opens with a Sega disc hardware id, and a PlayStation disc when its
+/// data track holds a PlayStation-family ISO9660 volume. Any other sheet,
+/// including one that cannot be read, is a generic disc.
 fn sniff_cue(path: &Path) -> DetectedConsole {
     let sega = crate::sega::cue_first_file(path)
         .and_then(|bin| crate::sega::read_disc_head(&bin))
         .is_ok_and(|head| crate::sega::probe_sega_disc(&head).is_some());
     if sega {
-        DetectedConsole::Retro
-    } else {
+        return DetectedConsole::Retro;
+    }
+    let playstation = crate::sony::disc_source::CueSectors::open(path)
+        .and_then(|mut src| crate::util::iso9660::read_volume(&mut src))
+        .is_ok_and(|volume| volume.is_some_and(|v| v.kind != DiscKind::UnknownIso));
+    if playstation {
         DetectedConsole::Psx
+    } else {
+        DetectedConsole::Disc
     }
 }
 
@@ -663,6 +677,9 @@ fn sniff_disc_magic(path: &Path) -> Result<DetectedConsole> {
         return Ok(DetectedConsole::Retro);
     }
 
+    if has_ext(path, "iso") {
+        return Ok(DetectedConsole::Disc);
+    }
     Err(anyhow!(
         "disc file at {} does not match GameCube, Wii, Xbox, Xbox 360, PS3, PS1, PS2, PSP, Saturn, Sega CD, or Dreamcast magic",
         path.display()
@@ -934,9 +951,47 @@ mod tests {
     }
 
     #[test]
-    fn detect_psx_by_cue_extension() {
+    fn detect_an_unreadable_cue_as_a_generic_disc() {
         let r = detect_console(Path::new("/tmp/game.cue")).expect("detect cue");
-        assert_eq!(r, DetectedConsole::Psx);
+        assert_eq!(r, DetectedConsole::Disc);
+    }
+
+    /// A cue or iso that is neither PlayStation nor Sega reads as a
+    /// generic disc, with or without an ISO9660 volume; any other
+    /// extension keeps its own error.
+    #[test]
+    fn detect_other_cue_and_iso_discs_as_generic_discs() {
+        use crate::util::iso9660::test_fixtures::{IsoSpec, make_iso};
+
+        let dir = tempfile::tempdir().expect("temp dir");
+        let iso9660 = make_iso(&IsoSpec {
+            system_id: b"WIN32",
+            volume_sectors: 20,
+            root_entries: &[],
+            file_content: &[],
+        });
+        for (name, bytes) in [
+            ("iso9660.bin", iso9660.clone()),
+            ("raw.bin", vec![0u8; 40 * 2048]),
+        ] {
+            std::fs::write(dir.path().join(name), bytes).expect("write bin");
+            let cue = dir.path().join(name.replace(".bin", ".cue"));
+            std::fs::write(
+                &cue,
+                format!(
+                    "FILE \"{name}\" BINARY\r\n  TRACK 01 MODE1/2048\r\n    INDEX 01 00:00:00\r\n"
+                ),
+            )
+            .expect("write cue");
+            assert_eq!(detect_console(&cue).expect("detect"), DetectedConsole::Disc);
+        }
+
+        let iso = dir.path().join("game.iso");
+        std::fs::write(&iso, &iso9660).expect("write iso");
+        assert_eq!(detect_console(&iso).expect("detect"), DetectedConsole::Disc);
+        let rvz = dir.path().join("game.rvz");
+        std::fs::write(&rvz, &iso9660).expect("write rvz");
+        assert!(detect_console(&rvz).is_err());
     }
 
     #[test]

@@ -1,4 +1,5 @@
-//! Minimal ISO9660 probing for PlayStation-family disc images.
+//! Minimal ISO9660 probing for PlayStation-family disc images, plus the
+//! primary volume fields any ISO9660 disc carries.
 //!
 //! Reads only what console routing and the `info` readers need: the
 //! primary volume descriptor at sector 16, the root directory extent, a
@@ -16,6 +17,8 @@
 use std::fs::File;
 use std::io;
 use std::path::Path;
+
+use serde::{Deserialize, Serialize};
 
 use super::pread::file_read_exact_at;
 use crate::util::bytes::u32_le;
@@ -117,14 +120,71 @@ pub struct Volume {
     root_size: u32,
 }
 
+/// The identification fields of an ISO9660 primary volume descriptor.
+/// A blank text field is `None`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-export", ts(export_to = "info.ts"))]
+pub struct IsoVolumeInfo {
+    pub system_id: Option<String>,
+    pub volume_id: Option<String>,
+    pub publisher: Option<String>,
+    pub application_id: Option<String>,
+    /// Creation time as `YYYY-MM-DD HH:MM:SS`, `None` when unset.
+    pub creation_date: Option<String>,
+    /// Volume size the descriptor declares, in 2048-byte sectors.
+    pub volume_sectors: u32,
+}
+
+/// Reads the primary volume descriptor's identification fields.
+/// `Ok(None)` when the image is not ISO9660.
+pub fn read_volume_info<S: SectorSource>(src: &mut S) -> io::Result<Option<IsoVolumeInfo>> {
+    let Some(pvd) = read_pvd(src)? else {
+        return Ok(None);
+    };
+    let text =
+        |range: std::ops::Range<usize>| Some(trimmed_ascii(&pvd[range])).filter(|s| !s.is_empty());
+    Ok(Some(IsoVolumeInfo {
+        system_id: text(8..40),
+        volume_id: text(40..72),
+        publisher: text(318..446),
+        application_id: text(574..702),
+        creation_date: pvd_date(&pvd[813..827]),
+        volume_sectors: u32_le(&pvd, 80),
+    }))
+}
+
+/// Formats the `YYYYMMDDHHMMSS` digits of a descriptor date; an unset
+/// date is all zero digits or all NUL bytes.
+fn pvd_date(digits: &[u8]) -> Option<String> {
+    if !digits.iter().all(u8::is_ascii_digit) || digits.iter().all(|&b| b == b'0') {
+        return None;
+    }
+    let d = std::str::from_utf8(digits).ok()?;
+    Some(format!(
+        "{}-{}-{} {}:{}:{}",
+        &d[0..4],
+        &d[4..6],
+        &d[6..8],
+        &d[8..10],
+        &d[10..12],
+        &d[12..14]
+    ))
+}
+
+/// The primary volume descriptor, or `None` when sector 16 holds none.
+fn read_pvd<S: SectorSource>(src: &mut S) -> io::Result<Option<[u8; SECTOR]>> {
+    let mut pvd = [0u8; SECTOR];
+    src.read_sector(PVD_LBA, &mut pvd)?;
+    Ok((pvd[0] == 1 && &pvd[1..6] == b"CD001").then_some(pvd))
+}
+
 /// Reads the primary volume descriptor and classifies the disc.
 /// `Ok(None)` when the image is not ISO9660.
 pub fn read_volume<S: SectorSource>(src: &mut S) -> io::Result<Option<Volume>> {
-    let mut pvd = [0u8; SECTOR];
-    src.read_sector(PVD_LBA, &mut pvd)?;
-    if pvd[0] != 1 || &pvd[1..6] != b"CD001" {
+    let Some(pvd) = read_pvd(src)? else {
         return Ok(None);
-    }
+    };
 
     // The PVD may under-report on some masters; trust whichever of the
     // declared volume size and the source's own extent is larger.
@@ -450,6 +510,13 @@ pub(crate) mod test_fixtures {
         iso
     }
 
+    /// Overwrite a space-padded PVD text field starting at byte `at`.
+    pub fn set_pvd_text(iso: &mut [u8], at: usize, len: usize, text: &[u8]) {
+        let off = 16 * SECTOR + at;
+        iso[off..off + len].fill(b' ');
+        iso[off..off + text.len()].copy_from_slice(text);
+    }
+
     /// Overwrite the PVD volume identifier (bytes 40..72).
     pub fn set_volume_id(iso: &mut [u8], id: &[u8]) {
         let off = 16 * SECTOR + 40;
@@ -625,6 +692,37 @@ mod tests {
         });
         iso.resize((CD_MAX_SECTORS as usize + 2) * 2048, 0);
         assert_eq!(detect_bytes(&iso), DiscKind::Ps2Dvd);
+    }
+
+    #[test]
+    fn reads_the_primary_volume_fields() {
+        let mut iso = make_iso(&IsoSpec {
+            system_id: b"SEGA SATURN",
+            volume_sectors: 300,
+            root_entries: &[],
+            file_content: &[],
+        });
+        set_volume_id(&mut iso, b"GAME_DISC");
+        set_pvd_text(&mut iso, 318, 128, b"TEST PUBLISHER");
+        set_pvd_text(&mut iso, 813, 17, b"1995030112304500\0");
+
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("game.iso");
+        std::fs::write(&path, &iso).expect("write image");
+        let file = File::open(&path).expect("open image");
+        let info = read_volume_info(&mut &file)
+            .expect("read volume")
+            .expect("iso9660 volume");
+        assert_eq!(info.system_id.as_deref(), Some("SEGA SATURN"));
+        assert_eq!(info.volume_id.as_deref(), Some("GAME_DISC"));
+        assert_eq!(info.publisher.as_deref(), Some("TEST PUBLISHER"));
+        assert_eq!(info.application_id, None);
+        assert_eq!(info.creation_date.as_deref(), Some("1995-03-01 12:30:45"));
+        assert_eq!(info.volume_sectors, 300);
+
+        std::fs::write(&path, vec![0u8; 20 * 2048]).expect("write image");
+        let file = File::open(&path).expect("open image");
+        assert!(read_volume_info(&mut &file).expect("read").is_none());
     }
 
     #[test]

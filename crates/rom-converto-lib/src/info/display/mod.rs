@@ -72,9 +72,10 @@ impl InfoResult {
             InfoResult::Chd(info) => disc(&info.content),
             InfoResult::Cso(info) => disc(&info.content),
             InfoResult::Retro(info) => retro(&info.details),
-            InfoResult::Psx(_) | InfoResult::NxFirmware(_) | InfoResult::LaserDisc(_) => {
-                InfoDisplay::default()
-            }
+            InfoResult::Psx(_)
+            | InfoResult::NxFirmware(_)
+            | InfoResult::LaserDisc(_)
+            | InfoResult::Disc(_) => InfoDisplay::default(),
         }
     }
 }
@@ -260,7 +261,7 @@ fn disc(content: &Option<DiscContent>) -> InfoDisplay {
         Some(DiscContent::Psp(info)) => title_and_art(&info.title, &info.icon, &info.background),
         Some(DiscContent::Ps3(info)) => title_and_art(&info.title, &info.icon, &info.background),
         Some(DiscContent::Retro(details)) => retro(details),
-        Some(DiscContent::Psx(_)) | None => InfoDisplay::default(),
+        Some(DiscContent::Psx(_) | DiscContent::Volume(_)) | None => InfoDisplay::default(),
     }
 }
 
