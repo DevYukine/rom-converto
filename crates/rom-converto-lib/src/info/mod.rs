@@ -13,7 +13,7 @@ use crate::nintendo::nx::{
 use crate::sony::ps4::CntPlatform;
 use crate::util::fs::has_ext;
 use crate::util::iso9660::DiscKind;
-use crate::util::{CancelToken, Cancelled};
+use crate::util::{CancelToken, Cancelled, NoMatchingMember};
 use anyhow::{Context, Result, anyhow};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -231,7 +231,8 @@ pub struct ArchiveMemberInfo {
 
 /// Reads the info of `input` the way `rom-converto info` does: a Switch
 /// firmware `.zip` is read in place, any other archive is staged to its
-/// first supported member, and the result goes through [`read_info`].
+/// first supported member (or, holding none, to the files of the one CDN
+/// title it holds), and the result goes through [`read_info`].
 ///
 /// # Errors
 /// Fails with [`Cancelled`] once `cancel` fires, on archive staging
@@ -288,19 +289,33 @@ pub fn read_input_info_with_member(
     if cancel.is_cancelled() {
         return Err(Cancelled.into());
     }
-    let (resolved, member) = match (resolved, firmware_err) {
-        (Ok(resolved), _) => resolved,
+    let (resolved, member, title_bytes) = match (resolved, firmware_err) {
+        (Ok((resolved, member)), _) => (resolved, member, None),
         (Err(_), Some(err)) => return Err(err.into()),
+        // A CDN title's files carry no info extension, so an archive of
+        // one is staged as its folder instead.
+        (Err(err), None) if err.chain().any(|e| e.is::<NoMatchingMember>()) => {
+            match crate::nintendo::cdn::stage_title_for_info(input, cancel) {
+                Ok(Some((staged, bytes))) => (staged, None, Some(bytes)),
+                Ok(None) => return Err(err),
+                Err(cdn_err) => return Err(crate::util::archive::cancelled_or(cdn_err, cancel)),
+            }
+        }
         (Err(err), None) => return Err(err),
     };
     let opts = InfoOptions {
         basis: opts.basis.clone().or_else(|| Some(input.to_path_buf())),
         ..opts.clone()
     };
-    Ok((
-        read_info_cancellable(resolved.path(), &opts, cancel)?,
-        member,
-    ))
+    let mut info = read_info_cancellable(resolved.path(), &opts, cancel)?;
+    // Only the contents info reads were staged; the size counts every file
+    // of the title, as on its folder.
+    match (&mut info, title_bytes) {
+        (InfoResult::Ctr(ctr), Some(bytes)) => ctr.physical_bytes = bytes,
+        (InfoResult::Wad(wad), Some(bytes)) => wad.physical_bytes = bytes,
+        _ => {}
+    }
+    Ok((info, member))
 }
 
 /// Reads Switch firmware info with the keyset [`switch_keys`] keeps of
@@ -1582,6 +1597,83 @@ mod tests {
         std::fs::write(&plain, &rom).unwrap();
         let (_, member) = read_input_info_with_member(&plain, &opts, &CancelToken::new()).unwrap();
         assert!(member.is_none());
+    }
+
+    /// Zips the files of `folder` under `prefix` in the archive.
+    #[cfg(feature = "embedded-keys")]
+    fn zip_folder(folder: &Path, zip_path: &Path, prefix: &str) {
+        use std::io::Write;
+
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(zip_path).unwrap());
+        let mut names: Vec<_> = std::fs::read_dir(folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        for name in names {
+            zip.start_file(
+                format!("{prefix}{name}"),
+                zip::write::SimpleFileOptions::default(),
+            )
+            .unwrap();
+            zip.write_all(&std::fs::read(folder.join(&name)).unwrap())
+                .unwrap();
+        }
+        zip.finish().unwrap();
+    }
+
+    // The fixtures encrypt their tickets under the embedded common keys.
+    #[cfg(feature = "embedded-keys")]
+    #[test]
+    fn an_archived_cdn_title_reads_like_its_folder() {
+        use crate::nintendo::ctr::test_fixtures::write_encrypted_cdn_title;
+        use crate::nintendo::rvl::test_fixtures::{WiiTicketMode, write_wii_cdn_title};
+        use crate::nintendo::wup::test_fixtures::{WupTicketMode, write_wup_cdn_title};
+
+        let dir = tempfile::tempdir().unwrap();
+        let wup = dir.path().join("wup");
+        write_wup_cdn_title(&wup, 0x0005_0000_1010_2000, WupTicketMode::Ticket, false);
+        let wii = dir.path().join("wii");
+        write_wii_cdn_title(&wii, 0x0001_0001_5241_4241, WiiTicketMode::Ticket);
+        let ctr = dir.path().join("ctr");
+        write_encrypted_cdn_title(&ctr, 0x0004_0000_0012_3400, 0x0412, true);
+
+        let opts = InfoOptions::default();
+        for (folder, prefix, kind) in [
+            (&wup, "", "wup"),
+            (&wii, "Title/", "wad"),
+            (&ctr, "", "ctr"),
+        ] {
+            let zip_path = folder.with_extension("zip");
+            zip_folder(folder, &zip_path, prefix);
+            let from_folder = serde_json::to_value(read_info(folder, &opts).unwrap()).unwrap();
+            let (from_zip, member) =
+                read_input_info_with_member(&zip_path, &opts, &CancelToken::new()).unwrap();
+            assert!(member.is_none());
+            assert_eq!(from_folder["kind"], kind);
+            assert_eq!(
+                serde_json::to_value(&from_zip).unwrap(),
+                from_folder,
+                "{kind}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_archive_without_a_cdn_title_keeps_the_no_matching_member_error() {
+        use std::io::Write;
+
+        let dir = tempfile::tempdir().unwrap();
+        let zip_path = dir.path().join("notes.zip");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&zip_path).unwrap());
+        zip.start_file("readme.txt", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(b"notes").unwrap();
+        zip.finish().unwrap();
+
+        let err =
+            read_input_info(&zip_path, &InfoOptions::default(), &CancelToken::new()).unwrap_err();
+        assert!(err.chain().any(|e| e.is::<NoMatchingMember>()), "{err:#}");
     }
 
     #[test]

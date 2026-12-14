@@ -2665,4 +2665,60 @@ mod tests {
         // NCCH header, so the row reports it from the content records.
         assert!(bundled_title_row(&info, &entry, false).encrypted);
     }
+
+    /// An archived title stages a prefix of a large content 0 and still
+    /// reads the SMDH near its start.
+    #[cfg(feature = "embedded-keys")]
+    #[test]
+    fn archived_cdn_content_0_stages_a_prefix_and_keeps_the_smdh() {
+        use crate::nintendo::cdn::{INFO_CONTENT_LIMIT, stage_title_for_info};
+        use crate::nintendo::ctr::test_fixtures::write_encrypted_cdn_title_from;
+
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("title");
+        let title_id = 0x0004_0000_0012_3400;
+        let ncch = make_ncch_with_icon(title_id, &smdh_with_icon("Game", "Publisher"));
+        write_encrypted_cdn_title_from(&folder, title_id, 0, true, ncch);
+        // Zeros past the end, so content 0 runs over the limit.
+        let content0 = std::fs::OpenOptions::new()
+            .write(true)
+            .open(folder.join("00000000"))
+            .unwrap();
+        content0.set_len(INFO_CONTENT_LIMIT + (1 << 20)).unwrap();
+        let zip_path = dir.path().join("title.zip");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&zip_path).unwrap());
+        for entry in std::fs::read_dir(&folder).unwrap() {
+            let entry = entry.unwrap();
+            let name = entry.file_name().into_string().unwrap();
+            zip.start_file(
+                name,
+                zip::write::SimpleFileOptions::default()
+                    .compression_method(zip::CompressionMethod::Deflated),
+            )
+            .unwrap();
+            std::io::copy(&mut std::fs::File::open(entry.path()).unwrap(), &mut zip).unwrap();
+        }
+        zip.finish().unwrap();
+
+        let (staged, _) = stage_title_for_info(&zip_path, &CancelToken::new())
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            std::fs::metadata(staged.path().join("00000000"))
+                .unwrap()
+                .len(),
+            INFO_CONTENT_LIMIT
+        );
+        let from_folder = read_info(&folder, &SeedSource::default()).unwrap();
+        let from_staged = read_info(staged.path(), &SeedSource::default()).unwrap();
+        assert_eq!(
+            english_title(&from_staged),
+            Some(("Game".to_string(), "Publisher".to_string()))
+        );
+        assert!(from_staged.icon.is_some());
+        assert_eq!(
+            serde_json::to_value((&from_staged.smdh, &from_staged.icon)).unwrap(),
+            serde_json::to_value((&from_folder.smdh, &from_folder.icon)).unwrap()
+        );
+    }
 }

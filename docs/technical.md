@@ -14,6 +14,7 @@ The archive types and the commands that open them are listed in [Archive input](
 - Directory outputs (`nx split`, `nx extract`, `xenon convert`, `ctr unbundle`) and `nx merge` are named after the archive.
 - An archive holding several matching members converts only the first and logs a warning. This also holds for the archives a recursive run keeps.
 - `nx merge` opens each of its inputs.
+- `info` on an archive with no matching member reads the one 3DS, Wii, or Wii U CDN title it holds as a folder. Only its TMD, ticket, and the contents `info` reads are extracted, side by side: content 0, plus for a Wii U title the contents that hold `code/app.xml`, `meta/meta.xml`, `meta/iconTex.tga`, and `meta/bootTvTex.tga`. Each content stops at 64 MiB (16 MiB for Wii). That covers what `info` reads in practice; a 3DS icon or a Wii U `code/app.xml` stored past that point is not shown. A `.rar` content over that is skipped, since RAR cannot stop inside a file. The size shown still counts every file of the title. An archive with several titles fails.
 - `hash` hashes the member of an archive that holds a known image (cue and gdi sheets do not count), and the archive bytes otherwise. `hash -R` does the same for every file it walks.
 - `chd verify --fix` needs a plain `.chd`, so a single archive input is rejected. A recursive `--fix` run walks plain files only, with or without `--dry-run`.
 

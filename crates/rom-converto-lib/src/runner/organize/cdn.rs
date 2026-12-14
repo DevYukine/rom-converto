@@ -6,17 +6,16 @@
 use super::plan::Action;
 use crate::dat::units::DatUnit;
 use crate::info::DetectedConsole;
-use crate::nintendo::ctr::{check_metadata_size, is_ticket_file, probe_cdn_title, read_tmd_title};
+pub(super) use crate::nintendo::cdn::{ArchiveProbe, probe_archive};
+use crate::nintendo::ctr::{probe_cdn_title, read_tmd_title};
 use crate::nintendo::rvl::wad::{read_wii_tmd, wad_names};
 pub(crate) use crate::nintendo::tmd::{Platform, tmd_platform};
 use crate::nintendo::wup::nus::layout::{file_names, packed_names, pick_nus_names};
 use crate::nintendo::wup::nus::read_tmd_file;
-use crate::util::archive::{
-    ArchiveMember, entry_count_without_junk, extract_flat, list_members_with,
-};
+use crate::util::archive::extract_flat;
 use crate::util::{CancelToken, Cancelled, ResolvedInput};
 use anyhow::{Result, bail};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 /// How the titles of one [`Platform`] convert.
@@ -229,131 +228,6 @@ pub(super) fn group_titles(
     Ok((grouped, warnings))
 }
 
-/// The listing of an archive holding one CDN title and the positions of
-/// the title's entries in it, each once.
-pub(super) struct ArchivedTitle {
-    members: Vec<ArchiveMember>,
-    claimed: Vec<usize>,
-    pub(super) platform: Platform,
-    pub(super) title_id: u64,
-    pub(super) version: u16,
-}
-
-/// What an archive holds in CDN titles.
-pub(super) enum ArchiveProbe {
-    /// No 3DS, Wii U, or Wii title among the first two TMDs.
-    NotCdn,
-    One(ArchivedTitle),
-    /// A title next to another title of any console; one archive converts
-    /// only one.
-    Several,
-}
-
-/// Finds the CDN titles in the archive at `path`: every folder (or the
-/// root) whose entries hold a TMD, picked, read, and claimed the way
-/// [`probe_folder`] does it for a title folder. Only the TMD entries are
-/// extracted, one at a time, and the search stops at the second TMD,
-/// whatever console its title is for.
-///
-/// # Errors
-/// Errors when the archive cannot be listed, a TMD or 3DS or Wii ticket
-/// entry is oversized, a TMD cannot be extracted or parsed, or `cancel` fires.
-pub(super) fn probe_archive(path: &Path, cancel: &CancelToken) -> Result<ArchiveProbe> {
-    let members = list_members_with(path, cancel)?;
-    let mut folders: BTreeMap<&str, Vec<(&str, usize)>> = BTreeMap::new();
-    for (index, member) in members.iter().enumerate() {
-        let (folder, name) = member.name.rsplit_once('/').unwrap_or(("", &member.name));
-        folders.entry(folder).or_default().push((name, index));
-    }
-    let mut titles = Vec::new();
-    let mut tmds = 0;
-    for files in folders.values_mut() {
-        if tmds == 2 {
-            break;
-        }
-        if cancel.is_cancelled() {
-            return Err(Cancelled.into());
-        }
-        files.sort();
-        let names: Vec<&str> = files.iter().map(|&(name, _)| name).collect();
-        let index_of = |name: &str| {
-            let at = files.partition_point(|&(file, _)| file < name);
-            files
-                .get(at)
-                .filter(|&&(file, _)| file == name)
-                .map(|&(_, index)| index)
-        };
-        let Some(picked) = pick_nus_names(&names) else {
-            continue;
-        };
-        tmds += 1;
-        let tmd_index = index_of(picked.tmd).expect("the TMD was picked from these files");
-        check_metadata_size(Path::new(&members[tmd_index].name), members[tmd_index].size)?;
-        let staged = extract_flat(path, &members, &[tmd_index], cancel)?;
-        let tmd_path = staged.path().join(picked.tmd);
-        let mut claimed = BTreeSet::from([tmd_index]);
-        let (platform, title_id, version) = match tmd_platform(&tmd_path)? {
-            Some((Platform::Ctr, ..)) => {
-                let mut reader = std::io::BufReader::new(std::fs::File::open(&tmd_path)?);
-                let Some(tmd_title) = read_tmd_title(&mut reader)? else {
-                    continue;
-                };
-                if let Some(ticket) = names
-                    .iter()
-                    .find(|name| is_ticket_file(Path::new(name)))
-                    .and_then(|name| index_of(name))
-                {
-                    check_metadata_size(Path::new(&members[ticket].name), members[ticket].size)?;
-                    claimed.insert(ticket);
-                }
-                claimed.extend(
-                    tmd_title
-                        .content_ids
-                        .iter()
-                        .filter_map(|id| index_of(&format!("{id:08x}"))),
-                );
-                (Platform::Ctr, tmd_title.title_id, tmd_title.version)
-            }
-            Some((Platform::Wup, ..)) => {
-                let tmd = read_tmd_file(&tmd_path)?;
-                let Some(packed) = packed_names(&names, &picked, &tmd) else {
-                    continue;
-                };
-                // A name the archive holds twice is read once; its twin stays.
-                claimed.extend(packed.into_iter().filter_map(index_of));
-                (Platform::Wup, tmd.title_id, tmd.title_version)
-            }
-            Some((Platform::Rvl, ..)) => {
-                let tmd = read_wii_tmd(&tmd_path)?;
-                let Some(packed) = wad_names(&names, &picked, &tmd) else {
-                    continue;
-                };
-                if let Some(ticket) = picked.ticket.and_then(&index_of) {
-                    check_metadata_size(Path::new(&members[ticket].name), members[ticket].size)?;
-                }
-                claimed.extend(packed.into_iter().filter_map(index_of));
-                (Platform::Rvl, tmd.title_id, tmd.title_version)
-            }
-            None => continue,
-        };
-        titles.push((claimed.into_iter().collect(), platform, title_id, version));
-    }
-    Ok(match (titles.len(), tmds) {
-        (0, _) => ArchiveProbe::NotCdn,
-        (1, 1) => {
-            let (claimed, platform, title_id, version) = titles.swap_remove(0);
-            ArchiveProbe::One(ArchivedTitle {
-                members,
-                claimed,
-                platform,
-                title_id,
-                version,
-            })
-        }
-        _ => ArchiveProbe::Several,
-    })
-}
-
 /// The title ID and version of the 3DS CDN title a unit converts: read
 /// from its folder's TMD, or from the TMD in its archive.
 ///
@@ -383,7 +257,7 @@ pub(super) fn unit_title(unit: &DatUnit, cancel: &CancelToken) -> Result<(u64, u
 /// # Errors
 /// Errors naming the archive, before extracting anything, when it holds no
 /// `platform` CDN title or several titles, and as [`probe_archive`],
-/// [`extract_flat`], and [`entry_count_without_junk`] do.
+/// [`extract_flat`], and [`entry_count_without_junk`](crate::util::archive::entry_count_without_junk) do.
 pub(crate) async fn stage_archive(
     path: &Path,
     count: bool,
@@ -401,7 +275,7 @@ pub(crate) async fn stage_archive(
                 path.display()
             ),
         };
-        let staged = extract_flat(&path, &title.members, &title.claimed, &token)?;
+        let staged = extract_flat(&path, &title.members, &title.claimed, u64::MAX, &token)?;
         let claims = count
             .then(|| title.claims_every_entry(&path, &token))
             .transpose()?;
@@ -415,22 +289,13 @@ pub(crate) async fn stage_archive(
 /// from directories and OS junk, so removing the archive loses nothing else.
 ///
 /// # Errors
-/// As [`probe_archive`] and [`entry_count_without_junk`].
+/// As [`probe_archive`] and [`entry_count_without_junk`](crate::util::archive::entry_count_without_junk).
 pub(super) fn claims_every_entry(path: &Path) -> Result<bool> {
     let cancel = CancelToken::new();
     let ArchiveProbe::One(title) = probe_archive(path, &cancel)? else {
         return Ok(false);
     };
     title.claims_every_entry(path, &cancel)
-}
-
-impl ArchivedTitle {
-    /// Whether this title claims every entry of its archive at `path` apart
-    /// from directories and OS junk. The claimed entries are distinct, so
-    /// matching the count matches the set.
-    fn claims_every_entry(&self, path: &Path, cancel: &CancelToken) -> Result<bool> {
-        Ok(entry_count_without_junk(path, cancel)? == self.claimed.len())
-    }
 }
 
 #[cfg(test)]

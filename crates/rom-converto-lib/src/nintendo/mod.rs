@@ -11,6 +11,7 @@
 //! Advance), and [`vue`] (Virtual Boy).
 
 pub mod agb;
+pub(crate) mod cdn;
 pub mod ctr;
 pub mod disc;
 pub mod dmg;

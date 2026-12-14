@@ -372,7 +372,7 @@ A Switch firmware folder, firmware `.zip`, or firmware `.dnsp` shows its version
 
 The generic `info` on an `.m3u` playlist reads each listed entry and shows its info, or why it failed. It reads the first 32 entries and says when there are more. A playlist over 1 MiB is refused. An entry outside the playlist's folder (an absolute path or one that climbs with `..`) and a playlist inside a playlist are listed but not read. Key files are looked up beside each entry. `--batch` skips `.m3u` files, since the discs they list are read on their own. The `display` block and `--save-icon` take the first entry that reads.
 
-The generic `info` on an archive reads one member, picked as [Which member is read](technical.md#which-member-is-read) says. Its `Archive` section names that member and counts the members that match. JSON holds the same as `archive_member` (`name`, `candidates`), which a plain file leaves out. The desktop app shows both in the Container section.
+The generic `info` on an archive reads one member, picked as [Which member is read](technical.md#which-member-is-read) says. Its `Archive` section names that member and counts the members that match. JSON holds the same as `archive_member` (`name`, `candidates`), which a plain file leaves out. The desktop app shows both in the Container section. An archive with no such member that holds one 3DS, Wii, or Wii U CDN title reads like that title's folder.
 
 #### JSON output
 

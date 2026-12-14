@@ -567,12 +567,15 @@ impl<R: std::io::Seek> std::io::Seek for CancelRead<R> {
     }
 }
 
-/// Copies at most one byte beyond the declared size and flushes before
-/// returning, so a buffered write failure cannot pass the size check.
+/// Copies at most one byte beyond the declared size, and at most `limit`
+/// bytes, and flushes before returning, so a buffered write failure cannot
+/// pass the size check. A member cut at `limit` is not checked for decoding
+/// past its declared size.
 fn copy_member(
     rd: &mut dyn std::io::Read,
     out: &Path,
     declared_size: u64,
+    limit: u64,
     cancel: &crate::util::CancelToken,
 ) -> std::io::Result<u64> {
     let mut writer = std::io::BufWriter::with_capacity(1 << 20, File::create(out)?);
@@ -580,7 +583,7 @@ fn copy_member(
     // decodes a lot of output per source read.
     let written = std::io::copy(
         &mut CancelRead::new(
-            std::io::Read::take(&mut *rd, declared_size.saturating_add(1)),
+            std::io::Read::take(&mut *rd, declared_size.saturating_add(1).min(limit)),
             cancel,
         ),
         &mut writer,
@@ -590,12 +593,13 @@ fn copy_member(
 }
 
 /// Stages referenced 7z tracks in one decode pass per block, after the sheet
-/// has been read to learn its references.
+/// has been read to learn its references, each cut at `limit` bytes.
 /// The caller's temporary directory cleans up staged files on error.
 fn extract_7z_members(
     path: &Path,
     members: &[ArchiveMember],
     indices: &[usize],
+    limit: u64,
     dest_dir: &Path,
     cancel: &crate::util::CancelToken,
 ) -> Result<()> {
@@ -639,9 +643,9 @@ fn extract_7z_members(
                 .iter()
                 .find(|(target, _, _)| std::ptr::eq(*target, entry))
             {
-                let copied = copy_member(rd, out, member.size, cancel);
+                let copied = copy_member(rd, out, member.size, limit, cancel);
                 match copied {
-                    Ok(written) if written == member.size => {}
+                    Ok(written) if written == member.size.min(limit) => {}
                     Ok(written) => {
                         failure = Some(declared_size_error(
                             path,
@@ -653,6 +657,8 @@ fn extract_7z_members(
                     Err(err) => failure = Some(err.into()),
                 }
                 remaining -= 1;
+                // The decoder drains the tail of a member cut at the limit
+                // before the next member.
                 Ok(failure.is_none() && remaining != 0)
             } else {
                 // Solid members share the decoded stream: drain every
@@ -718,7 +724,7 @@ fn extract_one(
             // archive declares must not silently stage the difference:
             // hold the copy to the declared size and refuse a mismatch.
             let copied = read_member(path, kind, member_name, member_index, cancel, |rd| {
-                copy_member(rd, &out, declared_size, cancel)
+                copy_member(rd, &out, declared_size, u64::MAX, cancel)
             });
             match copied {
                 Ok(written) if written == declared_size => Ok(out),
@@ -1568,7 +1574,7 @@ fn stage_selection(
         )?,
     };
     if kind == ArchiveKind::SevenZ {
-        extract_7z_members(path, &members, &referenced, tmp.path(), cancel)?;
+        extract_7z_members(path, &members, &referenced, u64::MAX, tmp.path(), cancel)?;
     } else {
         for index in referenced {
             extract_one(
@@ -1597,8 +1603,8 @@ fn stage_selection(
 /// spans several entries such as a 3DS CDN title. The returned input's path
 /// is that directory. Only basenames are written: an entry whose name is
 /// absolute or climbs out of the archive, two entries sharing a basename, and
-/// an entry extracted as a link are refused. Every format is read in one
-/// pass.
+/// an entry extracted as a link are refused. Each entry is cut at `limit`
+/// bytes, see [`extract_flat_into`]. Every format is read in one pass.
 ///
 /// # Errors
 /// Errors on unsafe or clashing names, [`TempSpaceShortfall`] when the temp
@@ -1608,8 +1614,36 @@ pub(crate) fn extract_flat(
     path: &Path,
     members: &[ArchiveMember],
     indices: &[usize],
+    limit: u64,
     cancel: &crate::util::CancelToken,
 ) -> Result<ResolvedInput> {
+    let tmp = tempfile::tempdir()?;
+    let needed = extract_flat_into(path, members, indices, limit, tmp.path(), cancel)?;
+    Ok(ResolvedInput {
+        path: tmp.path().to_path_buf(),
+        output_basis: path.with_file_name(strip_archive_ext(path.file_name().unwrap_or_default())),
+        staged_bytes: needed,
+        sole_member: members.len() == 1,
+        _tmp: Some(tmp),
+    })
+}
+
+/// [`extract_flat`] into the existing folder `dir`, returning the bytes it
+/// may write. Each entry stops at `limit` bytes, the prefix a reader needs,
+/// and only those bytes must fit on the volume. unrar cannot stop inside a
+/// member, so a rar entry over `limit` is left out. An entry whose name
+/// `dir` already holds is refused.
+///
+/// # Errors
+/// As [`extract_flat`].
+pub(crate) fn extract_flat_into(
+    path: &Path,
+    members: &[ArchiveMember],
+    indices: &[usize],
+    limit: u64,
+    dir: &Path,
+    cancel: &crate::util::CancelToken,
+) -> Result<u64> {
     let kind = kind_of(path).ok_or_else(|| {
         anyhow!(
             "gzip archives without a tar container are not supported, extract the file first: {}",
@@ -1623,7 +1657,8 @@ pub(crate) fn extract_flat(
         if name.starts_with(['/', '\\']) || name.split(['/', '\\']).any(|part| part == "..") {
             bail!("unsafe archive member name: {name}");
         }
-        if !names.insert(safe_basename(name)?) {
+        let base = safe_basename(name)?;
+        if dir.join(&base).exists() || !names.insert(base) {
             bail!(
                 "{} holds two entries named {}",
                 path.display(),
@@ -1631,41 +1666,35 @@ pub(crate) fn extract_flat(
             );
         }
         needed = needed
-            .checked_add(members[index].size)
+            .checked_add(members[index].size.min(limit))
             .ok_or_else(|| anyhow!("archive extraction size overflow"))?;
     }
-    let tmp = tempfile::tempdir()?;
-    if let Ok(available) = available_space(tmp.path())
+    if let Ok(available) = available_space(dir)
         && space_shortfall(available, needed, DEFAULT_SPACE_HEADROOM).is_some()
     {
         return Err(anyhow::Error::new(TempSpaceShortfall).context(format!(
             "not enough space on the temp volume at {} to extract {}: need about {}, only {} free. Point TMPDIR at a larger volume or extract the archive first.",
-            tmp.path().display(),
+            dir.display(),
             path.display(),
             format_bytes(needed.saturating_add(DEFAULT_SPACE_HEADROOM)),
             format_bytes(available)
         )));
     }
     match kind {
-        ArchiveKind::Zip => extract_zip_members(path, members, indices, tmp.path(), cancel)?,
-        ArchiveKind::SevenZ => extract_7z_members(path, members, indices, tmp.path(), cancel)?,
+        ArchiveKind::Zip => extract_zip_members(path, members, indices, limit, dir, cancel)?,
+        ArchiveKind::SevenZ => extract_7z_members(path, members, indices, limit, dir, cancel)?,
         ArchiveKind::Tar | ArchiveKind::TarGz => extract_tar_members(
             path,
             kind == ArchiveKind::TarGz,
             members,
             indices,
-            tmp.path(),
+            limit,
+            dir,
             cancel,
         )?,
-        ArchiveKind::Rar => extract_rar_members(path, members, indices, tmp.path(), cancel)?,
+        ArchiveKind::Rar => extract_rar_members(path, members, indices, limit, dir, cancel)?,
     }
-    Ok(ResolvedInput {
-        path: tmp.path().to_path_buf(),
-        output_basis: path.with_file_name(strip_archive_ext(path.file_name().unwrap_or_default())),
-        staged_bytes: needed,
-        sole_member: members.len() == 1,
-        _tmp: Some(tmp),
-    })
+    Ok(needed)
 }
 
 /// The temp paths [`extract_flat`] writes the `members` at `indices` to,
@@ -1683,12 +1712,14 @@ fn flat_targets(
 
 /// Extracts the zip members at `indices` into `dest_dir`, opening the archive
 /// once and resolving every name in one pass over its directory. A name maps
-/// to its first entry, as [`read_member`] resolves it. The caller's temporary
-/// directory cleans up staged files on error.
+/// to its first entry, as [`read_member`] resolves it. Each member stops at
+/// `limit` bytes. The caller's temporary directory cleans up staged files on
+/// error.
 fn extract_zip_members(
     path: &Path,
     members: &[ArchiveMember],
     indices: &[usize],
+    limit: u64,
     dest_dir: &Path,
     cancel: &crate::util::CancelToken,
 ) -> Result<()> {
@@ -1714,8 +1745,8 @@ fn extract_zip_members(
     }
     for (index, member) in found {
         let out = dest_dir.join(safe_basename(&member.name)?);
-        let written = copy_member(&mut zip.by_index(index)?, &out, member.size, cancel)?;
-        if written != member.size {
+        let written = copy_member(&mut zip.by_index(index)?, &out, member.size, limit, cancel)?;
+        if written != member.size.min(limit) {
             return Err(declared_size_error(
                 path,
                 &member.name,
@@ -1729,11 +1760,13 @@ fn extract_zip_members(
 
 /// Extracts the tar members at `indices` into `dest_dir` in one pass, so a
 /// title with many contents does not decompress the archive once per entry.
+/// Each member stops at `limit` bytes.
 fn extract_tar_members(
     path: &Path,
     gz: bool,
     members: &[ArchiveMember],
     indices: &[usize],
+    limit: u64,
     dest_dir: &Path,
     cancel: &crate::util::CancelToken,
 ) -> Result<()> {
@@ -1760,8 +1793,8 @@ fn extract_tar_members(
                     member.name
                 );
             }
-            let written = copy_member(&mut entry, &out, member.size, cancel)?;
-            if written != member.size {
+            let written = copy_member(&mut entry, &out, member.size, limit, cancel)?;
+            if written != member.size.min(limit) {
                 return Err(declared_size_error(
                     path,
                     &member.name,
@@ -1781,11 +1814,12 @@ fn extract_tar_members(
 /// Extracts the rar members at `indices` into `dest_dir` in one pass. unrar
 /// recreates link entries as links, which would redirect every later read
 /// of the extraction, so anything but a plain file with one link is
-/// refused.
+/// refused. A member over `limit` bytes is left out.
 fn extract_rar_members(
     path: &Path,
     members: &[ArchiveMember],
     indices: &[usize],
+    limit: u64,
     dest_dir: &Path,
     cancel: &crate::util::CancelToken,
 ) -> Result<()> {
@@ -1813,6 +1847,8 @@ fn extract_rar_members(
             continue;
         }
         archive = match wanted.remove(&kept) {
+            // unrar cannot stop inside a member.
+            Some(_) if members[kept].size > limit => header.skip()?,
             Some(out) => {
                 let member = &members[kept];
                 if name != member.name {
@@ -2433,7 +2469,7 @@ mod tests {
             cancel: cancel.clone(),
         };
 
-        let err = copy_member(&mut reader, &out, DECLARED, &cancel).unwrap_err();
+        let err = copy_member(&mut reader, &out, DECLARED, u64::MAX, &cancel).unwrap_err();
 
         assert!(
             err.get_ref()
@@ -2740,9 +2776,16 @@ mod tests {
         let mut members = list_members(&path).unwrap();
         members[1].size -= 1;
         let staged = tempfile::tempdir().unwrap();
-        let err = extract_7z_members(&path, &members, &[0, 1], staged.path(), &CancelToken::new())
-            .unwrap_err()
-            .to_string();
+        let err = extract_7z_members(
+            &path,
+            &members,
+            &[0, 1],
+            u64::MAX,
+            staged.path(),
+            &CancelToken::new(),
+        )
+        .unwrap_err()
+        .to_string();
         assert!(
             err.contains(&format!(
                 "member {} decodes past its declared {} bytes",
@@ -2773,6 +2816,7 @@ mod tests {
             &path,
             &members,
             &[0, 1, 2],
+            u64::MAX,
             staged.path(),
             &CancelToken::new(),
         )
@@ -2855,6 +2899,23 @@ mod tests {
         let resolved = resolve_input(&rar, &["iso"], &CancelToken::new()).unwrap();
         assert_eq!(std::fs::read(resolved.path()).unwrap(), b"rar-payload");
         assert_eq!(resolved.output_basis(), dir.path().join("game.iso"));
+    }
+
+    /// unrar cannot stop inside a member, so one over the limit is left out
+    /// and the rest still extract.
+    #[test]
+    fn extract_flat_leaves_out_a_rar_member_over_the_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let rar = dir.path().join("g.rar");
+        std::fs::write(&rar, RAR_FIXTURE).unwrap();
+        let cancel = CancelToken::new();
+        let members = list_members_with(&rar, &cancel).unwrap();
+        let staged = extract_flat(&rar, &members, &[0, 1], 4, &cancel).unwrap();
+        assert!(!staged.path().join("game.iso").exists());
+        assert_eq!(
+            std::fs::read(staged.path().join("readme.txt")).unwrap(),
+            b"hi"
+        );
     }
 
     #[test]
@@ -3231,7 +3292,7 @@ mod tests {
         write_tar(&tar, true, entries);
         for path in [zip, tar] {
             let members = list_members_with(&path, &cancel).unwrap();
-            let staged = extract_flat(&path, &members, &[0, 2], &cancel).unwrap();
+            let staged = extract_flat(&path, &members, &[0, 2], u64::MAX, &cancel).unwrap();
             let mut names: Vec<_> = std::fs::read_dir(staged.path())
                 .unwrap()
                 .map(|entry| entry.unwrap().file_name())
@@ -3268,12 +3329,67 @@ mod tests {
                 size: 1,
             }];
             assert!(
-                extract_flat(&path, &members, &[0], &cancel).is_err(),
+                extract_flat(&path, &members, &[0], u64::MAX, &cancel).is_err(),
                 "{name}"
             );
         }
         let members = list_members_with(&path, &cancel).unwrap();
-        assert!(extract_flat(&path, &members, &[0, 1], &cancel).is_err());
+        assert!(extract_flat(&path, &members, &[0, 1], u64::MAX, &cancel).is_err());
+    }
+
+    /// Each entry stops at the limit, and in a solid 7z the entry after a
+    /// cut one still reads its own bytes.
+    #[test]
+    fn extract_flat_stops_each_member_at_its_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let cancel = CancelToken::new();
+        let content: Vec<u8> = (0u32..64 << 10).map(|i| (i % 251) as u8).collect();
+        let entries: &[(&str, &[u8])] = &[("T/00000000", &content), ("T/tmd", b"tmd")];
+        let zip = dir.path().join("t.zip");
+        write_zip(&zip, zip::CompressionMethod::Deflated, entries);
+        let tar = dir.path().join("t.tar.gz");
+        write_tar(&tar, true, entries);
+        let sevenz = dir.path().join("t.7z");
+        write_7z_solid(&sevenz, entries);
+        for path in [zip, tar, sevenz] {
+            let members = list_members_with(&path, &cancel).unwrap();
+            let staged = extract_flat(&path, &members, &[0, 1], 4096, &cancel).unwrap();
+            assert_eq!(
+                std::fs::read(staged.path().join("00000000")).unwrap(),
+                &content[..4096],
+                "{}",
+                path.display()
+            );
+            assert_eq!(
+                std::fs::read(staged.path().join("tmd")).unwrap(),
+                b"tmd",
+                "{}",
+                path.display()
+            );
+        }
+    }
+
+    /// Only the bytes under the limit must fit on the temp volume, whatever
+    /// size the archive declares.
+    #[test]
+    fn extract_flat_checks_space_for_the_limited_bytes_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let cancel = CancelToken::new();
+        let content = vec![0x5A; 8 << 10];
+        let path = dir.path().join("t.zip");
+        write_zip(
+            &path,
+            zip::CompressionMethod::Deflated,
+            &[("T/00000000", &content)],
+        );
+        let mut members = list_members_with(&path, &cancel).unwrap();
+        members[0].size = 1 << 50;
+        let staged = extract_flat(&path, &members, &[0], 4096, &cancel).unwrap();
+        assert_eq!(
+            std::fs::read(staged.path().join("00000000")).unwrap(),
+            &content[..4096]
+        );
+        assert_eq!(staged.staged_bytes(), 4096);
     }
 
     #[test]

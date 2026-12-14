@@ -134,7 +134,7 @@ pub struct WadContent {
 /// Largest content 0 decrypted to read its banner. A channel's banner,
 /// icon and sound together stay far below it, so a larger content 0 holds
 /// something else.
-const MAX_BANNER_CONTENT: u64 = 16 << 20;
+pub(crate) const MAX_BANNER_CONTENT: u64 = 16 << 20;
 
 /// Reads the TMD and ticket of the `.wad` or Wii CDN folder at `path` and,
 /// when the title key is available, the IMET banner in its content 0.
@@ -1332,6 +1332,64 @@ mod wad_tests {
         assert_eq!(
             info.missing_key.as_deref(),
             Some("wiiu_title_key_secret, wiiu_title_key_password")
+        );
+    }
+
+    /// An archived title stages no more of content 0 than the banner read
+    /// opens, and reads the same banner as its folder.
+    #[cfg(feature = "embedded-keys")]
+    #[test]
+    fn info_stages_at_most_the_banner_bytes_of_wii_content_0() {
+        use crate::nintendo::rvl::test_fixtures::{WiiTicketMode, write_wii_cdn_title_with};
+        use crate::util::CancelToken;
+
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("title");
+        write_wii_cdn_title_with(&folder, TID, WiiTicketMode::Ticket, Some(&channel_banner()));
+        // Trailing zeros past the size the TMD gives, as a padded dump has.
+        let content0 = std::fs::OpenOptions::new()
+            .write(true)
+            .open(folder.join("00000000"))
+            .unwrap();
+        content0
+            .set_len(content0.metadata().unwrap().len() + MAX_BANNER_CONTENT)
+            .unwrap();
+        let zip_path = dir.path().join("title.zip");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&zip_path).unwrap());
+        for entry in std::fs::read_dir(&folder).unwrap() {
+            let entry = entry.unwrap();
+            let name = entry.file_name().into_string().unwrap();
+            zip.start_file(
+                format!("Title/{name}"),
+                zip::write::SimpleFileOptions::default(),
+            )
+            .unwrap();
+            std::io::copy(&mut std::fs::File::open(entry.path()).unwrap(), &mut zip).unwrap();
+        }
+        zip.finish().unwrap();
+
+        let (staged, _) =
+            crate::nintendo::cdn::stage_title_for_info(&zip_path, &CancelToken::new())
+                .unwrap()
+                .unwrap();
+        assert_eq!(
+            std::fs::metadata(staged.path().join("00000000"))
+                .unwrap()
+                .len(),
+            MAX_BANNER_CONTENT
+        );
+        let from_folder = read_wad_info(&folder).unwrap();
+        let from_staged = read_wad_info(staged.path()).unwrap();
+        assert_eq!(
+            from_staged
+                .imet_names
+                .as_ref()
+                .and_then(|names| names.primary()),
+            Some("Test Channel")
+        );
+        assert_eq!(
+            serde_json::to_value((&from_staged.imet_names, &from_staged.image)).unwrap(),
+            serde_json::to_value((&from_folder.imet_names, &from_folder.image)).unwrap()
         );
     }
 }
