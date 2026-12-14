@@ -1234,7 +1234,11 @@ export type RelatedTitleSummary = { title_id: number,
 /**
  * [`Self::title_id`] formatted as 16 uppercase hex digits.
  */
-title_id_hex: string, kind: CnmtTitleKind, version: number, };
+title_id_hex: string, kind: CnmtTitleKind, version: number, 
+/**
+ * NACP fields and icon of the Control NCA its CNMT lists.
+ */
+control: NxControl | null, };
 
 /**
  * Per-system header fields, tagged with the system on the wire.

@@ -9,13 +9,15 @@
 use crate::info::Image;
 use crate::nintendo::nx::constants::{NCA_HEADER_SIZE, NCA_PREFIX_SIZE};
 use crate::nintendo::nx::container::{
-    ContainerKind, ContainerListing, list_container, read_xci_hfs0_offset, xci_root_partitions,
+    ContainerEntry, ContainerKind, ContainerListing, list_container, read_xci_hfs0_offset,
+    xci_root_partitions,
 };
 use crate::nintendo::nx::keys::{KeySet, load_keyset, switch_keys};
 use crate::nintendo::nx::meta;
 use crate::nintendo::nx::models::cnmt::{
-    CNMT_TYPE_ADD_ON_CONTENT, CNMT_TYPE_APPLICATION, CNMT_TYPE_DELTA, CNMT_TYPE_PATCH,
-    CNMT_TYPE_SYSTEM_DATA, CNMT_TYPE_SYSTEM_PROGRAM, CNMT_TYPE_SYSTEM_UPDATE, Cnmt,
+    CNMT_CONTENT_TYPE_CONTROL, CNMT_TYPE_ADD_ON_CONTENT, CNMT_TYPE_APPLICATION, CNMT_TYPE_DELTA,
+    CNMT_TYPE_PATCH, CNMT_TYPE_SYSTEM_DATA, CNMT_TYPE_SYSTEM_PROGRAM, CNMT_TYPE_SYSTEM_UPDATE,
+    Cnmt,
 };
 use crate::nintendo::nx::models::hfs0::Hfs0;
 use crate::nintendo::nx::models::nacp::{Nacp, NacpLanguage};
@@ -354,6 +356,9 @@ pub struct RelatedTitleSummary {
     pub title_id_hex: String,
     pub kind: CnmtTitleKind,
     pub version: u32,
+    /// NACP fields and icon of the Control NCA its CNMT lists.
+    #[serde(default)]
+    pub control: Option<NxControl>,
 }
 
 /// Read a Switch container and return its info. If `keys_path` (when
@@ -542,9 +547,28 @@ fn try_full_info(
     let primary_idx = pick_primary_cnmt(&cnmts);
     let primary = &cnmts[primary_idx];
 
-    let control = try_read_control(path, listing, &keys).unwrap_or_else(|e| {
-        log::debug!("nx info: control NCA read skipped ({})", e);
-        None
+    // NCAs are named after their content ID, which ties each Control NCA
+    // to the title whose CNMT lists it.
+    let control_of = |cnmt: &Cnmt| {
+        let record = cnmt
+            .contents
+            .iter()
+            .find(|c| c.content_type == CNMT_CONTENT_TYPE_CONTROL)?;
+        let id = hex::encode(record.content_id);
+        let entry = listing.entries.iter().find(|e| {
+            e.name
+                .rsplit_once('.')
+                .is_some_and(|(stem, _)| stem.eq_ignore_ascii_case(&id))
+                && is_nca_entry(&e.name)
+        })?;
+        read_control_entry(&file, entry, &keys)
+    };
+    let control = control_of(primary).or_else(|| {
+        listing
+            .entries
+            .iter()
+            .filter(|e| is_nca_entry(&e.name) && !is_cnmt_nca_entry(&e.name))
+            .find_map(|e| read_control_entry(&file, e, &keys))
     });
 
     let total_content_size = primary.contents.iter().map(|c| c.size).sum();
@@ -567,6 +591,7 @@ fn try_full_info(
             title_id_hex: format!("{:016X}", c.title_id),
             kind: CnmtTitleKind::from_byte(c.content_type),
             version: c.version,
+            control: control_of(c),
         })
         .collect();
 
@@ -591,65 +616,57 @@ fn try_full_info(
     }))
 }
 
-fn try_read_control(
-    path: &Path,
-    listing: &ContainerListing,
+/// The NACP fields and icon of `entry` when it is a Control NCA (or NCZ)
+/// that opens and parses with `keys`.
+fn read_control_entry(
+    file: &Arc<File>,
+    entry: &ContainerEntry,
     keys: &KeySet,
-) -> Result<Option<NxControl>> {
-    let file = Arc::new(File::open(path)?);
-    for entry in &listing.entries {
-        let name = entry.name.as_str();
-        if !is_nca_entry(name) || is_cnmt_nca_entry(name) {
-            continue;
+) -> Option<NxControl> {
+    let name = entry.name.as_str();
+    // NCZ stores the NCA header verbatim ahead of the compressed
+    // payload, so peek the content type straight from the container
+    // and skip non-control entries before opening the NCZ (a solid
+    // NCZ decompresses its whole payload on open).
+    let peek = match NcaWalker::open(file.clone(), entry.abs_offset, entry.size, keys) {
+        Ok(w) => w,
+        Err(e) => {
+            log::debug!("nx info: open {} ({})", name, e);
+            return None;
         }
-        // NCZ stores the NCA header verbatim ahead of the compressed
-        // payload, so peek the content type straight from the container
-        // and skip non-control entries before opening the NCZ (a solid
-        // NCZ decompresses its whole payload on open).
-        let peek = match NcaWalker::open(file.clone(), entry.abs_offset, entry.size, keys) {
+    };
+    if peek.header.content_type != CONTENT_TYPE_CONTROL {
+        return None;
+    }
+    let walker = if is_ncz_entry(name) {
+        let header_key = keys.header_key().ok()?;
+        let reader = match crate::nintendo::nx::ncz::NczReader::open(
+            file.clone(),
+            entry.abs_offset,
+            entry.size,
+            header_key,
+            name,
+        ) {
+            Ok(reader) => reader,
+            Err(e) => {
+                log::debug!("nx info: open ncz {} ({})", name, e);
+                return None;
+            }
+        };
+        let nca_size = reader.decompressed_nca_size();
+        match NcaWalker::open(Arc::new(reader), 0, nca_size, keys) {
             Ok(w) => w,
             Err(e) => {
-                log::debug!("nx info: open {} ({})", name, e);
-                continue;
+                log::debug!("nx info: open ncz nca {} ({})", name, e);
+                return None;
             }
-        };
-        if peek.header.content_type != CONTENT_TYPE_CONTROL {
-            continue;
         }
-        let walker = if is_ncz_entry(name) {
-            let Ok(header_key) = keys.header_key() else {
-                continue;
-            };
-            let reader = match crate::nintendo::nx::ncz::NczReader::open(
-                file.clone(),
-                entry.abs_offset,
-                entry.size,
-                header_key,
-                name,
-            ) {
-                Ok(reader) => reader,
-                Err(e) => {
-                    log::debug!("nx info: open ncz {} ({})", name, e);
-                    continue;
-                }
-            };
-            let nca_size = reader.decompressed_nca_size();
-            match NcaWalker::open(Arc::new(reader), 0, nca_size, keys) {
-                Ok(w) => w,
-                Err(e) => {
-                    log::debug!("nx info: open ncz nca {} ({})", name, e);
-                    continue;
-                }
-            }
-        } else {
-            peek
-        };
-        match read_control_payload(&walker) {
-            Ok(c) => return Ok(Some(c)),
-            Err(e) => log::debug!("nx info: control parse failed for {} ({})", name, e),
-        }
-    }
-    Ok(None)
+    } else {
+        peek
+    };
+    read_control_payload(&walker)
+        .inspect_err(|e| log::debug!("nx info: control parse failed for {} ({})", name, e))
+        .ok()
 }
 
 fn is_nca_entry(name: &str) -> bool {
@@ -1048,6 +1065,7 @@ mod tests {
             title_id_hex: format!("{:016X}", ID),
             kind: CnmtTitleKind::Patch,
             version: 1,
+            control: None,
         };
         assert_eq!(related.title_id_hex, "01ABCDEF01234801");
     }
@@ -1082,6 +1100,21 @@ mod tests {
         assert_eq!(control.display_version, "1.0.0");
 
         assert!(read_info(&nsp, None, &[]).unwrap().full.is_none());
+    }
+
+    #[test]
+    fn ncz_entry_offset_past_u64_is_skipped() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let listing = ContainerListing {
+            kind: ContainerKind::Nsz,
+            entries: vec![ContainerEntry {
+                partition: None,
+                name: "a.ncz".to_string(),
+                abs_offset: u64::MAX - 0x100,
+                size: 0x5000,
+            }],
+        };
+        assert!(read_ncz_files(file.path(), &listing).unwrap().is_empty());
     }
 
     #[test]
@@ -1143,5 +1176,48 @@ mod tests {
             assert!(ratio > 0.0 && ratio < 100.0, "{ratio}");
             std::fs::remove_file(&nsz).unwrap();
         }
+    }
+
+    #[test]
+    fn merged_nsp_names_every_title() {
+        use crate::nintendo::nx::test_fixtures::{build_test_nsp, synthetic_keyset, titles};
+
+        // The update comes first, so its Control NCA is the first one listed.
+        let files = [
+            titles::update_title(),
+            titles::base_title(),
+            titles::dlc_title(),
+        ]
+        .concat();
+        let dir = tempfile::tempdir().unwrap();
+        let nsp = dir.path().join("merged.nsp");
+        std::fs::write(&nsp, build_test_nsp(&files)).unwrap();
+        let dnsp = dir.path().join("merged.dnsp");
+        crate::nintendo::nx::decrypt_container(
+            &nsp,
+            &dnsp,
+            &synthetic_keyset(),
+            &crate::util::NoProgress,
+            None,
+        )
+        .unwrap();
+
+        let full = read_info(&dnsp, None, &[]).unwrap().full.unwrap();
+
+        let name = |control: Option<&NxControl>| control.map(|c| c.titles[0].name.clone());
+        assert_eq!(full.application_title_id, titles::APP);
+        assert_eq!(name(full.control.as_ref()).as_deref(), Some("Game"));
+        let related: Vec<_> = full
+            .related_titles
+            .iter()
+            .map(|r| (r.title_id, name(r.control.as_ref())))
+            .collect();
+        assert_eq!(
+            related,
+            [
+                (titles::PATCH, Some("Game Plus".to_string())),
+                (titles::DLC, None)
+            ]
+        );
     }
 }

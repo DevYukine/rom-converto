@@ -1282,8 +1282,13 @@ fn render_nx(info: &rom_converto_lib::info::NxInfo) -> String {
         if !full.related_titles.is_empty() {
             out.push_str("Related titles:\n");
             for r in &full.related_titles {
+                let name = match r.control.as_ref().and_then(|c| c.titles.first()) {
+                    Some(t) if t.publisher.is_empty() => format!("  {}", t.name),
+                    Some(t) => format!("  {} ({})", t.name, t.publisher),
+                    None => String::new(),
+                };
                 out.push_str(&format!(
-                    "  {:016X}  {:<14}  v{}\n",
+                    "  {:016X}  {:<14}  v{}{name}\n",
                     r.title_id,
                     r.kind.display_name(),
                     r.version
@@ -3752,6 +3757,42 @@ mod tests {
         };
         let out = render_nx(&info);
         assert!(has_field(&out, "Encryption", "decrypted (plaintext NCAs)"));
+    }
+
+    #[test]
+    fn render_nx_names_related_titles() {
+        use rom_converto_lib::nintendo::nx::info::{
+            CnmtTitleKind, NxControl, NxFullInfo, NxNacpTitle, RelatedTitleSummary,
+        };
+
+        let related = |title_id, control| RelatedTitleSummary {
+            title_id,
+            title_id_hex: format!("{title_id:016X}"),
+            kind: CnmtTitleKind::Patch,
+            version: 65536,
+            control,
+        };
+        let control = NxControl {
+            titles: vec![NxNacpTitle {
+                language: "AmericanEnglish".to_string(),
+                name: "Game Plus".to_string(),
+                publisher: "Pub".to_string(),
+            }],
+            ..Default::default()
+        };
+        let info = rom_converto_lib::info::NxInfo {
+            full: Some(NxFullInfo {
+                related_titles: vec![related(0x800, Some(control)), related(0x1001, None)],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let out = render_nx(&info);
+        assert!(out.contains("v65536  Game Plus (Pub)\n"), "{out}");
+        assert!(
+            out.contains("0000000000001001  Update          v65536\n"),
+            "{out}"
+        );
     }
 
     #[test]

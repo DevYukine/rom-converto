@@ -64,7 +64,12 @@ export const nx: KindModule<"nx"> = {
 			add(
 				rom,
 				"Bundled",
-				full.related_titles.map((r) => `${r.title_id_hex} (${contentTypeDisplayName(r.kind)} v${r.version})`).join(", "),
+				full.related_titles
+					.map((r) => {
+						const name = englishFirst(r.control?.titles, (t) => t.language)?.name;
+						return `${name ? `${name} ` : ""}${r.title_id_hex} (${contentTypeDisplayName(r.kind)} v${r.version})`;
+					})
+					.join(", "),
 			);
 		}
 		if (!full) add(rom, "Keys", "Provide prod.keys to read title, icon, and content metadata");

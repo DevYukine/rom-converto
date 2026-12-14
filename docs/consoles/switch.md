@@ -187,6 +187,8 @@ rom-converto nx rebuild game.nx --output-dir ./out
 
 `nx info` shows container metadata. On a `.nup` or `.nx` it shows the platform (Switch 1 or Switch 2), titles, versions, kinds, and contents. It also reads a firmware folder, `.zip`, or `.dnsp`, and a RAW dump folder. See [`info`](../library-tools.md#info-command).
 
+On a merged NSP or XCI, `info` names each bundled title from the Control NCA its CNMT lists, and `--json` carries that title's NACP fields. DLC has no Control NCA, so it shows only its ID, kind, and version.
+
 ```sh
 # Show metadata of an NX archive
 rom-converto nx info game.nx

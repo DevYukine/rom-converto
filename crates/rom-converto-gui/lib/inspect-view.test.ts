@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { buildInspectView, moduleFor, pkgPlatformBadge, wupEncryption } from "./inspect-view";
 import { chd } from "./inspect/chd";
 import type { InfoOf } from "./inspect/types";
-import type { InfoResult } from "~/types";
+import type { InfoResult, NxFullInfo } from "~/types";
 
 function view(info: Partial<InfoResult> & { kind: InfoResult["kind"] }) {
 	return buildInspectView(info as InfoResult);
@@ -272,6 +272,39 @@ describe("buildInspectView nx", () => {
 		});
 		expect(row(v.rom, "Title ID")).toBe("01ABCDEF01234801");
 		expect(v.innerFiles).toEqual([{ name: "test.nca", detail: "1.0 KiB" }]);
+	});
+
+	it("names bundled titles from their control", () => {
+		const control = { titles: [{ language: "AmericanEnglish", name: "Game Plus", publisher: "Pub" }] };
+		const v = view({
+			kind: "nx",
+			container_kind: "nsp",
+			is_compressed: false,
+			distribution: "digital",
+			structure: "scene",
+			physical_bytes: 2048,
+			files: [],
+			nca_names: [],
+			cnmt_nca_names: [],
+			tickets: [],
+			xci_partitions: null,
+			ncz_files: [],
+			full: {
+				application_title_id_hex: "0100AAAA00BBB000",
+				title_version: 0,
+				title_kind: "application",
+				required_system_version: 0,
+				content_count: 2,
+				total_content_size: 2048,
+				contents: [],
+				related_titles: [
+					{ title_id: 0, title_id_hex: "0100AAAA00BBB800", kind: "patch", version: 65536, control },
+					{ title_id: 0, title_id_hex: "0100AAAA00BBC001", kind: "add_on_content", version: 0, control: null },
+				],
+				control: null,
+			} as unknown as NxFullInfo,
+		});
+		expect(row(v.rom, "Bundled")).toBe("Game Plus 0100AAAA00BBB800 (Update v65536), 0100AAAA00BBC001 (DLC v0)");
 	});
 
 	it("hints at prod.keys when no full metadata was decrypted", () => {
