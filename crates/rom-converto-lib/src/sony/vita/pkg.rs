@@ -110,6 +110,16 @@ pub struct PkgInfo {
     pub category: Option<String>,
     pub title: Option<String>,
     pub title_id: Option<String>,
+    /// `APP_VER` from the package's `PARAM.SFO`.
+    #[serde(default)]
+    pub app_ver: Option<String>,
+    /// `VERSION`, or `DISC_VERSION` on PSP.
+    #[serde(default)]
+    pub version: Option<String>,
+    /// Minimum system software: `PS3_SYSTEM_VER`, `PSP_SYSTEM_VER` or the
+    /// Vita `PSP2_DISP_VER`.
+    #[serde(default)]
+    pub system_ver: Option<String>,
     /// `icon0.png` (PSP/PS3 `ICON0.PNG` or Vita `sce_sys/icon0.png`),
     /// decrypted and decoded best-effort; `None` on any read or decode
     /// failure.
@@ -231,6 +241,9 @@ pub fn read_info(path: &Path) -> Result<PkgInfo> {
         category: None,
         title: None,
         title_id: None,
+        app_ver: None,
+        version: None,
+        system_ver: None,
         icon,
         background,
         item_count: header.item_count,
@@ -251,24 +264,34 @@ pub fn read_info(path: &Path) -> Result<PkgInfo> {
             && file.read_exact(&mut buf).is_ok()
             && let Ok(sfo) = Sfo::parse(&buf)
         {
-            info.category = sfo.get_str("CATEGORY").map(str::to_string);
-            info.title = sfo.get_str("TITLE").map(str::to_string);
-            info.title_id = sfo.get_str("TITLE_ID").map(str::to_string);
+            apply_sfo(&mut info, &sfo);
         }
     }
 
     if info.title.is_none()
         && let Some(sfo) = &item_sfo
     {
-        info.category = sfo.get_str("CATEGORY").map(str::to_string);
-        info.title = sfo.get_str("TITLE").map(str::to_string);
-        info.title_id = sfo.get_str("TITLE_ID").map(str::to_string);
+        apply_sfo(&mut info, sfo);
     }
 
     info.content_type_label = content_type_label(meta.content_type, info.category.as_deref());
     info.content_kind = content_kind(meta.content_type, info.category.as_deref());
 
     Ok(info)
+}
+
+/// Copies the title fields of a package `PARAM.SFO`, using the same keys
+/// the PS3, PSP and Vita readers use.
+fn apply_sfo(info: &mut PkgInfo, sfo: &Sfo) {
+    let text = |key: &str| sfo.get_str(key).map(str::to_string);
+    info.category = text("CATEGORY");
+    info.title = text("TITLE");
+    info.title_id = text("TITLE_ID");
+    info.app_ver = text("APP_VER");
+    info.version = text("VERSION").or_else(|| text("DISC_VERSION"));
+    info.system_ver = ["PS3_SYSTEM_VER", "PSP_SYSTEM_VER", "PSP2_DISP_VER"]
+        .into_iter()
+        .find_map(text);
 }
 
 /// Best-effort read of the single item whose name ends with `suffix`
@@ -1054,11 +1077,14 @@ pub(crate) mod test_fixtures {
         let key = derive_key(key_type, &iv, platform).expect("derive key");
 
         let mut sfo_fields: Vec<(&str, Val)> = Vec::new();
+        sfo_fields.push(("APP_VER", Val::Str("01.02")));
         if let Some(cat) = category {
             sfo_fields.push(("CATEGORY", Val::Str(cat)));
         }
+        sfo_fields.push(("PSP2_DISP_VER", Val::Str("03.570")));
         sfo_fields.push(("TITLE", Val::Str("Synthetic")));
         sfo_fields.push(("TITLE_ID", Val::Str("PCSF00002")));
+        sfo_fields.push(("VERSION", Val::Str("01.00")));
         let sfo = build_sfo(&sfo_fields);
 
         // Plaintext region: header, metadata entries, then (optionally) the
@@ -1232,6 +1258,9 @@ mod tests {
         assert_eq!(info.title.as_deref(), Some("Synthetic"));
         assert_eq!(info.title_id.as_deref(), Some("PCSF00002"));
         assert_eq!(info.category.as_deref(), Some("gd"));
+        assert_eq!(info.app_ver.as_deref(), Some("01.02"));
+        assert_eq!(info.version.as_deref(), Some("01.00"));
+        assert_eq!(info.system_ver.as_deref(), Some("03.570"));
         assert_eq!(info.meta_ids, vec![1, 2, 13, 14]);
         assert!(info.icon.is_none());
     }
@@ -1450,6 +1479,35 @@ mod tests {
 
     #[cfg(feature = "embedded-keys")]
     #[test]
+    fn ps3_package_reads_versions_from_its_param_sfo_item() {
+        let sfo = build_sfo(&[
+            ("APP_VER", Val::Str("01.03")),
+            ("CATEGORY", Val::Str("HG")),
+            ("PS3_SYSTEM_VER", Val::Str("04.8100")),
+            ("TITLE", Val::Str("Synthetic PS3")),
+            ("TITLE_ID", Val::Str("NPUB99999")),
+            ("VERSION", Val::Str("01.00")),
+        ]);
+        let entries = vec![Entry {
+            name: "PARAM.SFO",
+            data: sfo,
+            is_dir: false,
+            psp_type: 0x90,
+        }];
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("game.pkg");
+        std::fs::write(&path, build_pkg_without_meta_sfo(1, 0, 0x04, &entries)).unwrap();
+
+        let info = read_info(&path).unwrap();
+        assert_eq!(info.platform, PkgPlatform::Ps3);
+        assert_eq!(info.title.as_deref(), Some("Synthetic PS3"));
+        assert_eq!(info.app_ver.as_deref(), Some("01.03"));
+        assert_eq!(info.version.as_deref(), Some("01.00"));
+        assert_eq!(info.system_ver.as_deref(), Some("04.8100"));
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[test]
     fn psp_shaped_pkg_reports_psp_platform_and_game_kind() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("game.pkg");
@@ -1517,6 +1575,8 @@ mod tests {
     fn psp_package_reads_title_and_background_from_items() {
         let sfo = build_sfo(&[
             ("CATEGORY", Val::Str("PP")),
+            ("DISC_VERSION", Val::Str("1.01")),
+            ("PSP_SYSTEM_VER", Val::Str("6.31")),
             ("TITLE", Val::Str("Fate/EXTRA")),
             ("TITLE_ID", Val::Str("ULES01561")),
         ]);
@@ -1551,6 +1611,8 @@ mod tests {
         assert_eq!(info.title.as_deref(), Some("Fate/EXTRA"));
         assert_eq!(info.title_id.as_deref(), Some("ULES01561"));
         assert_eq!(info.category.as_deref(), Some("PP"));
+        assert_eq!(info.version.as_deref(), Some("1.01"));
+        assert_eq!(info.system_ver.as_deref(), Some("6.31"));
         assert_eq!(info.content_kind, Some(ContentKind::Game));
         assert_eq!(info.icon.expect("icon").width, 144);
         let bg = info.background.expect("pic0 background");

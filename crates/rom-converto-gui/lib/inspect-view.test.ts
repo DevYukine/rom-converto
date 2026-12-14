@@ -801,6 +801,25 @@ describe("buildInspectView pkg", () => {
 		expect(row(v.rom, "Content type")).toBe("Game");
 		expect(row(v.rom, "Data")).toBe("1.0 KiB @ 0x00001000");
 	});
+
+	it("shows the package versions", () => {
+		const v = view({
+			kind: "pkg",
+			content_id: "UP0000-NPUB00000_00-0000000000000000",
+			platform: "ps3",
+			title: "TEST PS3 GAME",
+			app_ver: "01.03",
+			version: "01.00",
+			system_ver: "04.8100",
+			total_size: 2048,
+			data_offset: 0,
+			data_size: 1024,
+			meta_ids: [],
+		});
+		expect(row(v.rom, "Version")).toBe("01.00");
+		expect(row(v.rom, "App version")).toBe("01.03");
+		expect(row(v.rom, "System version")).toBe("04.8100");
+	});
 });
 
 describe("pkgPlatformBadge", () => {

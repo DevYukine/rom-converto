@@ -2530,6 +2530,15 @@ fn render_pkg(info: &rom_converto_lib::info::PkgInfo) -> String {
             },
         );
     }
+    if let Some(v) = &info.version {
+        t.push("Version", v.clone());
+    }
+    if let Some(v) = &info.app_ver {
+        t.push("App version", v.clone());
+    }
+    if let Some(v) = &info.system_ver {
+        t.push("System version", v.clone());
+    }
     if let Some(img) = &info.icon {
         t.push(
             "Icon",
@@ -3873,6 +3882,20 @@ mod tests {
         };
         let out = render_pkg(&info);
         assert!(has_field(&out, "Platform", "PSP"));
+    }
+
+    #[test]
+    fn render_pkg_shows_versions() {
+        let info = rom_converto_lib::info::PkgInfo {
+            app_ver: Some("01.03".to_string()),
+            version: Some("01.00".to_string()),
+            system_ver: Some("04.8100".to_string()),
+            ..Default::default()
+        };
+        let out = render_pkg(&info);
+        assert!(has_field(&out, "Version", "01.00"));
+        assert!(has_field(&out, "App version", "01.03"));
+        assert!(has_field(&out, "System version", "04.8100"));
     }
 
     #[test]

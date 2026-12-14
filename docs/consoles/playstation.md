@@ -377,5 +377,6 @@ rom-converto vita extract <INPUT> <OUTPUT_DIR>
 **Notes**
 
 - `info` reads a `.vpk` (title, title ID, content ID, category, item counts, bubble icon) or a PSN `.pkg`. The `.pkg` variants, including PSP and PS3, are described under [info](../library-tools.md#info-command).
+- For a PSN `.pkg`, `info` also shows the version, app version and system version from the package's `PARAM.SFO`. The system version is `PS3_SYSTEM_VER` on PS3, `PSP_SYSTEM_VER` on PSP and `PSP2_DISP_VER` on Vita.
 - `extract` decrypts a PKG with its embedded key index. It writes every file item into `OUTPUT_DIR`, keeping the paths from the item table.
 - Vita file items stay PFS-encrypted as stored. The package structure and plaintext items extract as-is.

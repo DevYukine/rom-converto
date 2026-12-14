@@ -24,6 +24,9 @@ export const pkg: KindModule<"pkg"> = {
 			info.content_kind ? contentTypeDisplayName(info.content_kind) : (info.content_type_label ?? info.category ?? "Game"),
 		);
 		add(rom, "Content ID", info.content_id);
+		add(rom, "Version", info.version);
+		add(rom, "App version", info.app_ver);
+		add(rom, "System version", info.system_ver);
 		add(rom, "Size", formatBytes(info.total_size));
 		add(rom, "Items", info.item_count);
 		add(rom, "Package revision", info.pkg_revision);

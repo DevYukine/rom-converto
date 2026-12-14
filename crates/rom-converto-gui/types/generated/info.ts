@@ -807,6 +807,19 @@ content_kind: ContentKind | null,
  */
 category: string | null, title: string | null, title_id: string | null, 
 /**
+ * `APP_VER` from the package's `PARAM.SFO`.
+ */
+app_ver: string | null, 
+/**
+ * `VERSION`, or `DISC_VERSION` on PSP.
+ */
+version: string | null, 
+/**
+ * Minimum system software: `PS3_SYSTEM_VER`, `PSP_SYSTEM_VER` or the
+ * Vita `PSP2_DISP_VER`.
+ */
+system_ver: string | null, 
+/**
  * `icon0.png` (PSP/PS3 `ICON0.PNG` or Vita `sce_sys/icon0.png`),
  * decrypted and decoded best-effort; `None` on any read or decode
  * failure.
