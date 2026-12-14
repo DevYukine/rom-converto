@@ -7,6 +7,7 @@ use super::{
     CtrInfo, DiscContent, DolInfo, Image, InfoResult, MultilingualString, NtrInfo, NupInfo, NxInfo,
     NxarInfo, RvlInfo, WupInfo, XisoInfo, ZarInfo,
 };
+use crate::nintendo::ntr::info::NtrBannerInfo;
 use crate::util::maker_codes::lookup_maker;
 use serde::{Deserialize, Serialize};
 
@@ -125,28 +126,43 @@ fn title_and_art(
     }
 }
 
+// A DSiWare title has no SMDH, so it falls back to its SRL banner.
 fn ctr(info: &CtrInfo) -> InfoDisplay {
     let entry = info
         .smdh
         .as_ref()
         .and_then(|smdh| english_first(&smdh.titles, |t| &t.language));
+    let (banner_title, banner_publisher) = banner_title_and_publisher(info.srl_banner.as_ref());
     InfoDisplay {
         title: entry
-            .and_then(|t| clean(&t.short_description).or_else(|| clean(&t.long_description))),
+            .and_then(|t| clean(&t.short_description).or_else(|| clean(&t.long_description)))
+            .or(banner_title),
         publisher: entry
             .and_then(|t| clean(&t.publisher))
+            .or(banner_publisher)
             .or_else(|| clean_opt(&info.maker_name)),
-        icon: info.icon.clone(),
+        icon: info
+            .icon
+            .clone()
+            .or_else(|| info.srl_banner.as_ref().map(|banner| banner.icon.clone())),
+        ..Default::default()
+    }
+}
+
+fn ntr(info: &NtrInfo) -> InfoDisplay {
+    let (title, publisher) = banner_title_and_publisher(info.banner.as_ref());
+    InfoDisplay {
+        title: title.or_else(|| clean(&info.game_title)),
+        publisher: publisher.or_else(|| maker(&info.maker_code)),
+        icon: info.banner.as_ref().map(|banner| banner.icon.clone()),
         ..Default::default()
     }
 }
 
 // The banner title holds the name on its first lines and the publisher on
 // the last one, so a two-line or longer banner is split there.
-fn ntr(info: &NtrInfo) -> InfoDisplay {
-    let mut lines: Vec<String> = info
-        .banner
-        .as_ref()
+fn banner_title_and_publisher(banner: Option<&NtrBannerInfo>) -> (Option<String>, Option<String>) {
+    let mut lines: Vec<String> = banner
         .and_then(|banner| banner.titles.primary())
         .unwrap_or_default()
         .split('\n')
@@ -154,12 +170,7 @@ fn ntr(info: &NtrInfo) -> InfoDisplay {
         .collect();
     let publisher = if lines.len() > 1 { lines.pop() } else { None };
     let title = (!lines.is_empty()).then(|| lines.join(" "));
-    InfoDisplay {
-        title: title.or_else(|| clean(&info.game_title)),
-        publisher: publisher.or_else(|| maker(&info.maker_code)),
-        icon: info.banner.as_ref().map(|banner| banner.icon.clone()),
-        ..Default::default()
-    }
+    (title, publisher)
 }
 
 fn dol(info: &DolInfo) -> InfoDisplay {

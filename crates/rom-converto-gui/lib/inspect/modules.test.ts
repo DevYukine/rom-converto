@@ -265,6 +265,55 @@ describe("ctr", () => {
 		]);
 	});
 
+	it("names a DSiWare CIA after its SRL banner", () => {
+		const ctr = kindModules.ctr!;
+		const info = fixture({
+			...fixtures.ctr!,
+			bundled_titles: [],
+			ncsd_partitions: [],
+			cia_contents: [],
+			srl_banner: {
+				banner_version: 3,
+				titles: { entries: [["english", "DSi Game"]] },
+				banner_crc16: 0,
+				banner_crc16_computed: 0,
+				banner_crc16_valid: true,
+				icon: { png_base64: "", width: 32, height: 32 },
+			},
+		});
+		expect(ctr.title(info)).toBe("DSi Game");
+		expect(ctr.build(info).rom).toContainEqual({ label: "Title", value: "DSi Game" });
+	});
+
+	it("lists the SRL banner rows of a DSiWare CIA and takes its publisher line", () => {
+		const ctr = kindModules.ctr!;
+		const info = fixture({
+			...fixtures.ctr!,
+			bundled_titles: [],
+			ncsd_partitions: [],
+			cia_contents: [],
+			srl_banner: {
+				banner_version: 3,
+				titles: {
+					entries: [
+						["japanese", "DSi Game JP"],
+						["english", "DSi Game\nPublisher Co"],
+					],
+				},
+				banner_crc16: 0x1234,
+				banner_crc16_computed: 0x1234,
+				banner_crc16_valid: true,
+				icon: { png_base64: "", width: 32, height: 32 },
+			},
+		});
+		const rom = ctr.build(info).rom;
+		expect(ctr.title(info)).toBe("DSi Game");
+		expect(rom).toContainEqual({ label: "Publisher", value: "Publisher Co" });
+		expect(rom).toContainEqual({ label: "Banner title", value: "DSi Game\nPublisher Co" });
+		expect(rom).toContainEqual({ label: "Banner languages", value: "Japanese, English" });
+		expect(rom).toContainEqual({ label: "Banner CRC16", value: "0x1234 (valid)" });
+	});
+
 	it("lists the Z3DS header and metadata of a compressed ROM", () => {
 		const ctr = kindModules.ctr!;
 		const info = fixture({
@@ -356,6 +405,33 @@ describe("disc", () => {
 		const chd = fixture({ ...fixtures.chd!, content });
 		expect(kindModules.chd.title(chd)).toBe("GAME_DISC");
 		expect(discContentRom(content)).toContainEqual({ label: "Volume ID", value: "GAME_DISC" });
+	});
+});
+
+describe("ntr", () => {
+	it("lists the DSi header and the ARM9i and ARM7i binaries", () => {
+		const ntr = kindModules.ntr!;
+		const info = fixture({
+			...fixtures.ntr!,
+			header_crc16: 0,
+			header_crc16_computed: 0,
+			header_crc16_valid: true,
+			arm9: { rom_offset: 0x4000, entry_address: 0x2000000, load_address: 0x2000000, size: 0x1000 },
+			arm7: { rom_offset: 0x8000, entry_address: 0x2380000, load_address: 0x2380000, size: 0x1000 },
+			dsi: {
+				title_id: "000300044B415245",
+				region_flags: 2,
+				twl_rom_size: 0x18000,
+				arm9i: { rom_offset: 0xc000, load_address: 0x2800000, size: 0x1000 },
+				arm7i: { rom_offset: 0xd000, load_address: 0x2e80000, size: 0x800 },
+				public_save_size: 0x4000,
+				private_save_size: 0,
+			},
+		});
+		const built = ntr.build(info);
+		expect(built.rom).toContainEqual({ label: "DSi title ID", value: "000300044B415245" });
+		expect(built.rom).toContainEqual({ label: "Region flags", value: "0x00000002" });
+		expect(built.innerFiles).toContainEqual({ name: "ARM9i", detail: `${formatBytes(0x1000)} · load 0x02800000` });
 	});
 });
 

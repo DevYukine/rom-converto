@@ -315,6 +315,21 @@ fn ctr_icon_is_the_large_icon_not_small_icon() {
 }
 
 #[test]
+fn dsiware_cia_takes_title_publisher_and_icon_from_its_srl_banner() {
+    let info = InfoResult::Ctr(CtrInfo {
+        maker_name: Some("Maker".to_string()),
+        srl_banner: Some(ntr_banner("DSi Game\nPublisher Co")),
+        ..Default::default()
+    });
+
+    let d = info.display();
+
+    assert_eq!(d.title.as_deref(), Some("DSi Game"));
+    assert_eq!(d.publisher.as_deref(), Some("Publisher Co"));
+    assert_eq!(size(&d.icon), Some((32, 32)));
+}
+
+#[test]
 fn dol_banner_english_names_and_collapsed_description() {
     let info = InfoResult::Dol(DolInfo {
         game_name: "GNAME".to_string(),

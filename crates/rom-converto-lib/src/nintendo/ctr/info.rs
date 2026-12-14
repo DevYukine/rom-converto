@@ -27,6 +27,7 @@ use crate::nintendo::ctr::seed::SeedSource;
 use crate::nintendo::ctr::util::is_twl_title_id;
 use crate::nintendo::ctr::z3ds::Z3dsReader;
 use crate::nintendo::ctr::z3ds::models::{Z3DS_HEADER_SIZE, Z3DS_MAGIC, Z3dsHeader, Z3dsMetadata};
+use crate::nintendo::ntr::info::{NtrBannerInfo, read_header_banner};
 use crate::util::bytes::cstr_ascii;
 use crate::util::embedded_keys::NoEmbeddedKeys;
 use crate::util::extent_end;
@@ -87,6 +88,10 @@ pub struct CtrInfo {
     /// then empty and `ncch_encrypted` is unknown.
     #[serde(default)]
     pub content_unread: bool,
+    /// Banner of a DSiWare title's SRL, with its titles and icon. `None` for
+    /// 3DS titles.
+    #[serde(default)]
+    pub srl_banner: Option<NtrBannerInfo>,
     /// NCSD partition table entries. Empty for non-NCSD inputs.
     #[serde(default)]
     pub ncsd_partitions: Vec<CtrPartitionEntry>,
@@ -715,29 +720,32 @@ fn read_title_content<R: Read + Seek>(
     content.read_exact(&mut block)?;
 
     let mut missing_key = None;
-    let (summary, smdh, (seed_crypto, seed_found, seed_keyy)) = if is_twl_title_id(title_id) {
-        (
-            info_from_srl_header(&block, title_id),
-            smdh,
-            (false, None, None),
-        )
-    } else {
-        let ncch_hdr =
-            NcchHeader::read(&mut Cursor::new(&block)).context("ctr info: parse NCCH header")?;
-        let smdh = match smdh {
-            Some(smdh) => Some(smdh),
-            None => {
-                let (smdh, icon_key) = read_ncch_smdh(&mut content, &ncch_hdr, 0);
-                missing_key = icon_key;
-                smdh
-            }
+    let (summary, smdh, srl_banner, (seed_crypto, seed_found, seed_keyy)) =
+        if is_twl_title_id(title_id) {
+            (
+                info_from_srl_header(&block, title_id),
+                smdh,
+                read_header_banner(&mut content, &block),
+                (false, None, None),
+            )
+        } else {
+            let ncch_hdr = NcchHeader::read(&mut Cursor::new(&block))
+                .context("ctr info: parse NCCH header")?;
+            let smdh = match smdh {
+                Some(smdh) => Some(smdh),
+                None => {
+                    let (smdh, icon_key) = read_ncch_smdh(&mut content, &ncch_hdr, 0);
+                    missing_key = icon_key;
+                    smdh
+                }
+            };
+            (
+                info_from_ncch_header(&ncch_hdr),
+                smdh,
+                None,
+                seed_fields(&ncch_hdr, seeds),
+            )
         };
-        (
-            info_from_ncch_header(&ncch_hdr),
-            smdh,
-            seed_fields(&ncch_hdr, seeds),
-        )
-    };
 
     let (icon, small_icon) = match &smdh {
         Some(s) => decode_smdh_icons(s),
@@ -759,6 +767,7 @@ fn read_title_content<R: Read + Seek>(
         icon,
         small_icon,
         missing_key,
+        srl_banner,
         ..Default::default()
     })
 }
@@ -802,6 +811,7 @@ fn read_ncsd_info<R: Read + Seek>(reader: &mut R, seeds: &SeedSource) -> Result<
         z3ds: None,
         missing_key,
         content_unread: false,
+        srl_banner: None,
         physical_bytes: 0,
         bundle_kind: None,
         bundled_titles: Vec::new(),
@@ -847,6 +857,7 @@ fn read_ncch_info<R: Read + Seek>(reader: &mut R, seeds: &SeedSource) -> Result<
         z3ds: None,
         missing_key,
         content_unread: false,
+        srl_banner: None,
         physical_bytes: 0,
         bundle_kind: None,
         bundled_titles: Vec::new(),
@@ -914,6 +925,7 @@ fn read_3dsx_info<R: Read + Seek>(reader: &mut R) -> Result<CtrInfo> {
         z3ds: None,
         missing_key: None,
         content_unread: false,
+        srl_banner: None,
         physical_bytes: 0,
         bundle_kind: None,
         bundled_titles: Vec::new(),
@@ -1313,6 +1325,33 @@ mod tests {
         assert_eq!(info.cia_contents[0].content_id, "00000000");
         assert_eq!(info.cia_contents[0].size, 0x200);
         assert!(!info.cia_contents[0].encrypted);
+    }
+
+    #[test]
+    fn dsiware_cia_reads_the_banner_of_its_srl() {
+        use crate::nintendo::ctr::test_fixtures::synth_cia_with_content;
+        use crate::nintendo::ntr::test_fixtures::build_info_banner;
+        use sha2::Digest;
+
+        let mut content = vec![0u8; 0x200];
+        content[0x0C..0x10].copy_from_slice(b"KARE");
+        content[0x68..0x6C].copy_from_slice(&0x200u32.to_le_bytes());
+        content.extend(build_info_banner(3, "DSi Game\nPublisher"));
+        content.resize(content.len().next_multiple_of(0x200), 0);
+        let hash = sha2::Sha256::digest(&content).into();
+        let (_tmp, cia_path) = synth_cia_with_content(
+            0x0004_8004_4B41_5245,
+            vec![(0, 0, content.clone(), hash)],
+            content,
+            false,
+        );
+
+        let info = read_info(&cia_path, &SeedSource::default()).unwrap();
+        assert_eq!(info.product_code, "KARE");
+        let banner = info.srl_banner.expect("SRL banner");
+        assert_eq!(banner.titles.primary(), Some("DSi Game\nPublisher"));
+        assert!(banner.banner_crc16_valid);
+        assert_eq!((banner.icon.width, banner.icon.height), (32, 32));
     }
 
     #[test]

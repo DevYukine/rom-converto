@@ -89,7 +89,7 @@ fn build_info_header(secure_state: NtrSecureAreaState, banner_offset: u32) -> [u
 
 /// Builds a `version`-language banner block whose English title is
 /// `english_title` and whose icon is a solid, non-transparent color.
-fn build_info_banner(version: u16, english_title: &str) -> Vec<u8> {
+pub fn build_info_banner(version: u16, english_title: &str) -> Vec<u8> {
     let mut lang_count = 6;
     if version >= 2 {
         lang_count += 1;

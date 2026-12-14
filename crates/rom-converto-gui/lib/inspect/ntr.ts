@@ -15,6 +15,13 @@ export const ntr: KindModule<"ntr"> = {
 		add(rom, "Capacity", formatBytes(info.capacity_bytes));
 		add(rom, "Encryption", info.secure_area === "not_present" ? "not present" : info.secure_area);
 		crcField(rom, "Header CRC16", info.header_crc16, info.header_crc16_computed, info.header_crc16_valid, 4);
+		if (info.dsi) {
+			add(rom, "DSi title ID", info.dsi.title_id);
+			add(rom, "Region flags", `0x${hex(info.dsi.region_flags, 8)}`);
+			add(rom, "TWL ROM size", formatBytes(info.dsi.twl_rom_size));
+			add(rom, "Public save", formatBytes(info.dsi.public_save_size));
+			add(rom, "Private save", formatBytes(info.dsi.private_save_size));
+		}
 		if (info.banner) {
 			const bannerTitle = englishFirst(info.banner.titles.entries, (e) => e[0]);
 			add(rom, "Banner title", bannerTitle?.[1]);
@@ -34,6 +41,12 @@ export const ntr: KindModule<"ntr"> = {
 			innerFiles: [
 				{ name: "ARM9", detail: `${formatBytes(info.arm9.size)} · entry 0x${hex(info.arm9.entry_address, 8)}` },
 				{ name: "ARM7", detail: `${formatBytes(info.arm7.size)} · entry 0x${hex(info.arm7.entry_address, 8)}` },
+				...(info.dsi
+					? [
+							{ name: "ARM9i", detail: `${formatBytes(info.dsi.arm9i.size)} · load 0x${hex(info.dsi.arm9i.load_address, 8)}` },
+							{ name: "ARM7i", detail: `${formatBytes(info.dsi.arm7i.size)} · load 0x${hex(info.dsi.arm7i.load_address, 8)}` },
+						]
+					: []),
 			],
 		};
 	},

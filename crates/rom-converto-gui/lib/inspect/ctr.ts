@@ -1,11 +1,33 @@
 import { ageRatingDisplayName, contentTypeDisplayName, languageDisplayName } from "../display";
-import { add, englishFirst, formatBytes, formatMaker, hex } from "./shared";
-import type { InspectBuild, InnerFile, InspectField, KindModule } from "./types";
+import { add, crcField, englishFirst, formatBytes, formatMaker, hex } from "./shared";
+import type { InfoOf, InspectBuild, InnerFile, InspectField, KindModule } from "./types";
 
 // One label for the container row and the stats row: a listing capped at
 // the member limit shows a trailing "+".
 function membersLabel(info: { bundled_titles: unknown[]; bundled_titles_truncated: boolean }): string {
 	return `${info.bundled_titles.length}${info.bundled_titles_truncated ? "+" : ""}`;
+}
+
+// A DSiWare CIA has no SMDH, so its SRL banner names it: the name on the
+// first lines of the banner title and, with two or more lines, the
+// publisher on the last one.
+function srlBanner(info: InfoOf<"ctr">): { title?: string; name?: string; publisher?: string } {
+	const title = englishFirst(info.srl_banner?.titles.entries, (e) => e[0])?.[1];
+	const lines = (title ?? "")
+		.split("\n")
+		.map((line) => line.trim())
+		.filter(Boolean);
+	const publisher = lines.length > 1 ? lines.pop() : undefined;
+	return { title, name: lines.join(" ") || undefined, publisher };
+}
+
+function ctrTitle(info: InfoOf<"ctr">): string {
+	return (
+		englishFirst(info.smdh?.titles, (t) => t.language)?.long_description ||
+		srlBanner(info).name ||
+		info.product_code ||
+		info.title_id
+	);
 }
 
 export const ctr: KindModule<"ctr"> = {
@@ -30,7 +52,7 @@ export const ctr: KindModule<"ctr"> = {
 		}
 		const smdh = info.smdh;
 		const title = englishFirst(smdh?.titles, (t) => t.language);
-		add(rom, "Title", title?.long_description || info.product_code || info.title_id);
+		add(rom, "Title", ctrTitle(info));
 		add(rom, "Title ID", info.title_id);
 		add(rom, "Content type", info.content_kind ? contentTypeDisplayName(info.content_kind) : info.format.toUpperCase());
 		if (info.title_version != null) add(rom, "Version", `v${info.title_version}`);
@@ -38,7 +60,7 @@ export const ctr: KindModule<"ctr"> = {
 			add(rom, "Region", smdh.region_names.join(", "));
 			add(rom, "Languages", smdh.titles.map((t) => languageDisplayName(t.language)).join(", "));
 		}
-		add(rom, "Publisher", title?.publisher || formatMaker(info.maker_code, info.maker_name));
+		add(rom, "Publisher", title?.publisher || srlBanner(info).publisher || formatMaker(info.maker_code, info.maker_name));
 		if (smdh) {
 			add(
 				rom,
@@ -61,6 +83,18 @@ export const ctr: KindModule<"ctr"> = {
 		if (smdh) {
 			add(rom, "EULA", `v${smdh.eula_version_major}.${smdh.eula_version_minor}`);
 			add(rom, "Flags", `0x${hex(smdh.flags, 8)}`);
+		}
+		if (info.srl_banner) {
+			add(rom, "Banner title", srlBanner(info).title);
+			add(rom, "Banner languages", info.srl_banner.titles.entries.map((e) => languageDisplayName(e[0])).join(", "));
+			crcField(
+				rom,
+				"Banner CRC16",
+				info.srl_banner.banner_crc16,
+				info.srl_banner.banner_crc16_computed,
+				info.srl_banner.banner_crc16_valid,
+				4,
+			);
 		}
 		if (info.bundled_titles.length) {
 			innerTitle = "Bundled Titles";
@@ -98,8 +132,7 @@ export const ctr: KindModule<"ctr"> = {
 		}
 		return { container, rom, innerTitle, innerFiles };
 	},
-	title: (info) =>
-		englishFirst(info.smdh?.titles, (t) => t.language)?.long_description || info.product_code || info.title_id,
+	title: ctrTitle,
 	size: (info) => info.physical_bytes,
 	console: () => "3DS",
 	format: (info) => (info.bundle_kind ? `B${info.bundle_kind.toUpperCase()}` : info.format.toUpperCase()),

@@ -284,6 +284,11 @@ missing_key: string | null,
  */
 content_unread: boolean, 
 /**
+ * Banner of a DSiWare title's SRL, with its titles and icon. `None` for
+ * 3DS titles.
+ */
+srl_banner: NtrBannerInfo | null, 
+/**
  * NCSD partition table entries. Empty for non-NCSD inputs.
  */
 ncsd_partitions: Array<CtrPartitionEntry>, 
@@ -615,10 +620,48 @@ export type NtrArmInfo = { rom_offset: number, entry_address: number, load_addre
 export type NtrBannerInfo = { banner_version: number, titles: MultilingualString, banner_crc16: number, banner_crc16_computed: number, banner_crc16_valid: boolean, icon: Image, };
 
 /**
+ * The rom_offset/load_address/size the DSi header stores for the ARM9i
+ * and ARM7i binaries. Unlike [`NtrArmInfo`] it has no entry address.
+ */
+export type NtrDsiArmInfo = { rom_offset: number, load_address: number, size: number, };
+
+/**
+ * DSi extended header fields.
+ */
+export type NtrDsiInfo = { 
+/**
+ * DSi title ID at `0x230`, as 16 hex digits.
+ */
+title_id: string, 
+/**
+ * Region lock flags at `0x1B0`: bit 0 Japan, 1 USA, 2 Europe,
+ * 3 Australia, 4 China, 5 Korea; `0xFFFFFFFF` is region free.
+ */
+region_flags: number, 
+/**
+ * Total used ROM size including the DSi area, at `0x210`.
+ */
+twl_rom_size: number, arm9i: NtrDsiArmInfo, arm7i: NtrDsiArmInfo, 
+/**
+ * Size of the `public.sav` the title creates on the system memory.
+ */
+public_save_size: number, 
+/**
+ * Size of the `private.sav` the title creates on the system memory.
+ */
+private_save_size: number, };
+
+/**
  * Metadata read from a Nintendo DS cartridge image: header fields, secure
  * area state, and the decoded banner, if present.
  */
-export type NtrInfo = { physical_bytes: number, game_title: string, game_code: string, maker_code: string, unit_code: number, unit_code_name: string, region: number, rom_version: number, device_capacity: number, capacity_bytes: number, ntr_rom_size: number, arm9: NtrArmInfo, arm7: NtrArmInfo, fnt_offset: number, fnt_size: number, fat_offset: number, fat_size: number, header_crc16: number, header_crc16_computed: number, header_crc16_valid: boolean, secure_area: NtrSecureAreaState, banner: NtrBannerInfo | null, };
+export type NtrInfo = { physical_bytes: number, game_title: string, game_code: string, maker_code: string, unit_code: number, unit_code_name: string, region: number, rom_version: number, device_capacity: number, capacity_bytes: number, ntr_rom_size: number, arm9: NtrArmInfo, arm7: NtrArmInfo, fnt_offset: number, fnt_size: number, fat_offset: number, fat_size: number, header_crc16: number, header_crc16_computed: number, header_crc16_valid: boolean, secure_area: NtrSecureAreaState, banner: NtrBannerInfo | null, 
+/**
+ * DSi extended header of a DSi-enhanced or DSi-only cartridge
+ * (unit code not 0). `None` for a DS cartridge or a file that ends
+ * inside the extended header.
+ */
+dsi: NtrDsiInfo | null, };
 
 /**
  * Whether the KEY1-encrypted secure area at `0x4000..0x8000` is present,

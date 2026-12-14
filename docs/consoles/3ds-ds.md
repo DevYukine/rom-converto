@@ -219,6 +219,8 @@ Bundles load in [Azahar 2127.0](https://github.com/azahar-emu/azahar/releases/ta
 - A seed-crypto title shows its title and icon, because the icon does not use the seed. `info` also reports whether a local `seeddb.bin` holds a seed that passes the title's seed check.
 - An encrypted CIA whose common key is missing from the build and the key file still shows its title ID, title version, contents, and the title and icon of its meta block. `Missing key` names the key, such as `common1`. `organize` compresses or copies such a CIA as it is and does not plan a decrypt. A CIA without a meta block, a CCI, or a CXI whose NCCH key is missing shows its NCCH fields, and `Missing key` names that key, such as `slot0x2CKeyX`. A missing NCCH key does not change what `organize` plans.
 - A bundle lists every member with its title version, product code, region, and contents, next to its title ID and title.
+- A DSi-enhanced or DSi-only cartridge also shows its DSi header: the DSi title ID, region lock flags, TWL ROM size, the ARM9i and ARM7i binaries, and the public and private save sizes.
+- A DSiWare CIA takes its title, publisher and icon from the banner of its SRL.
 
 ## Command reference
 

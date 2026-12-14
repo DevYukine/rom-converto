@@ -549,6 +549,9 @@ fn render_ctr(info: &rom_converto_lib::info::CtrInfo) -> String {
         section(&mut out, "Z3DS", &z3ds_table(z3ds));
     }
 
+    if let Some(banner) = &info.srl_banner {
+        push_banner(&mut out, banner);
+    }
     if let Some(s) = &info.smdh {
         out.push_str(&format!("Flags: 0x{:08X}\n\n", s.flags));
 
@@ -1833,29 +1836,59 @@ fn render_ntr(info: &rom_converto_lib::info::NtrInfo) -> String {
     let mut out = String::new();
     section(&mut out, "Container", &c);
     section(&mut out, "ROM", &t);
-
+    if let Some(dsi) = &info.dsi {
+        section(&mut out, "DSi", &dsi_table(dsi));
+    }
     if let Some(banner) = &info.banner {
-        out.push_str(&format!(
-            "Banner version: {} (CRC16 0x{:04X}, computed 0x{:04X}, {})\n\n",
-            banner.banner_version,
-            banner.banner_crc16,
-            banner.banner_crc16_computed,
-            if banner.banner_crc16_valid {
-                "valid"
-            } else {
-                "invalid"
-            }
-        ));
-        if !banner.titles.is_empty() {
-            out.push_str("Banner titles:\n");
-            for (lang, name) in &banner.titles.entries {
-                out.push_str(&format!("  {:<10?}  {}\n", lang, name.replace('\n', " ")));
-            }
-            out.push('\n');
-        }
+        push_banner(&mut out, banner);
     }
 
     out
+}
+
+fn dsi_table(dsi: &rom_converto_lib::nintendo::ntr::info::NtrDsiInfo) -> KeyValueTable {
+    let arm = |a: &rom_converto_lib::nintendo::ntr::info::NtrDsiArmInfo| {
+        format!(
+            "rom=0x{:X} load=0x{:08X} size={}",
+            a.rom_offset, a.load_address, a.size
+        )
+    };
+    let mut t = KeyValueTable::new();
+    t.push("DSi title ID", dsi.title_id.clone());
+    t.push("Region flags", format!("0x{:08X}", dsi.region_flags));
+    t.push("TWL ROM size", format!("{}", dsi.twl_rom_size));
+    t.push("ARM9i", arm(&dsi.arm9i));
+    t.push("ARM7i", arm(&dsi.arm7i));
+    t.push(
+        "Public save size",
+        format!("{} bytes", dsi.public_save_size),
+    );
+    t.push(
+        "Private save size",
+        format!("{} bytes", dsi.private_save_size),
+    );
+    t
+}
+
+fn push_banner(out: &mut String, banner: &rom_converto_lib::nintendo::ntr::info::NtrBannerInfo) {
+    out.push_str(&format!(
+        "Banner version: {} (CRC16 0x{:04X}, computed 0x{:04X}, {})\n\n",
+        banner.banner_version,
+        banner.banner_crc16,
+        banner.banner_crc16_computed,
+        if banner.banner_crc16_valid {
+            "valid"
+        } else {
+            "invalid"
+        }
+    ));
+    if !banner.titles.is_empty() {
+        out.push_str("Banner titles:\n");
+        for (lang, name) in &banner.titles.entries {
+            out.push_str(&format!("  {:<10?}  {}\n", lang, name.replace('\n', " ")));
+        }
+        out.push('\n');
+    }
 }
 
 fn push_checksum(t: &mut KeyValueTable, stored: String, computed: String, valid: bool) {
@@ -3865,6 +3898,67 @@ mod tests {
         assert!(has_field(&out, "Title", "Test Game"));
         assert!(has_field(&out, "Icon", "32x32 PNG (10 bytes)"));
         assert!(out.contains("Banner titles:"));
+    }
+
+    #[test]
+    fn render_ntr_shows_the_dsi_header() {
+        use rom_converto_lib::nintendo::ntr::info::{NtrDsiArmInfo, NtrDsiInfo};
+
+        let info = rom_converto_lib::info::NtrInfo {
+            dsi: Some(NtrDsiInfo {
+                title_id: "000300044B415245".to_string(),
+                region_flags: 2,
+                twl_rom_size: 0x18000,
+                arm9i: NtrDsiArmInfo {
+                    rom_offset: 0xC000,
+                    load_address: 0x0280_0000,
+                    size: 0x1000,
+                },
+                arm7i: NtrDsiArmInfo::default(),
+                public_save_size: 0x4000,
+                private_save_size: 0,
+            }),
+            ..Default::default()
+        };
+        let out = render_ntr(&info);
+        assert!(out.contains("DSi:"));
+        assert!(has_field(&out, "DSi title ID", "000300044B415245"));
+        assert!(has_field(&out, "Region flags", "0x00000002"));
+        assert!(has_field(&out, "TWL ROM size", "98304"));
+        assert!(has_field(
+            &out,
+            "ARM9i",
+            "rom=0xC000 load=0x02800000 size=4096"
+        ));
+        assert!(has_field(&out, "Public save size", "16384 bytes"));
+        assert!(!render_ntr(&Default::default()).contains("DSi:"));
+    }
+
+    #[test]
+    fn render_ctr_shows_the_srl_banner_of_a_dsiware_cia() {
+        use rom_converto_lib::info::{LanguageCode, MultilingualString};
+
+        let info = rom_converto_lib::info::CtrInfo {
+            srl_banner: Some(rom_converto_lib::nintendo::ntr::info::NtrBannerInfo {
+                banner_version: 3,
+                titles: MultilingualString::from_pairs([(
+                    LanguageCode::English,
+                    "DSi Game\nPublisher".to_string(),
+                )]),
+                banner_crc16: 0xABCD,
+                banner_crc16_computed: 0xABCD,
+                banner_crc16_valid: true,
+                icon: rom_converto_lib::info::Image {
+                    png_bytes: vec![0u8; 10],
+                    width: 32,
+                    height: 32,
+                },
+            }),
+            ..Default::default()
+        };
+        let out = render_ctr(&info);
+        assert!(out.contains("Banner titles:"));
+        assert!(out.contains("DSi Game Publisher"));
     }
 
     #[test]

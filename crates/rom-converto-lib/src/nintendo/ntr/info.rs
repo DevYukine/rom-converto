@@ -1,18 +1,23 @@
-//! Nintendo DS cartridge metadata extraction: header fields, the secure-area
-//! encryption state, and the decoded banner (titles + icon), for `ntr info`.
+//! Nintendo DS cartridge metadata extraction: header fields, the DSi
+//! extended header, the secure-area encryption state, and the decoded banner
+//! (titles + icon), for `ntr info`.
 
 use crate::info::{Image, LanguageCode, MultilingualString};
 use crate::nintendo::ntr::{HEADER_SIZE, SECURE_AREA_END, SECURE_AREA_OFFSET};
-use crate::util::bytes::{cstr_ascii, u32_le};
+use crate::util::bytes::{cstr_ascii, u32_le, u64_le};
 use crate::util::pixel::encode_png;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{ErrorKind, Read, Seek, SeekFrom};
 use std::path::Path;
 
 /// Decoded icon is always 32x32.
 const ICON_DIM: u32 = 32;
+
+/// End of the DSi extended header fields this reader takes, the last being
+/// the private save size at `0x23C`.
+const DSI_HEADER_END: usize = 0x240;
 
 /// Metadata read from a Nintendo DS cartridge image: header fields, secure
 /// area state, and the decoded banner, if present.
@@ -42,6 +47,42 @@ pub struct NtrInfo {
     pub header_crc16_valid: bool,
     pub secure_area: NtrSecureAreaState,
     pub banner: Option<NtrBannerInfo>,
+    /// DSi extended header of a DSi-enhanced or DSi-only cartridge
+    /// (unit code not 0). `None` for a DS cartridge or a file that ends
+    /// inside the extended header.
+    #[serde(default)]
+    pub dsi: Option<NtrDsiInfo>,
+}
+
+/// DSi extended header fields.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-export", ts(export_to = "info.ts"))]
+pub struct NtrDsiInfo {
+    /// DSi title ID at `0x230`, as 16 hex digits.
+    pub title_id: String,
+    /// Region lock flags at `0x1B0`: bit 0 Japan, 1 USA, 2 Europe,
+    /// 3 Australia, 4 China, 5 Korea; `0xFFFFFFFF` is region free.
+    pub region_flags: u32,
+    /// Total used ROM size including the DSi area, at `0x210`.
+    pub twl_rom_size: u32,
+    pub arm9i: NtrDsiArmInfo,
+    pub arm7i: NtrDsiArmInfo,
+    /// Size of the `public.sav` the title creates on the system memory.
+    pub public_save_size: u32,
+    /// Size of the `private.sav` the title creates on the system memory.
+    pub private_save_size: u32,
+}
+
+/// The rom_offset/load_address/size the DSi header stores for the ARM9i
+/// and ARM7i binaries. Unlike [`NtrArmInfo`] it has no entry address.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-export", ts(export_to = "info.ts"))]
+pub struct NtrDsiArmInfo {
+    pub rom_offset: u32,
+    pub load_address: u32,
+    pub size: u32,
 }
 
 /// The rom_offset/entry_address/load_address/size quadruplet the header
@@ -112,23 +153,21 @@ pub fn read_info(path: &Path) -> Result<NtrInfo> {
     let fnt_size = u32_le(&header, 0x044);
     let fat_offset = u32_le(&header, 0x048);
     let fat_size = u32_le(&header, 0x04C);
-    let banner_offset = u32_le(&header, 0x068);
     let ntr_rom_size = u32_le(&header, 0x080);
 
     let header_crc16 = u16::from_le_bytes(header[0x15E..0x160].try_into().expect("2-byte slice"));
     let header_crc16_computed = crc16(&header[..0x15E]);
 
-    let secure_area =
-        detect_secure_area(&mut file, arm9.rom_offset).context("ntr info: read secure area")?;
-
-    let banner = if banner_offset != 0 {
-        read_banner(&mut file, banner_offset as u64).unwrap_or_else(|e| {
-            log::debug!("ntr info: banner read skipped ({})", e);
-            None
-        })
+    let dsi = if unit_code != 0 {
+        read_dsi_info(&mut file, &header).context("ntr info: read DSi header")?
     } else {
         None
     };
+
+    let secure_area =
+        detect_secure_area(&mut file, arm9.rom_offset).context("ntr info: read secure area")?;
+
+    let banner = read_header_banner(&mut file, &header);
 
     Ok(NtrInfo {
         physical_bytes,
@@ -153,7 +192,40 @@ pub fn read_info(path: &Path) -> Result<NtrInfo> {
         header_crc16_valid: header_crc16 == header_crc16_computed,
         secure_area,
         banner,
+        dsi,
     })
+}
+
+/// Reads the DSi extended header. `header` is the first [`HEADER_SIZE`]
+/// bytes and `reader` sits right after them. Returns `None` when the file
+/// ends before [`DSI_HEADER_END`].
+fn read_dsi_info<R: Read>(
+    reader: &mut R,
+    header: &[u8; HEADER_SIZE],
+) -> Result<Option<NtrDsiInfo>> {
+    let mut ext = [0u8; DSI_HEADER_END - HEADER_SIZE];
+    match reader.read_exact(&mut ext) {
+        Ok(()) => {}
+        Err(e) if e.kind() == ErrorKind::UnexpectedEof => return Ok(None),
+        Err(e) => return Err(e.into()),
+    }
+    Ok(Some(NtrDsiInfo {
+        title_id: format!("{:016X}", u64_le(&ext, 0x230 - HEADER_SIZE)),
+        region_flags: u32_le(header, 0x1B0),
+        twl_rom_size: u32_le(&ext, 0x210 - HEADER_SIZE),
+        arm9i: NtrDsiArmInfo {
+            rom_offset: u32_le(header, 0x1C0),
+            load_address: u32_le(header, 0x1C8),
+            size: u32_le(header, 0x1CC),
+        },
+        arm7i: NtrDsiArmInfo {
+            rom_offset: u32_le(header, 0x1D0),
+            load_address: u32_le(header, 0x1D8),
+            size: u32_le(header, 0x1DC),
+        },
+        public_save_size: u32_le(&ext, 0x238 - HEADER_SIZE),
+        private_save_size: u32_le(&ext, 0x23C - HEADER_SIZE),
+    }))
 }
 
 fn read_arm_info(bytes: &[u8]) -> NtrArmInfo {
@@ -201,6 +273,23 @@ const BANNER_TITLE_SIZE: usize = 0x100;
 /// End of the CRC16-covered range (icon + palette + the original six
 /// languages), fixed regardless of banner version.
 const BANNER_CRC_END: usize = 0x840;
+
+/// Reads the banner the DS or DSi `header` points at (`0x068`). A zero
+/// offset or an unreadable banner gives `None`, since not every dump
+/// carries one.
+pub(crate) fn read_header_banner<R: Read + Seek>(
+    reader: &mut R,
+    header: &[u8],
+) -> Option<NtrBannerInfo> {
+    let offset = u32_le(header, 0x068);
+    if offset == 0 {
+        return None;
+    }
+    read_banner(reader, u64::from(offset)).unwrap_or_else(|e| {
+        log::debug!("ntr info: banner read skipped ({})", e);
+        None
+    })
+}
 
 fn read_banner<R: Read + Seek>(reader: &mut R, offset: u64) -> Result<Option<NtrBannerInfo>> {
     reader.seek(SeekFrom::Start(offset))?;
@@ -452,6 +541,56 @@ mod tests {
             read_info(&enc_path).unwrap().secure_area,
             NtrSecureAreaState::Encrypted
         );
+    }
+
+    #[test]
+    fn reads_the_dsi_header_of_a_dsi_cartridge() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("game.nds");
+        // No secure area, so a file cut inside the DSi header still reads.
+        let mut rom = make_ntr_info_fixture(NtrSecureAreaState::NotPresent);
+        rom[0x012] = 0x03;
+        rom[0x1B0..0x1B4].copy_from_slice(&0x0000_0002u32.to_le_bytes());
+        rom[0x1C0..0x1C4].copy_from_slice(&0x0000_C000u32.to_le_bytes());
+        rom[0x1C8..0x1CC].copy_from_slice(&0x0280_0000u32.to_le_bytes());
+        rom[0x1CC..0x1D0].copy_from_slice(&0x0000_1000u32.to_le_bytes());
+        rom[0x1D0..0x1D4].copy_from_slice(&0x0000_D000u32.to_le_bytes());
+        rom[0x1D8..0x1DC].copy_from_slice(&0x02E8_0000u32.to_le_bytes());
+        rom[0x1DC..0x1E0].copy_from_slice(&0x0000_0800u32.to_le_bytes());
+        rom[0x210..0x214].copy_from_slice(&0x0001_8000u32.to_le_bytes());
+        rom[0x230..0x238].copy_from_slice(&0x0003_0004_4B41_5245u64.to_le_bytes());
+        rom[0x238..0x23C].copy_from_slice(&0x4000u32.to_le_bytes());
+        rom[0x23C..0x240].copy_from_slice(&0x2000u32.to_le_bytes());
+        std::fs::write(&path, &rom).unwrap();
+
+        let dsi = read_info(&path).unwrap().dsi.expect("DSi header");
+        assert_eq!(dsi.title_id, "000300044B415245");
+        assert_eq!(dsi.region_flags, 2);
+        assert_eq!(dsi.twl_rom_size, 0x0001_8000);
+        assert_eq!(
+            (dsi.arm9i.rom_offset, dsi.arm9i.load_address, dsi.arm9i.size),
+            (0xC000, 0x0280_0000, 0x1000)
+        );
+        assert_eq!(
+            (dsi.arm7i.rom_offset, dsi.arm7i.load_address, dsi.arm7i.size),
+            (0xD000, 0x02E8_0000, 0x800)
+        );
+        assert_eq!(
+            (dsi.public_save_size, dsi.private_save_size),
+            (0x4000, 0x2000)
+        );
+
+        rom.truncate(0x220);
+        std::fs::write(&path, &rom).unwrap();
+        assert!(read_info(&path).unwrap().dsi.is_none());
+    }
+
+    #[test]
+    fn a_ds_cartridge_has_no_dsi_header() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("game.nds");
+        std::fs::write(&path, make_ntr_info_fixture(NtrSecureAreaState::Decrypted)).unwrap();
+        assert!(read_info(&path).unwrap().dsi.is_none());
     }
 
     #[test]
