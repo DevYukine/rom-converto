@@ -478,6 +478,7 @@ fn icon_file_name(info: &InfoResult) -> Option<(String, &'static str)> {
         ),
         InfoResult::Xbox(i) => xbox_icon_name(i.xbe.as_ref(), i.xex.as_ref()),
         InfoResult::Xenon(i) => xbox_icon_name(i.xbe.as_ref(), i.xex.as_ref()),
+        InfoResult::XboxFolder(i) => xbox_icon_name(i.xbe.as_ref(), i.xex.as_ref()),
         InfoResult::Psp(i) => (i.title_id.clone().unwrap_or_default(), "psp-icon"),
         InfoResult::Ps3(i) => (i.title_id.clone().unwrap_or_default(), "ps3-icon"),
         InfoResult::Ntr(i) => (i.game_code.clone(), "ntr-icon"),

@@ -28,6 +28,7 @@ use crate::info::{
     ContentKind, DetectedConsole, InfoResult, NupInfo, NxRawInfo, Ps3Info, PspInfo, PsxInfo,
     console_label, retro::RetroDetails,
 };
+use crate::microsoft::xbox::XbeInfo;
 use crate::microsoft::xex::XexInfo;
 use crate::nintendo::nx::info::CnmtTitleKind;
 use crate::sony::DiscContent;
@@ -268,19 +269,11 @@ impl TemplateTokens {
             }
             InfoResult::Xbox(x) => {
                 tokens.console = console_label(DetectedConsole::Xbox).map(str::to_string);
-                if let Some(xbe) = &x.xbe {
-                    fill_title_meta(
-                        &mut tokens,
-                        non_empty(xbe.title_name.clone()),
-                        &xbe.title_id_code,
-                        &xbe.region_names,
-                    );
-                    tokens.version = Some(xbe.version.to_string());
-                    // The XBE certificate counts discs from 0.
-                    tokens.disc = Some((u64::from(xbe.disc_number) + 1).to_string());
-                } else if let Some(xex) = &x.xex {
-                    fill_xex(&mut tokens, xex);
-                }
+                fill_xbe_or_xex(&mut tokens, x.xbe.as_ref(), x.xex.as_ref());
+            }
+            InfoResult::XboxFolder(f) => {
+                tokens.console = Some(f.platform.clone());
+                fill_xbe_or_xex(&mut tokens, f.xbe.as_ref(), f.xex.as_ref());
             }
             InfoResult::Xenon(z) => {
                 tokens.console = console_label(DetectedConsole::Xenon).map(str::to_string);
@@ -508,6 +501,23 @@ fn fill_title_meta(
     tokens.title_id = non_empty(id.to_string());
     tokens.serial = tokens.title_id.clone();
     tokens.region = non_empty(regions.join(", "));
+}
+
+/// The metadata tokens from a root `default.xbe`, else a `default.xex`.
+fn fill_xbe_or_xex(tokens: &mut TemplateTokens, xbe: Option<&XbeInfo>, xex: Option<&XexInfo>) {
+    if let Some(xbe) = xbe {
+        fill_title_meta(
+            tokens,
+            non_empty(xbe.title_name.clone()),
+            &xbe.title_id_code,
+            &xbe.region_names,
+        );
+        tokens.version = Some(xbe.version.to_string());
+        // The XBE certificate counts discs from 0.
+        tokens.disc = Some((u64::from(xbe.disc_number) + 1).to_string());
+    } else if let Some(xex) = xex {
+        fill_xex(tokens, xex);
+    }
 }
 
 /// The metadata tokens from an Xbox 360 XEX. Its disc number counts from 1;

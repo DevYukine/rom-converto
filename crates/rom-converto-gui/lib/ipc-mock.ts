@@ -500,6 +500,15 @@ const XENON_INFO = {
 	display: { title: "Gears of War", publisher: null, description: null, icon: XENON_ICON, background: null },
 };
 
+const XBOX_FOLDER_INFO = {
+	kind: "xbox_folder",
+	platform: "Xbox 360",
+	total_file_bytes: 7_200_000_000,
+	xbe: null,
+	xex: XENON_INFO.xex,
+	display: XENON_INFO.display,
+};
+
 const NTR_INFO = {
 	kind: "ntr",
 	physical_bytes: 33_554_432,
@@ -926,6 +935,7 @@ const INFO_SAMPLES: Record<string, unknown> = {
 	cso: CSO_INFO,
 	xbox: XBOX_INFO,
 	xenon: XENON_INFO,
+	xbox_folder: XBOX_FOLDER_INFO,
 	ntr: NTR_INFO,
 	retro: RETRO_INFO,
 	pbp: PBP_INFO,
@@ -954,6 +964,8 @@ function infoKindFor(path: string): string {
 	if (["cso", "zso", "dax"].includes(e)) return "cso";
 	if (["xiso"].includes(e)) return "xbox";
 	if (["zar"].includes(e)) return "xenon";
+	// What `xenon extract` writes in the docs example.
+	if (baseName(path).toLowerCase().endsWith("_files")) return "xbox_folder";
 	if (["nds", "dsi"].includes(e)) return "ntr";
 	if (["pbp"].includes(e)) return "pbp";
 	if (["vpk"].includes(e)) return "vpk";

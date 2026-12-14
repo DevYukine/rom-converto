@@ -82,6 +82,8 @@ rom-converto xenon extract game.zar ./game_files
 
 `xenon verify` checks a ZAR archive. `xbox info` and `xenon info` print the title metadata of a disc or archive. See [`info`](../library-tools.md#info-command).
 
+`rom-converto info` also reads a folder written by `xbox extract` or `xenon extract`. It shows the title metadata of the root `default.xbe` or `default.xex`, as info on the disc does.
+
 ```sh
 # Verify a ZAR archive
 rom-converto xenon verify game.zar
@@ -91,6 +93,9 @@ rom-converto xbox info game.xiso
 
 # Inspect an Xbox 360 disc and save its icon
 rom-converto xenon info game.iso --save-icon ./icons
+
+# Inspect an extracted game folder
+rom-converto info ./game_files
 ```
 
 ## Desktop app

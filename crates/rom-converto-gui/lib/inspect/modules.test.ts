@@ -119,6 +119,13 @@ const fixtures: Partial<{ [K in InfoKind]: InfoOf<K> }> = {
 		content_count: 1,
 		meta: null,
 	}),
+	xbox_folder: fixture({
+		kind: "xbox_folder",
+		platform: "Xbox 360",
+		total_file_bytes: 4096,
+		xbe: null,
+		xex: null,
+	}),
 	ps3: fixture({
 		kind: "ps3",
 		title: "TEST GAME",

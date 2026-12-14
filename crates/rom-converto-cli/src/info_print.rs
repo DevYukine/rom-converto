@@ -119,6 +119,7 @@ fn render(result: &InfoResult) -> String {
         InfoResult::NxRaw(info) => render_nx_raw(info),
         InfoResult::Xbox(info) => render_xbox(info),
         InfoResult::Xenon(info) => render_xenon(info),
+        InfoResult::XboxFolder(info) => render_xbox_folder(info),
         InfoResult::Ps3(info) => render_ps3(info),
         InfoResult::Psx(info) => render_psx(info),
         InfoResult::Psp(info) => render_psp(info),
@@ -1946,6 +1947,29 @@ fn render_xenon(info: &rom_converto_lib::info::ZarInfo) -> String {
     out
 }
 
+fn render_xbox_folder(info: &rom_converto_lib::info::XboxFolderInfo) -> String {
+    let mut c = KeyValueTable::new();
+    c.push("Format", format!("{} game folder", info.platform));
+    c.push("Total file bytes", format!("{}", info.total_file_bytes));
+
+    let mut t = KeyValueTable::new();
+    if info.xbe.is_some() || info.xex.is_some() {
+        t.push("Content type", "Game");
+    }
+    if let Some(xbe) = &info.xbe {
+        push_xbe_rows(&mut t, xbe);
+    }
+    if let Some(xex) = &info.xex {
+        push_xex_rows(&mut t, xex, info.xbe.is_none());
+    }
+    order_rom(&mut t);
+
+    let mut out = String::new();
+    section(&mut out, "Container", &c);
+    section(&mut out, "ROM", &t);
+    out
+}
+
 fn push_xex_rows(t: &mut KeyValueTable, xex: &XexInfo, include_shared: bool) {
     if let Some(name) = &xex.title_name {
         t.push("Title name", name.clone());
@@ -3395,6 +3419,20 @@ mod tests {
         let xbe = xbe_info();
         assert!(has_field(&out, "Title name", &xbe.title_name));
         assert!(has_field(&out, "Content type", "Game"));
+    }
+
+    #[test]
+    fn render_xbox_folder_shows_the_executable_title() {
+        let info = rom_converto_lib::info::XboxFolderInfo {
+            platform: "Xbox 360".to_string(),
+            total_file_bytes: 100,
+            xbe: None,
+            xex: Some(xex_info()),
+        };
+        let out = render_xbox_folder(&info);
+        assert!(has_field(&out, "Format", "Xbox 360 game folder"));
+        assert!(has_field(&out, "Title name", "Test Xenon Game"));
+        assert!(has_field(&out, "Title ID", "4D5307E6"));
     }
 
     #[test]

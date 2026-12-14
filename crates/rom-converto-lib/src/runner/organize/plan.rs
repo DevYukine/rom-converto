@@ -1166,6 +1166,7 @@ pub(super) fn classify(
         | DetectedConsole::Ps4Pkg
         | DetectedConsole::Ps5Pkg => Ok(Action::Copy),
         DetectedConsole::Playlist => Err("unrecognized"),
+        DetectedConsole::XboxFolder => Err("unrecognized"),
     }
 }
 
@@ -1541,6 +1542,20 @@ mod tests {
                 wup.decision
             );
         }
+    }
+
+    #[test]
+    fn classify_leaves_extracted_xbox_folders_unrecognized() {
+        let folder = Path::new("/roms/game_files");
+        assert_eq!(
+            classify(
+                DetectedConsole::XboxFolder,
+                None,
+                folder,
+                &RunOptions::default()
+            ),
+            Err("unrecognized")
+        );
     }
 
     #[test]

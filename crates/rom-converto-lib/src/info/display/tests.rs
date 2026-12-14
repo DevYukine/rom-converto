@@ -509,6 +509,31 @@ fn xenon_takes_title_and_icon_from_xex() {
 }
 
 #[test]
+fn xbox_folder_title_and_icon_fall_back_from_xbe_to_xex() {
+    let folder = |xbe: Option<XbeInfo>| {
+        InfoResult::XboxFolder(crate::info::XboxFolderInfo {
+            platform: "Xbox".to_string(),
+            total_file_bytes: 0,
+            xbe,
+            xex: Some(xex(Some("XEX Title"), Some(image(64, 64)))),
+        })
+        .display()
+    };
+
+    let preferred = folder(Some(XbeInfo {
+        title_name: "XBE Title".to_string(),
+        icon: Some(image(32, 32)),
+        ..Default::default()
+    }));
+    assert_eq!(preferred.title.as_deref(), Some("XBE Title"));
+    assert_eq!(size(&preferred.icon), Some((32, 32)));
+
+    let fallback = folder(None);
+    assert_eq!(fallback.title.as_deref(), Some("XEX Title"));
+    assert_eq!(size(&fallback.icon), Some((64, 64)));
+}
+
+#[test]
 fn nxar_takes_first_app_title_and_top_level_icon() {
     let info = InfoResult::Nxar(NxarInfo {
         apps: vec![NxarAppInfo {

@@ -447,7 +447,7 @@ pub fn read_xex_info(bytes: &[u8]) -> Option<XexInfo> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     const LOAD_ADDRESS: u32 = 0x8200_0000;
@@ -479,6 +479,28 @@ mod tests {
     #[cfg(feature = "embedded-keys")]
     fn put16(buf: &mut [u8], at: usize, value: u16) {
         buf[at..at + 2].copy_from_slice(&value.to_be_bytes());
+    }
+
+    /// Plaintext XEX2 headers holding only an execution id and a security
+    /// block, so the title id, media id, version and region read without
+    /// keys.
+    pub(crate) fn build_plain_xex(title_id: u32, media_id: u32) -> Vec<u8> {
+        const EXEC: usize = 0x100;
+        const SECURITY: usize = 0x200;
+        let mut buf = vec![0u8; SECURITY + SEC_TAIL];
+        buf[0..4].copy_from_slice(MAGIC);
+        put32(&mut buf, HEADER_SIZE_OFFSET, (SECURITY + SEC_TAIL) as u32);
+        put32(&mut buf, SECURITY_OFFSET_OFFSET, SECURITY as u32);
+        put32(&mut buf, HEADER_COUNT_OFFSET, 1);
+        put32(&mut buf, OPT_HEADER_TABLE, KEY_EXECUTION_INFO);
+        put32(&mut buf, OPT_HEADER_TABLE + 4, EXEC as u32);
+        put32(&mut buf, EXEC + EXEC_MEDIA_ID, media_id);
+        put32(&mut buf, EXEC + EXEC_VERSION, 0x2000_0000);
+        put32(&mut buf, EXEC + EXEC_TITLE_ID, title_id);
+        buf[EXEC + EXEC_DISC_NUMBER] = 1;
+        buf[EXEC + EXEC_DISC_COUNT] = 1;
+        put32(&mut buf, SECURITY + SEC_REGION, 0x0000_00FF);
+        buf
     }
 
     #[test]

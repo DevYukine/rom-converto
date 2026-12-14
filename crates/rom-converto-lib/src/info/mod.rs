@@ -26,6 +26,7 @@ pub use crate::cso::info::CsoInfo;
 pub use crate::disc::chd::info::ChdInfo;
 pub use crate::disc::info::DiscImageInfo;
 pub use crate::disc::laserdisc::info::LdAviInfo;
+pub use crate::microsoft::folder::XboxFolderInfo;
 pub use crate::microsoft::xbox::XisoInfo;
 pub use crate::microsoft::xenon::ZarInfo;
 pub use crate::nintendo::ctr::info::CtrInfo;
@@ -70,6 +71,7 @@ pub enum InfoResult {
     NxRaw(NxRawInfo),
     Xbox(XisoInfo),
     Xenon(ZarInfo),
+    XboxFolder(XboxFolderInfo),
     Ps3(Ps3Info),
     Psx(PsxInfo),
     Psp(PspInfo),
@@ -382,6 +384,9 @@ fn read_info_cancellable(
             Ok(InfoResult::Xbox(crate::microsoft::xbox::read_info(path)?))
         }
         DetectedConsole::Xenon => Ok(InfoResult::Xenon(crate::microsoft::xenon::read_info(path)?)),
+        DetectedConsole::XboxFolder => Ok(InfoResult::XboxFolder(
+            crate::microsoft::folder::read_info(path)?,
+        )),
         DetectedConsole::Ps3 => {
             let key = crate::sony::ps3::Ps3KeySource::new(basis, path, opts.key.clone());
             Ok(InfoResult::Ps3(
@@ -439,6 +444,7 @@ pub enum DetectedConsole {
     NxRaw,
     Xbox,
     Xenon,
+    XboxFolder,
     Ps3,
     Psx,
     Psp,
@@ -457,10 +463,11 @@ pub enum DetectedConsole {
 
 /// The constant folder label for a detected console, shared by output-path
 /// templating and the `organize` runner's fallback naming so both spell each
-/// system the same way. Returns `None` for [`DetectedConsole::Psx`] and
-/// [`DetectedConsole::Retro`], whose labels depend on parsed metadata, and
-/// for [`DetectedConsole::Disc`], which names no console, and for
-/// [`DetectedConsole::Playlist`], whose entries may be any console.
+/// system the same way. Returns `None` for [`DetectedConsole::Psx`],
+/// [`DetectedConsole::Retro`] and [`DetectedConsole::XboxFolder`], whose
+/// labels depend on parsed metadata, for [`DetectedConsole::Disc`], which
+/// names no console, and for [`DetectedConsole::Playlist`], whose entries
+/// may be any console.
 pub fn console_label(kind: DetectedConsole) -> Option<&'static str> {
     match kind {
         DetectedConsole::Chd => Some("CHD"),
@@ -484,6 +491,7 @@ pub fn console_label(kind: DetectedConsole) -> Option<&'static str> {
         DetectedConsole::Ps5Pkg => Some("PS5"),
         DetectedConsole::Psx
         | DetectedConsole::Retro
+        | DetectedConsole::XboxFolder
         | DetectedConsole::Disc
         | DetectedConsole::Playlist => None,
     }
@@ -564,6 +572,9 @@ pub fn detect_dir(path: &Path) -> Option<DetectedConsole> {
     }
     if crate::nintendo::nx::pack::is_raw_dump(path) {
         return Some(DetectedConsole::NxRaw);
+    }
+    if path.join("default.xbe").is_file() || path.join("default.xex").is_file() {
+        return Some(DetectedConsole::XboxFolder);
     }
     if crate::sony::psp::info::is_folder(path) {
         return Some(DetectedConsole::Pbp);
@@ -1510,6 +1521,23 @@ mod tests {
             DetectedConsole::Rvl
         );
         assert!(detect_console(Path::new("/tmp/game.wbf0")).is_err());
+    }
+
+    #[test]
+    fn detect_dir_recognizes_extracted_xbox_folders() {
+        for name in ["default.xbe", "default.xex"] {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(dir.path().join(name), b"x").unwrap();
+            assert_eq!(
+                detect_dir(dir.path()),
+                Some(DetectedConsole::XboxFolder),
+                "{name}"
+            );
+        }
+        // Only a root executable counts, not a folder of that name.
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("default.xbe")).unwrap();
+        assert_eq!(detect_dir(dir.path()), None);
     }
 
     #[test]

@@ -24,6 +24,7 @@ import { vpk } from "./vpk";
 import { wad } from "./wad";
 import { wup } from "./wup";
 import { xbox } from "./xbox";
+import { xboxFolder } from "./xbox-folder";
 import { xenon } from "./xenon";
 import type { InfoKind, KindModule } from "./types";
 
@@ -44,6 +45,7 @@ export const kindModules: { [K in InfoKind]: KindModule<K> } = {
 	nx_raw: nxRaw,
 	xbox,
 	xenon,
+	xbox_folder: xboxFolder,
 	ps3,
 	ps4_pkg: ps4Pkg,
 	ps5_pkg: ps5Pkg,

@@ -84,6 +84,7 @@ function sizeOf(i: InfoResult): number {
 	if (i.kind === "wup") return i.total_content_size;
 	if (i.kind === "xbox") return i.image_size;
 	if (i.kind === "xenon") return i.compressed_size;
+	if (i.kind === "xbox_folder") return i.total_file_bytes;
 	if (i.kind === "ps3" || i.kind === "psx" || i.kind === "psp") return i.size_bytes;
 	if (i.kind === "laser_disc") return i.file_size_bytes;
 	if (i.kind === "retro") return i.file_size;
