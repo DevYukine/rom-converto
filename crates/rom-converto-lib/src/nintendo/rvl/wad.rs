@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeSet, HashSet};
 use std::fs::File;
-use std::io::{Cursor, Read, Write};
+use std::io::{Cursor, Read, Seek, SeekFrom, Write};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
@@ -210,26 +210,10 @@ fn read_title(dir: &Path) -> Result<Title> {
         .ticket
         .map(|name| read_metadata(&dir.join(name)))
         .transpose()?;
-    let ticket = match &cetk {
-        Some(cetk) => {
-            let ticket: [u8; WII_TICKET_SIZE] = cetk.first_chunk().copied().ok_or_else(|| {
-                anyhow!("the cetk is {} bytes, too short for a ticket", cetk.len())
-            })?;
-            let title_id = u64::from_be_bytes(
-                ticket[WII_TICKET_TITLE_ID_OFFSET..WII_TICKET_TITLE_ID_OFFSET + 8]
-                    .try_into()
-                    .expect("a title ID is 8 bytes"),
-            );
-            if title_id != tmd.title_id {
-                bail!(
-                    "the ticket is for title {title_id:016x}, not {:016x}",
-                    tmd.title_id
-                );
-            }
-            Some(ticket)
-        }
-        None => None,
-    };
+    let ticket = cetk
+        .as_deref()
+        .map(|cetk| ticket_of(cetk, tmd.title_id))
+        .transpose()?;
 
     let mut pool = certs(&tmd_file[tmd_len..]);
     if let Some(cetk) = &cetk {
@@ -278,6 +262,136 @@ fn read_title(dir: &Path) -> Result<Title> {
         cert_chain,
         contents,
         data_size,
+    })
+}
+
+/// The ticket at the head of `cetk`, refused when the cetk is too short
+/// for one or the ticket is for another title than `title_id`.
+fn ticket_of(cetk: &[u8], title_id: u64) -> Result<[u8; WII_TICKET_SIZE]> {
+    let ticket: [u8; WII_TICKET_SIZE] = cetk
+        .first_chunk()
+        .copied()
+        .ok_or_else(|| anyhow!("the cetk is {} bytes, too short for a ticket", cetk.len()))?;
+    let ticket_title = u64::from_be_bytes(
+        ticket[WII_TICKET_TITLE_ID_OFFSET..WII_TICKET_TITLE_ID_OFFSET + 8]
+            .try_into()
+            .expect("a title ID is 8 bytes"),
+    );
+    if ticket_title != title_id {
+        bail!("the ticket is for title {ticket_title:016x}, not {title_id:016x}");
+    }
+    Ok(ticket)
+}
+
+/// A Wii title as `info` reads it from a `.wad` or a CDN folder.
+pub(crate) struct TitleView {
+    pub(crate) tmd: WiiTmd,
+    /// The ticket, absent from a CDN folder without a cetk.
+    pub(crate) ticket: Option<[u8; WII_TICKET_SIZE]>,
+    /// Bytes of the `.wad`, or of the folder files its `.wad` reads.
+    pub(crate) physical_bytes: u64,
+    /// Content 0's TMD record, the file holding its encrypted bytes and
+    /// where they start, when the title holds it.
+    pub(crate) content0: Option<(WiiTmdContent, PathBuf, u64)>,
+}
+
+/// The TMD up to its last possible content record.
+const MAX_TMD_SIZE: u64 =
+    (TMD_HEADER_SIZE + u16::MAX as usize * WII_TMD_CONTENT_RECORD_SIZE) as u64;
+
+/// Reads the TMD and ticket of the `.wad` at `path` and finds content 0.
+///
+/// # Errors
+/// A header that is no WAD's, a file that ends before its TMD, a malformed
+/// TMD, or a ticket for another title.
+pub(crate) fn read_wad_view(path: &Path) -> Result<TitleView> {
+    let mut file = File::open(path)?;
+    let mut header = [0u8; WAD_HEADER_SIZE];
+    file.read_exact(&mut header)?;
+    let field = |at: usize| {
+        u64::from(u32::from_be_bytes(
+            header[at..at + 4]
+                .try_into()
+                .expect("a header field is 4 bytes"),
+        ))
+    };
+    let (cert_size, ticket_size, tmd_size) = (field(0x08), field(0x10), field(0x14));
+    if field(0) != WAD_HEADER_SIZE as u64
+        || ticket_size < WII_TICKET_SIZE as u64
+        || !(TMD_HEADER_SIZE as u64..=MAX_TMD_SIZE).contains(&tmd_size)
+    {
+        bail!("{} is not a Wii WAD", path.display());
+    }
+    let ticket_at = [WAD_HEADER_SIZE as u64, cert_size]
+        .into_iter()
+        .map(|len| len.next_multiple_of(WAD_ALIGN))
+        .sum::<u64>();
+    let tmd_at = ticket_at + ticket_size.next_multiple_of(WAD_ALIGN);
+    let len = file.metadata()?.len();
+    if tmd_at + tmd_size > len {
+        bail!("{} ends before its TMD", path.display());
+    }
+
+    let mut ticket = [0u8; WII_TICKET_SIZE];
+    file.seek(SeekFrom::Start(ticket_at))?;
+    file.read_exact(&mut ticket)?;
+    let mut tmd = vec![0u8; tmd_size as usize];
+    file.seek(SeekFrom::Start(tmd_at))?;
+    file.read_exact(&mut tmd)?;
+    let tmd = WiiTmd::parse(&tmd)?;
+    let ticket = ticket_of(&ticket, tmd.title_id)?;
+
+    // The contents follow in TMD order, each in a slot ending on the boundary.
+    let mut at = Some(tmd_at + tmd_size.next_multiple_of(WAD_ALIGN));
+    let mut content0 = None;
+    for content in &tmd.contents {
+        let Some(start) = at else { break };
+        if content.index == 0 {
+            content0 = Some((content.clone(), path.to_path_buf(), start));
+            break;
+        }
+        at = content
+            .size
+            .checked_next_multiple_of(WAD_ALIGN)
+            .and_then(|slot| start.checked_add(slot));
+    }
+    Ok(TitleView {
+        physical_bytes: len,
+        tmd,
+        ticket: Some(ticket),
+        content0,
+    })
+}
+
+/// Reads the TMD and ticket of the Wii CDN title in `dir` and finds
+/// content 0. A missing content only leaves it out.
+///
+/// # Errors
+/// A folder without a TMD, an unreadable or malformed TMD or cetk, or a
+/// ticket for another title.
+pub(crate) fn read_cdn_view(dir: &Path) -> Result<TitleView> {
+    let names = file_names(dir)?;
+    let picked = pick_nus_names(&names).ok_or_else(|| anyhow!("the folder holds no TMD"))?;
+    let tmd = read_wii_tmd(&dir.join(picked.tmd))?;
+    let ticket = picked
+        .ticket
+        .map(|name| read_metadata(&dir.join(name)).and_then(|cetk| ticket_of(&cetk, tmd.title_id)))
+        .transpose()?;
+    let files = wad_names(&names, &picked, &tmd)
+        .unwrap_or_else(|| std::iter::once(picked.tmd).chain(picked.ticket).collect());
+    let physical_bytes = files
+        .iter()
+        .map(|name| std::fs::metadata(dir.join(name)).map(|meta| meta.len()))
+        .sum::<std::io::Result<u64>>()?;
+    let present: HashSet<&str> = names.iter().map(String::as_str).collect();
+    let content0 = tmd.contents.iter().find(|c| c.index == 0).and_then(|c| {
+        content_file(&present, c.content_id).map(|name| (c.clone(), dir.join(name), 0))
+    });
+    Ok(TitleView {
+        tmd,
+        ticket,
+        physical_bytes,
+        content0,
     })
 }
 

@@ -295,7 +295,9 @@ pub fn make_fake_wii_iso_with_partition(n_clusters: usize) -> Vec<u8> {
 }
 
 #[cfg(feature = "embedded-keys")]
-pub(crate) use wii_cdn::{WiiCdnContent, WiiCdnTitle, WiiTicketMode, write_wii_cdn_title};
+pub(crate) use wii_cdn::{
+    WiiCdnContent, WiiCdnTitle, WiiTicketMode, write_wii_cdn_title, write_wii_cdn_title_with,
+};
 
 /// Synthetic Wii CDN (NUS) title folders: a `tmd` and `cetk` with the certs
 /// NUS appends, and encrypted contents named `{id:08x}`.
@@ -414,6 +416,16 @@ mod wii_cdn {
         title_id: u64,
         mode: WiiTicketMode,
     ) -> WiiCdnTitle {
+        write_wii_cdn_title_with(dir, title_id, mode, None)
+    }
+
+    /// [`write_wii_cdn_title`] whose content 0 holds `content0` when given.
+    pub(crate) fn write_wii_cdn_title_with(
+        dir: &Path,
+        title_id: u64,
+        mode: WiiTicketMode,
+        content0: Option<&[u8]>,
+    ) -> WiiCdnTitle {
         std::fs::create_dir_all(dir).unwrap();
         let title_key = match mode {
             WiiTicketMode::Ticket => TICKET_TITLE_KEY,
@@ -441,7 +453,11 @@ mod wii_cdn {
 
         let mut contents = Vec::new();
         for (slot, &(id, index, size)) in CONTENTS.iter().enumerate() {
-            let plain = content_plaintext(id, size);
+            let plain = match content0 {
+                Some(bytes) if index == 0 => bytes.to_vec(),
+                _ => content_plaintext(id, size),
+            };
+            let size = plain.len();
             let digest: [u8; 20] = Sha1::digest(&plain).into();
             let at = TMD_HEADER_SIZE + slot * TMD_RECORD_SIZE;
             tmd[at..at + 4].copy_from_slice(&id.to_be_bytes());

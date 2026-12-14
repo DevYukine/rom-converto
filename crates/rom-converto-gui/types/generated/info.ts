@@ -528,13 +528,13 @@ background: Image | null, };
  * fields plus a `display` key. `info --json`, the runner and the GUI emit
  * this shape.
  */
-export type InfoOutput = { display: InfoDisplay, } & ({ "kind": "chd" } & ChdInfo | { "kind": "cso" } & CsoInfo | { "kind": "ctr" } & CtrInfo | { "kind": "dol" } & DolInfo | { "kind": "rvl" } & RvlInfo | { "kind": "wup" } & WupInfo | { "kind": "nx" } & NxInfo | { "kind": "nx_firmware" } & NxFirmwareInfo | { "kind": "nup" } & NupInfo | { "kind": "nxar" } & NxarInfo | { "kind": "nx_raw" } & NxRawInfo | { "kind": "xbox" } & XisoInfo | { "kind": "xenon" } & ZarInfo | { "kind": "ps3" } & Ps3Info | { "kind": "psx" } & PsxInfo | { "kind": "psp" } & PspInfo | { "kind": "laser_disc" } & LdAviInfo | { "kind": "ntr" } & NtrInfo | { "kind": "retro" } & RetroInfo | { "kind": "pbp" } & PbpInfo | { "kind": "vpk" } & VpkInfo | { "kind": "pkg" } & PkgInfo | { "kind": "ps4_pkg" } & Ps4PkgInfo | { "kind": "ps5_pkg" } & Ps5PkgInfo | { "kind": "disc" } & DiscImageInfo | { "kind": "playlist" } & PlaylistInfo);
+export type InfoOutput = { display: InfoDisplay, } & ({ "kind": "chd" } & ChdInfo | { "kind": "cso" } & CsoInfo | { "kind": "ctr" } & CtrInfo | { "kind": "dol" } & DolInfo | { "kind": "rvl" } & RvlInfo | { "kind": "wad" } & WadInfo | { "kind": "wup" } & WupInfo | { "kind": "nx" } & NxInfo | { "kind": "nx_firmware" } & NxFirmwareInfo | { "kind": "nup" } & NupInfo | { "kind": "nxar" } & NxarInfo | { "kind": "nx_raw" } & NxRawInfo | { "kind": "xbox" } & XisoInfo | { "kind": "xenon" } & ZarInfo | { "kind": "ps3" } & Ps3Info | { "kind": "psx" } & PsxInfo | { "kind": "psp" } & PspInfo | { "kind": "laser_disc" } & LdAviInfo | { "kind": "ntr" } & NtrInfo | { "kind": "retro" } & RetroInfo | { "kind": "pbp" } & PbpInfo | { "kind": "vpk" } & VpkInfo | { "kind": "pkg" } & PkgInfo | { "kind": "ps4_pkg" } & Ps4PkgInfo | { "kind": "ps5_pkg" } & Ps5PkgInfo | { "kind": "disc" } & DiscImageInfo | { "kind": "playlist" } & PlaylistInfo);
 
 /**
  * Per-console metadata read by [`read_info`], tagged with a `kind`
  * field on the wire.
  */
-export type InfoResult = { "kind": "chd" } & ChdInfo | { "kind": "cso" } & CsoInfo | { "kind": "ctr" } & CtrInfo | { "kind": "dol" } & DolInfo | { "kind": "rvl" } & RvlInfo | { "kind": "wup" } & WupInfo | { "kind": "nx" } & NxInfo | { "kind": "nx_firmware" } & NxFirmwareInfo | { "kind": "nup" } & NupInfo | { "kind": "nxar" } & NxarInfo | { "kind": "nx_raw" } & NxRawInfo | { "kind": "xbox" } & XisoInfo | { "kind": "xenon" } & ZarInfo | { "kind": "ps3" } & Ps3Info | { "kind": "psx" } & PsxInfo | { "kind": "psp" } & PspInfo | { "kind": "laser_disc" } & LdAviInfo | { "kind": "ntr" } & NtrInfo | { "kind": "retro" } & RetroInfo | { "kind": "pbp" } & PbpInfo | { "kind": "vpk" } & VpkInfo | { "kind": "pkg" } & PkgInfo | { "kind": "ps4_pkg" } & Ps4PkgInfo | { "kind": "ps5_pkg" } & Ps5PkgInfo | { "kind": "disc" } & DiscImageInfo | { "kind": "playlist" } & PlaylistInfo;
+export type InfoResult = { "kind": "chd" } & ChdInfo | { "kind": "cso" } & CsoInfo | { "kind": "ctr" } & CtrInfo | { "kind": "dol" } & DolInfo | { "kind": "rvl" } & RvlInfo | { "kind": "wad" } & WadInfo | { "kind": "wup" } & WupInfo | { "kind": "nx" } & NxInfo | { "kind": "nx_firmware" } & NxFirmwareInfo | { "kind": "nup" } & NupInfo | { "kind": "nxar" } & NxarInfo | { "kind": "nx_raw" } & NxRawInfo | { "kind": "xbox" } & XisoInfo | { "kind": "xenon" } & ZarInfo | { "kind": "ps3" } & Ps3Info | { "kind": "psx" } & PsxInfo | { "kind": "psp" } & PspInfo | { "kind": "laser_disc" } & LdAviInfo | { "kind": "ntr" } & NtrInfo | { "kind": "retro" } & RetroInfo | { "kind": "pbp" } & PbpInfo | { "kind": "vpk" } & VpkInfo | { "kind": "pkg" } & PkgInfo | { "kind": "ps4_pkg" } & Ps4PkgInfo | { "kind": "ps5_pkg" } & Ps5PkgInfo | { "kind": "disc" } & DiscImageInfo | { "kind": "playlist" } & PlaylistInfo;
 
 /**
  * The identification fields of an ISO9660 primary volume descriptor.
@@ -1342,6 +1342,48 @@ extracted: boolean, };
  * Fields of the Virtual Boy ROM header. The format defines no checksum.
  */
 export type VueInfo = { title: string, maker_code: string, game_code: string, version: number, };
+
+/**
+ * One content record of a WAD or CDN title's TMD.
+ */
+export type WadContent = { 
+/**
+ * The content ID as 8 uppercase hex digits.
+ */
+content_id: string, index: number, content_type: number, size: number, };
+
+/**
+ * Metadata of a Wii title in a `.wad` or a Wii CDN folder: its TMD and
+ * ticket fields, plus the channel names and icon of the banner in
+ * content 0 when the title key decrypts it.
+ */
+export type WadInfo = { 
+/**
+ * Bytes of the `.wad`, or of the CDN files its `.wad` would hold.
+ */
+physical_bytes: number, 
+/**
+ * `WAD` or `CDN`.
+ */
+container: string, 
+/**
+ * The title ID as 16 uppercase hex digits.
+ */
+title_id: string, title_version: number, 
+/**
+ * The IOS title ID the title runs on.
+ */
+system_version: number, ios_slot: number | null, region: string, 
+/**
+ * The ticket's common key index (0 Wii, 1 Korean, 2 vWii); `None`
+ * for a CDN folder without a ticket, whose key derives from its title ID.
+ */
+common_key_index: number | null, contents: Array<WadContent>, imet_names: MultilingualString | null, image: Image | null, 
+/**
+ * The key file entry the title key needs, when no key file or
+ * embedded key supplied it; the banner then stays unread.
+ */
+missing_key: string | null, };
 
 /**
  * Fields of the WonderSwan cartridge footer, with the checksum recomputed

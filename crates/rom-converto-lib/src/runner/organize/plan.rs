@@ -967,6 +967,8 @@ pub(super) fn classify(
             "rvz" => Ok(Action::Copy),
             _ => Err("unrecognized"),
         },
+        // A Wii CDN folder converts before detection; a `.wad` stays as it is.
+        DetectedConsole::Wad => Err("unrecognized"),
         DetectedConsole::Ctr => match ext.as_str() {
             "cia" | "cci" | "3ds" | "cxi" | "3dsx" => {
                 // AM6: the compressed extension comes from the z3ds map
@@ -1718,6 +1720,20 @@ mod tests {
         // A standalone .bin never gets a console kind, so the detect-failure
         // path decides its skip before classify is reached.
         assert!(classify(DetectedConsole::Psx, None, &path("bin"), &opts).is_err());
+    }
+
+    /// Organize never read a `.wad`, so it stays unrecognized.
+    #[test]
+    fn classify_leaves_a_wad_unrecognized() {
+        assert_eq!(
+            classify(
+                DetectedConsole::Wad,
+                None,
+                &PathBuf::from("channel.wad"),
+                &RunOptions::default()
+            ),
+            Err("unrecognized")
+        );
     }
 
     /// `no_trim` copies an Xbox full disc image and `no_migrate` copies a

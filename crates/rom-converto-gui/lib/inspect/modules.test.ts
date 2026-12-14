@@ -101,6 +101,16 @@ const fixtures: Partial<{ [K in InfoKind]: InfoOf<K> }> = {
 		],
 		icon: null,
 	}),
+	wad: fixture({
+		kind: "wad",
+		physical_bytes: 4096,
+		container: "WAD",
+		title_id: "0001000152414241",
+		title_version: 513,
+		region: "USA",
+		contents: [],
+		imet_names: null,
+	}),
 	wup: fixture({
 		kind: "wup",
 		title_id_hex: "0005000010101010",
@@ -576,5 +586,35 @@ describe("extracted folders", () => {
 	it("labels a Vita title folder as a folder", () => {
 		expect(kindModules.vpk.format(fixture({ kind: "vpk", extracted: true }))).toBe("FOLDER");
 		expect(kindModules.vpk.format(fixture({ kind: "vpk", extracted: false }))).toBe("VPK");
+	});
+});
+
+describe("wad", () => {
+	it("lists the IMET title, IOS, common key and contents, and names a missing key", () => {
+		const wad = kindModules.wad;
+		const info = fixture({
+			...fixtures.wad!,
+			system_version: 0x100000038,
+			ios_slot: 56,
+			common_key_index: 0,
+			missing_key: null,
+			imet_names: {
+				entries: [
+					["japanese", "テストチャンネル"],
+					["english", "Test Channel"],
+				],
+			},
+			contents: [{ content_id: "00000000", index: 0, content_type: 1, size: 2048 }],
+		});
+		const view = wad.build(info);
+		expect(view.rom).toContainEqual({ label: "Title", value: "Test Channel" });
+		expect(view.rom).toContainEqual({ label: "IOS", value: "IOS56" });
+		expect(view.rom).toContainEqual({ label: "Common key", value: "0" });
+		expect(view.rom?.map((field) => field.label)).not.toContain("Missing key");
+		expect(view.innerFiles).toEqual([{ name: "00000000", detail: "index 0 · type 0x0001 · 2.0 KiB" }]);
+
+		const keyless = wad.build(fixture({ ...info, common_key_index: null, missing_key: "wii_common_key" }));
+		expect(keyless.rom).toContainEqual({ label: "Common key", value: "none (derived title key)" });
+		expect(keyless.rom).toContainEqual({ label: "Missing key", value: "wii_common_key" });
 	});
 });

@@ -110,6 +110,7 @@ fn render(result: &InfoResult) -> String {
         InfoResult::Ctr(info) => render_ctr(info),
         InfoResult::Dol(info) => render_dol(info),
         InfoResult::Rvl(info) => render_rvl(info),
+        InfoResult::Wad(info) => render_wad(info),
         InfoResult::Wup(info) => render_wup(info),
         InfoResult::Nx(info) => render_nx(info),
         InfoResult::NxFirmware(info) => render_nx_firmware(info),
@@ -796,6 +797,59 @@ fn render_rvl(info: &rom_converto_lib::info::RvlInfo) -> String {
             ));
         }
         nested(&mut out, "Inner files", &inner);
+    }
+
+    if let Some(names) = &info.imet_names
+        && !names.is_empty()
+    {
+        out.push_str("IMET banner names:\n");
+        for (lang, name) in &names.entries {
+            out.push_str(&format!("  {:<10?}  {}\n", lang, name));
+        }
+        out.push('\n');
+    }
+
+    out
+}
+
+fn render_wad(info: &rom_converto_lib::info::WadInfo) -> String {
+    let mut t = KeyValueTable::new();
+    if let Some(title) = info.imet_names.as_ref().and_then(|names| names.primary()) {
+        t.push("Title", title);
+    }
+    t.push("Format", format!("Wii ({})", info.container));
+    t.push("Title ID", info.title_id.clone());
+    t.push("Version", format!("{}", info.title_version));
+    t.push("Region", info.region.clone());
+    t.push("Physical bytes", format!("{}", info.physical_bytes));
+    t.push("System version", format!("{:016X}", info.system_version));
+    if let Some(ios) = info.ios_slot {
+        t.push("IOS slot", format!("IOS{}", ios));
+    }
+    t.push(
+        "Common key",
+        match info.common_key_index {
+            Some(index) => format!("{index}"),
+            None => "none (title key derived from the title ID)".to_string(),
+        },
+    );
+    if let Some(key) = &info.missing_key {
+        t.push("Missing key", key.clone());
+    }
+    order_rom(&mut t);
+
+    let mut out = String::new();
+    section(&mut out, "ROM", &t);
+
+    if !info.contents.is_empty() {
+        let mut inner = String::new();
+        for c in &info.contents {
+            inner.push_str(&format!(
+                "  {}  index={} type=0x{:04X}  {} bytes\n",
+                c.content_id, c.index, c.content_type, c.size
+            ));
+        }
+        nested(&mut out, "Contents", &inner);
     }
 
     if let Some(names) = &info.imet_names
@@ -4198,6 +4252,38 @@ mod tests {
         let out = render_chd(&info);
         assert!(has_field(&out, "Media", "GD-ROM"));
         assert!(out.contains("lba=45000"));
+    }
+
+    #[test]
+    fn render_wad_shows_the_title_and_the_missing_key() {
+        use rom_converto_lib::info::{LanguageCode, MultilingualString};
+        use rom_converto_lib::nintendo::rvl::info::WadContent;
+
+        let info = rom_converto_lib::info::WadInfo {
+            container: "CDN".to_string(),
+            title_id: "0001000152414241".to_string(),
+            title_version: 513,
+            ios_slot: Some(35),
+            contents: vec![WadContent {
+                content_id: "0000000A".to_string(),
+                index: 1,
+                content_type: 1,
+                size: 4147,
+            }],
+            imet_names: Some(MultilingualString::from_pairs([(
+                LanguageCode::English,
+                "Test Channel".to_string(),
+            )])),
+            missing_key: Some("wii_common_key".to_string()),
+            ..Default::default()
+        };
+        let out = render_wad(&info);
+        assert!(has_field(&out, "Title", "Test Channel"));
+        assert!(has_field(&out, "Title ID", "0001000152414241"));
+        assert!(has_field(&out, "Version", "513"));
+        assert!(has_field(&out, "IOS slot", "IOS35"));
+        assert!(has_field(&out, "Missing key", "wii_common_key"));
+        assert!(out.contains("0000000A  index=1"));
     }
 
     #[test]

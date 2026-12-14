@@ -183,6 +183,18 @@ impl TemplateTokens {
                 tokens.version = Some(r.disc_version.to_string());
                 tokens.disc = Some((u16::from(r.disc_number) + 1).to_string());
             }
+            InfoResult::Wad(w) => {
+                tokens.title = w
+                    .imet_names
+                    .as_ref()
+                    .and_then(|m| m.primary())
+                    .map(str::to_string)
+                    .and_then(non_empty);
+                tokens.title_id = non_empty(w.title_id.clone());
+                tokens.region = non_empty(w.region.clone());
+                tokens.console = console_label(DetectedConsole::Wad).map(str::to_string);
+                tokens.version = Some(w.title_version.to_string());
+            }
             InfoResult::Wup(w) => {
                 tokens.title = w
                     .meta

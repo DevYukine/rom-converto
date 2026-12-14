@@ -5,7 +5,7 @@
 use super::retro::RetroDetails;
 use super::{
     CtrInfo, DiscContent, DolInfo, Image, InfoResult, MultilingualString, NtrInfo, NxInfo,
-    NxarInfo, RvlInfo, WupInfo, XisoInfo, ZarInfo,
+    NxarInfo, RvlInfo, WadInfo, WupInfo, XisoInfo, ZarInfo,
 };
 use crate::nintendo::ntr::info::NtrBannerInfo;
 use crate::nintendo::nup::info::NupPackageInfo;
@@ -58,6 +58,7 @@ impl InfoResult {
             InfoResult::Ntr(info) => ntr(info),
             InfoResult::Dol(info) => dol(info),
             InfoResult::Rvl(info) => rvl(info),
+            InfoResult::Wad(info) => wad(info),
             InfoResult::Wup(info) => wup(info),
             InfoResult::Nx(info) => nx(info),
             InfoResult::Nup(info) => nup(&info.packages, &info.icon),
@@ -201,6 +202,14 @@ fn rvl(info: &RvlInfo) -> InfoDisplay {
             .and_then(primary)
             .or_else(|| clean(&info.game_name)),
         publisher: clean_opt(&info.maker_name),
+        icon: info.image.clone(),
+        ..Default::default()
+    }
+}
+
+fn wad(info: &WadInfo) -> InfoDisplay {
+    InfoDisplay {
+        title: info.imet_names.as_ref().and_then(primary),
         icon: info.image.clone(),
         ..Default::default()
     }

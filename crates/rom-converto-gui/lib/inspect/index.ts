@@ -21,6 +21,7 @@ import { psx } from "./psx";
 import { retro } from "./retro";
 import { rvl } from "./rvl";
 import { vpk } from "./vpk";
+import { wad } from "./wad";
 import { wup } from "./wup";
 import { xbox } from "./xbox";
 import { xenon } from "./xenon";
@@ -34,6 +35,7 @@ export const kindModules: { [K in InfoKind]: KindModule<K> } = {
 	ctr,
 	dol,
 	rvl,
+	wad,
 	wup,
 	nx,
 	nx_firmware: nxFirmware,

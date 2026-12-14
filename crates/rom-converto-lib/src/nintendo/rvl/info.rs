@@ -2,19 +2,27 @@
 //! and the decoded IMET banner icon, for the `rvl info` command.
 
 use crate::info::{Image, MultilingualString};
+use crate::keys::console::ConsoleKey;
+use crate::nintendo::disc::rvz::error::RvzError;
 use crate::nintendo::rvl::banner;
 use crate::nintendo::rvl::constants::{
     WII_MAGIC, WII_MAGIC_OFFSET, WII_PARTITION_HEADER_TMD_SIZE_OFFSET,
+    WII_TICKET_COMMON_KEY_INDEX_OFFSET,
 };
-use crate::nintendo::rvl::disc::{WiiPartitionEntry, read_partition_table};
+use crate::nintendo::rvl::disc::{WiiPartitionEntry, decrypt_title_key, read_partition_table};
 use crate::nintendo::rvl::fst::find_file;
 use crate::nintendo::rvl::models::banner_bin::{maybe_decompress_lz77_ascii, strip_imd5};
 use crate::nintendo::rvl::models::imet::ImetHeader;
-use crate::nintendo::rvl::models::imet::{IMET_NAMES_OFFSET, IMET_TOTAL_NAMES_BYTES};
-use crate::nintendo::rvl::models::tmd::WiiTmd;
+use crate::nintendo::rvl::models::imet::{
+    IMET_HEADER_OFFSET, IMET_MAGIC, IMET_NAMES_OFFSET, IMET_TOTAL_NAMES_BYTES,
+};
+use crate::nintendo::rvl::models::tmd::{WiiTmd, WiiTmdContent};
 use crate::nintendo::rvl::models::u8_archive::U8Archive;
 use crate::nintendo::rvl::partition::read_partition_info;
 use crate::nintendo::rvl::partition_reader::PartitionPayloadReader;
+use crate::nintendo::rvl::wad::{read_cdn_view, read_wad_view};
+use crate::nintendo::wup::title_key_derive::derive_title_key;
+use crate::util::aes::aes128_cbc_decrypt_nopad;
 use crate::util::bytes::{cstr_ascii, cstr_shift_jis, cstr_windows_1252};
 use crate::util::extent_end;
 use crate::util::pixel::{
@@ -24,7 +32,8 @@ use anyhow::{Context, Result, anyhow};
 use byteorder::BE as BE_;
 use byteorder::{BE, ReadBytesExt};
 use serde::{Deserialize, Serialize};
-use std::io::{Read, Seek, SeekFrom};
+use std::fs::File;
+use std::io::{Cursor, Read, Seek, SeekFrom};
 use std::path::Path;
 
 /// Metadata extracted from a Wii disc image: the disc header, partitions, TMD, and banner.
@@ -75,6 +84,162 @@ pub struct RvlTmdInfo {
     pub region_name: String,
     pub content_count: u16,
     pub access_rights: u32,
+}
+
+/// Metadata of a Wii title in a `.wad` or a Wii CDN folder: its TMD and
+/// ticket fields, plus the channel names and icon of the banner in
+/// content 0 when the title key decrypts it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-export", ts(export_to = "info.ts"))]
+pub struct WadInfo {
+    /// Bytes of the `.wad`, or of the CDN files its `.wad` would hold.
+    pub physical_bytes: u64,
+    /// `WAD` or `CDN`.
+    pub container: String,
+    /// The title ID as 16 uppercase hex digits.
+    pub title_id: String,
+    pub title_version: u16,
+    /// The IOS title ID the title runs on.
+    pub system_version: u64,
+    pub ios_slot: Option<u32>,
+    pub region: String,
+    /// The ticket's common key index (0 Wii, 1 Korean, 2 vWii); `None`
+    /// for a CDN folder without a ticket, whose key derives from its title ID.
+    pub common_key_index: Option<u8>,
+    pub contents: Vec<WadContent>,
+    pub imet_names: Option<MultilingualString>,
+    pub image: Option<Image>,
+    /// The key file entry the title key needs, when no key file or
+    /// embedded key supplied it; the banner then stays unread.
+    pub missing_key: Option<String>,
+}
+
+/// One content record of a WAD or CDN title's TMD.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-export", ts(export_to = "info.ts"))]
+pub struct WadContent {
+    /// The content ID as 8 uppercase hex digits.
+    pub content_id: String,
+    pub index: u16,
+    pub content_type: u16,
+    pub size: u64,
+}
+
+/// Largest content 0 decrypted to read its banner. A channel's banner,
+/// icon and sound together stay far below it, so a larger content 0 holds
+/// something else.
+const MAX_BANNER_CONTENT: u64 = 16 << 20;
+
+/// Reads the TMD and ticket of the `.wad` or Wii CDN folder at `path` and,
+/// when the title key is available, the IMET banner in its content 0.
+///
+/// # Errors
+/// Fails when the TMD or ticket cannot be read; a missing key or banner
+/// only leaves the banner fields empty.
+pub fn read_wad_info(path: &Path) -> Result<WadInfo> {
+    let (title, container) = if path.is_dir() {
+        (read_cdn_view(path), "CDN")
+    } else {
+        (read_wad_view(path), "WAD")
+    };
+    let title = title.with_context(|| format!("wad info: {}", path.display()))?;
+    let tmd = &title.tmd;
+
+    let key = match &title.ticket {
+        Some(ticket) => decrypt_title_key(ticket).map_err(|err| match err {
+            RvzError::NoEmbeddedKeys(_) => Some(
+                match ticket[WII_TICKET_COMMON_KEY_INDEX_OFFSET] {
+                    1 => ConsoleKey::WiiKoreanCommonKey,
+                    2 => ConsoleKey::VwiiCommonKey,
+                    _ => ConsoleKey::WiiCommonKey,
+                }
+                .name()
+                .to_string(),
+            ),
+            _ => None,
+        }),
+        None => derive_title_key(tmd.title_id).map_err(|_| {
+            Some(format!(
+                "{}, {}",
+                ConsoleKey::WiiUTitleKeySecret.name(),
+                ConsoleKey::WiiUTitleKeyPassword.name()
+            ))
+        }),
+    };
+    let banner = match (&key, &title.content0) {
+        (Ok(key), Some((content, file, offset))) => read_wad_banner(file, *offset, content, key)
+            .map_err(|e| log::debug!("wad info: banner skipped ({})", e))
+            .ok(),
+        _ => None,
+    };
+    let (imet_names, image) = banner.as_ref().map(banner_extras).unwrap_or_default();
+
+    Ok(WadInfo {
+        physical_bytes: title.physical_bytes,
+        container: container.to_string(),
+        title_id: format!("{:016X}", tmd.title_id),
+        title_version: tmd.title_version,
+        system_version: tmd.system_version,
+        ios_slot: tmd.ios_slot(),
+        region: tmd.region_name().to_string(),
+        common_key_index: title
+            .ticket
+            .map(|ticket| ticket[WII_TICKET_COMMON_KEY_INDEX_OFFSET]),
+        contents: tmd
+            .contents
+            .iter()
+            .map(|c| WadContent {
+                content_id: format!("{:08X}", c.content_id),
+                index: c.index,
+                content_type: c.content_type,
+                size: c.size,
+            })
+            .collect(),
+        imet_names,
+        image,
+        missing_key: key.err().flatten(),
+    })
+}
+
+/// Decrypts content 0 from `offset` in `file` and reads its IMET banner.
+fn read_wad_banner(
+    file: &Path,
+    offset: u64,
+    content: &WiiTmdContent,
+    key: &[u8; 16],
+) -> Result<OpeningBanner> {
+    if content.size > MAX_BANNER_CONTENT {
+        return Err(anyhow!("content 0 is too large for a banner"));
+    }
+    let mut plain = vec![0u8; usize::try_from(content.size.next_multiple_of(16))?];
+    let mut f = File::open(file)?;
+    f.seek(SeekFrom::Start(offset))?;
+    f.read_exact(&mut plain)?;
+    // Content 0's IV is its index, so all zero.
+    aes128_cbc_decrypt_nopad(key, &[0; 16], &mut plain)
+        .map_err(|e| anyhow!("decrypt content 0: {e}"))?;
+    // A disc opening.bnr has its IMET tag at 0x40; a channel's content 0
+    // puts another 0x40 bytes in front.
+    let start = [0, 0x40]
+        .into_iter()
+        .find(|skip| {
+            plain.get(skip + IMET_HEADER_OFFSET..skip + IMET_HEADER_OFFSET + 4)
+                == Some(&IMET_MAGIC[..])
+        })
+        .ok_or_else(|| anyhow!("content 0 holds no IMET banner"))?;
+    let imet = plain[start..]
+        .iter()
+        .take(IMET_NAMES_OFFSET + IMET_TOTAL_NAMES_BYTES)
+        .copied()
+        .collect();
+    let members = read_outer_u8_members(&mut Cursor::new(&plain), 0, plain.len() as u64)
+        .unwrap_or_else(|e| {
+            log::warn!("wad info: banner image extraction failed: {}", e);
+            Vec::new()
+        });
+    Ok(OpeningBanner { imet, members })
 }
 
 /// Reads disc header, partition table, TMD, and banner metadata from a Wii disc image.
@@ -240,35 +405,35 @@ fn try_read_data_partition_extras<R: Read + Seek>(
         .ok_or_else(|| anyhow!("rvl info: partition payload size overflows"))?;
     let mut payload_reader = PartitionPayloadReader::new(&mut *reader, &info);
     let bnr = read_opening_bnr(&mut payload_reader, payload_len).ok();
-
-    let imet_names = bnr
-        .as_ref()
-        .and_then(|bnr| ImetHeader::parse(&bnr.imet).ok())
-        .map(|imet| {
-            let entries = imet
-                .names
-                .into_iter()
-                .map(|n| (map_imet_language(n.language), n.name))
-                .collect::<Vec<_>>();
-            MultilingualString::from_pairs(entries)
-        });
-
-    let image = bnr.as_ref().and_then(|bnr| {
-        let payloads = bnr
-            .members
-            .iter()
-            .map(|(label, bytes)| (label.as_str(), bytes.as_slice()))
-            .collect::<Vec<_>>();
-        match extract_icon_payloads(&payloads) {
-            Ok(img) => Some(img),
-            Err(e) => {
-                log::warn!("rvl info: banner image extraction failed: {}", e);
-                None
-            }
-        }
-    });
+    let (imet_names, image) = bnr.as_ref().map(banner_extras).unwrap_or_default();
 
     Ok((tmd_info, imet_names, image))
+}
+
+/// The IMET names and the rendered artwork of a banner.
+fn banner_extras(bnr: &OpeningBanner) -> (Option<MultilingualString>, Option<Image>) {
+    let imet_names = ImetHeader::parse(&bnr.imet).ok().map(|imet| {
+        let entries = imet
+            .names
+            .into_iter()
+            .map(|n| (map_imet_language(n.language), n.name))
+            .collect::<Vec<_>>();
+        MultilingualString::from_pairs(entries)
+    });
+
+    let payloads = bnr
+        .members
+        .iter()
+        .map(|(label, bytes)| (label.as_str(), bytes.as_slice()))
+        .collect::<Vec<_>>();
+    let image = match extract_icon_payloads(&payloads) {
+        Ok(img) => Some(img),
+        Err(e) => {
+            log::warn!("rvl info: banner image extraction failed: {}", e);
+            None
+        }
+    };
+    (imet_names, image)
 }
 
 struct OpeningBanner {
@@ -962,6 +1127,131 @@ mod header_tests {
         assert_eq!(
             header.game_name,
             "\u{201A}\u{AD}\u{201A}\u{E9}\u{201A}\u{E8}\u{201A}\u{F1}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod wad_tests {
+    use super::*;
+
+    const TID: u64 = 0x0001_0001_5241_4241;
+
+    /// A channel's content 0: 0x40 bytes, the IMET block naming the channel
+    /// in English, then the U8 holding its icon.
+    #[cfg(feature = "embedded-keys")]
+    fn channel_banner() -> Vec<u8> {
+        use crate::nintendo::rvl::banner::test_fixtures::build_solid_tpl;
+        use crate::nintendo::rvl::models::imet::IMET_NAME_BYTES;
+        use crate::nintendo::rvl::test_fixtures::build_u8_archive;
+
+        let mut banner = vec![0u8; 0x640];
+        banner[0x80..0x84].copy_from_slice(&IMET_MAGIC);
+        let english = 0x40 + IMET_NAMES_OFFSET + IMET_NAME_BYTES;
+        for (i, unit) in "Test Channel".encode_utf16().enumerate() {
+            banner[english + 2 * i..english + 2 * i + 2].copy_from_slice(&unit.to_be_bytes());
+        }
+        let icon = build_u8_archive(&[("arc/timg/icon.tpl", build_solid_tpl(0xFC00))]);
+        banner.extend(build_u8_archive(&[("meta/icon.bin", icon)]));
+        banner
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[test]
+    fn a_wad_and_its_cdn_folder_read_the_same_title() {
+        use crate::nintendo::rvl::test_fixtures::{WiiTicketMode, write_wii_cdn_title_with};
+        use crate::util::{CancelToken, NoProgress};
+
+        for (mode, key_index) in [
+            (WiiTicketMode::Ticket, Some(0)),
+            (WiiTicketMode::NoTicketDerivedKey, None),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let folder = dir.path().join("title");
+            let title = write_wii_cdn_title_with(&folder, TID, mode, Some(&channel_banner()));
+            let wad = dir.path().join("title.wad");
+            crate::nintendo::rvl::wad::cdn_to_wad(
+                &folder,
+                &wad,
+                false,
+                &NoProgress,
+                &CancelToken::new(),
+            )
+            .unwrap();
+
+            let from_cdn = read_wad_info(&folder).unwrap();
+            let from_wad = read_wad_info(&wad).unwrap();
+            for info in [&from_cdn, &from_wad] {
+                assert_eq!(info.title_id, "0001000152414241");
+                assert_eq!(info.title_version, title.version);
+                assert_eq!(info.ios_slot, Some(35));
+                assert_eq!(info.region, "USA");
+                assert_eq!(info.contents.len(), 3);
+                assert_eq!(
+                    info.imet_names.as_ref().and_then(|names| names.primary()),
+                    Some("Test Channel")
+                );
+                assert!(info.image.is_some());
+                assert_eq!(info.missing_key, None);
+            }
+            assert_eq!(from_cdn.container, "CDN");
+            assert_eq!(from_cdn.common_key_index, key_index);
+            // The written WAD always carries a ticket, fakesigned without a cetk.
+            assert_eq!(from_wad.container, "WAD");
+            assert_eq!(from_wad.common_key_index, Some(0));
+            assert_eq!(
+                from_wad.physical_bytes,
+                std::fs::metadata(&wad).unwrap().len()
+            );
+        }
+    }
+
+    #[test]
+    fn a_wad_header_listing_an_oversized_tmd_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bad.wad");
+        let mut header = vec![0u8; 0x40];
+        header[..4].copy_from_slice(&0x20u32.to_be_bytes());
+        header[0x10..0x14].copy_from_slice(&0x2A4u32.to_be_bytes());
+        header[0x14..0x18].copy_from_slice(&u32::MAX.to_be_bytes());
+        std::fs::write(&path, header).unwrap();
+        let err = read_wad_info(&path).unwrap_err();
+        assert!(format!("{err:#}").contains("is not a Wii WAD"), "{err:#}");
+    }
+
+    #[cfg(not(feature = "embedded-keys"))]
+    #[test]
+    fn a_cdn_title_without_keys_shows_its_tmd_and_names_the_missing_key() {
+        use crate::nintendo::rvl::constants::{WII_TICKET_SIZE, WII_TICKET_TITLE_ID_OFFSET};
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut tmd = vec![0u8; 0x1E4 + 0x24];
+        tmd[..4].copy_from_slice(&0x0001_0001u32.to_be_bytes());
+        tmd[0x18C..0x194].copy_from_slice(&TID.to_be_bytes());
+        tmd[0x1DC..0x1DE].copy_from_slice(&7u16.to_be_bytes());
+        tmd[0x1DE..0x1E0].copy_from_slice(&1u16.to_be_bytes());
+        tmd[0x1EC..0x1F4].copy_from_slice(&16u64.to_be_bytes());
+        std::fs::write(dir.path().join("tmd"), &tmd).unwrap();
+        let mut cetk = vec![0u8; WII_TICKET_SIZE];
+        cetk[..4].copy_from_slice(&0x0001_0001u32.to_be_bytes());
+        cetk[WII_TICKET_TITLE_ID_OFFSET..WII_TICKET_TITLE_ID_OFFSET + 8]
+            .copy_from_slice(&TID.to_be_bytes());
+        std::fs::write(dir.path().join("cetk"), &cetk).unwrap();
+        std::fs::write(dir.path().join("00000000"), [0u8; 16]).unwrap();
+
+        let info = read_wad_info(dir.path()).unwrap();
+        assert_eq!(info.title_id, "0001000152414241");
+        assert_eq!(info.title_version, 7);
+        assert_eq!(info.contents.len(), 1);
+        assert_eq!(info.missing_key.as_deref(), Some("wii_common_key"));
+        assert!(info.imet_names.is_none());
+
+        std::fs::remove_file(dir.path().join("cetk")).unwrap();
+        let info = read_wad_info(dir.path()).unwrap();
+        assert_eq!(info.common_key_index, None);
+        assert_eq!(
+            info.missing_key.as_deref(),
+            Some("wiiu_title_key_secret, wiiu_title_key_password")
         );
     }
 }

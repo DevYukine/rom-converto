@@ -36,7 +36,7 @@ pub use crate::nintendo::nx::firmware::NxFirmwareInfo;
 pub use crate::nintendo::nx::info::NxInfo;
 pub use crate::nintendo::nx::pack::NxRawInfo;
 pub use crate::nintendo::nxar::info::NxarInfo;
-pub use crate::nintendo::rvl::info::RvlInfo;
+pub use crate::nintendo::rvl::info::{RvlInfo, WadInfo};
 pub use crate::nintendo::wup::info::WupInfo;
 pub use crate::playlist::info::PlaylistInfo;
 pub use crate::sony::ps3::Ps3Info;
@@ -61,6 +61,7 @@ pub enum InfoResult {
     Ctr(CtrInfo),
     Dol(DolInfo),
     Rvl(RvlInfo),
+    Wad(WadInfo),
     Wup(WupInfo),
     Nx(NxInfo),
     NxFirmware(NxFirmwareInfo),
@@ -193,7 +194,7 @@ pub const SUPPORTED_INFO_EXTENSIONS: &[&str] = &[
     "wud", "wux", "wua", "gcm", "wbfs", "gcz", "wia", "xiso", "zar", "cue", "iso", "rvz", "nds",
     "dsi", "pbp", "vpk", "pkg", "nes", "sfc", "smc", "z64", "n64", "v64", "gb", "gbc", "gba", "md",
     "gen", "smd", "32x", "sms", "gg", "vb", "ws", "wsc", "ngp", "ngc", "lnx", "a78", "fds", "gdi",
-    "avi",
+    "avi", "wad",
 ];
 
 /// Options for [`read_info`]: an optional keys file and parent image
@@ -336,6 +337,9 @@ fn read_info_cancellable(
         DetectedConsole::Rvl => Ok(InfoResult::Rvl(crate::nintendo::rvl::info::read_info(
             path,
         )?)),
+        DetectedConsole::Wad => Ok(InfoResult::Wad(crate::nintendo::rvl::info::read_wad_info(
+            path,
+        )?)),
         DetectedConsole::Wup => {
             let key = crate::nintendo::wup::disc::DiscKeySource::new(basis, path, opts.key.clone());
             Ok(InfoResult::Wup(crate::nintendo::wup::info::read_info(
@@ -427,6 +431,7 @@ pub enum DetectedConsole {
     Ctr,
     Dol,
     Rvl,
+    Wad,
     Wup,
     Nx,
     Nup,
@@ -462,7 +467,7 @@ pub fn console_label(kind: DetectedConsole) -> Option<&'static str> {
         DetectedConsole::Cso => Some("CSO"),
         DetectedConsole::Ctr => Some("3DS"),
         DetectedConsole::Dol => Some("GameCube"),
-        DetectedConsole::Rvl => Some("Wii"),
+        DetectedConsole::Rvl | DetectedConsole::Wad => Some("Wii"),
         DetectedConsole::Wup => Some("WiiU"),
         DetectedConsole::Nx
         | DetectedConsole::Nup
@@ -515,6 +520,7 @@ pub fn detect_console(path: &Path) -> Result<DetectedConsole> {
         Some("wud") | Some("wux") | Some("wua") => return Ok(DetectedConsole::Wup),
         Some("gcm") => return Ok(DetectedConsole::Dol),
         Some("wbfs") => return Ok(DetectedConsole::Rvl),
+        Some("wad") => return Ok(DetectedConsole::Wad),
         Some("gcz") | Some("wia") => return sniff_legacy_disc(path),
         Some("xiso") => return Ok(DetectedConsole::Xbox),
         Some("zar") => return Ok(DetectedConsole::Xenon),
@@ -568,7 +574,7 @@ pub fn detect_dir(path: &Path) -> Option<DetectedConsole> {
     match tmd_platform(&path.join(tmd)).ok()??.0 {
         Platform::Wup => Some(DetectedConsole::Wup),
         Platform::Ctr => Some(DetectedConsole::Ctr),
-        Platform::Rvl => None,
+        Platform::Rvl => Some(DetectedConsole::Wad),
     }
 }
 
@@ -1358,7 +1364,7 @@ mod tests {
     }
 
     #[test]
-    fn detect_dir_recognizes_wii_u_and_3ds_layouts() {
+    fn detect_dir_recognizes_title_folder_layouts() {
         let other = tempfile::tempdir().unwrap();
         std::fs::write(other.path().join("readme.txt"), b"x").unwrap();
         assert_eq!(detect_dir(other.path()), None);
@@ -1378,7 +1384,7 @@ mod tests {
         assert_eq!(detect_dir(nus.path()), Some(DetectedConsole::Wup));
         for (title_id, console) in [
             (0x0004_0000_0003_0800, Some(DetectedConsole::Ctr)),
-            (0x0001_0001_4841_4141, None),
+            (0x0001_0001_4841_4141, Some(DetectedConsole::Wad)),
         ] {
             let cdn = tempfile::tempdir().unwrap();
             std::fs::write(cdn.path().join("tmd"), tmd(title_id)).unwrap();
@@ -1477,6 +1483,15 @@ mod tests {
         };
         assert_eq!(info.platform, "Switch 2");
         assert_eq!(info.packages[0].name.as_deref(), Some("Game"));
+    }
+
+    #[test]
+    fn wad_is_an_info_extension_read_as_a_wii_title() {
+        assert!(SUPPORTED_INFO_EXTENSIONS.contains(&"wad"));
+        assert_eq!(
+            detect_console(Path::new("/tmp/channel.WAD")).unwrap(),
+            DetectedConsole::Wad
+        );
     }
 
     #[test]

@@ -889,6 +889,26 @@ const NX_RAW_INFO = {
 	display: { title: "Sample Switch Title", publisher: "Sample Publisher", description: null, icon: null, background: null },
 };
 
+const WAD_INFO = {
+	kind: "wad",
+	physical_bytes: 12_582_976,
+	container: "WAD",
+	title_id: "0001000152414241",
+	title_version: 513,
+	system_version: 0x0000000100000023,
+	ios_slot: 35,
+	region: "USA",
+	common_key_index: 0,
+	contents: [
+		{ content_id: "00000000", index: 0, content_type: 1, size: 196_608 },
+		{ content_id: "00000001", index: 1, content_type: 1, size: 12_288_000 },
+	],
+	imet_names: { entries: [["english", "Sample Wii Channel"]] },
+	image: null,
+	missing_key: null,
+	display: { title: "Sample Wii Channel", publisher: null, description: null, icon: null, background: null },
+};
+
 const INFO_SAMPLES: Record<string, unknown> = {
 	nx: NX_INFO,
 	nx_firmware: NX_FIRMWARE_INFO,
@@ -899,6 +919,7 @@ const INFO_SAMPLES: Record<string, unknown> = {
 	"ctr-bundle": CTR_BUNDLE_INFO,
 	dol: DOL_INFO,
 	rvl: RVL_INFO,
+	wad: WAD_INFO,
 	wup: WUP_INFO,
 	chd: CHD_INFO,
 	cso: CSO_INFO,
@@ -926,6 +947,7 @@ function infoKindFor(path: string): string {
 	if (["cia", "3ds", "cci", "cxi", "ncch", "3dsx", "zcia", "zcci", "zcxi", "z3dsx"].includes(e)) return "ctr";
 	if (["gcm", "gcz"].includes(e)) return "dol";
 	if (["wbfs", "wia"].includes(e)) return "rvl";
+	if (e === "wad") return "wad";
 	if (["wud", "wux"].includes(e)) return "wup";
 	if (["chd"].includes(e)) return "chd";
 	if (["cso", "zso", "dax"].includes(e)) return "cso";

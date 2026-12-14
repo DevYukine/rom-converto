@@ -201,6 +201,15 @@ Chunk size limits:
 - Partitioned containers walk one 2 MiB cluster of sectors per chunk. A larger chunk is reported as unverifiable by `verify` and refused by conversion. It is not treated as corrupt.
 - Partition data entries must also be split on a chunk boundary. When a partition has two data entries, the first entry's byte span must be a whole number of chunks. Otherwise the groups of the second entry would not start on a chunk boundary. The decoder rejects such containers, and this writer always splits there.
 
+### WAD files and Wii CDN folders in `info`
+
+[`info`](../library-tools.md#info-command) reads a `.wad` or a Wii CDN title folder as a Wii title. It shows the title ID, version, IOS, region, the ticket's common key and the content list. When content 0 holds a channel banner, it also shows the channel names and icon.
+
+- The banner needs the title key. A title with a ticket needs the common key its ticket names. A CDN folder without a ticket needs `wiiu_title_key_secret` and `wiiu_title_key_password`. Release builds embed these keys.
+- Without the key, `info` still shows the TMD and ticket fields and names the missing key.
+- A CDN folder with missing contents still reads. Its size counts the files its `.wad` would hold.
+- `rvl info` reads disc images only. Use `info` for a `.wad` or a CDN folder.
+
 ## Command reference
 
 ### `dol` command

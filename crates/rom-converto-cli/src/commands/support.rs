@@ -447,6 +447,7 @@ fn icon_file_name(info: &InfoResult) -> Option<(String, &'static str)> {
         InfoResult::Ctr(i) => (i.title_id.clone(), "ctr-icon"),
         InfoResult::Dol(i) => (i.game_id.clone(), "gamecube-banner"),
         InfoResult::Rvl(i) => (i.game_id.clone(), "wii-banner"),
+        InfoResult::Wad(i) => (i.title_id.clone(), "wii-icon"),
         InfoResult::Wup(i) => (i.title_id_hex.clone(), "wup-icon"),
         InfoResult::Nx(i) => (
             i.full
