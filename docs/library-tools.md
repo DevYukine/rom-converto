@@ -118,7 +118,7 @@ rom-converto info game.cia --save-icon ./icons
 # Get the same data as JSON
 rom-converto info game.cia --json
 
-# Inspect every supported file under a folder
+# Inspect every supported file and title folder under a folder
 rom-converto info --batch ./roms --json
 
 # Inspect the paths listed in a text file
@@ -340,7 +340,7 @@ Text output uses `Container`, `ROM`, and `Inner files` sections when relevant. `
 | Flag | Description |
 |---|---|
 | `--json` | Emit a machine-readable payload instead of the formatted report |
-| `--batch` | Generic `info` only. Recursively inspect every supported file under directory `INPUT` instead of reading it as one title. Archives holding a supported file are opened |
+| `--batch` | Generic `info` only. Recursively inspect every supported file under directory `INPUT` instead of reading it as one title. Archives holding a supported file are opened. Each title folder `info` reads, each Switch firmware folder that holds no other supported file, and each firmware `.zip` is one entry; the walk does not enter those folders or follow links. A folder of game folders, as `psx to-pbp` writes them, is walked, so each game is its own entry |
 | `--paths-file <FILE>` | Generic `info` only. Read one input path per line; skip blank lines and `#` comments. Conflicts with `INPUT` |
 | `--save-icon <DIR>` | Write embedded artwork to `DIR`. See the notes below |
 | `--keys <FILE>` | `prod.keys` for `nx info`, or a console key file for other consoles that need one (optional). See [Key files](keys.md) |

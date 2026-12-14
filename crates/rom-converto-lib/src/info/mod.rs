@@ -7,9 +7,10 @@
 //! supported file without knowing its format in advance.
 
 use crate::nintendo::nx::{
-    KeySet, NxError, NxResult, is_firmware_dir, is_firmware_zip, is_nested_firmware_dir, keys_dirs,
-    load_keyset, read_firmware_info, switch_keys,
+    KeySet, NxError, NxResult, is_firmware_nca, is_firmware_zip, keys_dirs, load_keyset,
+    nested_firmware_dir, read_firmware_info, switch_keys,
 };
+use crate::nintendo::wup::nus::layout::pick_nus_names;
 use crate::sony::ps4::CntPlatform;
 use crate::util::fs::has_ext;
 use crate::util::iso9660::DiscKind;
@@ -364,19 +365,31 @@ fn read_info_cancellable(
     cancel: &CancelToken,
 ) -> Result<InfoResult> {
     let basis = opts.basis.as_deref().unwrap_or(path);
-    // A dump whose NCAs sit one level down is firmware only when no title
-    // layout claims the folder.
-    if is_firmware_dir(path)
-        || (path.is_dir() && detect_dir(path).is_none() && is_nested_firmware_dir(path))
-    {
-        return Ok(InfoResult::NxFirmware(firmware_info(
-            path,
+    let firmware = |dir: &Path| -> Result<InfoResult> {
+        Ok(InfoResult::NxFirmware(firmware_info(
+            dir,
             opts.keys_path.as_deref(),
             basis,
             cancel,
-        )?));
-    }
-    let kind = detect_console(path)?;
+        )?))
+    };
+    let kind = if path.is_dir() {
+        let listing = FolderListing::read(path)?;
+        if listing.files.iter().any(|name| is_firmware_nca(name)) {
+            return firmware(path);
+        }
+        match detect_listed_dir(path, &listing) {
+            Some(kind) => kind,
+            // A dump whose NCAs sit one level down is firmware only when no
+            // title layout claims the folder.
+            None => match nested_firmware_dir(path) {
+                Some(dir) => return firmware(&dir),
+                None => detect_unclaimed_dir(path, &listing)?,
+            },
+        }
+    } else {
+        detect_console(path)?
+    };
     match kind {
         DetectedConsole::Chd => {
             let key = crate::sony::ps3::Ps3KeySource::new(basis, path, opts.key.clone());
@@ -569,9 +582,11 @@ pub fn detect_console(path: &Path) -> Result<DetectedConsole> {
         .map(|s| s.to_ascii_lowercase());
 
     if path.is_dir() {
-        // An unrecognized folder still goes to the Wii U reader, whose
-        // error names the layouts it expected.
-        return Ok(detect_dir(path).unwrap_or(DetectedConsole::Wup));
+        let listing = FolderListing::read(path)?;
+        return match detect_listed_dir(path, &listing) {
+            Some(kind) => Ok(kind),
+            None => detect_unclaimed_dir(path, &listing),
+        };
     }
 
     match lower_ext.as_deref() {
@@ -628,8 +643,51 @@ pub fn detect_console(path: &Path) -> Result<DetectedConsole> {
 /// `None` for any other folder. Only file names and one TMD header are
 /// read, so a folder walk can afford it.
 pub fn detect_dir(path: &Path) -> Option<DetectedConsole> {
+    detect_listed_dir(path, &FolderListing::read(path).ok()?)
+}
+
+/// The regular files and the folders directly in a folder, from one
+/// listing that follows no link. An entry that does not read or whose name
+/// is not UTF-8 is left out.
+struct FolderListing {
+    files: Vec<String>,
+    dirs: Vec<String>,
+}
+
+impl FolderListing {
+    fn read(dir: &Path) -> Result<Self> {
+        let mut listing = Self {
+            files: Vec::new(),
+            dirs: Vec::new(),
+        };
+        let entries = std::fs::read_dir(dir)
+            .with_context(|| format!("cannot list folder: {}", dir.display()))?;
+        for entry in entries.flatten() {
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            let Ok(name) = entry.file_name().into_string() else {
+                continue;
+            };
+            if kind.is_file() {
+                listing.files.push(name);
+            } else if kind.is_dir() {
+                listing.dirs.push(name);
+            }
+        }
+        Ok(listing)
+    }
+
+    fn has_file(&self, name: &str) -> bool {
+        self.files
+            .iter()
+            .any(|file| file.eq_ignore_ascii_case(name))
+    }
+}
+
+/// [`detect_dir`] on the `listing` of `path`.
+fn detect_listed_dir(path: &Path, listing: &FolderListing) -> Option<DetectedConsole> {
     use crate::nintendo::tmd::{Platform, tmd_platform};
-    use crate::nintendo::wup::nus::layout::{file_names, pick_nus_names};
 
     let loadiine = ["meta/meta.xml", "code/app.xml", "code/cos.xml"]
         .iter()
@@ -640,11 +698,13 @@ pub fn detect_dir(path: &Path) -> Option<DetectedConsole> {
     if crate::nintendo::nx::pack::is_raw_dump(path) {
         return Some(DetectedConsole::NxRaw);
     }
-    if path.join("default.xbe").is_file() || path.join("default.xex").is_file() {
+    if listing.has_file("default.xbe") || listing.has_file("default.xex") {
         return Some(DetectedConsole::XboxFolder);
     }
     // A Games on Demand title folder, or its content-type folder.
-    if path.file_name().is_some_and(|name| name == "00007000") || path.join("00007000").is_dir() {
+    if path.file_name().is_some_and(|name| name == "00007000")
+        || listing.dirs.iter().any(|dir| dir == "00007000")
+    {
         return Some(DetectedConsole::God);
     }
     if crate::sony::psp::info::is_folder(path) {
@@ -653,14 +713,47 @@ pub fn detect_dir(path: &Path) -> Option<DetectedConsole> {
     if crate::sony::vita::vpk::is_folder(path) {
         return Some(DetectedConsole::Vpk);
     }
-    let names = file_names(path).ok()?;
-    let tmd = pick_nus_names(&names)?.tmd;
+    let tmd = pick_nus_names(&listing.files)?.tmd;
     // Wii and 3DS CDN folders hold a TMD under the same names.
     match tmd_platform(&path.join(tmd)).ok()??.0 {
         Platform::Wup => Some(DetectedConsole::Wup),
         Platform::Ctr => Some(DetectedConsole::Ctr),
         Platform::Rvl => Some(DetectedConsole::Wad),
     }
+}
+
+/// The console of a folder [`detect_dir`] leaves unclaimed, when `info`
+/// reads that folder alone. A batch walks into such a folder instead, so
+/// every game in it is its own entry.
+fn detect_unclaimed_dir(path: &Path, listing: &FolderListing) -> Result<DetectedConsole> {
+    // A TMD whose header did not read goes to the Wii U reader, which
+    // says what is wrong with it.
+    if pick_nus_names(&listing.files).is_some() {
+        return Ok(DetectedConsole::Wup);
+    }
+    // The folder `xenon convert` writes holds the title folder.
+    let holds_god_title = listing
+        .dirs
+        .iter()
+        .any(|dir| crate::microsoft::xenon::holds_god_header(&path.join(dir).join("00007000")));
+    if holds_god_title {
+        return Ok(DetectedConsole::God);
+    }
+    // A folder of game folders, as `psx to-pbp` writes, reads its first game.
+    if listing
+        .dirs
+        .iter()
+        .any(|dir| path.join(dir).join("EBOOT.PBP").is_file())
+    {
+        return Ok(DetectedConsole::Pbp);
+    }
+    Err(anyhow!(
+        "{} is not a folder layout info reads. It reads Wii U loadiine folders, Wii U, 3DS \
+         and Wii NUS or CDN folders, Switch RAW dumps and firmware folders, extracted Xbox \
+         and Xbox 360 games, Games on Demand trees, psx to-pbp and PSP extract folders, and \
+         Vita extract folders",
+        path.display()
+    ))
 }
 
 /// A `.pkg` is either the legacy PSN package (`PKG`, PSP/PS3/Vita) or
@@ -1453,6 +1546,12 @@ mod tests {
         let other = tempfile::tempdir().unwrap();
         std::fs::write(other.path().join("readme.txt"), b"x").unwrap();
         assert_eq!(detect_dir(other.path()), None);
+        let err = detect_console(other.path()).unwrap_err().to_string();
+        assert!(err.contains("Switch RAW dumps"), "{err}");
+        // A TMD too short to name its console still reads as Wii U, whose
+        // reader reports the broken TMD.
+        std::fs::write(other.path().join("tmd"), b"short").unwrap();
+        assert_eq!(detect_dir(other.path()), None);
         assert_eq!(detect_console(other.path()).unwrap(), DetectedConsole::Wup);
 
         // An RSA-2048 TMD header: signature type, signature and padding,
@@ -1504,7 +1603,10 @@ mod tests {
         .await
         .unwrap();
 
-        assert_eq!(detect_dir(&out), Some(DetectedConsole::Pbp));
+        // A batch walks into the folder and reads the game folder, so the
+        // folder itself is no layout, but a read of it alone takes its game.
+        assert_eq!(detect_dir(&out), None);
+        assert_eq!(detect_console(&out).unwrap(), DetectedConsole::Pbp);
         let InfoResult::Pbp(info) = read_info(&out, &InfoOptions::default()).unwrap() else {
             panic!("expected PBP info");
         };
@@ -1711,7 +1813,7 @@ mod tests {
 
     #[test]
     fn detect_dir_recognizes_extracted_xbox_folders() {
-        for name in ["default.xbe", "default.xex"] {
+        for name in ["default.xbe", "default.xex", "DEFAULT.XEX"] {
             let dir = tempfile::tempdir().unwrap();
             std::fs::write(dir.path().join(name), b"x").unwrap();
             assert_eq!(
@@ -1746,6 +1848,38 @@ mod tests {
         let other = content.join("Data0000");
         std::fs::write(&other, b"\0\0\0\0").unwrap();
         assert!(detect_console(&other).is_err());
+
+        // The folder `xenon convert` writes the title folder into is no
+        // layout of its own, but a read of it alone finds the title.
+        let out = tempfile::tempdir().unwrap();
+        let title_content = out.path().join("4541089A").join("00007000");
+        std::fs::create_dir_all(&title_content).unwrap();
+        std::fs::write(title_content.join("stray"), b"\0\0\0\0").unwrap();
+        assert!(detect_console(out.path()).is_err());
+        std::fs::write(title_content.join("11223344"), &live).unwrap();
+        assert_eq!(detect_dir(out.path()), None);
+        assert_eq!(detect_console(out.path()).unwrap(), DetectedConsole::God);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unlistable_folder_names_itself_in_the_error() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let locked = dir.path().join("locked");
+        std::fs::create_dir(&locked).unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let listed = std::fs::read_dir(&locked).is_ok();
+        let err = detect_console(&locked).map(|_| ()).unwrap_err();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // Root lists any folder, so there is nothing to check.
+        if !listed {
+            assert!(
+                format!("{err:#}").contains(&locked.display().to_string()),
+                "{err:#}"
+            );
+        }
     }
 
     #[test]
@@ -2148,6 +2282,18 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let dump = dir.path().join("dump");
             write_folder(&dump.join("Firmware 23.0.1"), &firmware_files());
+
+            let result = read_info(&dump, &keys_opts(dir.path())).unwrap();
+            assert_firmware(result, false);
+        }
+
+        #[test]
+        fn sibling_firmware_folders_read_only_the_first() {
+            let dir = tempfile::tempdir().unwrap();
+            let dump = dir.path().join("dump");
+            // The same NCA names in both: reading across them would clash.
+            write_folder(&dump.join("Firmware 23.0.1"), &firmware_files());
+            write_folder(&dump.join("Firmware 23.0.1 copy"), &firmware_files());
 
             let result = read_info(&dump, &keys_opts(dir.path())).unwrap();
             assert_firmware(result, false);

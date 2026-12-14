@@ -401,7 +401,7 @@ Already decrypted NCAs are recognised by their plaintext header. That is either 
 - Each firmware release encrypts its NCAs with its own master key. `prod.keys` must come from that release or a newer one (firmware 23 needs `master_key_16`).
 - NCA names must be 32 hex digits followed by `.nca` or `.cnmt.nca`. A missing key, a duplicate NCA name, or any other name fails the run before anything is written.
 - Members of a compressed `.zip` are unpacked to the temp folder first. That needs about the firmware's size in free space, and the output volume is checked again after that. `--skip-space-check` skips both checks. Dumps are usually stored uncompressed and are read in place.
-- `info` reads a firmware folder, `.zip`, or `.dnsp` and shows the version, the NCA and title counts, and whether it is decrypted. A folder holds the NCAs at its top level or in a subfolder one level down. A decrypted `.dnsp` needs no keys.
+- `info` reads a firmware folder, `.zip`, or `.dnsp` and shows the version, the NCA and title counts, and whether it is decrypted. A folder holds the NCAs at its top level or in a subfolder one level down. When several subfolders hold them, only the first by name is read. A decrypted `.dnsp` needs no keys.
 
 ### Extract rules
 

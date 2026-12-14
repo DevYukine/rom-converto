@@ -291,23 +291,66 @@ pub(crate) fn read_info_paths_file(path: &Path) -> Result<Vec<std::path::PathBuf
         .collect())
 }
 
-/// Recursively collects the files under `dir` whose lowercase extension is
-/// in [`rom_converto_lib::info::SUPPORTED_INFO_EXTENSIONS`], plus archives
-/// holding such a member, sorted for a deterministic batch order.
+/// Recursively collects what `info --batch` reads under `dir`, sorted for a
+/// deterministic batch order: every file whose lowercase extension is in
+/// [`rom_converto_lib::info::SUPPORTED_INFO_EXTENSIONS`] and every archive
+/// holding such a member, plus each title folder
+/// [`rom_converto_lib::info::detect_dir`] recognizes, each Switch firmware
+/// folder holding none of those files and each firmware zip as one entry.
+/// The walk never descends into a title or firmware folder and never
+/// follows a link.
 pub(crate) fn collect_info_batch_files(
     dir: &Path,
     cancel: &CancelToken,
 ) -> Result<Vec<std::path::PathBuf>> {
-    Ok(rom_converto_lib::util::collect_inputs(
-        dir,
-        &rom_converto_lib::util::InputScan {
-            exts: rom_converto_lib::info::SUPPORTED_INFO_EXTENSIONS,
-            member_exts: None,
-            max_depth: None,
-            skip_unpacked_twins: false,
-        },
-        cancel,
-    )?)
+    use rom_converto_lib::info::detect_dir;
+    use rom_converto_lib::nintendo::nx::{is_firmware_dir, is_firmware_zip};
+    use rom_converto_lib::util::fs::is_os_junk_dir;
+
+    // One level at a time, so a folder read as a whole is never walked.
+    let scan = rom_converto_lib::util::InputScan {
+        exts: rom_converto_lib::info::SUPPORTED_INFO_EXTENSIONS,
+        member_exts: None,
+        max_depth: Some(1),
+        skip_unpacked_twins: false,
+    };
+    let mut out = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(current) = stack.pop() {
+        let files = rom_converto_lib::util::collect_inputs(&current, &scan, cancel)?;
+        let listed: std::collections::HashSet<&Path> = files.iter().map(PathBuf::as_path).collect();
+        let mut found = Vec::new();
+        for entry in std::fs::read_dir(&current)? {
+            if cancel.is_cancelled() {
+                return Err(Cancelled.into());
+            }
+            let entry = entry?;
+            let path = entry.path();
+            // `file_type` does not follow links, so a linked folder is no dir.
+            let kind = entry.file_type()?;
+            if kind.is_dir() {
+                if entry.file_name().to_str().is_some_and(is_os_junk_dir) {
+                    continue;
+                }
+                // A folder of games beside a stray NCA is walked, not read as firmware.
+                let firmware = || -> Result<bool> {
+                    Ok(is_firmware_dir(&path)
+                        && rom_converto_lib::util::collect_inputs(&path, &scan, cancel)?.is_empty())
+                };
+                if detect_dir(&path).is_some() || firmware()? {
+                    found.push(path);
+                } else {
+                    stack.push(path);
+                }
+            } else if kind.is_file() && !listed.contains(path.as_path()) && is_firmware_zip(&path) {
+                found.push(path);
+            }
+        }
+        out.extend(files);
+        out.extend(found);
+    }
+    out.sort();
+    Ok(out)
 }
 
 /// One result row of a batch `info` run, serialized as either

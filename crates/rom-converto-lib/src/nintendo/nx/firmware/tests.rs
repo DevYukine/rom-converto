@@ -632,15 +632,18 @@ fn nested_firmware_dir_detection_looks_one_level_down() {
     let dump = tmp.path().join("dump");
     write_folder(&dump.join("Firmware 23.0.1"), &firmware_files());
     assert!(!is_firmware_dir(&dump));
-    assert!(is_nested_firmware_dir(&dump));
+    assert_eq!(
+        nested_firmware_dir(&dump),
+        Some(dump.join("Firmware 23.0.1"))
+    );
 
     let deeper = tmp.path().join("deeper");
     write_folder(&deeper.join("a").join("b"), &firmware_files());
-    assert!(!is_nested_firmware_dir(&deeper));
+    assert_eq!(nested_firmware_dir(&deeper), None);
 
     let junk = tmp.path().join("junk");
     write_folder(&junk.join("@eaDir"), &firmware_files());
-    assert!(!is_nested_firmware_dir(&junk));
+    assert_eq!(nested_firmware_dir(&junk), None);
 }
 
 #[test]

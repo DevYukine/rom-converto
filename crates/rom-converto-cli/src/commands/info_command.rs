@@ -17,7 +17,7 @@ use anyhow::Result;
     after_long_help = "EXAMPLES:\n  Single file:   rom-converto info game.cia\n  Save icon:     rom-converto info game.cia --save-icon ./icons\n  As JSON:       rom-converto info game.cia --json\n  Batch a dir:   rom-converto info --batch ./roms --json\n  From a list:   rom-converto info --paths-file games.txt --json\n"
 )]
 pub struct InfoCommand {
-    /// File or directory to inspect
+    /// File, archive or title folder to inspect
     #[arg(value_name = "INPUT")]
     pub input: Option<PathBuf>,
 
@@ -25,7 +25,7 @@ pub struct InfoCommand {
     #[arg(long, value_name = "FILE")]
     pub paths_file: Option<PathBuf>,
 
-    /// Treat a directory INPUT as a batch scan instead of a Wii U title directory
+    /// Inspect every supported file, title folder and firmware zip under directory INPUT instead of reading INPUT as one title folder. Title and firmware folders are read whole, not searched
     #[arg(long, default_value_t = false)]
     pub batch: bool,
 

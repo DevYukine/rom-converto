@@ -205,33 +205,39 @@ fn zip_basename(name: &str) -> &str {
     name.rsplit(['/', '\\']).next().unwrap_or(name)
 }
 
-/// True when the top level of `path` holds a regular, non-junk `.nca`
-/// file.
+/// True when the top level of `path` holds a regular file
+/// [`is_firmware_nca`] names.
 pub fn is_firmware_dir(path: &Path) -> bool {
     std::fs::read_dir(path).is_ok_and(|entries| {
         entries.flatten().any(|entry| {
-            let name = entry.file_name();
             entry.file_type().is_ok_and(|kind| kind.is_file())
-                && has_ext(Path::new(&name), "nca")
-                && name.to_str().is_some_and(|name| !is_os_junk_file(name))
+                && entry.file_name().to_str().is_some_and(is_firmware_nca)
         })
     })
 }
 
-/// True when a non-junk folder directly below `path` passes
+/// True for the file name of a non-junk `.nca`.
+pub fn is_firmware_nca(name: &str) -> bool {
+    has_ext(Path::new(name), "nca") && !is_os_junk_file(name)
+}
+
+/// The first non-junk folder by name directly below `path` that passes
 /// [`is_firmware_dir`], as in a dump whose NCAs sit one level down. Only
-/// the two listings are read and links are not followed.
-pub fn is_nested_firmware_dir(path: &Path) -> bool {
-    std::fs::read_dir(path).is_ok_and(|entries| {
-        entries.flatten().any(|entry| {
+/// the listings are read and links are not followed.
+pub fn nested_firmware_dir(path: &Path) -> Option<PathBuf> {
+    std::fs::read_dir(path)
+        .ok()?
+        .flatten()
+        .filter(|entry| {
             entry.file_type().is_ok_and(|kind| kind.is_dir())
                 && entry
                     .file_name()
                     .to_str()
                     .is_some_and(|name| !is_os_junk_dir(name))
-                && is_firmware_dir(&entry.path())
         })
-    })
+        .map(|entry| entry.path())
+        .filter(|dir| is_firmware_dir(dir))
+        .min()
 }
 
 /// True when `path` is a `.zip` holding a non-junk `.nca` member.

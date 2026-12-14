@@ -116,16 +116,16 @@ pub fn read_info(path: &Path) -> Result<PbpInfo> {
     })
 }
 
-/// Whether `dir` is a folder [`read_folder_info`] reads: a game folder
-/// holding an `EBOOT.PBP`, a folder of such game folders the way
-/// `psx to-pbp` writes them, or the segment files `psp extract` writes.
-/// Only checks that files exist.
+/// Whether `dir` is one game [`read_folder_info`] reads: a game folder
+/// holding an `EBOOT.PBP`, or the segment files `psp extract` writes. A
+/// folder of game folders is not one game, so it is left out. Only checks
+/// that files exist.
 pub fn is_folder(dir: &Path) -> bool {
-    find_eboot(dir).is_some() || is_extracted(dir)
+    dir.join("EBOOT.PBP").is_file() || is_extracted(dir)
 }
 
-/// Reads a folder [`is_folder`] accepts. A folder of game folders reads
-/// the first game by name.
+/// Reads a folder [`is_folder`] accepts, or a folder of game folders the
+/// way `psx to-pbp` writes them, which reads the first game by name.
 pub fn read_folder_info(dir: &Path) -> Result<PbpInfo> {
     if let Some(eboot) = find_eboot(dir) {
         return read_info(&eboot);
@@ -445,7 +445,9 @@ mod tests {
             .unwrap();
         }
 
-        assert!(is_folder(dir.path()));
+        // Several games are not one game, but a read of the folder takes the first.
+        assert!(!is_folder(dir.path()));
+        assert!(is_folder(&dir.path().join("SLUS99999")));
         let info = read_folder_info(dir.path()).unwrap();
         assert!(!info.extracted);
         assert_eq!(info.version, 0x10000);
