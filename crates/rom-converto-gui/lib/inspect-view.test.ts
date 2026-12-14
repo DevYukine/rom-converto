@@ -730,6 +730,19 @@ describe("buildInspectView retro", () => {
 		expect(row(v.rom, "Format")).toBe("iNES");
 	});
 
+	it("marks a dump without its console header as headerless", () => {
+		for (const [system, name] of [
+			["nes_headerless", "NES"],
+			["lynx_headerless", "Atari Lynx"],
+			["atari7800_headerless", "Atari 7800"],
+		] as const) {
+			const v = view({ kind: "retro", file_size: 0x8000, details: { system } });
+			expect(row(v.rom, "System")).toBe(name);
+			expect(row(v.rom, "Header")).toBe("none (headerless)");
+			expect(row(v.rom, "Size")).toBeDefined();
+		}
+	});
+
 	it("reports the Sega 32X title from the shared Mega Drive header", () => {
 		const v = view({
 			kind: "retro",

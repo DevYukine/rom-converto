@@ -60,6 +60,13 @@ pub enum RetroDetails {
     SegaSaturn(SaturnInfo),
     SegaCd(McdInfo),
     Dreamcast(KatanaInfo),
+    /// A `.nes` dump without its iNES header, as `organize --remove-headers`
+    /// writes it. Only its size is known.
+    NesHeaderless,
+    /// A `.lyx` Lynx dump, which never carries the LNX header.
+    LynxHeaderless,
+    /// A `.a78` dump without its A78 header.
+    Atari7800Headerless,
 }
 
 /// File extensions [`read_info`] accepts. `.bin` is deliberately absent:
@@ -68,7 +75,7 @@ pub enum RetroDetails {
 /// `crate::info::detect_console` sniffs them before routing here.
 pub const RETRO_EXTENSIONS: &[&str] = &[
     "nes", "sfc", "smc", "z64", "n64", "v64", "gb", "gbc", "gba", "md", "gen", "smd", "32x", "sms",
-    "gg", "vb", "ws", "wsc", "ngp", "ngc", "lnx", "a78", "fds", "gdi",
+    "gg", "vb", "ws", "wsc", "ngp", "ngc", "lnx", "lyx", "a78", "fds", "gdi",
 ];
 
 /// Reads header metadata from the ROM or disc image at `path`, choosing
@@ -103,7 +110,14 @@ pub fn read_info(path: &Path) -> Result<RetroInfo> {
         "32x" => RetroDetails::Sega32x(md::parse_reader(&mut file, file_size)?),
         "md" | "gen" | "smd" => RetroDetails::MegaDrive(md::parse_reader(&mut file, file_size)?),
         "fds" => RetroDetails::Fds(fds::parse_reader(&mut file, file_size)?),
-        "nes" => RetroDetails::Nes(hvc::parse(&read_prefix(&mut file, 16, file_size)?)?),
+        "nes" => {
+            let head = read_prefix(&mut file, 16, file_size)?;
+            if hvc::has_header(&head) {
+                RetroDetails::Nes(hvc::parse(&head)?)
+            } else {
+                RetroDetails::NesHeaderless
+            }
+        }
         "sfc" | "smc" => RetroDetails::Snes(shvc::parse_reader(&mut file, file_size)?),
         "z64" | "n64" | "v64" => {
             RetroDetails::N64(nus::parse(&read_prefix(&mut file, 0x1000, file_size)?)?)
@@ -117,7 +131,15 @@ pub fn read_info(path: &Path) -> Result<RetroInfo> {
             RetroDetails::NeoGeoPocket(ngp::parse(&read_prefix(&mut file, 0x30, file_size)?)?)
         }
         "lnx" => RetroDetails::Lynx(handy::parse(&read_prefix(&mut file, 64, file_size)?)?),
-        "a78" => RetroDetails::Atari7800(a78::parse(&read_prefix(&mut file, 128, file_size)?)?),
+        "lyx" => RetroDetails::LynxHeaderless,
+        "a78" => {
+            let head = read_prefix(&mut file, 128, file_size)?;
+            if a78::has_header(&head) {
+                RetroDetails::Atari7800(a78::parse(&head)?)
+            } else {
+                RetroDetails::Atari7800Headerless
+            }
+        }
         other => return Err(anyhow!("retro info: unsupported extension {other:?}")),
     };
 
@@ -251,6 +273,45 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("other.iso");
         std::fs::write(&path, [0u8; 2048]).unwrap();
+        assert!(read_info(&path).is_err());
+    }
+
+    #[test]
+    fn reads_headerless_nes_a78_and_lyx_dumps() {
+        let dir = tempfile::tempdir().unwrap();
+        let body = vec![0xEAu8; 0x8000];
+        for name in ["game.nes", "game.a78", "game.lyx"] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, &body).unwrap();
+            let info = read_info(&path).unwrap();
+            assert_eq!(info.file_size, 0x8000, "{name}");
+            assert!(
+                matches!(
+                    info.details,
+                    RetroDetails::NesHeaderless
+                        | RetroDetails::Atari7800Headerless
+                        | RetroDetails::LynxHeaderless
+                ),
+                "{name}: {:?}",
+                info.details
+            );
+        }
+
+        let path = dir.path().join("headered.nes");
+        std::fs::write(&path, hvc::tests::fixture(0, 0, [0; 8])).unwrap();
+        assert!(matches!(
+            read_info(&path).unwrap().details,
+            RetroDetails::Nes(_)
+        ));
+        let path = dir.path().join("headered.a78");
+        std::fs::write(&path, a78::tests::fixture()).unwrap();
+        assert!(matches!(
+            read_info(&path).unwrap().details,
+            RetroDetails::Atari7800(_)
+        ));
+        // An .lnx carries its header by definition.
+        let path = dir.path().join("headerless.lnx");
+        std::fs::write(&path, &body).unwrap();
         assert!(read_info(&path).is_err());
     }
 

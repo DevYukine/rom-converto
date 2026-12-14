@@ -197,7 +197,7 @@ pub const SUPPORTED_INFO_EXTENSIONS: &[&str] = &[
     "wud", "wux", "wua", "gcm", "wbfs", "gcz", "wia", "xiso", "zar", "cue", "iso", "rvz", "nds",
     "dsi", "pbp", "vpk", "pkg", "nes", "sfc", "smc", "z64", "n64", "v64", "gb", "gbc", "gba", "md",
     "gen", "smd", "32x", "sms", "gg", "vb", "ws", "wsc", "ngp", "ngc", "lnx", "a78", "fds", "gdi",
-    "avi", "wad",
+    "avi", "wad", "lyx",
 ];
 
 /// Options for [`read_info`]: an optional keys file and parent image
@@ -1511,6 +1511,15 @@ mod tests {
         };
         assert_eq!(info.platform, "Switch 2");
         assert_eq!(info.packages[0].name.as_deref(), Some("Game"));
+    }
+
+    #[test]
+    fn lyx_is_an_info_extension_read_as_a_retro_rom() {
+        assert!(SUPPORTED_INFO_EXTENSIONS.contains(&"lyx"));
+        assert_eq!(
+            detect_console(Path::new("/tmp/game.LYX")).unwrap(),
+            DetectedConsole::Retro
+        );
     }
 
     #[test]

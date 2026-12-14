@@ -1147,6 +1147,8 @@ pub(super) fn classify(
                 ext: "chd".to_string(),
                 format: None,
             }),
+            // A headerless Lynx dump is only ever organize's own output.
+            "lyx" => Err("unrecognized"),
             ext if crate::info::retro::RETRO_EXTENSIONS.contains(&ext) => Ok(if no_compress {
                 Action::Copy
             } else {
@@ -1570,6 +1572,27 @@ mod tests {
                 ),
                 Err("unrecognized"),
                 "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn classify_leaves_headerless_lynx_dumps_unrecognized() {
+        let opts = RunOptions::default();
+        assert_eq!(
+            classify(DetectedConsole::Retro, None, Path::new("game.lyx"), &opts),
+            Err("unrecognized")
+        );
+        for ext in ["nes", "a78", "lnx"] {
+            assert_eq!(
+                classify(
+                    DetectedConsole::Retro,
+                    None,
+                    Path::new(&format!("game.{ext}")),
+                    &opts
+                ),
+                Ok(Action::Zip),
+                "{ext}"
             );
         }
     }

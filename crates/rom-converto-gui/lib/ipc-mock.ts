@@ -988,7 +988,7 @@ function infoKindFor(path: string): string {
 	if (
 		[
 			"nes", "sfc", "smc", "z64", "n64", "v64", "gb", "gbc", "gba", "md", "gen", "smd", "32x", "sms", "gg", "vb", "ws",
-			"wsc", "ngp", "ngc", "lnx", "a78", "fds", "gdi",
+			"wsc", "ngp", "ngc", "lnx", "lyx", "a78", "fds", "gdi",
 		].includes(e)
 	)
 		return "retro";

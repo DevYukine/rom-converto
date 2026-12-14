@@ -28,6 +28,12 @@ pub struct HvcInfo {
     pub chr_nvram_bytes: Option<u32>,
 }
 
+/// True when `data` starts with the iNES magic. A `.nes` file without it
+/// is a headerless dump.
+pub fn has_header(data: &[u8]) -> bool {
+    data.starts_with(&MAGIC)
+}
+
 /// Parses the 16-byte iNES/NES 2.0 header at the start of `data`.
 ///
 /// # Errors

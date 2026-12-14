@@ -2219,9 +2219,19 @@ fn retro_rom_table(details: &rom_converto_lib::info::retro::RetroDetails) -> Key
         RetroDetails::SegaSaturn(s) => ("Sega Saturn", retro_saturn(s)),
         RetroDetails::SegaCd(s) => ("Sega CD", retro_segacd(s)),
         RetroDetails::Dreamcast(d) => ("Dreamcast", retro_dreamcast(d)),
+        RetroDetails::NesHeaderless => ("NES", retro_headerless()),
+        RetroDetails::LynxHeaderless => ("Atari Lynx", retro_headerless()),
+        RetroDetails::Atari7800Headerless => ("Atari 7800", retro_headerless()),
     };
     t.push("Format", system);
     t.push("Content type", "Game");
+    t
+}
+
+/// A dump stripped of its console header carries no header fields.
+fn retro_headerless() -> KeyValueTable {
+    let mut t = KeyValueTable::new();
+    t.push("Header", "none (headerless)");
     t
 }
 
@@ -4644,6 +4654,25 @@ mod tests {
         assert!(has_field(&out, "Computed checksum", "0x5B"));
         assert!(has_field(&out, "Checksum valid", "no"));
         assert!(has_field(&out, "Size", "4096"));
+    }
+
+    #[test]
+    fn render_retro_marks_headerless_dumps() {
+        use rom_converto_lib::info::retro::RetroDetails;
+
+        for (details, system) in [
+            (RetroDetails::NesHeaderless, "NES"),
+            (RetroDetails::LynxHeaderless, "Atari Lynx"),
+            (RetroDetails::Atari7800Headerless, "Atari 7800"),
+        ] {
+            let out = render_retro(&rom_converto_lib::info::RetroInfo {
+                file_size: 32768,
+                details,
+            });
+            assert!(has_field(&out, "Format", system), "{out}");
+            assert!(has_field(&out, "Header", "headerless"), "{out}");
+            assert!(has_field(&out, "Size", "32768"), "{out}");
+        }
     }
 
     #[test]

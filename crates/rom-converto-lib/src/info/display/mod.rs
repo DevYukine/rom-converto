@@ -310,6 +310,9 @@ fn retro(details: &RetroDetails) -> InfoDisplay {
         ),
         RetroDetails::Dreamcast(i) => (clean(&i.title), clean(&i.maker_name)),
         RetroDetails::Nes(_)
+        | RetroDetails::NesHeaderless
+        | RetroDetails::LynxHeaderless
+        | RetroDetails::Atari7800Headerless
         | RetroDetails::MasterSystem(_)
         | RetroDetails::GameGear(_)
         | RetroDetails::WonderSwan(_) => (None, None),

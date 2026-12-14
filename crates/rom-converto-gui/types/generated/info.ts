@@ -1322,7 +1322,7 @@ control: NxControl | null, };
 /**
  * Per-system header fields, tagged with the system on the wire.
  */
-export type RetroDetails = { "system": "nes" } & HvcInfo | { "system": "snes" } & ShvcInfo | { "system": "n64" } & NusInfo | { "system": "game_boy" } & DmgInfo | { "system": "gba" } & AgbInfo | { "system": "mega_drive" } & MdInfo | { "system": "master_system" } & SmsInfo | { "system": "game_gear" } & SmsInfo | { "system": "virtual_boy" } & VueInfo | { "system": "wonder_swan" } & WsInfo | { "system": "neo_geo_pocket" } & NgpInfo | { "system": "lynx" } & HandyInfo | { "system": "atari7800" } & A78Info | { "system": "sega32x" } & MdInfo | { "system": "fds" } & FdsInfo | { "system": "sega_saturn" } & SaturnInfo | { "system": "sega_cd" } & McdInfo | { "system": "dreamcast" } & KatanaInfo;
+export type RetroDetails = { "system": "nes" } & HvcInfo | { "system": "snes" } & ShvcInfo | { "system": "n64" } & NusInfo | { "system": "game_boy" } & DmgInfo | { "system": "gba" } & AgbInfo | { "system": "mega_drive" } & MdInfo | { "system": "master_system" } & SmsInfo | { "system": "game_gear" } & SmsInfo | { "system": "virtual_boy" } & VueInfo | { "system": "wonder_swan" } & WsInfo | { "system": "neo_geo_pocket" } & NgpInfo | { "system": "lynx" } & HandyInfo | { "system": "atari7800" } & A78Info | { "system": "sega32x" } & MdInfo | { "system": "fds" } & FdsInfo | { "system": "sega_saturn" } & SaturnInfo | { "system": "sega_cd" } & McdInfo | { "system": "dreamcast" } & KatanaInfo | { "system": "nes_headerless" } | { "system": "lynx_headerless" } | { "system": "atari7800_headerless" };
 
 /**
  * Metadata read from a cartridge ROM image.

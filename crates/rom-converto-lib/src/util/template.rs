@@ -422,7 +422,7 @@ pub(crate) fn frontend_console_label(console: Option<&str>, input_ext: &str) -> 
 /// [`RetroDetails`] variant the header parse produced.
 pub(crate) fn retro_label(details: &RetroDetails) -> &'static str {
     match details {
-        RetroDetails::Nes(_) => "NES",
+        RetroDetails::Nes(_) | RetroDetails::NesHeaderless => "NES",
         RetroDetails::Snes(_) => "SNES",
         RetroDetails::N64(_) => "N64",
         RetroDetails::GameBoy(_) => "Game Boy",
@@ -433,8 +433,8 @@ pub(crate) fn retro_label(details: &RetroDetails) -> &'static str {
         RetroDetails::VirtualBoy(_) => "Virtual Boy",
         RetroDetails::WonderSwan(_) => "WonderSwan",
         RetroDetails::NeoGeoPocket(_) => "Neo Geo Pocket",
-        RetroDetails::Lynx(_) => "Lynx",
-        RetroDetails::Atari7800(_) => "Atari 7800",
+        RetroDetails::Lynx(_) | RetroDetails::LynxHeaderless => "Lynx",
+        RetroDetails::Atari7800(_) | RetroDetails::Atari7800Headerless => "Atari 7800",
         RetroDetails::Sega32x(_) => "32X",
         RetroDetails::Fds(_) => "Famicom Disk System",
         RetroDetails::SegaSaturn(_) => "Saturn",
@@ -611,9 +611,12 @@ fn fill_retro_meta(tokens: &mut TemplateTokens, details: &RetroDetails) {
             regions(&i.region),
         ),
         RetroDetails::Dreamcast(i) => (id(&i.title), id(&i.product_number), regions(&i.regions)),
-        RetroDetails::Nes(_) | RetroDetails::WonderSwan(_) | RetroDetails::Fds(_) => {
-            (None, None, None)
-        }
+        RetroDetails::Nes(_)
+        | RetroDetails::WonderSwan(_)
+        | RetroDetails::Fds(_)
+        | RetroDetails::NesHeaderless
+        | RetroDetails::LynxHeaderless
+        | RetroDetails::Atari7800Headerless => (None, None, None),
     };
     tokens.title = title;
     tokens.title_id = code.clone();

@@ -25,6 +25,12 @@ pub struct A78Info {
     pub save_device: u8,
 }
 
+/// True when `data` carries the `ATARI7800` signature at offset 1. A `.a78`
+/// file without it is a headerless dump.
+pub fn has_header(data: &[u8]) -> bool {
+    data.get(1..10).is_some_and(|magic| magic == MAGIC)
+}
+
 /// Parses the 128-byte A78 header at the start of `data`.
 ///
 /// # Errors

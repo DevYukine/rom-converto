@@ -42,6 +42,11 @@ function segaDiscFields(rom: InspectField[], d: DetailsOf<"sega_saturn" | "dream
 	add(rom, "Peripherals", d.peripherals.join(", "));
 }
 
+// A dump stripped of its console header has no header rows.
+function headerless(rom: InspectField[]) {
+	add(rom, "Header", "none (headerless)");
+}
+
 // One entry per console: its display name, its title field, and the rows it adds
 // after the shared Title / Content type / System / Size block.
 const RETRO_SYSTEMS: { [S in RetroSystem]: RetroSystemDef<S> } = {
@@ -187,6 +192,9 @@ const RETRO_SYSTEMS: { [S in RetroSystem]: RetroSystemDef<S> } = {
 			add(rom, "Version", d.version);
 		},
 	},
+	nes_headerless: { name: "NES", fields: headerless },
+	lynx_headerless: { name: "Atari Lynx", fields: headerless },
+	atari7800_headerless: { name: "Atari 7800", fields: headerless },
 	sega32x: {
 		name: "Sega 32X",
 		title: (d) => d.overseas_title || d.domestic_title,
