@@ -9,9 +9,10 @@
 //! memory. This module shares the same key-derivation helpers and
 //! AES-CTR machinery; it does not duplicate any crypto code.
 //!
-//! Seed crypto is not supported here: titles that require it must be
-//! decrypted to disk first via the `decrypt` command. The info path
-//! reports that as a clean error rather than fetching seeds over HTTP.
+//! The ExeFS header and its `icon` and `banner` sections always use the
+//! NCCH's primary key, also under seed crypto, so those read without the
+//! seed. Every other section of a seed-crypto title needs the seed-derived
+//! key, which this reader does not take, so it refuses them.
 
 use aes::{
     Aes128,
@@ -24,8 +25,8 @@ use std::io::{Cursor, Read, Seek, SeekFrom};
 
 use crate::nintendo::ctr::constants::{
     CTR_MEDIA_UNIT_SIZE, EXEFS_ENTRY_SIZE, EXEFS_HEADER_SIZE, EXEFS_MAX_FILE_ENTRIES,
-    EXEFS_SECTION_ICON, NCCH_FLAGS7_FIXED_KEY, NCCH_FLAGS7_NOCRYPTO, NCCH_FLAGS7_SEED_CRYPTO,
-    fixed_ncch_key, key_x,
+    EXEFS_SECTION_BANNER, EXEFS_SECTION_ICON, NCCH_FLAGS7_FIXED_KEY, NCCH_FLAGS7_NOCRYPTO,
+    NCCH_FLAGS7_SEED_CRYPTO, fixed_ncch_key, key_x,
 };
 use crate::nintendo::ctr::decrypt::cia::{derive_ctr_key, get_ncch_aes_counter};
 use crate::nintendo::ctr::decrypt::model::NcchSection;
@@ -76,9 +77,10 @@ pub fn read_exefs_section<R: Read + Seek>(
     let fixed = header.flags[7] & NCCH_FLAGS7_FIXED_KEY != 0;
     let needs_seed = header.flags[7] & NCCH_FLAGS7_SEED_CRYPTO != 0;
 
-    if needs_seed {
+    if needs_seed && section_name != EXEFS_SECTION_ICON && section_name != EXEFS_SECTION_BANNER {
         return Err(anyhow!(
-            "info: NCCH requires seed crypto; run `ctr decrypt` first"
+            "info: ExeFS section {:?} needs the seed; run `ctr decrypt` first",
+            short_name(section_name)
         ));
     }
 
@@ -233,6 +235,17 @@ mod tests {
         let (header, exefs) = synth_header_and_exefs(b"hello-icon-bytes");
         let bytes = read_icon_section(&mut Cursor::new(&exefs), &header, 0).unwrap();
         assert_eq!(bytes, b"hello-icon-bytes");
+    }
+
+    #[test]
+    fn seed_crypto_reads_the_icon_and_refuses_other_sections() {
+        let (mut header, exefs) = synth_header_and_exefs(b"seeded-icon");
+        header.flags[7] |= NCCH_FLAGS7_SEED_CRYPTO;
+        let bytes = read_icon_section(&mut Cursor::new(&exefs), &header, 0).unwrap();
+        assert_eq!(bytes, b"seeded-icon");
+        assert!(
+            read_exefs_section(&mut Cursor::new(&exefs), &header, 0, b".code", usize::MAX).is_err()
+        );
     }
 
     #[test]

@@ -1377,6 +1377,88 @@ mod tests {
         assert!(info.icon.is_some());
     }
 
+    /// [`make_ncch_with_icon`] flagged for seed crypto, with the seed check
+    /// of `seed`, written as `game.cxi` next to a `seeddb.bin` holding it.
+    fn write_seed_crypto_cxi(
+        dir: &Path,
+        title_id: u64,
+        seed: [u8; 16],
+        flags7: u8,
+    ) -> (std::path::PathBuf, SeedSource) {
+        use crate::nintendo::ctr::seed::seedcheck_value;
+        use crate::nintendo::ctr::test_fixtures::make_seeddb;
+
+        let mut ncch = make_ncch_with_icon(title_id, &smdh_with_icon("Seeded", "Author"));
+        ncch[0x188 + 7] = flags7;
+        ncch[0x114..0x118]
+            .copy_from_slice(&seedcheck_value(&seed, &title_id.to_le_bytes()).to_be_bytes());
+        let cxi = dir.join("game.cxi");
+        std::fs::write(&cxi, ncch).unwrap();
+        let seeddb = dir.join("seeddb.bin");
+        std::fs::write(&seeddb, make_seeddb(&[(title_id, seed)])).unwrap();
+        let seeds = SeedSource::new(&cxi, Some(seeddb)).unwrap();
+        (cxi, seeds)
+    }
+
+    #[test]
+    fn seed_crypto_ncch_shows_its_smdh() {
+        use crate::nintendo::ctr::constants::{NCCH_FLAGS7_NOCRYPTO, NCCH_FLAGS7_SEED_CRYPTO};
+
+        let title_id = 0x0004_0000_0012_3400;
+        let dir = tempfile::tempdir().unwrap();
+        let (cxi, seeds) = write_seed_crypto_cxi(
+            dir.path(),
+            title_id,
+            [0x11; 16],
+            NCCH_FLAGS7_NOCRYPTO | NCCH_FLAGS7_SEED_CRYPTO,
+        );
+
+        let info = read_info(&cxi, &seeds).unwrap();
+        assert!(info.seed_crypto);
+        assert_eq!(info.seed_found, Some(true));
+        assert_eq!(
+            english_title(&info),
+            Some(("Seeded".to_string(), "Author".to_string()))
+        );
+        assert!(info.icon.is_some());
+    }
+
+    /// The ExeFS header and icon use the primary key under seed crypto, so
+    /// the SMDH reads with or without the seed.
+    #[cfg(feature = "embedded-keys")]
+    #[test]
+    fn encrypted_seed_crypto_ncch_reads_its_icon_with_the_primary_key() {
+        use crate::nintendo::ctr::constants::{NCCH_FLAGS7_SEED_CRYPTO, key_x};
+        use crate::nintendo::ctr::decrypt::cia::{Aes128Ctr, derive_ctr_key, get_ncch_aes_counter};
+        use crate::nintendo::ctr::decrypt::model::NcchSection;
+        use aes::cipher::{KeyIvInit, StreamCipher};
+
+        let title_id = 0x0004_0000_0012_3400;
+        let dir = tempfile::tempdir().unwrap();
+        let (cxi, seeds) =
+            write_seed_crypto_cxi(dir.path(), title_id, [0x11; 16], NCCH_FLAGS7_SEED_CRYPTO);
+        let mut ncch = std::fs::read(&cxi).unwrap();
+        let header = NcchHeader::read(&mut Cursor::new(&ncch)).unwrap();
+        let key = derive_ctr_key(
+            key_x(0).unwrap(),
+            u128::from_be_bytes(header.signature[..16].try_into().unwrap()),
+        )
+        .unwrap();
+        Aes128Ctr::new_from_slices(&key, &get_ncch_aes_counter(&header, NcchSection::ExeFS))
+            .unwrap()
+            .apply_keystream(&mut ncch[0xA00..]);
+        std::fs::write(&cxi, ncch).unwrap();
+
+        for seeds in [seeds, SeedSource::default()] {
+            let info = read_info(&cxi, &seeds).unwrap();
+            assert!(info.ncch_encrypted);
+            assert_eq!(
+                english_title(&info),
+                Some(("Seeded".to_string(), "Author".to_string()))
+            );
+        }
+    }
+
     /// Builds a minimal 3DSX file with an extended header and an embedded
     /// SMDH placed right after the header.
     fn build_minimal_3dsx_with_smdh(smdh: &[u8]) -> Vec<u8> {
