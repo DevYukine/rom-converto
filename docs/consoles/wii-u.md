@@ -125,6 +125,8 @@ A split `.wud` set must be complete. `wup to-wux` reads the `game_part1.wud` par
 
 `info` on a NUS or CDN folder reads the TMD, then decrypts `meta/meta.xml` and `code/app.xml` for the names and the OS and SDK versions. If either file cannot be read, `info` still shows the TMD fields and adds a warning that names the file.
 
+`wup info` fails on a folder whose TMD belongs to a Wii or 3DS title, and the error names that console.
+
 A loadiine folder has no TMD, so `info` leaves out the group ID, access rights and content rows for it.
 
 ## Command reference

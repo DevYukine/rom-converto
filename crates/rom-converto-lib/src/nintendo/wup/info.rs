@@ -2,6 +2,7 @@
 //! loadiine directories, `.wua` archives, and `.wud` / `.wux` disc images.
 
 use crate::info::{ContentKind, Image, MultilingualString};
+use crate::nintendo::tmd::{Platform, tmd_platform};
 use crate::nintendo::wup::app_xml::AppXml;
 use crate::nintendo::wup::disc::compress::{
     build_partition_plan, content_partitions_with_index, find_matching_title, parse_si_titles,
@@ -18,6 +19,7 @@ use crate::nintendo::wup::meta_image::decode_meta_tga;
 use crate::nintendo::wup::meta_source::{DirSource, MetaSource, WuaSource};
 use crate::nintendo::wup::meta_xml::MetaXml;
 use crate::nintendo::wup::models::WupTmd;
+use crate::nintendo::wup::nus::layout::{file_names, pick_nus_names};
 use crate::nintendo::wup::nus::source::NusSource;
 use crate::nintendo::wup::wua::ZArchiveReader;
 use anyhow::{Context, Result, anyhow};
@@ -168,8 +170,9 @@ pub struct WupMetaInfo {
 /// image is decrypted with the key `key` resolves.
 ///
 /// # Errors
-/// Returns an error for an unsupported file extension, or one
-/// propagated from the chosen source-specific reader.
+/// Returns an error for an unsupported file extension, a folder whose TMD
+/// belongs to the Wii or the 3DS, or one propagated from the chosen
+/// source-specific reader.
 pub fn read_info(path: &Path, key: &DiscKeySource) -> Result<WupInfo> {
     if path.is_file() {
         let ext = path
@@ -190,7 +193,29 @@ pub fn read_info(path: &Path, key: &DiscKeySource) -> Result<WupInfo> {
     if let Some(loadiine) = detect_loadiine_from_source(&mut src)? {
         return read_loadiine(&mut src, loadiine, "loadiine");
     }
+    reject_other_console_tmd(path)?;
     read_nus(path)
+}
+
+/// Rejects a folder whose TMD names a Wii or 3DS title, which the NUS
+/// reader would otherwise misread as a Wii U one. A TMD that cannot be
+/// read is left to the NUS reader to report.
+fn reject_other_console_tmd(dir: &Path) -> Result<()> {
+    let Some(tmd) = file_names(dir)
+        .ok()
+        .and_then(|names| pick_nus_names(&names).map(|nus| dir.join(nus.tmd)))
+    else {
+        return Ok(());
+    };
+    let (console, title_id) = match tmd_platform(&tmd) {
+        Ok(Some((Platform::Ctr, title_id, _))) => ("3DS", title_id),
+        Ok(Some((Platform::Rvl, title_id, _))) => ("Wii", title_id),
+        _ => return Ok(()),
+    };
+    Err(anyhow!(
+        "wup info: {} holds a {console} title ({title_id:016X}), not a Wii U title",
+        dir.display()
+    ))
 }
 
 /// Read title metadata directly from a WUD/WUX disc image. Resolves the
@@ -1038,5 +1063,34 @@ mod tests {
 
         let info = read_info(&wud, &DiscKeySource::new(&wud, &wud, None)).expect("read wud");
         assert!(info.wux.is_none());
+    }
+
+    // The fixtures encrypt their tickets under the embedded common keys.
+    #[cfg(feature = "embedded-keys")]
+    #[test]
+    fn wii_and_3ds_cdn_folders_never_read_as_wii_u() {
+        use crate::info::{InfoOptions, InfoResult};
+        use crate::nintendo::ctr::test_fixtures::write_encrypted_cdn_title;
+        use crate::nintendo::rvl::test_fixtures::{WiiTicketMode, write_wii_cdn_title};
+
+        let dir = tempfile::tempdir().unwrap();
+        let wii = dir.path().join("wii");
+        write_wii_cdn_title(&wii, 0x0001_0001_5241_4241, WiiTicketMode::Ticket);
+        let ctr = dir.path().join("ctr");
+        write_encrypted_cdn_title(&ctr, 0x0004_0000_0012_3400, 0, true);
+
+        for (folder, console) in [(&wii, "Wii"), (&ctr, "3DS")] {
+            let err = read_info(folder, &DiscKeySource::default()).unwrap_err();
+            assert!(
+                err.to_string()
+                    .contains(&format!("holds a {console} title")),
+                "{err}"
+            );
+            let result = crate::info::read_info(folder, &InfoOptions::default());
+            assert!(
+                !matches!(result, Ok(InfoResult::Wup(_))),
+                "{console}: {result:?}"
+            );
+        }
     }
 }
