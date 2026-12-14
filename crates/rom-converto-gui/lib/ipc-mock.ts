@@ -387,6 +387,7 @@ const WUP_INFO = {
 		age_ratings: {},
 	},
 	disc_partitions: [],
+	warnings: [],
 	display: { title: "Sample Wii U Title", publisher: "Sample Publisher", description: null, icon: null, background: null },
 };
 

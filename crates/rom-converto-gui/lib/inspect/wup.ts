@@ -50,8 +50,12 @@ export const wup: KindModule<"wup"> = {
 			if (meta.save_size) add(rom, "Save size", formatBytes(meta.save_size));
 		}
 		add(rom, "SDK version", info.sdk_version);
-		add(rom, "Access rights", `0x${hex(info.access_rights, 8)}`);
-		add(rom, "Group ID", `0x${hex(info.group_id, 4)}`);
+		// Only a TMD carries these fields, and a TMD lists at least one content.
+		if (info.content_count > 0) {
+			add(rom, "Access rights", `0x${hex(info.access_rights, 8)}`);
+			add(rom, "Group ID", `0x${hex(info.group_id, 4)}`);
+		}
+		for (const warning of info.warnings) add(rom, "Warning", warning);
 		if (meta) {
 			if (meta.app_size) add(rom, "App size", formatBytes(meta.app_size));
 			add(

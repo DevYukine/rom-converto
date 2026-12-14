@@ -492,8 +492,38 @@ describe("buildInspectView wup", () => {
 			group_id: 0,
 			total_content_size: 0,
 			content_count: 0,
+			warnings: [],
 		});
 		expect(row(v.rom, "Encryption")).toBe("encrypted");
+	});
+
+	it("shows the TMD fields only with a TMD, and each warning", () => {
+		const base = {
+			kind: "wup" as const,
+			title_id_hex: "0005000010101010",
+			title_type: "Game",
+			title_version: 0,
+			meta: null,
+			disc_partitions: [],
+			bundled_titles: [],
+			access_rights: 0,
+			group_id: 0x1234,
+			total_content_size: 0,
+			warnings: [],
+		};
+		const loadiine = view({ ...base, source_kind: "loadiine", content_count: 0 });
+		expect(row(loadiine.rom, "Group ID")).toBeUndefined();
+		expect(row(loadiine.rom, "Access rights")).toBeUndefined();
+
+		const nus = view({
+			...base,
+			source_kind: "nus",
+			content_count: 2,
+			warnings: ["meta/meta.xml: parse fst: bad magic"],
+		});
+		expect(row(nus.rom, "Group ID")).toBe("0x1234");
+		expect(row(nus.rom, "Access rights")).toBe("0x00000000");
+		expect(row(nus.rom, "Warning")).toBe("meta/meta.xml: parse fst: bad magic");
 	});
 
 	it("names bundled titles that carry a meta.xml", () => {
@@ -513,6 +543,7 @@ describe("buildInspectView wup", () => {
 			group_id: 0,
 			total_content_size: 0,
 			content_count: 0,
+			warnings: [],
 		});
 		expect(v.innerFiles).toEqual([
 			{ name: "Game · Test Game", detail: "0005000010101010 · v0" },

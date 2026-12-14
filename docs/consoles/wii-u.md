@@ -111,13 +111,19 @@ On the **Bundle to WUA** page, you can set a disc key file for each `.wud` or `.
 
 WUA is the Wii U archive used by Cemu. One archive can hold the base game, update and DLC. It does not replace a disc image. Give `wup compress` only a loadiine folder, a NUS folder, or a `.wud`/`.wux` disc image.
 
-`info` on a `.wua` shows the base game when the archive holds one, else the first title. It also reads an archive that holds only an update or DLC. Such a title often has no `meta/meta.xml`, so `info` takes its title ID and version from `code/app.xml`, and the TMD fields from `code/title.tmd` when present. Every bundled title is listed with its version, and with its name when it has a `meta.xml`.
+`info` on a `.wua` shows the base game when the archive holds one, else the first title. It also reads an archive that holds only an update or DLC. Such a title often has no `meta/meta.xml`, so `info` takes its title ID and version from `code/app.xml`, and the TMD fields from `code/title.tmd` when present. A `title.tmd` that cannot be read adds a warning instead of failing the read. Every bundled title is listed with its version. The first 16 also show their name when they have a `meta.xml`.
 
 ### WUX
 
 WUX is a lossless container for Wii U disc images. It stores each 32 KiB sector once and points repeated sectors at the first copy. `wup to-wud` restores a plain `.wud`, and WUX to WUD to WUX reproduces the original file.
 
 A split `.wud` set must be complete. `wup to-wux` reads the `game_part1.wud` part and skips the continuation parts.
+
+### NUS and loadiine
+
+`info` on a NUS or CDN folder reads the TMD, then decrypts `meta/meta.xml` and `code/app.xml` for the names and the OS and SDK versions. If either file cannot be read, `info` still shows the TMD fields and adds a warning that names the file.
+
+A loadiine folder has no TMD, so `info` leaves out the group ID, access rights and content rows for it.
 
 ## Command reference
 

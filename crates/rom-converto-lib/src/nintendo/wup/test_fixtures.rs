@@ -22,6 +22,8 @@ use cbc::Encryptor;
 use sha1::{Digest, Sha1};
 
 pub(crate) const TEST_TITLE_VERSION: u16 = 32;
+pub(crate) const TEST_OS_VERSION: u64 = 0x0005_0010_1000_400A;
+pub(crate) const TEST_SDK_VERSION: u32 = 21204;
 
 /// The title key a ticket carries for [`WupTicketMode::Ticket`].
 #[cfg(feature = "embedded-keys")]
@@ -105,7 +107,8 @@ pub(crate) fn write_wup_cdn_title(
 
     let plaintext: Vec<u8> = (0u8..32).collect();
     let app_xml = format!(
-        "<app><title_id>{title_id:016X}</title_id><title_version>{TEST_TITLE_VERSION:04X}</title_version></app>"
+        "<app><title_id>{title_id:016X}</title_id><title_version>{TEST_TITLE_VERSION:04X}</title_version>\
+         <os_version>{TEST_OS_VERSION:016X}</os_version><sdk_version>{TEST_SDK_VERSION}</sdk_version></app>"
     );
     // Every file lives in content 1, each at a 0x40-aligned offset.
     let files: [(&str, &[u8]); 4] = [

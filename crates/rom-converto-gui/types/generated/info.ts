@@ -1396,7 +1396,13 @@ background: Image | null,
  * All partitions from the disc's partition table. Empty for
  * `.wua`/NUS/loadiine inputs, which have no disc TOC to read.
  */
-disc_partitions: Array<WupDiscPartition>, };
+disc_partitions: Array<WupDiscPartition>, 
+/**
+ * Metadata files of a NUS title, or the `code/title.tmd` of a `.wua`
+ * title, that could not be read or parsed, each with its error. The
+ * other fields are still filled.
+ */
+warnings: Array<string>, };
 
 /**
  * Fields parsed from `meta/meta.xml`, plus a maker name resolved

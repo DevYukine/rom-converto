@@ -60,6 +60,11 @@ pub struct WupInfo {
     /// `.wua`/NUS/loadiine inputs, which have no disc TOC to read.
     #[serde(default)]
     pub disc_partitions: Vec<WupDiscPartition>,
+    /// Metadata files of a NUS title, or the `code/title.tmd` of a `.wua`
+    /// title, that could not be read or parsed, each with its error. The
+    /// other fields are still filled.
+    #[serde(default)]
+    pub warnings: Vec<String>,
 }
 
 /// One entry from a Wii U disc's partition table (TOC), as surfaced
@@ -300,12 +305,25 @@ fn read_wua(path: &Path) -> Result<WupInfo> {
         title_version: app.title_version,
     };
     let mut info = read_loadiine(&mut src, loadiine, &source_kind)?;
-    if let Some(bytes) = src.read("code/title.tmd")? {
-        let tmd = WupTmd::parse(&bytes).context("wup info: parse code/title.tmd")?;
-        info.group_id = tmd.group_id;
-        info.access_rights = tmd.access_rights;
-        info.content_count = tmd.contents.len();
-        info.total_content_size = tmd.contents.iter().map(|c| c.size).sum();
+    // The TMD only adds fields, so one that cannot be read is reported
+    // next to the app.xml fields instead of failing the read.
+    match src.read("code/title.tmd").and_then(|bytes| {
+        bytes
+            .map(|b| WupTmd::parse(&b).map_err(Into::into))
+            .transpose()
+    }) {
+        Ok(Some(tmd)) => {
+            info.group_id = tmd.group_id;
+            info.access_rights = tmd.access_rights;
+            info.content_count = tmd.contents.len();
+            // The sizes are the archive's word, so the sum saturates.
+            info.total_content_size = tmd
+                .contents
+                .iter()
+                .fold(0u64, |sum, c| sum.saturating_add(c.size));
+        }
+        Ok(None) => {}
+        Err(e) => info.warnings.push(format!("code/title.tmd: {e:#}")),
     }
     info.update_version = bundled
         .iter()
@@ -423,6 +441,7 @@ fn read_loadiine(
         image,
         background,
         disc_partitions: Vec::new(),
+        warnings: Vec::new(),
     })
 }
 
@@ -477,19 +496,34 @@ fn read_nus(dir: &Path) -> Result<WupInfo> {
     let group_id = src.tmd().group_id;
     let access_rights = src.tmd().access_rights;
     let content_count = src.tmd().contents.len();
-    let total_content_size: u64 = src.tmd().contents.iter().map(|c| c.size).sum();
+    // The sizes are the TMD's word, so the sum saturates.
+    let total_content_size = src
+        .tmd()
+        .contents
+        .iter()
+        .fold(0u64, |sum, c| sum.saturating_add(c.size));
 
-    let meta = match src.read("meta/meta.xml") {
-        Ok(Some(bytes)) => match MetaXml::from_bytes(&bytes) {
-            Ok(parsed) => Some(meta_info_from_parsed(parsed)),
-            Err(e) => {
-                log::warn!("wup info: parse meta/meta.xml failed: {}", e);
-                None
-            }
-        },
-        Ok(None) => None,
+    // The TMD fields stand on their own, so a metadata file that fails to
+    // decrypt or parse is reported next to them instead of failing the read.
+    let mut warnings = Vec::new();
+    let meta = match src
+        .read("meta/meta.xml")
+        .and_then(|bytes| bytes.map(|b| MetaXml::from_bytes(&b)).transpose())
+    {
+        Ok(meta) => meta.map(meta_info_from_parsed),
         Err(e) => {
-            log::warn!("wup info: read meta/meta.xml from NUS failed: {}", e);
+            warnings.push(format!("meta/meta.xml: {e:#}"));
+            None
+        }
+    };
+    let app = match src.read("code/app.xml").and_then(|bytes| {
+        bytes
+            .map(|b| AppXml::from_bytes(&b, Path::new("code/app.xml")).map_err(Into::into))
+            .transpose()
+    }) {
+        Ok(app) => app,
+        Err(e) => {
+            warnings.push(format!("code/app.xml: {e:#}"));
             None
         }
     };
@@ -507,8 +541,8 @@ fn read_nus(dir: &Path) -> Result<WupInfo> {
         access_rights,
         content_count,
         total_content_size,
-        os_version: None,
-        sdk_version: None,
+        os_version: app.as_ref().and_then(|a| a.os_version),
+        sdk_version: app.as_ref().and_then(|a| a.sdk_version),
         meta,
         source_kind: "nus".to_string(),
         bundled_titles: Vec::new(),
@@ -516,6 +550,7 @@ fn read_nus(dir: &Path) -> Result<WupInfo> {
         image,
         background,
         disc_partitions: Vec::new(),
+        warnings,
     })
 }
 
@@ -808,5 +843,137 @@ mod tests {
             "{listed:?}"
         );
         assert!(listed.contains(&(update_id, 48, None)), "{listed:?}");
+    }
+
+    #[test]
+    fn read_wua_reports_an_unreadable_title_tmd_and_keeps_app_xml() {
+        let dir = tempfile::tempdir().unwrap();
+        let title_id = 0x0005_000E_1010_2000u64;
+        let folder = format!("{title_id:016x}_v32");
+        let wua = dir.path().join("update.wua");
+        write_wua(
+            &wua,
+            &[
+                (
+                    format!("{folder}/code/app.xml"),
+                    app_xml(title_id, 32).into_bytes(),
+                ),
+                (format!("{folder}/code/title.tmd"), vec![0u8; 16]),
+            ],
+        );
+
+        let info = read_info(&wua, &DiscKeySource::default()).expect("read wua");
+        assert_eq!(info.title_id, title_id);
+        assert_eq!(info.title_version, 32);
+        assert_eq!(info.content_count, 0);
+        assert_eq!(info.warnings.len(), 1, "{:?}", info.warnings);
+        assert!(info.warnings[0].starts_with("code/title.tmd"));
+    }
+
+    #[test]
+    fn read_wua_saturates_the_content_sizes_of_its_title_tmd() {
+        use crate::nintendo::wup::models::tmd::{WUP_TMD_CONTENT_ENTRY_SIZE, WUP_TMD_HEADER_SIZE};
+
+        let dir = tempfile::tempdir().unwrap();
+        let title_id = 0x0005_000E_1010_2000u64;
+        let folder = format!("{title_id:016x}_v32");
+        let mut tmd = vec![0u8; WUP_TMD_HEADER_SIZE + 2 * WUP_TMD_CONTENT_ENTRY_SIZE];
+        tmd[0x18C..0x194].copy_from_slice(&title_id.to_be_bytes());
+        tmd[0x1DE..0x1E0].copy_from_slice(&2u16.to_be_bytes());
+        for i in 0..2 {
+            let at = WUP_TMD_HEADER_SIZE + i * WUP_TMD_CONTENT_ENTRY_SIZE + 8;
+            tmd[at..at + 8].copy_from_slice(&(u64::MAX - 1).to_be_bytes());
+        }
+        let wua = dir.path().join("update.wua");
+        write_wua(
+            &wua,
+            &[
+                (
+                    format!("{folder}/code/app.xml"),
+                    app_xml(title_id, 32).into_bytes(),
+                ),
+                (format!("{folder}/code/title.tmd"), tmd),
+            ],
+        );
+
+        let info = read_info(&wua, &DiscKeySource::default()).expect("read wua");
+        assert_eq!(info.content_count, 2);
+        assert_eq!(info.total_content_size, u64::MAX);
+    }
+
+    #[test]
+    fn read_wua_names_only_the_first_bundled_titles() {
+        let dir = tempfile::tempdir().unwrap();
+        let meta = b"<menu><longname_en>Test Game</longname_en></menu>".to_vec();
+        let mut files = Vec::new();
+        for i in 0..=MAX_NAMED_BUNDLED_TITLES as u64 {
+            let title_id = 0x0005_000C_1010_2000 + i;
+            let folder = format!("{title_id:016x}_v0");
+            files.push((
+                format!("{folder}/code/app.xml"),
+                app_xml(title_id, 0).into_bytes(),
+            ));
+            files.push((format!("{folder}/meta/meta.xml"), meta.clone()));
+        }
+        let wua = dir.path().join("dlc.wua");
+        write_wua(&wua, &files);
+
+        let info = read_info(&wua, &DiscKeySource::default()).expect("read wua");
+        assert_eq!(info.bundled_titles.len(), MAX_NAMED_BUNDLED_TITLES + 1);
+        let named = info
+            .bundled_titles
+            .iter()
+            .filter(|t| t.name.is_some())
+            .count();
+        assert_eq!(named, MAX_NAMED_BUNDLED_TITLES);
+    }
+
+    // The fixture's ticket is encrypted under the embedded common key.
+    #[cfg(feature = "embedded-keys")]
+    #[test]
+    fn read_nus_reads_app_xml_like_its_decrypted_folder() {
+        use crate::nintendo::wup::nus::decrypt::decrypt_nus_title;
+        use crate::nintendo::wup::test_fixtures::{
+            TEST_OS_VERSION, TEST_SDK_VERSION, WupTicketMode, write_wup_cdn_title,
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let nus = dir.path().join("nus");
+        write_wup_cdn_title(&nus, 0x0005_0000_1010_2000, WupTicketMode::Ticket, false);
+        let loadiine = dir.path().join("loadiine");
+        decrypt_nus_title(&nus, &loadiine, &crate::util::NoProgress).expect("decrypt");
+
+        let key = DiscKeySource::default();
+        let from_nus = read_info(&nus, &key).expect("read nus");
+        let from_loadiine = read_info(&loadiine, &key).expect("read loadiine");
+        assert_eq!(from_nus.os_version, Some(TEST_OS_VERSION));
+        assert_eq!(from_nus.sdk_version, Some(TEST_SDK_VERSION));
+        assert_eq!(from_nus.os_version, from_loadiine.os_version);
+        assert_eq!(from_nus.sdk_version, from_loadiine.sdk_version);
+        assert!(from_nus.warnings.is_empty(), "{:?}", from_nus.warnings);
+    }
+
+    // Opening a ticketless title derives its key from the embedded common key.
+    #[cfg(feature = "embedded-keys")]
+    #[test]
+    fn read_nus_reports_unreadable_metadata_and_keeps_the_tmd_fields() {
+        use crate::nintendo::wup::test_fixtures::{WupTicketMode, write_wup_cdn_title};
+
+        let dir = tempfile::tempdir().unwrap();
+        // The contents are under a key the derived title key does not match.
+        write_wup_cdn_title(
+            dir.path(),
+            0x0005_0000_1010_2000,
+            WupTicketMode::NoTicketOtherKey,
+            false,
+        );
+
+        let info = read_info(dir.path(), &DiscKeySource::default()).expect("read nus");
+        assert_eq!(info.title_id, 0x0005_0000_1010_2000);
+        assert_eq!(info.content_count, 2);
+        assert!(info.meta.is_none() && info.os_version.is_none());
+        assert_eq!(info.warnings.len(), 2, "{:?}", info.warnings);
+        assert!(info.warnings[0].starts_with("meta/meta.xml"));
+        assert!(info.warnings[1].starts_with("code/app.xml"));
     }
 }

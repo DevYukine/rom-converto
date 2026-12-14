@@ -850,9 +850,10 @@ fn render_wup(info: &rom_converto_lib::info::WupInfo) -> String {
     {
         t.push("Region", meta.region_names.join(", "));
     }
-    t.push("Group ID", format!("0x{:04X}", info.group_id));
-    t.push("Access rights", format!("0x{:08X}", info.access_rights));
+    // Only a TMD carries these fields, and a TMD lists at least one content.
     if info.content_count > 0 {
+        t.push("Group ID", format!("0x{:04X}", info.group_id));
+        t.push("Access rights", format!("0x{:08X}", info.access_rights));
         t.push("Content count", format!("{}", info.content_count));
         t.push(
             "Total content size",
@@ -864,6 +865,9 @@ fn render_wup(info: &rom_converto_lib::info::WupInfo) -> String {
     }
     if let Some(sdk) = info.sdk_version {
         t.push("SDK version", format!("{}", sdk));
+    }
+    for warning in &info.warnings {
+        t.push("Warning", warning.clone());
     }
     order_rom(&mut t);
 
@@ -3556,6 +3560,29 @@ mod tests {
         };
         let out = render_wup(&info);
         assert!(has_field(&out, "Encryption", "encrypted"));
+    }
+
+    #[test]
+    fn render_wup_shows_tmd_fields_only_with_a_tmd() {
+        let loadiine = rom_converto_lib::info::WupInfo {
+            source_kind: "loadiine".to_string(),
+            ..Default::default()
+        };
+        let out = render_wup(&loadiine);
+        assert!(!out.contains("Group ID:"), "{out}");
+        assert!(!out.contains("Access rights:"), "{out}");
+
+        let nus = rom_converto_lib::info::WupInfo {
+            source_kind: "nus".to_string(),
+            group_id: 0x1234,
+            content_count: 2,
+            warnings: vec!["meta/meta.xml: parse fst: bad magic".to_string()],
+            ..Default::default()
+        };
+        let out = render_wup(&nus);
+        assert!(has_field(&out, "Group ID", "0x1234"), "{out}");
+        assert!(has_field(&out, "Access rights", "0x00000000"), "{out}");
+        assert!(has_field(&out, "Warning", "meta/meta.xml"), "{out}");
     }
 
     #[test]
