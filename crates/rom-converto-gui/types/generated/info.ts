@@ -8,7 +8,12 @@ export type A78Info = { version: number, title: string, cart_size: number, cart_
 /**
  * Fields of the GBA cartridge header, with the complement check recomputed.
  */
-export type AgbInfo = { title: string, game_code: string, region: string | null, maker_code: string, version: number, header_checksum: number, computed_header_checksum: number, header_checksum_valid: boolean, logo_valid: boolean, };
+export type AgbInfo = { title: string, game_code: string, region: string | null, maker_code: string, version: number, header_checksum: number, computed_header_checksum: number, header_checksum_valid: boolean, logo_valid: boolean, 
+/**
+ * Save type named by the first save library ID in the ROM. `None`
+ * when the ROM carries none or only the header was read.
+ */
+save_type: string | null, };
 
 /**
  * One entry from the NACP `rating_age` table, decoded to a named rating
@@ -1364,7 +1369,17 @@ export type SaturnInfo = { sector_size: number, hardware_id: string, maker_id: s
  * Fields of the SNES internal header, plus the checksum recomputed over
  * the ROM body.
  */
-export type ShvcInfo = { mapping: string, copier_header: boolean, header_offset: number, title: string, map_mode: number, fastrom: boolean, chipset: number, coprocessor: string | null, rom_size_kb: number, sram_size_kb: number, country: number, region: string | null, licensee: number, version: number, checksum: number, checksum_complement: number, computed_checksum: number, checksum_valid: boolean, };
+export type ShvcInfo = { mapping: string, copier_header: boolean, header_offset: number, title: string, map_mode: number, fastrom: boolean, chipset: number, coprocessor: string | null, rom_size_kb: number, sram_size_kb: number, country: number, region: string | null, licensee: number, version: number, checksum: number, checksum_complement: number, computed_checksum: number, checksum_valid: boolean, 
+/**
+ * Maker code from the extended header, present when the licensee
+ * byte is 0x33.
+ */
+maker_code: string | null, 
+/**
+ * Game code from the extended header, present when the licensee byte
+ * is 0x33.
+ */
+game_code: string | null, };
 
 /**
  * Fields of the Sega 8-bit cartridge header, with the checksum recomputed

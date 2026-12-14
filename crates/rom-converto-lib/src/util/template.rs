@@ -2019,6 +2019,7 @@ mod tests {
             computed_header_checksum: 0,
             header_checksum_valid: true,
             logo_valid: true,
+            save_type: None,
         };
         assert_eq!(
             meta(retro(RetroDetails::Gba(gba))),

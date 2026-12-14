@@ -11,6 +11,7 @@ use std::io::{Read, Seek, SeekFrom};
 
 const HEADER_LEN: usize = 32;
 const COPIER_HEADER_LEN: usize = 512;
+const EXTENDED_LEN: u64 = 0x10;
 
 /// Candidate header locations, as (mapping name, offset in the ROM body).
 const CANDIDATES: [(&str, usize); 3] =
@@ -44,6 +45,14 @@ pub struct ShvcInfo {
     pub checksum_complement: u16,
     pub computed_checksum: u16,
     pub checksum_valid: bool,
+    /// Maker code from the extended header, present when the licensee
+    /// byte is 0x33.
+    #[serde(default)]
+    pub maker_code: Option<String>,
+    /// Game code from the extended header, present when the licensee byte
+    /// is 0x33.
+    #[serde(default)]
+    pub game_code: Option<String>,
 }
 
 /// Locates and parses the SNES internal header, probing each candidate
@@ -80,13 +89,21 @@ pub fn parse_reader(reader: &mut (impl Read + Seek), file_len: u64) -> Result<Sh
         return Err(anyhow!("shvc: no plausible internal header found"));
     };
 
-    let chipset_subtype = if header[0x1A] == 0x33 && at > 0 {
-        let mut subtype = [0];
-        reader.seek(SeekFrom::Start(at - 1))?;
-        reader.read_exact(&mut subtype)?;
-        Some(subtype[0])
+    // Licensee 0x33 puts the extended header in the 16 bytes before the
+    // internal header: maker code, game code, and last the chipset subtype.
+    let extended = if header[0x1A] == 0x33 && at >= EXTENDED_LEN {
+        let mut extended = [0; EXTENDED_LEN as usize];
+        reader.seek(SeekFrom::Start(at - EXTENDED_LEN))?;
+        reader.read_exact(&mut extended)?;
+        Some(extended)
     } else {
         None
+    };
+    let chipset_subtype = extended.map(|e| e[0x0F]);
+    let extended_field = |range: std::ops::Range<usize>| {
+        extended
+            .map(|e| ascii_trim(&e[range]))
+            .filter(|s| !s.is_empty())
     };
     let body_start = if copier_header {
         COPIER_HEADER_LEN as u64
@@ -123,6 +140,8 @@ pub fn parse_reader(reader: &mut (impl Read + Seek), file_len: u64) -> Result<Sh
         checksum_complement,
         computed_checksum,
         checksum_valid: checksum == computed_checksum,
+        maker_code: extended_field(0..2),
+        game_code: extended_field(2..6),
     })
 }
 
@@ -288,6 +307,22 @@ pub(crate) mod tests {
         assert!(info.fastrom);
         assert_eq!(info.coprocessor.as_deref(), Some("SuperFX"));
         assert!(info.checksum_valid);
+    }
+
+    #[test]
+    fn reads_extended_header_when_licensee_is_0x33() {
+        let mut rom = fixture(0x10000, 0xFFC0, 0x31, 0xF5);
+        rom[0xFFB0..0xFFB6].copy_from_slice(b"01ARWE");
+        rom[0xFFBF] = 0x10;
+        let info = parse_reader(&mut std::io::Cursor::new(&rom), rom.len() as u64).unwrap();
+        assert_eq!(info.maker_code.as_deref(), Some("01"));
+        assert_eq!(info.game_code.as_deref(), Some("ARWE"));
+        assert_eq!(info.coprocessor.as_deref(), Some("CX4"));
+
+        rom[0xFFC0 + 0x1A] = 0x01;
+        let info = parse_reader(&mut std::io::Cursor::new(&rom), rom.len() as u64).unwrap();
+        assert_eq!(info.maker_code, None);
+        assert_eq!(info.game_code, None);
     }
 
     #[test]

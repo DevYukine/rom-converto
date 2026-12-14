@@ -80,6 +80,8 @@ const RETRO_SYSTEMS: { [S in RetroSystem]: RetroSystemDef<S> } = {
 			add(rom, "ROM size", `${d.rom_size_kb} KiB`);
 			add(rom, "SRAM size", `${d.sram_size_kb} KiB`);
 			add(rom, "Licensee", `0x${hex(d.licensee, 2)}`);
+			add(rom, "Maker", d.maker_code);
+			add(rom, "Game code", d.game_code);
 			add(rom, "Version", d.version);
 			add(rom, "Copier header", d.copier_header ? "yes" : "no");
 			crcField(rom, "Checksum", d.checksum, d.computed_checksum, d.checksum_valid, 4);
@@ -125,6 +127,7 @@ const RETRO_SYSTEMS: { [S in RetroSystem]: RetroSystemDef<S> } = {
 			add(rom, "Region", d.region);
 			add(rom, "Maker", d.maker_code);
 			add(rom, "Version", d.version);
+			add(rom, "Save type", d.save_type);
 			add(rom, "Logo valid", d.logo_valid ? "yes" : "no");
 			crcField(rom, "Header checksum", d.header_checksum, d.computed_header_checksum, d.header_checksum_valid, 2);
 		},

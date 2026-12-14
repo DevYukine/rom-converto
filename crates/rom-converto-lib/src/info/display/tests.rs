@@ -720,6 +720,7 @@ fn retro_gba_takes_header_title_and_maker_name() {
             computed_header_checksum: 0,
             header_checksum_valid: true,
             logo_valid: true,
+            save_type: None,
         }),
     });
 

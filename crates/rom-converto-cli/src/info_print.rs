@@ -2288,6 +2288,12 @@ fn retro_snes(info: &rom_converto_lib::nintendo::shvc::ShvcInfo) -> KeyValueTabl
         },
     );
     t.push("Licensee", format!("0x{:02X}", info.licensee));
+    if let Some(maker) = &info.maker_code {
+        t.push("Maker code", maker.clone());
+    }
+    if let Some(game_code) = &info.game_code {
+        t.push("Game code", game_code.clone());
+    }
     t.push("Version", format!("{}", info.version));
     push_checksum(
         &mut t,
@@ -2392,6 +2398,9 @@ fn retro_gba(info: &rom_converto_lib::nintendo::agb::AgbInfo) -> KeyValueTable {
     }
     t.push("Maker code", info.maker_code.clone());
     t.push("Version", format!("{}", info.version));
+    if let Some(save) = &info.save_type {
+        t.push("Save type", save.clone());
+    }
     t.push("Logo valid", yes_no(info.logo_valid));
     push_checksum(
         &mut t,
@@ -4645,15 +4654,51 @@ mod tests {
                 computed_header_checksum: 0x5B,
                 header_checksum_valid: false,
                 logo_valid: true,
+                save_type: Some("SRAM".to_string()),
             }),
         };
         let out = render_retro(&info);
+        assert!(has_field(&out, "Save type", "SRAM"));
         assert!(has_field(&out, "Format", "Game Boy Advance"));
         assert!(has_field(&out, "Title", "TEST GAME"));
         assert!(has_field(&out, "Checksum", "0x5A"));
         assert!(has_field(&out, "Computed checksum", "0x5B"));
         assert!(has_field(&out, "Checksum valid", "no"));
         assert!(has_field(&out, "Size", "4096"));
+    }
+
+    #[test]
+    fn render_retro_shows_the_snes_extended_header() {
+        use rom_converto_lib::info::retro::RetroDetails;
+        use rom_converto_lib::nintendo::shvc::ShvcInfo;
+
+        let out = render_retro(&rom_converto_lib::info::RetroInfo {
+            file_size: 0x10000,
+            details: RetroDetails::Snes(ShvcInfo {
+                mapping: "HiROM".to_string(),
+                copier_header: false,
+                header_offset: 0xFFC0,
+                title: "TEST".to_string(),
+                map_mode: 0x31,
+                fastrom: true,
+                chipset: 0,
+                coprocessor: None,
+                rom_size_kb: 512,
+                sram_size_kb: 0,
+                country: 1,
+                region: None,
+                licensee: 0x33,
+                version: 0,
+                checksum: 0,
+                checksum_complement: 0xFFFF,
+                computed_checksum: 0,
+                checksum_valid: true,
+                maker_code: Some("01".to_string()),
+                game_code: Some("ARWE".to_string()),
+            }),
+        });
+        assert!(has_field(&out, "Maker code", "01"), "{out}");
+        assert!(has_field(&out, "Game code", "ARWE"), "{out}");
     }
 
     #[test]

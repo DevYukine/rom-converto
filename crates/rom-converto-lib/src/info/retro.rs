@@ -122,7 +122,7 @@ pub fn read_info(path: &Path) -> Result<RetroInfo> {
         "z64" | "n64" | "v64" => {
             RetroDetails::N64(nus::parse(&read_prefix(&mut file, 0x1000, file_size)?)?)
         }
-        "gba" => RetroDetails::Gba(agb::parse(&read_prefix(&mut file, 0xC0, file_size)?)?),
+        "gba" => RetroDetails::Gba(agb::parse_reader(&mut file, file_size)?),
         "sms" => RetroDetails::MasterSystem(sms::parse_reader(&mut file, file_size)?),
         "gg" => RetroDetails::GameGear(sms::parse_reader(&mut file, file_size)?),
         "vb" => RetroDetails::VirtualBoy(vue::parse(&read_tail(&mut file, 0x220, file_size)?)?),

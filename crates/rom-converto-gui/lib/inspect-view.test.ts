@@ -695,11 +695,36 @@ describe("buildInspectView retro", () => {
 				checksum_complement: 0xedcb,
 				computed_checksum: 0x5678,
 				checksum_valid: false,
+				maker_code: "01",
+				game_code: "ARWE",
 			},
 		});
 		expect(row(v.rom, "Title")).toBe("TEST CARTRIDGE");
 		expect(row(v.rom, "System")).toBe("SNES");
 		expect(row(v.rom, "Checksum")).toBe("0x1234 (invalid, computed 0x5678)");
+		expect(row(v.rom, "Maker")).toBe("01");
+		expect(row(v.rom, "Game code")).toBe("ARWE");
+	});
+
+	it("reports the GBA save type", () => {
+		const v = view({
+			kind: "retro",
+			file_size: 0x400,
+			details: {
+				system: "gba",
+				title: "TESTROM",
+				game_code: "ATRP",
+				region: "Europe",
+				maker_code: "01",
+				version: 0,
+				header_checksum: 0,
+				computed_header_checksum: 0,
+				header_checksum_valid: true,
+				logo_valid: true,
+				save_type: "SRAM",
+			},
+		});
+		expect(row(v.rom, "Save type")).toBe("SRAM");
 	});
 
 	it("omits the Title row for systems with no header title", () => {

@@ -3,8 +3,27 @@
 use crate::util::bytes::ascii_trim;
 use anyhow::{Result, anyhow};
 use serde::{Deserialize, Serialize};
+use std::io::{Read, Seek, SeekFrom};
 
 const HEADER_END: usize = 0xC0;
+const IO_BLOCK_LEN: usize = 64 * 1024;
+
+/// The largest GBA cartridge ROM; the save type scan stops there.
+const MAX_ROM_BYTES: u64 = 32 * 1024 * 1024;
+
+/// The save library ID strings the SDK links into a ROM, with the save
+/// type each one names.
+const SAVE_TAGS: [(&[u8], &str); 6] = [
+    (b"EEPROM_V", "EEPROM"),
+    (b"SRAM_V", "SRAM"),
+    (b"SRAM_F_V", "SRAM"),
+    (b"FLASH_V", "Flash 64 KiB"),
+    (b"FLASH512_V", "Flash 64 KiB"),
+    (b"FLASH1M_V", "Flash 128 KiB"),
+];
+
+/// Bytes a tag can reach past the start of a scan block.
+const TAG_OVERLAP: usize = 9;
 
 /// The compressed Nintendo bitmap the BIOS checks, at 0x04.
 const NINTENDO_LOGO: [u8; 156] = [
@@ -34,6 +53,56 @@ pub struct AgbInfo {
     pub computed_header_checksum: u8,
     pub header_checksum_valid: bool,
     pub logo_valid: bool,
+    /// Save type named by the first save library ID in the ROM. `None`
+    /// when the ROM carries none or only the header was read.
+    #[serde(default)]
+    pub save_type: Option<String>,
+}
+
+/// Parses the GBA cartridge header and finds the save type, streaming the
+/// ROM in fixed blocks up to the largest cartridge size.
+///
+/// # Errors
+/// Fails like [`parse`], or when the file cannot be read.
+pub fn parse_reader(reader: &mut (impl Read + Seek), file_len: u64) -> Result<AgbInfo> {
+    let mut header = vec![0; file_len.min(HEADER_END as u64) as usize];
+    reader.seek(SeekFrom::Start(0))?;
+    reader.read_exact(&mut header)?;
+    let mut info = parse(&header)?;
+    reader.seek(SeekFrom::Start(0))?;
+    info.save_type = scan_save_type(reader, file_len.min(MAX_ROM_BYTES))?.map(str::to_string);
+    Ok(info)
+}
+
+/// The save type of the first save library ID within the first `len`
+/// bytes of `reader`. Each block keeps the previous block's last bytes,
+/// so a tag split across two blocks is still found.
+fn scan_save_type(reader: &mut impl Read, len: u64) -> Result<Option<&'static str>> {
+    let mut buf = vec![0; TAG_OVERLAP + IO_BLOCK_LEN];
+    let mut kept = 0;
+    let mut offset = 0;
+    while offset < len {
+        let count = (len - offset).min(IO_BLOCK_LEN as u64) as usize;
+        reader.read_exact(&mut buf[kept..kept + count])?;
+        offset += count as u64;
+        let window = &buf[..kept + count];
+        let found = (0..window.len()).find_map(|at| {
+            if !matches!(window[at], b'E' | b'S' | b'F') {
+                return None;
+            }
+            SAVE_TAGS
+                .iter()
+                .find(|(tag, _)| window[at..].starts_with(tag))
+                .map(|(_, name)| *name)
+        });
+        if found.is_some() {
+            return Ok(found);
+        }
+        let end = kept + count;
+        kept = end.min(TAG_OVERLAP);
+        buf.copy_within(end - kept..end, 0);
+    }
+    Ok(None)
 }
 
 /// Parses the GBA cartridge header at the start of `data`.
@@ -65,6 +134,7 @@ pub fn parse(data: &[u8]) -> Result<AgbInfo> {
         computed_header_checksum,
         header_checksum_valid: header_checksum == computed_header_checksum,
         logo_valid: data[0x04..0xA0] == NINTENDO_LOGO,
+        save_type: None,
     })
 }
 
@@ -113,6 +183,28 @@ pub(crate) mod tests {
         assert_eq!(info.maker_code, "01");
         assert_eq!(info.version, 3);
         assert!(info.header_checksum_valid);
+    }
+
+    #[test]
+    fn finds_the_save_type_from_the_library_id() {
+        let read = |rom: &[u8]| {
+            parse_reader(&mut std::io::Cursor::new(rom), rom.len() as u64)
+                .unwrap()
+                .save_type
+        };
+        let mut rom = fixture();
+        assert_eq!(read(&rom), None);
+
+        rom.resize(0x400, 0);
+        rom[0x200..0x20C].copy_from_slice(b"SRAM_V113\0\0\0");
+        assert_eq!(read(&rom).as_deref(), Some("SRAM"));
+
+        // A tag split across two scan blocks, and the first tag wins.
+        let mut rom = fixture();
+        rom.resize(IO_BLOCK_LEN * 2, 0);
+        rom[IO_BLOCK_LEN - 4..IO_BLOCK_LEN + 8].copy_from_slice(b"FLASH1M_V103");
+        rom[IO_BLOCK_LEN + 0x100..IO_BLOCK_LEN + 0x108].copy_from_slice(b"EEPROM_V");
+        assert_eq!(read(&rom).as_deref(), Some("Flash 128 KiB"));
     }
 
     #[test]
