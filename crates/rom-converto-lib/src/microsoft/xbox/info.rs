@@ -45,6 +45,13 @@ pub struct XisoInfo {
 /// [`XisoInfo::root_entries`].
 const MAX_ROOT_ENTRIES: usize = 64;
 
+/// [`XBOX_PROBE_BASES`], then the two extra Xbox 360 bases `xenon compress`
+/// accepts: a 360 ISO is read here too, so it must read at every base.
+const INFO_PROBE_BASES: [u64; 6] = {
+    let [trimmed, xgd2, xgd3, xgd1] = XBOX_PROBE_BASES;
+    [trimmed, xgd2, xgd3, xgd1, 0x0000_FB20, 0x0002_0600]
+};
+
 /// One entry in an XISO's root directory.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
@@ -63,7 +70,7 @@ pub struct XisoRootEntry {
 pub fn read_info(path: &Path) -> XboxResult<XisoInfo> {
     let mut file = File::open(path)?;
     let image_size = file.metadata()?.len();
-    let volume = XdvdfsVolume::probe(&mut file, &XBOX_PROBE_BASES)?;
+    let volume = XdvdfsVolume::probe(&mut file, &INFO_PROBE_BASES)?;
 
     let mut file_count = 0;
     let mut dir_count = 0;
@@ -233,5 +240,20 @@ mod tests {
         assert_eq!(info.file_count, 1);
         assert_eq!(info.dir_count, 0);
         assert_eq!(info.total_file_bytes, garbage.len() as u64);
+    }
+
+    #[test]
+    fn read_info_finds_a_volume_at_an_extra_360_base() {
+        const BASE: u64 = 0xFB20;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("game.iso");
+        let mut image = vec![0u8; BASE as usize];
+        image.extend(build_iso_with_default_xbe(&build_xbe("Shifted")));
+        std::fs::write(&path, image).unwrap();
+
+        let info = read_info(&path).unwrap();
+        assert_eq!(info.base, BASE);
+        assert_eq!(info.kind, PartitionKind::X360Extra(BASE));
+        assert_eq!(info.xbe.expect("default.xbe parsed").title_name, "Shifted");
     }
 }

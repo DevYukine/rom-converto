@@ -143,7 +143,7 @@ rom-converto xbox <SUBCOMMAND> <INPUT> [OUTPUT]
 **Notes**
 
 - `convert` removes video-partition padding by rebuilding the disc layout. Output works in xemu and on modded consoles.
-- `info` prints the layout: XGD1, XGD2, XGD3, or trimmed, plus file counts and sizes.
+- `info` prints the layout: XGD1, XGD2, XGD3, trimmed, or one of the two extra Xbox 360 bases `xenon compress` accepts, plus file counts and sizes.
 - With a root `default.xbe`, `info` also prints the XBE title metadata: title ID, name, version, disc number, region, allowed media, and ratings.
 - With a root `default.xex` (a 360 XDVDFS disc routed here), `info` prints the XEX title metadata instead.
 - `--save-icon <DIR>` falls back to the XEX icon when only a `default.xex` is present.
