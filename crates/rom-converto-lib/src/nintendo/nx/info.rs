@@ -7,7 +7,7 @@
 //! useful data so the user knows what is in the file.
 
 use crate::info::Image;
-use crate::nintendo::nx::constants::NCA_HEADER_SIZE;
+use crate::nintendo::nx::constants::{NCA_HEADER_SIZE, NCA_PREFIX_SIZE};
 use crate::nintendo::nx::container::{
     ContainerKind, ContainerListing, list_container, read_xci_hfs0_offset, xci_root_partitions,
 };
@@ -21,6 +21,7 @@ use crate::nintendo::nx::models::hfs0::Hfs0;
 use crate::nintendo::nx::models::nacp::{Nacp, NacpLanguage};
 use crate::nintendo::nx::models::nca::CONTENT_TYPE_CONTROL;
 use crate::nintendo::nx::models::ticket::Ticket;
+use crate::nintendo::nx::ncz::header::read_layout;
 use crate::nintendo::nx::romfs::RomfsReader;
 use crate::nintendo::nx::walker::{NcaWalker, is_plaintext_header};
 use crate::util::pread::file_read_exact_at;
@@ -56,6 +57,13 @@ pub struct NxInfo {
     pub xci_partitions: Option<Vec<XciPartitionSummary>>,
     /// Filled by later tasks when prod.keys resolves.
     pub full: Option<NxFullInfo>,
+    /// Every NCZ entry, read from its NCZ headers alone.
+    #[serde(default)]
+    pub ncz_files: Vec<NczFileSummary>,
+    /// Container bytes as a percentage of the container with every NCZ
+    /// expanded; `None` without NCZ entries.
+    #[serde(default)]
+    pub compression_ratio: Option<f64>,
 }
 
 /// Container file format for a Switch input.
@@ -152,6 +160,22 @@ pub struct ContainerFileSummary {
     pub name: String,
     pub abs_offset: u64,
     pub size: u64,
+}
+
+/// One NCZ entry of an NSZ or XCZ.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-export", ts(export_to = "info.ts"))]
+pub struct NczFileSummary {
+    pub name: String,
+    /// `solid` (one zstd stream) or `block` (independent zstd frames).
+    pub mode: String,
+    /// Bytes per block in block mode.
+    pub block_size: Option<u64>,
+    /// Bytes the NCZ takes in the container.
+    pub stored_size: u64,
+    /// Bytes of the NCA it expands to, from its section table.
+    pub original_size: u64,
 }
 
 /// Summary of one parsed `.tik` ticket found in the container.
@@ -390,6 +414,14 @@ pub fn read_info(path: &Path, keys_path: Option<&Path>, dirs: &[PathBuf]) -> Res
         _ => NxDistribution::Digital,
     };
     let structure = classify_structure(&listing);
+    let ncz_files = read_ncz_files(path, &listing)?;
+    let compression_ratio = (!ncz_files.is_empty()).then(|| {
+        let expanded = ncz_files.iter().fold(physical_bytes, |n, f| {
+            n.saturating_sub(f.stored_size)
+                .saturating_add(f.original_size)
+        });
+        physical_bytes as f64 / expanded as f64 * 100.0
+    });
 
     Ok(NxInfo {
         container_kind,
@@ -404,7 +436,47 @@ pub fn read_info(path: &Path, keys_path: Option<&Path>, dirs: &[PathBuf]) -> Res
         is_decrypted,
         xci_partitions,
         full,
+        ncz_files,
+        compression_ratio,
     })
+}
+
+/// The NCZ entries of `listing` whose NCZ headers read. Only the section
+/// table and block header are read, never the payload.
+fn read_ncz_files(path: &Path, listing: &ContainerListing) -> Result<Vec<NczFileSummary>> {
+    let file = File::open(path).with_context(|| format!("nx info: open {}", path.display()))?;
+    let mut out = Vec::new();
+    for entry in listing.entries.iter().filter(|e| is_ncz_entry(&e.name)) {
+        let prefix = NCA_PREFIX_SIZE as u64;
+        let (Some(len), Some(start)) = (
+            entry.size.checked_sub(prefix),
+            entry.abs_offset.checked_add(prefix),
+        ) else {
+            continue;
+        };
+        let mut reader = BufReader::new(&file);
+        reader.seek(SeekFrom::Start(start))?;
+        let layout = match read_layout(&mut reader, len) {
+            Ok(layout) => layout,
+            Err(err) => {
+                log::debug!("nx info: ncz headers of {} ({err})", entry.name);
+                continue;
+            }
+        };
+        out.push(NczFileSummary {
+            name: entry.name.clone(),
+            mode: if layout.block_size.is_some() {
+                "block"
+            } else {
+                "solid"
+            }
+            .to_string(),
+            block_size: layout.block_size,
+            stored_size: entry.size,
+            original_size: layout.nca_size,
+        });
+    }
+    Ok(out)
 }
 
 fn classify_structure(listing: &ContainerListing) -> NxStructure {
@@ -1010,5 +1082,66 @@ mod tests {
         assert_eq!(control.display_version, "1.0.0");
 
         assert!(read_info(&nsp, None, &[]).unwrap().full.is_none());
+    }
+
+    #[test]
+    fn ncz_files_show_mode_block_size_and_sizes() {
+        use crate::nintendo::nx::compress::{NxCompressOptions, compress_container};
+        use crate::nintendo::nx::ncz::NczMode;
+        use crate::nintendo::nx::test_fixtures::{build_test_nsp, synthetic_keyset, titles};
+
+        let dir = tempfile::tempdir().unwrap();
+        let nsp = dir.path().join("game.nsp");
+        std::fs::write(&nsp, build_test_nsp(&titles::base_title())).unwrap();
+        let nca_sizes: std::collections::HashMap<String, u64> = list_container(&nsp)
+            .unwrap()
+            .entries
+            .into_iter()
+            .map(|e| (e.name, e.size))
+            .collect();
+
+        for (mode, block_size) in [
+            (NczMode::Solid, None),
+            (NczMode::Block { size_exp: 14 }, Some(0x4000)),
+        ] {
+            let nsz = dir.path().join("game.nsz");
+            let opts = NxCompressOptions { level: 3, mode };
+            compress_container(
+                &nsp,
+                &nsz,
+                opts,
+                &synthetic_keyset(),
+                &crate::util::NoProgress,
+                None,
+            )
+            .unwrap();
+
+            let info = read_info(&nsz, None, &[]).unwrap();
+
+            assert!(!info.ncz_files.is_empty());
+            for ncz in &info.ncz_files {
+                let nca = ncz.name.replace(".ncz", ".nca");
+                assert_eq!(
+                    Some(&ncz.original_size),
+                    nca_sizes.get(&nca),
+                    "{}",
+                    ncz.name
+                );
+                assert_eq!(ncz.block_size, block_size);
+                assert_eq!(
+                    ncz.mode,
+                    if block_size.is_some() {
+                        "block"
+                    } else {
+                        "solid"
+                    }
+                );
+                let entry = info.files.iter().find(|f| f.name == ncz.name).unwrap();
+                assert_eq!(ncz.stored_size, entry.size);
+            }
+            let ratio = info.compression_ratio.unwrap();
+            assert!(ratio > 0.0 && ratio < 100.0, "{ratio}");
+            std::fs::remove_file(&nsz).unwrap();
+        }
     }
 }

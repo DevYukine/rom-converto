@@ -605,6 +605,27 @@ export type MdInfo = { format: string, console: string, copyright: string, domes
 export type MultilingualString = { entries: Array<[LanguageCode, string]>, };
 
 /**
+ * One NCZ entry of an NSZ or XCZ.
+ */
+export type NczFileSummary = { name: string, 
+/**
+ * `solid` (one zstd stream) or `block` (independent zstd frames).
+ */
+mode: string, 
+/**
+ * Bytes per block in block mode.
+ */
+block_size: number | null, 
+/**
+ * Bytes the NCZ takes in the container.
+ */
+stored_size: number, 
+/**
+ * Bytes of the NCA it expands to, from its section table.
+ */
+original_size: number, };
+
+/**
  * Fields of the Neo Geo Pocket cartridge header. The format defines no
  * checksum.
  */
@@ -792,7 +813,16 @@ xci_partitions: Array<XciPartitionSummary> | null,
 /**
  * Filled by later tasks when prod.keys resolves.
  */
-full: NxFullInfo | null, };
+full: NxFullInfo | null, 
+/**
+ * Every NCZ entry, read from its NCZ headers alone.
+ */
+ncz_files: Array<NczFileSummary>, 
+/**
+ * Container bytes as a percentage of the container with every NCZ
+ * expanded; `None` without NCZ entries.
+ */
+compression_ratio: number | null, };
 
 /**
  * One localized title entry from the NACP, giving the display name and

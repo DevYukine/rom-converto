@@ -306,6 +306,8 @@ Verify takes `.nup` and `.nx` on **Switch**, and has a **Verify Switch 2 files**
 - `--mode solid` stores one zstd frame per NCA (default for NSP).
 - `--mode block` stores independent frames (default for XCI). `--block-size-exp` sets the block size as a power of two, from 14 to 32 (default 20, 1 MiB).
 
+`info` shows the mode, block size, stored size, and expanded size of each NCZ, and the compression ratio of the whole container. It reads only the NCZ headers, so no `prod.keys` is needed.
+
 ### Merge and split rules
 
 `nx merge` combines uncompressed NSP/XCI containers. `nx split` writes per-title NSPs. Both read their inputs from archives as well.

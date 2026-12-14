@@ -9,6 +9,7 @@ export const nx: KindModule<"nx"> = {
 		add(container, "Container", info.container_kind.toUpperCase());
 		add(container, "Compression", info.is_compressed ? "zstd" : "none");
 		add(container, "Compressed size", formatBytes(info.physical_bytes));
+		if (info.compression_ratio != null) add(container, "Ratio", `${info.compression_ratio.toFixed(1)}%`);
 		add(container, "Distribution", enumDisplayName(info.distribution));
 		add(container, "Structure", enumDisplayName(info.structure));
 		add(container, "NCAs", `${info.nca_names.length} (${info.cnmt_nca_names.length} meta)`);
@@ -67,14 +68,21 @@ export const nx: KindModule<"nx"> = {
 			);
 		}
 		if (!full) add(rom, "Keys", "Provide prod.keys to read title, icon, and content metadata");
+		const ncz = new Map(info.ncz_files.map((n) => [n.name, n]));
 		return {
 			container,
 			rom,
 			innerTitle: "NCA files",
-			innerFiles: info.files.map((f) => ({
-				name: f.name,
-				detail: f.partition ? `${formatBytes(f.size)} · ${f.partition}` : formatBytes(f.size),
-			})),
+			innerFiles: info.files.map((f) => {
+				const z = ncz.get(f.name);
+				const mode = z && (z.block_size ? `${z.mode}, ${formatBytes(z.block_size)} blocks` : z.mode);
+				return {
+					name: f.name,
+					detail: [formatBytes(f.size), z && `${mode}, ${formatBytes(z.original_size)} expanded`, f.partition]
+						.filter(Boolean)
+						.join(" · "),
+				};
+			}),
 		};
 	},
 	title: (info) =>

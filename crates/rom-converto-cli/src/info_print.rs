@@ -1146,6 +1146,9 @@ fn render_nx(info: &rom_converto_lib::info::NxInfo) -> String {
             "no"
         },
     );
+    if let Some(ratio) = info.compression_ratio {
+        c.push("Compression ratio", format!("{ratio:.2}%"));
+    }
     c.push("Distribution", info.distribution.display_name());
     c.push("Structure", info.structure.display_name());
     c.push("Physical bytes", format!("{}", info.physical_bytes));
@@ -1232,6 +1235,22 @@ fn render_nx(info: &rom_converto_lib::info::NxInfo) -> String {
             inner.push_str(&format!(
                 "  {:<10}  {:>12} bytes  id={}\n",
                 c.content_type, c.size, c.content_id
+            ));
+        }
+    }
+    if !info.ncz_files.is_empty() {
+        if !inner.is_empty() {
+            inner.push('\n');
+        }
+        inner.push_str("NCZ files:\n");
+        for n in &info.ncz_files {
+            let mode = match n.block_size {
+                Some(size) => format!("{} ({size} byte blocks)", n.mode),
+                None => n.mode.clone(),
+            };
+            inner.push_str(&format!(
+                "  {:<40}  {:<26}  {} of {} bytes\n",
+                n.name, mode, n.stored_size, n.original_size
             ));
         }
     }
@@ -3770,6 +3789,25 @@ mod tests {
             let out = render_nx(&info);
             assert!(has_field(&out, "Encryption", "decrypted (ncz sections)"));
         }
+
+        let info = rom_converto_lib::info::NxInfo {
+            container_kind: NxContainerKind::Nsz,
+            ncz_files: vec![rom_converto_lib::nintendo::nx::info::NczFileSummary {
+                name: "a.ncz".to_string(),
+                mode: "block".to_string(),
+                block_size: Some(1 << 20),
+                stored_size: 100,
+                original_size: 400,
+            }],
+            compression_ratio: Some(25.0),
+            ..Default::default()
+        };
+        let out = render_nx(&info);
+        assert!(has_field(&out, "Compression ratio", "25.00%"), "{out}");
+        assert!(
+            out.contains("block (1048576 byte blocks)") && out.contains("100 of 400 bytes"),
+            "{out}"
+        );
 
         let info = rom_converto_lib::info::NxInfo {
             container_kind: NxContainerKind::Xci,

@@ -148,6 +148,8 @@ const NX_INFO = {
 	cnmt_nca_names: ["meta.cnmt.nca"],
 	tickets: [],
 	xci_partitions: null,
+	ncz_files: [],
+	compression_ratio: null,
 	full: {
 		application_title_id: 0x0100aaaa00bbb000,
 		application_title_id_hex: "0100AAAA00BBB000",

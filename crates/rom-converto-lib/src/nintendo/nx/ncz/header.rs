@@ -6,7 +6,8 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use byteorder::{LE, ReadBytesExt, WriteBytesExt};
 
 use crate::nintendo::nx::constants::{
-    MAX_BLOCK_SIZE_EXP, MIN_BLOCK_SIZE_EXP, NCZBLOCK_MAGIC, NCZSECTN_MAGIC,
+    MAX_BLOCK_SIZE_EXP, MIN_BLOCK_SIZE_EXP, NCA_PREFIX_SIZE, NCZ_SECTION_ENTRY_SIZE,
+    NCZBLOCK_MAGIC, NCZSECTN_MAGIC,
 };
 use crate::nintendo::nx::error::{NxError, NxResult};
 use crate::util::extent_end;
@@ -189,10 +190,152 @@ pub fn read_headers<R: Read + Seek>(reader: &mut R) -> NxResult<ParsedHeaders> {
     })
 }
 
+/// The NCA size an NCZ expands to and the block size of a block-mode
+/// payload.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NczLayout {
+    /// End of the last section, at least the NCA prefix.
+    pub nca_size: u64,
+    pub block_size: Option<u64>,
+}
+
+/// Section entries [`read_layout`] reads at most. An NCZ lists one entry
+/// per encrypted range of its NCA, so real ones stay far below this.
+const MAX_LAYOUT_SECTIONS: u64 = 0x1000;
+
+/// Reads the NCZSECTN table and the NCZBLOCK header that start at the
+/// reader position, with `len` bytes of the NCZ left there. Section
+/// entries stream one at a time, so a declared count never sizes an
+/// allocation, and a table longer than `len` or than
+/// [`MAX_LAYOUT_SECTIONS`] entries is refused unread.
+///
+/// # Errors
+///
+/// [`NxError::NczBadMagic`], [`NxError::IncompleteSection`] for a table
+/// that does not fit or is too long, or a negative offset or size,
+/// [`NxError::BlockSizeOutOfRange`], and read errors.
+pub fn read_layout<R: Read>(reader: &mut R, len: u64) -> NxResult<NczLayout> {
+    let mut magic = [0u8; 8];
+    reader.read_exact(&mut magic)?;
+    if magic != NCZSECTN_MAGIC {
+        return Err(NxError::NczBadMagic(magic));
+    }
+    let count = u64::try_from(reader.read_i64::<LE>()?)
+        .ok()
+        .filter(|&count| count <= MAX_LAYOUT_SECTIONS)
+        .ok_or(NxError::IncompleteSection)?;
+    let table_end = count
+        .checked_mul(NCZ_SECTION_ENTRY_SIZE as u64)
+        .and_then(|bytes| bytes.checked_add(16))
+        .filter(|&end| end <= len)
+        .ok_or(NxError::IncompleteSection)?;
+    let mut nca_size = NCA_PREFIX_SIZE as u64;
+    let mut rest = [0u8; NCZ_SECTION_ENTRY_SIZE - 16];
+    for _ in 0..count {
+        let offset = u64::try_from(reader.read_i64::<LE>()?);
+        let size = u64::try_from(reader.read_i64::<LE>()?);
+        reader.read_exact(&mut rest)?;
+        let end = offset
+            .ok()
+            .zip(size.ok())
+            .and_then(|(offset, size)| offset.checked_add(size))
+            .ok_or(NxError::IncompleteSection)?;
+        nca_size = nca_size.max(end);
+    }
+    let mut block = [0u8; 12];
+    if len - table_end < block.len() as u64 {
+        return Ok(NczLayout {
+            nca_size,
+            block_size: None,
+        });
+    }
+    reader.read_exact(&mut block)?;
+    let block_size = if block[..8] == NCZBLOCK_MAGIC {
+        let exp = block[11];
+        if !(MIN_BLOCK_SIZE_EXP..=MAX_BLOCK_SIZE_EXP).contains(&exp) {
+            return Err(NxError::BlockSizeOutOfRange(exp));
+        }
+        Some(1u64 << exp)
+    } else {
+        None
+    };
+    Ok(NczLayout {
+        nca_size,
+        block_size,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    fn section(offset: i64, size: i64) -> NczSectionEntry {
+        NczSectionEntry {
+            offset,
+            size,
+            crypto_type: 1,
+            crypto_key: [0; 16],
+            crypto_counter: [0; 16],
+        }
+    }
+
+    #[test]
+    fn layout_reads_the_nca_size_and_block_size() {
+        let sections = [section(0x8000, 0x2000), section(0x4000, 0x4000)];
+        let mut solid = Vec::new();
+        write_nczsectn(&mut solid, &sections).unwrap();
+        solid.extend_from_slice(&[0x28, 0xB5, 0x2F, 0xFD, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let layout = read_layout(&mut Cursor::new(&solid), solid.len() as u64).unwrap();
+        assert_eq!(
+            layout,
+            NczLayout {
+                nca_size: 0xA000,
+                block_size: None
+            }
+        );
+
+        let mut block = Vec::new();
+        write_nczsectn(&mut block, &sections).unwrap();
+        write_nczblock(
+            &mut block,
+            &NczBlockInfo {
+                version: 2,
+                kind: 1,
+                block_size_exp: 16,
+                decompressed_size: 0x6000,
+                compressed_block_sizes: vec![0x100],
+            },
+        )
+        .unwrap();
+        let layout = read_layout(&mut Cursor::new(&block), block.len() as u64).unwrap();
+        assert_eq!(layout.block_size, Some(0x10000));
+        assert_eq!(layout.nca_size, 0xA000);
+    }
+
+    #[test]
+    fn layout_refuses_a_table_longer_than_the_ncz() {
+        let mut blob = Vec::new();
+        blob.extend_from_slice(&NCZSECTN_MAGIC);
+        blob.write_i64::<LE>(i64::MAX / 0x40).unwrap();
+        let err = read_layout(&mut Cursor::new(&blob), 1 << 40).unwrap_err();
+        assert!(matches!(err, NxError::IncompleteSection));
+
+        // A table that fits a multi-GB entry is still refused unread.
+        let mut long = Vec::new();
+        long.extend_from_slice(&NCZSECTN_MAGIC);
+        long.write_i64::<LE>(MAX_LAYOUT_SECTIONS as i64 + 1)
+            .unwrap();
+        let mut reader = Cursor::new(&long);
+        let err = read_layout(&mut reader, 8 << 30).unwrap_err();
+        assert!(matches!(err, NxError::IncompleteSection));
+        assert_eq!(reader.position(), 16);
+
+        let mut negative = Vec::new();
+        write_nczsectn(&mut negative, &[section(-1, 0x10)]).unwrap();
+        let err = read_layout(&mut Cursor::new(&negative), negative.len() as u64).unwrap_err();
+        assert!(matches!(err, NxError::IncompleteSection));
+    }
 
     #[test]
     fn round_trip_sectn_only() {

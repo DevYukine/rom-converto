@@ -251,6 +251,7 @@ describe("buildInspectView nx", () => {
 			cnmt_nca_names: [],
 			tickets: [],
 			xci_partitions: null,
+			ncz_files: [],
 			full: {
 				application_title_id: 0,
 				application_title_id_hex: "01ABCDEF01234801",
@@ -286,6 +287,7 @@ describe("buildInspectView nx", () => {
 			cnmt_nca_names: [],
 			tickets: [],
 			xci_partitions: null,
+			ncz_files: [],
 			full: null,
 		});
 		expect(row(v.rom, "Keys")).toBe("Provide prod.keys to read title, icon, and content metadata");
@@ -304,6 +306,7 @@ describe("buildInspectView nx", () => {
 			cnmt_nca_names: [],
 			tickets: [{ file_name: "01020304.tik", rights_id: "deadbeef", master_key_revision: 0 }],
 			xci_partitions: null,
+			ncz_files: [],
 			full: null,
 		});
 		expect(row(v.rom, "Encryption")).toBe("encrypted (titlekey)");
@@ -323,6 +326,7 @@ describe("buildInspectView nx", () => {
 			cnmt_nca_names: [],
 			tickets: [{ file_name: "01020304.tik", rights_id: "deadbeef", master_key_revision: 0 }],
 			xci_partitions: null,
+			ncz_files: [],
 			full: null,
 		});
 		expect(row(v.rom, "Encryption")).toBe("decrypted (plaintext NCAs)");
@@ -342,10 +346,33 @@ describe("buildInspectView nx", () => {
 				cnmt_nca_names: [],
 				tickets: [{ file_name: "01020304.tik", rights_id: "deadbeef", master_key_revision: 0 }],
 				xci_partitions: null,
+				ncz_files: [],
 				full: null,
 			});
 			expect(row(v.rom, "Encryption")).toBe("decrypted (ncz sections)");
 		}
+	});
+
+	it("shows the NCZ mode, block size and expanded size", () => {
+		const v = view({
+			kind: "nx",
+			container_kind: "nsz",
+			is_compressed: true,
+			distribution: "digital",
+			structure: "scene",
+			physical_bytes: 2048,
+			files: [{ partition: null, name: "a.ncz", abs_offset: 0, size: 1024 }],
+			nca_names: ["a.ncz"],
+			cnmt_nca_names: [],
+			tickets: [],
+			xci_partitions: null,
+			ncz_files: [{ name: "a.ncz", mode: "block", block_size: 1048576, stored_size: 1024, original_size: 4096 }],
+			compression_ratio: 25,
+			full: null,
+		});
+		expect(row(v.container, "Ratio")).toBe("25.0%");
+		expect(v.innerFiles[0]!.detail).toContain("block, ");
+		expect(v.innerFiles[0]!.detail).toContain(" expanded");
 	});
 });
 
