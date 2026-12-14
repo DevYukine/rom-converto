@@ -223,3 +223,41 @@ fn dat_verify_archive_without_image_is_rejected() {
         combined(&output)
     );
 }
+
+/// A 0xC0-byte GBA header: the fixed 0x96 byte at 0xB2 and a title.
+fn gba_rom() -> Vec<u8> {
+    let mut rom = vec![0u8; 0xC0];
+    rom[0xA0..0xA8].copy_from_slice(b"TESTGAME");
+    rom[0xB2] = 0x96;
+    rom
+}
+
+#[test]
+fn info_names_the_archive_member_it_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let zip = dir.path().join("games.zip");
+    let rom = gba_rom();
+    write_zip(&zip, &[("b.gba", &rom), ("a.gba", &rom)]);
+
+    let output = bin().arg("info").arg(&zip).output().unwrap();
+    let text = combined(&output);
+    assert!(output.status.success(), "{text}");
+    assert!(text.contains("Archive:"), "{text}");
+    assert!(
+        text.lines()
+            .any(|l| l.trim_start().starts_with("Member:") && l.contains("a.gba")),
+        "{text}"
+    );
+    assert!(
+        text.lines()
+            .any(|l| l.trim_start().starts_with("Matching members:") && l.contains('2')),
+        "{text}"
+    );
+
+    let output = bin().args(["info", "--json"]).arg(&zip).output().unwrap();
+    assert!(output.status.success(), "{}", combined(&output));
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(json["archive_member"]["name"], "a.gba");
+    assert_eq!(json["archive_member"]["candidates"], 2);
+    assert_eq!(json["kind"], "retro");
+}

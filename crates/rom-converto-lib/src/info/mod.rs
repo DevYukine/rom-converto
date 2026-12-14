@@ -217,6 +217,18 @@ pub struct InfoOptions {
     pub seeddb: Option<PathBuf>,
 }
 
+/// The archive member an info read picked.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-export", ts(export_to = "info.ts"))]
+pub struct ArchiveMemberInfo {
+    /// Member path as stored in the archive.
+    pub name: String,
+    /// How many members carry an extension info reads. The read one is
+    /// the first of them by name.
+    pub candidates: usize,
+}
+
 /// Reads the info of `input` the way `rom-converto info` does: a Switch
 /// firmware `.zip` is read in place, any other archive is staged to its
 /// first supported member, and the result goes through [`read_info`].
@@ -229,6 +241,19 @@ pub fn read_input_info(
     opts: &InfoOptions,
     cancel: &CancelToken,
 ) -> Result<InfoResult> {
+    read_input_info_with_member(input, opts, cancel).map(|(info, _)| info)
+}
+
+/// [`read_input_info`] that also names the archive member it read: `None`
+/// for a plain input and for an archive read without picking a member.
+///
+/// # Errors
+/// Same as [`read_input_info`].
+pub fn read_input_info_with_member(
+    input: &Path,
+    opts: &InfoOptions,
+    cancel: &CancelToken,
+) -> Result<(InfoResult, Option<ArchiveMemberInfo>)> {
     let basis = opts.basis.as_deref().unwrap_or(input);
     crate::keys::console::prepare_any(opts.keys_path.as_deref(), Some(basis))?;
     // A zip holding a game plus a stray NCA is not firmware (or cannot be
@@ -236,20 +261,34 @@ pub fn read_input_info(
     // stands only when staging finds nothing either.
     let firmware_err = if is_firmware_zip(input) {
         match firmware_info(input, opts.keys_path.as_deref(), basis, cancel) {
-            Ok(info) => return Ok(InfoResult::NxFirmware(info)),
+            Ok(info) => return Ok((InfoResult::NxFirmware(info), None)),
             Err(err) => Some(err),
         }
     } else {
         None
     };
     // `resolved` owns the staging directory: it must outlive the read.
-    let resolved = crate::util::resolve_input(input, SUPPORTED_INFO_EXTENSIONS, cancel);
+    let resolved = crate::util::probe_archive(input, SUPPORTED_INFO_EXTENSIONS, cancel).and_then(
+        |selection| {
+            let member = selection.as_ref().map(|s| ArchiveMemberInfo {
+                name: s.member_name().to_string(),
+                candidates: s.candidates(),
+            });
+            let resolved = crate::util::resolve_input_with_selection(
+                input,
+                SUPPORTED_INFO_EXTENSIONS,
+                selection,
+                cancel,
+            )?;
+            Ok((resolved, member))
+        },
+    );
     // Extracting an archive member can take long; do not read what the
     // caller already cancelled.
     if cancel.is_cancelled() {
         return Err(Cancelled.into());
     }
-    let resolved = match (resolved, firmware_err) {
+    let (resolved, member) = match (resolved, firmware_err) {
         (Ok(resolved), _) => resolved,
         (Err(_), Some(err)) => return Err(err.into()),
         (Err(err), None) => return Err(err),
@@ -258,7 +297,10 @@ pub fn read_input_info(
         basis: opts.basis.clone().or_else(|| Some(input.to_path_buf())),
         ..opts.clone()
     };
-    read_info_cancellable(resolved.path(), &opts, cancel)
+    Ok((
+        read_info_cancellable(resolved.path(), &opts, cancel)?,
+        member,
+    ))
 }
 
 /// Reads Switch firmware info with the keyset [`switch_keys`] keeps of
@@ -1511,6 +1553,35 @@ mod tests {
         };
         assert_eq!(info.platform, "Switch 2");
         assert_eq!(info.packages[0].name.as_deref(), Some("Game"));
+    }
+
+    #[test]
+    fn read_input_info_names_the_archive_member_it_read() {
+        use std::io::Write;
+
+        let dir = tempfile::tempdir().unwrap();
+        let rom = crate::nintendo::agb::tests::fixture();
+        let zip_path = dir.path().join("games.zip");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&zip_path).unwrap());
+        for name in ["roms/b.gba", "roms/a.gba", "readme.txt"] {
+            zip.start_file(name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(&rom).unwrap();
+        }
+        zip.finish().unwrap();
+
+        let opts = InfoOptions::default();
+        let (info, member) =
+            read_input_info_with_member(&zip_path, &opts, &CancelToken::new()).unwrap();
+        assert!(matches!(info, InfoResult::Retro(_)));
+        let member = member.unwrap();
+        assert_eq!(member.name, "roms/a.gba");
+        assert_eq!(member.candidates, 2);
+
+        let plain = dir.path().join("game.gba");
+        std::fs::write(&plain, &rom).unwrap();
+        let (_, member) = read_input_info_with_member(&plain, &opts, &CancelToken::new()).unwrap();
+        assert!(member.is_none());
     }
 
     #[test]

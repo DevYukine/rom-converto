@@ -4,7 +4,7 @@
 //! what the extractor can resolve (e.g. Switch CNMT/control data needs
 //! prod.keys, a Wii U disc needs its disc key).
 
-use rom_converto_lib::info::InfoResult;
+use rom_converto_lib::info::InfoOutput;
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -12,13 +12,13 @@ use std::time::SystemTime;
 
 type Key = (PathBuf, SystemTime, Option<PathBuf>, Option<PathBuf>);
 
-/// Entry cap. An `InfoResult` carries decoded icon and banner PNGs, so an
+/// Entry cap. An `InfoOutput` carries decoded icon and banner PNGs, so an
 /// unbounded map would hold every ROM the user ever inspected in memory.
 const CAPACITY: usize = 64;
 
 #[derive(Default)]
 struct Entries {
-    map: HashMap<Key, Arc<InfoResult>>,
+    map: HashMap<Key, Arc<InfoOutput>>,
     /// Insertion order, oldest first; drives eviction.
     order: VecDeque<Key>,
 }
@@ -40,11 +40,11 @@ impl InfoCache {
         ))
     }
 
-    pub fn get(&self, key: &Key) -> Option<Arc<InfoResult>> {
+    pub fn get(&self, key: &Key) -> Option<Arc<InfoOutput>> {
         self.entries.lock().ok()?.map.get(key).cloned()
     }
 
-    pub fn insert(&self, key: Key, value: Arc<InfoResult>) {
+    pub fn insert(&self, key: Key, value: Arc<InfoOutput>) {
         if let Ok(mut guard) = self.entries.lock() {
             if guard.map.insert(key.clone(), value).is_none() {
                 guard.order.push_back(key);

@@ -1,5 +1,5 @@
 use anyhow::Result;
-use rom_converto_lib::info::{DiscContent, InfoOutput, InfoResult};
+use rom_converto_lib::info::{ArchiveMemberInfo, DiscContent, InfoOutput, InfoResult};
 use rom_converto_lib::microsoft::xex::XexInfo;
 use std::fmt::Write;
 
@@ -94,13 +94,37 @@ fn format_maker(code: &str, name: Option<&str>) -> String {
 }
 
 pub fn print(result: &InfoResult, json: bool) -> Result<()> {
+    print_input(result, None, json)
+}
+
+/// [`print`] that also names the archive member the result was read from.
+pub fn print_input(
+    result: &InfoResult,
+    member: Option<&ArchiveMemberInfo>,
+    json: bool,
+) -> Result<()> {
     if json {
-        let output = InfoOutput::from(result.clone());
+        let output = InfoOutput {
+            archive_member: member.cloned().map(Box::new),
+            ..InfoOutput::from(result.clone())
+        };
         println!("{}", serde_json::to_string_pretty(&output)?);
         return Ok(());
     }
     print!("{}", render(result));
+    if let Some(member) = member {
+        print!("{}", render_archive_member(member));
+    }
     Ok(())
+}
+
+fn render_archive_member(member: &ArchiveMemberInfo) -> String {
+    let mut t = KeyValueTable::new();
+    t.push("Member", member.name.clone());
+    t.push("Matching members", format!("{}", member.candidates));
+    let mut out = String::new();
+    section(&mut out, "Archive", &t);
+    out
 }
 
 fn render(result: &InfoResult) -> String {
@@ -4699,6 +4723,17 @@ mod tests {
         });
         assert!(has_field(&out, "Maker code", "01"), "{out}");
         assert!(has_field(&out, "Game code", "ARWE"), "{out}");
+    }
+
+    #[test]
+    fn render_archive_member_names_the_member_and_its_matches() {
+        let out = render_archive_member(&ArchiveMemberInfo {
+            name: "roms/a.gba".to_string(),
+            candidates: 2,
+        });
+        assert!(out.starts_with("Archive:"), "{out}");
+        assert!(has_field(&out, "Member", "roms/a.gba"), "{out}");
+        assert!(has_field(&out, "Matching members", "2"), "{out}");
     }
 
     #[test]

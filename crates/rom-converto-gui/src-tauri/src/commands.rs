@@ -1,6 +1,6 @@
 use crate::info_cache::InfoCache;
 use crate::progress::TauriProgress;
-use rom_converto_lib::info::{InfoDisplay, InfoOptions, InfoOutput, InfoResult, read_input_info};
+use rom_converto_lib::info::{InfoDisplay, InfoOptions, InfoOutput, read_input_info_with_member};
 use rom_converto_lib::keys::console::reroute_disc_key;
 use rom_converto_lib::nintendo::nx::{find_keys_file, keys_dirs};
 use rom_converto_lib::runner::models::{ComparisonData, RunData, RunRequest, RunStatus};
@@ -329,7 +329,7 @@ pub async fn cmd_read_info(
     key: Option<PathBuf>,
 ) -> Result<String, String> {
     let cache_inner = cache.inner().clone();
-    let result = tokio::task::spawn_blocking(move || -> Result<Arc<InfoResult>, anyhow::Error> {
+    let result = tokio::task::spawn_blocking(move || -> Result<Arc<InfoOutput>, anyhow::Error> {
         // Inspect has one picker and sends it as `keys`.
         let (mut keys, mut key) = (keys, key);
         reroute_disc_key(&mut keys, &mut key);
@@ -343,8 +343,12 @@ pub async fn cmd_read_info(
             key: key.clone(),
             ..Default::default()
         };
-        let info = read_input_info(&input, &opts, &CancelToken::new())?;
-        let arc = Arc::new(info);
+        let (info, archive_member) =
+            read_input_info_with_member(&input, &opts, &CancelToken::new())?;
+        let arc = Arc::new(InfoOutput {
+            archive_member: archive_member.map(Box::new),
+            ..InfoOutput::from(info)
+        });
         if let Some(cache_key) = InfoCache::key_for(&input, keys.as_deref(), key.as_deref()) {
             cache_inner.insert(cache_key, arc.clone());
         }
@@ -353,7 +357,7 @@ pub async fn cmd_read_info(
     .await
     .map_err(err_to_string)?
     .map_err(err_to_string)?;
-    serde_json::to_string(&InfoOutput::from((*result).clone())).map_err(err_to_string)
+    serde_json::to_string(&*result).map_err(err_to_string)
 }
 
 /// The part of the posted-back info JSON that `cmd_save_icon` reads.
@@ -511,7 +515,7 @@ mod comparison_tests {
 #[cfg(test)]
 mod save_icon_tests {
     use super::*;
-    use rom_converto_lib::info::{Image, VpkInfo};
+    use rom_converto_lib::info::{Image, InfoResult, VpkInfo};
 
     fn posted_json(icon: Option<Image>) -> String {
         let info = InfoResult::Vpk(VpkInfo {

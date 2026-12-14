@@ -322,17 +322,21 @@ pub(crate) struct InfoBatchEntry {
     error: Option<String>,
 }
 
+/// Reads one `info` input, with the archive member it was read from.
 pub(crate) fn info_for_batch_entry(
     path: &Path,
     opts: &rom_converto_lib::info::InfoOptions,
     save_icon: Option<&Path>,
     cancel: &CancelToken,
-) -> Result<rom_converto_lib::info::InfoResult> {
-    let info = rom_converto_lib::info::read_input_info(path, opts, cancel)?;
+) -> Result<(
+    rom_converto_lib::info::InfoResult,
+    Option<rom_converto_lib::info::ArchiveMemberInfo>,
+)> {
+    let (info, member) = rom_converto_lib::info::read_input_info_with_member(path, opts, cancel)?;
     if let Some(dir) = save_icon {
         save_info_icon(&info, dir)?;
     }
-    Ok(info)
+    Ok((info, member))
 }
 
 /// Runs `info` over every path, printing a single JSON array with `--json`
@@ -360,10 +364,13 @@ pub(crate) fn run_info_batch(
             let path_str = path.display().to_string();
             let entry = match info_for_batch_entry(path, opts, save_icon, cancel) {
                 Err(_) if cancel.is_cancelled() => return Err(Cancelled.into()),
-                Ok(info) => InfoBatchEntry {
+                Ok((info, member)) => InfoBatchEntry {
                     path: path_str,
                     ok: true,
-                    info: Some(info.into()),
+                    info: Some(rom_converto_lib::info::InfoOutput {
+                        archive_member: member.map(Box::new),
+                        ..info.into()
+                    }),
                     error: None,
                 },
                 Err(e) => InfoBatchEntry {
@@ -385,8 +392,8 @@ pub(crate) fn run_info_batch(
             println!("==> {}", path.display());
             match info_for_batch_entry(path, opts, save_icon, cancel) {
                 Err(_) if cancel.is_cancelled() => return Err(Cancelled.into()),
-                Ok(info) => {
-                    if let Err(e) = info_print::print(&info, false) {
+                Ok((info, member)) => {
+                    if let Err(e) = info_print::print_input(&info, member.as_ref(), false) {
                         log::warn!("{}: {}", path.display(), e);
                     }
                 }

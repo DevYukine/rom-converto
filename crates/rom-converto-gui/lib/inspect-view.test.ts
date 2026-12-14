@@ -670,6 +670,24 @@ describe("buildInspectView ntr", () => {
 	});
 });
 
+describe("buildInspectView archive member", () => {
+	it("names the member read and how many matched", () => {
+		const v = buildInspectView({
+			kind: "retro",
+			file_size: 0x8000,
+			details: { system: "nes_headerless" },
+			archive_member: { name: "roms/a.nes", candidates: 2 },
+		});
+		expect(row(v.container, "Archive member")).toBe("roms/a.nes");
+		expect(row(v.container, "Matching members")).toBe("2");
+	});
+
+	it("adds no archive rows for a plain file", () => {
+		const v = view({ kind: "retro", file_size: 0x8000, details: { system: "nes_headerless" } });
+		expect(row(v.container, "Archive member")).toBeUndefined();
+	});
+});
+
 describe("buildInspectView retro", () => {
 	it("reports the SNES checksum and region", () => {
 		const v = view({

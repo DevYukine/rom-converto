@@ -59,8 +59,13 @@ impl ArchiveSelection {
     /// The picked member's in-archive name, for callers that must re-check
     /// it: a collection walk keeps an archive only when its picked member
     /// carries one of the plain extensions.
-    fn member_name(&self) -> &str {
+    pub fn member_name(&self) -> &str {
         &self.members[self.member_index].name
+    }
+
+    /// How many members matched the probe's extensions.
+    pub fn candidates(&self) -> usize {
+        self.candidates
     }
 
     /// Logs the several-members warning for an archive a walk kept: the walk

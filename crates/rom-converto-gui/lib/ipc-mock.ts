@@ -1309,7 +1309,11 @@ export const handlers: Record<string, Handler> = {
 
 	cmd_read_info: async (a) => {
 		const path = typeof a.input === "string" ? a.input : `${FAKE_DIR}/sample.nsp`;
-		return JSON.stringify(INFO_SAMPLES[infoKindFor(path)]);
+		// An archive is read through the member info picks, which it names.
+		const archive = ["zip", "7z", "rar", "tar", "tgz", "gz"].includes(extOf(path))
+			? { archive_member: { name: "Game.nsp", candidates: 2 } }
+			: {};
+		return JSON.stringify({ ...(INFO_SAMPLES[infoKindFor(path)] as object), ...archive });
 	},
 
 	cmd_run: async (a) => runRun(a),

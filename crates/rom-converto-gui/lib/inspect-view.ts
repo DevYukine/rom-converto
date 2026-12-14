@@ -1,6 +1,7 @@
 import { kindModules } from "./inspect";
-import type { InfoResult } from "~/types";
-import type { InfoKind, InspectView, KindModule } from "./inspect/types";
+import { add } from "./inspect/shared";
+import type { ArchiveMemberInfo, InfoResult } from "~/types";
+import type { InfoKind, InspectField, InspectView, KindModule } from "./inspect/types";
 
 export * from "./inspect/types";
 export { pkgPlatformBadge } from "./inspect/pkg";
@@ -13,11 +14,16 @@ export function moduleFor(info: InfoResult): KindModule<InfoKind> {
 	return kindModules[info.kind] as KindModule<InfoKind>;
 }
 
-export function buildInspectView(info: InfoResult): InspectView {
+export function buildInspectView(info: InfoResult & { archive_member?: ArchiveMemberInfo }): InspectView {
 	const build = moduleFor(info).build(info);
 	const rom = build.rom ?? [];
+	const archive: InspectField[] = [];
+	if (info.archive_member) {
+		add(archive, "Archive member", info.archive_member.name);
+		add(archive, "Matching members", info.archive_member.candidates);
+	}
 	return {
-		container: build.container ?? [],
+		container: [...archive, ...(build.container ?? [])],
 		rom,
 		innerTitle: build.innerTitle ?? "Inner files",
 		innerFiles: build.innerFiles ?? [],

@@ -4,8 +4,8 @@
 
 use super::retro::RetroDetails;
 use super::{
-    CtrInfo, DiscContent, DolInfo, Image, InfoResult, MultilingualString, NtrInfo, NxInfo,
-    NxarInfo, RvlInfo, WadInfo, WupInfo,
+    ArchiveMemberInfo, CtrInfo, DiscContent, DolInfo, Image, InfoResult, MultilingualString,
+    NtrInfo, NxInfo, NxarInfo, RvlInfo, WadInfo, WupInfo,
 };
 use crate::microsoft::xbox::XbeInfo;
 use crate::microsoft::xex::XexInfo;
@@ -43,12 +43,21 @@ pub struct InfoOutput {
     #[serde(flatten)]
     pub info: InfoResult,
     pub display: InfoDisplay,
+    /// The archive member read, when the input was an archive.
+    // Boxed so the runner's payload enum stays small.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub archive_member: Option<Box<ArchiveMemberInfo>>,
 }
 
 impl From<InfoResult> for InfoOutput {
     fn from(info: InfoResult) -> Self {
         let display = info.display();
-        Self { info, display }
+        Self {
+            info,
+            display,
+            archive_member: None,
+        }
     }
 }
 

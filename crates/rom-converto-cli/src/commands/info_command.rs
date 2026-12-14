@@ -121,11 +121,11 @@ pub async fn run(mut cmd: InfoCommand, ctx: DispatchCtx<'_>) -> Result<()> {
         // Resolve, read and icon export share one blocking section: the
         // staged member dir the info read holds never crosses back onto the
         // runtime between steps.
-        let info = tokio::task::spawn_blocking(move || {
+        let (info, member) = tokio::task::spawn_blocking(move || {
             info_for_batch_entry(&input, &opts, save_icon.as_deref(), &cancel)
         })
         .await??;
-        info_print::print(&info, cmd.json)?;
+        info_print::print_input(&info, member.as_ref(), cmd.json)?;
     }
     Ok(())
 }
