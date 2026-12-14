@@ -13,7 +13,7 @@ use crate::nintendo::ctr::constants::{
     NCSD_TITLE_ID_OFFSET, TICKET_SIG_BODY_OFFSET, TICKET_TITLE_ID_OFFSET, TMD_CONTENT_COUNT_OFFSET,
     TMD_CONTENT_RECORD_SIZE, TMD_CONTENT_RECORDS_OFFSET, TMD_TITLE_VERSION_OFFSET,
 };
-use crate::nintendo::ctr::decrypt::util::{decrypt_first_ncch_block, derive_title_key_from_ticket};
+use crate::nintendo::ctr::decrypt::util::{ContentReader, derive_title_key_from_ticket};
 use crate::nintendo::ctr::exefs::read_icon_section;
 use crate::nintendo::ctr::models::cia::{CIA_HEADER_SIZE, CiaHeader, CiaLayout, MetaData};
 use crate::nintendo::ctr::models::ncch_header::NcchHeader;
@@ -505,37 +505,10 @@ fn read_cia_info<R: Read + Seek>(reader: &mut R, seeds: &SeedSource) -> Result<C
     } = cia_header.layout();
 
     let first_chunk = read_first_content_chunk(reader, tmd_start)?;
-    let content_encrypted = first_chunk.content_type.is_encrypted();
     let cia_contents = read_cia_contents(reader, tmd_start)?;
     reader.seek(SeekFrom::Start(tmd_start + TMD_TITLE_VERSION_OFFSET))?;
     let title_version = reader.read_u16::<BE>()?;
     let ticket_title_id = read_ticket_title_id(reader, ticket_start)?;
-    let is_twl = is_twl_title_id(ticket_title_id);
-
-    let block = if content_encrypted {
-        let title_key = derive_title_key_from_ticket(reader, ticket_start)?;
-        decrypt_first_ncch_block(reader, content_start, first_chunk.content_index, &title_key)?
-    } else {
-        reader.seek(SeekFrom::Start(content_start))?;
-        let mut buf = [0u8; 0x200];
-        reader.read_exact(&mut buf)?;
-        buf
-    };
-
-    let (info_from_ncch, seed_crypto, seed_found, seed_keyy) = if is_twl {
-        (
-            info_from_srl_header(&block, ticket_title_id),
-            false,
-            None,
-            None,
-        )
-    } else {
-        let ncch_hdr =
-            NcchHeader::read(&mut Cursor::new(&block)).context("ctr info: parse NCCH header")?;
-        let summary = info_from_ncch_header(&ncch_hdr);
-        let (sc, sf, sk) = seed_fields(&ncch_hdr, seeds);
-        (summary, sc, sf, sk)
-    };
 
     let smdh = if cia_header.meta_size > 0 {
         if cia_header.meta_size < MetaData::SERIALIZED_LEN as u32 {
@@ -559,38 +532,74 @@ fn read_cia_info<R: Read + Seek>(reader: &mut R, seeds: &SeedSource) -> Result<C
         None
     };
 
+    let title_key = if first_chunk.content_type.is_encrypted() {
+        Some(derive_title_key_from_ticket(reader, ticket_start)?)
+    } else {
+        None
+    };
+    let content = ContentReader::new(
+        &mut *reader,
+        content_start,
+        first_chunk.content_size,
+        title_key,
+        first_chunk.content_index,
+    );
+    let mut info = read_title_content(content, ticket_title_id, smdh, seeds)?;
+    info.format = CtrFormat::Cia;
+    info.title_version = Some(title_version);
+    info.cia_contents = cia_contents;
+    Ok(info)
+}
+
+/// Builds the [`CtrInfo`] of the CIA or CDN title `title_id` from its boot
+/// `content`: the SRL header of a DSiWare title, else the NCCH header and,
+/// when `smdh` is `None`, the SMDH in the NCCH's ExeFS.
+fn read_title_content<R: Read + Seek>(
+    mut content: ContentReader<R>,
+    title_id: u64,
+    smdh: Option<Smdh>,
+    seeds: &SeedSource,
+) -> Result<CtrInfo> {
+    let mut block = [0u8; 0x200];
+    content.read_exact(&mut block)?;
+
+    let (summary, smdh, (seed_crypto, seed_found, seed_keyy)) = if is_twl_title_id(title_id) {
+        (
+            info_from_srl_header(&block, title_id),
+            smdh,
+            (false, None, None),
+        )
+    } else {
+        let ncch_hdr =
+            NcchHeader::read(&mut Cursor::new(&block)).context("ctr info: parse NCCH header")?;
+        let smdh = smdh.or_else(|| read_ncch_smdh(&mut content, &ncch_hdr, 0));
+        (
+            info_from_ncch_header(&ncch_hdr),
+            smdh,
+            seed_fields(&ncch_hdr, seeds),
+        )
+    };
+
     let (icon, small_icon) = match &smdh {
         Some(s) => decode_smdh_icons(s),
         None => (None, None),
     };
-    let smdh_info = smdh.map(smdh_to_info);
-    let content_kind = content_kind_from_title_id(&info_from_ncch.title_id);
-
     Ok(CtrInfo {
-        format: CtrFormat::Cia,
-        compressed: false,
-        physical_bytes: 0,
-        bundle_kind: None,
-        bundled_titles: Vec::new(),
-        bundled_titles_truncated: false,
-        title_id: info_from_ncch.title_id,
-        program_id: info_from_ncch.program_id,
-        product_code: info_from_ncch.product_code,
-        maker_name: crate::util::maker_codes::lookup_maker(&info_from_ncch.maker_code)
+        content_kind: content_kind_from_title_id(&summary.title_id),
+        title_id: summary.title_id,
+        program_id: summary.program_id,
+        product_code: summary.product_code,
+        maker_name: crate::util::maker_codes::lookup_maker(&summary.maker_code)
             .map(|s| s.to_string()),
-        maker_code: info_from_ncch.maker_code,
-        cartridge_size: None,
-        ncch_encrypted: info_from_ncch.encrypted,
+        maker_code: summary.maker_code,
+        ncch_encrypted: summary.encrypted,
         seed_crypto,
         seed_found,
         seed_keyy,
-        content_kind,
-        title_version: Some(title_version),
-        smdh: smdh_info,
+        smdh: smdh.map(smdh_to_info),
         icon,
         small_icon,
-        ncsd_partitions: Vec::new(),
-        cia_contents,
+        ..Default::default()
     })
 }
 
@@ -618,19 +627,7 @@ fn read_ncsd_info<R: Read + Seek>(reader: &mut R, seeds: &SeedSource) -> Result<
 
     let cartridge_size = read_ncsd_image_size(reader).ok();
 
-    // ExeFS sits at (first_offset + exefsoffset*MU).
-    let smdh = if ncch_hdr.exefssize > 0 {
-        let exefs_abs = first_offset + ncch_hdr.exefsoffset as u64 * CTR_MEDIA_UNIT_SIZE as u64;
-        match read_exefs_icon_as_smdh(reader, &ncch_hdr, exefs_abs) {
-            Ok(s) => Some(s),
-            Err(e) => {
-                log::debug!("ctr info: ExeFS read skipped ({})", e);
-                None
-            }
-        }
-    } else {
-        None
-    };
+    let smdh = read_ncch_smdh(reader, &ncch_hdr, first_offset);
 
     let (icon, small_icon) = match &smdh {
         Some(s) => decode_smdh_icons(s),
@@ -672,18 +669,7 @@ fn read_ncch_info<R: Read + Seek>(reader: &mut R, seeds: &SeedSource) -> Result<
     let info_from_ncch = info_from_ncch_header(&ncch_hdr);
     let (seed_crypto, seed_found, seed_keyy) = seed_fields(&ncch_hdr, seeds);
 
-    let smdh = if ncch_hdr.exefssize > 0 {
-        let exefs_abs = ncch_hdr.exefsoffset as u64 * CTR_MEDIA_UNIT_SIZE as u64;
-        match read_exefs_icon_as_smdh(reader, &ncch_hdr, exefs_abs) {
-            Ok(s) => Some(s),
-            Err(e) => {
-                log::debug!("ctr info: ExeFS read skipped ({})", e);
-                None
-            }
-        }
-    } else {
-        None
-    };
+    let smdh = read_ncch_smdh(reader, &ncch_hdr, 0);
 
     let (icon, small_icon) = match &smdh {
         Some(s) => decode_smdh_icons(s),
@@ -962,12 +948,22 @@ fn read_ncsd_image_size<R: Read + Seek>(reader: &mut R) -> Result<u64> {
     Ok(media_units * CTR_MEDIA_UNIT_SIZE as u64)
 }
 
-fn read_exefs_icon_as_smdh<R: Read + Seek>(
+/// The SMDH in the ExeFS `icon` of the NCCH whose header `hdr` sits at
+/// `ncch_start` in `reader`. `None` when the NCCH has no ExeFS or the read
+/// fails, since an unreadable icon must not fail the info read.
+fn read_ncch_smdh<R: Read + Seek>(
     reader: &mut R,
-    ncch_hdr: &NcchHeader,
-    exefs_abs: u64,
-) -> Result<Smdh> {
-    Smdh::parse(&read_icon_section(reader, ncch_hdr, exefs_abs)?)
+    hdr: &NcchHeader,
+    ncch_start: u64,
+) -> Option<Smdh> {
+    if hdr.exefssize == 0 {
+        return None;
+    }
+    let exefs_abs = ncch_start + u64::from(hdr.exefsoffset) * u64::from(CTR_MEDIA_UNIT_SIZE);
+    read_icon_section(reader, hdr, exefs_abs)
+        .and_then(|icon| Smdh::parse(&icon))
+        .inspect_err(|e| log::debug!("ctr info: ExeFS read skipped ({e})"))
+        .ok()
 }
 
 fn smdh_to_info(s: Smdh) -> CtrSmdhInfo {
@@ -1208,6 +1204,112 @@ mod tests {
         buf[SMDH_REGION_LOCK_OFFSET..SMDH_REGION_LOCK_OFFSET + 4]
             .copy_from_slice(&0x7FFF_FFFFu32.to_le_bytes());
         buf
+    }
+
+    /// [`build_minimal_smdh`] with a patterned large icon, so a wrong icon
+    /// read shows in a compare.
+    fn smdh_with_icon(short: &str, publisher: &str) -> Vec<u8> {
+        use crate::nintendo::ctr::models::smdh::{SMDH_LARGE_ICON_BYTES, SMDH_LARGE_ICON_OFFSET};
+
+        let mut smdh = build_minimal_smdh(short, publisher);
+        for (i, b) in smdh[SMDH_LARGE_ICON_OFFSET..][..SMDH_LARGE_ICON_BYTES]
+            .iter_mut()
+            .enumerate()
+        {
+            *b = (i % 251) as u8;
+        }
+        smdh
+    }
+
+    /// A NoCrypto NCCH of `title_id` with a 0x400-byte ExHeader and an
+    /// ExeFS whose `icon` holds `smdh`, laid out as a cartridge CXI.
+    fn make_ncch_with_icon(title_id: u64, smdh: &[u8]) -> Vec<u8> {
+        use crate::nintendo::ctr::constants::EXEFS_HEADER_SIZE;
+        use crate::nintendo::ctr::test_fixtures::make_ncch_header_bytes;
+
+        let exefs_offset = 0xA00;
+        let exefs_len = (EXEFS_HEADER_SIZE + smdh.len()).next_multiple_of(0x200);
+        let mut ncch = make_ncch_header_bytes(title_id);
+        ncch.resize(exefs_offset + exefs_len, 0);
+        ncch[0x150..0x15A].copy_from_slice(b"CTR-P-TEST");
+        ncch[0x180..0x184].copy_from_slice(&0x400u32.to_le_bytes());
+        ncch[0x1A0..0x1A4].copy_from_slice(&(exefs_offset as u32 / 0x200).to_le_bytes());
+        ncch[0x1A4..0x1A8].copy_from_slice(&(exefs_len as u32 / 0x200).to_le_bytes());
+        let exefs = &mut ncch[exefs_offset..];
+        exefs[0..4].copy_from_slice(b"icon");
+        exefs[12..16].copy_from_slice(&(smdh.len() as u32).to_le_bytes());
+        exefs[EXEFS_HEADER_SIZE..EXEFS_HEADER_SIZE + smdh.len()].copy_from_slice(smdh);
+        ncch
+    }
+
+    /// A CCI holding `ncch` as its only partition, at the usual 0x4000.
+    fn make_ncsd_around(ncch: &[u8], title_id: u64) -> Vec<u8> {
+        let mut data = vec![0u8; 0x4000];
+        data[0x100..0x104].copy_from_slice(b"NCSD");
+        let total_mu = ((data.len() + ncch.len()) / 0x200) as u32;
+        data[0x104..0x108].copy_from_slice(&total_mu.to_le_bytes());
+        data[0x108..0x110].copy_from_slice(&title_id.to_le_bytes());
+        data[0x120..0x124].copy_from_slice(&(0x4000u32 / 0x200).to_le_bytes());
+        data[0x124..0x128].copy_from_slice(&(ncch.len() as u32 / 0x200).to_le_bytes());
+        data.extend_from_slice(ncch);
+        data
+    }
+
+    /// English short title and publisher of `info`'s SMDH.
+    fn english_title(info: &CtrInfo) -> Option<(String, String)> {
+        let title = info
+            .smdh
+            .as_ref()?
+            .titles
+            .iter()
+            .find(|t| t.language == "English")?;
+        Some((title.short_description.clone(), title.publisher.clone()))
+    }
+
+    #[tokio::test]
+    async fn cia_converted_from_a_cci_reads_the_smdh_from_its_exefs() {
+        use crate::nintendo::ctr::convert::cci_to_cia;
+
+        let title_id = 0x0004_0000_0003_0000;
+        let dir = tempfile::tempdir().unwrap();
+        let cci = dir.path().join("game.cci");
+        let ncch = make_ncch_with_icon(title_id, &smdh_with_icon("Homebrew", "Author"));
+        std::fs::write(&cci, make_ncsd_around(&ncch, title_id)).unwrap();
+        let cia = dir.path().join("game.cia");
+        cci_to_cia(&cci, &cia, &NoProgress, CancelToken::new())
+            .await
+            .unwrap();
+
+        let from_cci = read_info(&cci, &SeedSource::default()).unwrap();
+        let from_cia = read_info(&cia, &SeedSource::default()).unwrap();
+        assert_eq!(from_cia.format, CtrFormat::Cia);
+        assert_eq!(
+            english_title(&from_cia),
+            Some(("Homebrew".to_string(), "Author".to_string()))
+        );
+        assert_eq!(english_title(&from_cia), english_title(&from_cci));
+        let icon = |info: &CtrInfo| info.icon.as_ref().map(|i| i.png_bytes.clone());
+        assert!(icon(&from_cia).is_some());
+        assert_eq!(icon(&from_cia), icon(&from_cci));
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[test]
+    fn encrypted_cia_without_meta_reads_the_smdh_through_the_title_key() {
+        use crate::nintendo::ctr::test_fixtures::write_encrypted_cia_from;
+
+        let title_id = 0x0004_0000_0003_0000;
+        let dir = tempfile::tempdir().unwrap();
+        let ncch = make_ncch_with_icon(title_id, &smdh_with_icon("Homebrew", "Author"));
+        let cia = write_encrypted_cia_from(dir.path(), "game.cia", title_id, ncch);
+
+        let info = read_info(&cia, &SeedSource::default()).unwrap();
+        assert_eq!(info.product_code, "CTR-P-TEST");
+        assert_eq!(
+            english_title(&info),
+            Some(("Homebrew".to_string(), "Author".to_string()))
+        );
+        assert!(info.icon.is_some());
     }
 
     /// Builds a minimal 3DSX file with an extended header and an embedded

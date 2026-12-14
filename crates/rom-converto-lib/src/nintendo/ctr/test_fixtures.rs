@@ -610,8 +610,14 @@ pub(crate) fn write_undecryptable_cia(dir: &Path, name: &str, title_id: u64) -> 
     write_encrypted_cia_from(dir, name, title_id, plain)
 }
 
+/// [`write_encrypted_cia`] whose content is the NCCH `plain`.
 #[cfg(feature = "embedded-keys")]
-fn write_encrypted_cia_from(dir: &Path, name: &str, title_id: u64, plain: Vec<u8>) -> PathBuf {
+pub(crate) fn write_encrypted_cia_from(
+    dir: &Path,
+    name: &str,
+    title_id: u64,
+    plain: Vec<u8>,
+) -> PathBuf {
     use crate::nintendo::ctr::decrypt::util::gen_iv;
 
     let cipher = cbc_encrypt(&ticket_title_key(title_id), &gen_iv(0), &plain);

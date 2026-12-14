@@ -2,6 +2,7 @@ use byteorder::{BigEndian, ByteOrder};
 use std::io::{Read, Seek, SeekFrom};
 
 use crate::util::aes::aes128_cbc_decrypt_nopad;
+use crate::util::positional_reader::seek_target;
 
 use crate::nintendo::ctr::constants::{
     TICKET_COMMON_KEY_IDX_OFFSET, TICKET_SIG_BODY_OFFSET, TICKET_TITLE_ID_OFFSET,
@@ -78,18 +79,77 @@ pub fn derive_title_key_from_ticket<R: Read + Seek>(
     )?)
 }
 
-pub fn decrypt_first_ncch_block<R: Read + Seek>(
-    reader: &mut R,
-    content_offset: u64,
-    content_index: u16,
-    title_key: &[u8; 16],
-) -> anyhow::Result<[u8; 0x200]> {
-    reader.seek(SeekFrom::Start(content_offset))?;
-    let mut buf = [0u8; 0x200];
-    reader.read_exact(&mut buf)?;
-    let iv = gen_iv(content_index);
-    cbc_decrypt(title_key, &iv, &mut buf)?;
-    Ok(buf)
+/// `Read + Seek` view of one CIA or CDN content: the `len` bytes at `start`
+/// in `inner`. With a title key, each read undoes the content's AES-CBC
+/// layer, taking the IV from the ciphertext block before the read, so any
+/// offset decrypts without the bytes before it.
+pub(crate) struct ContentReader<R> {
+    inner: R,
+    start: u64,
+    len: u64,
+    title_key: Option<[u8; 16]>,
+    first_iv: [u8; 16],
+    position: u64,
+}
+
+impl<R: Read + Seek> ContentReader<R> {
+    /// Creates a reader over the content with index `content_index`.
+    pub(crate) fn new(
+        inner: R,
+        start: u64,
+        len: u64,
+        title_key: Option<[u8; 16]>,
+        content_index: u16,
+    ) -> Self {
+        Self {
+            inner,
+            start,
+            len,
+            title_key,
+            first_iv: gen_iv(content_index),
+            position: 0,
+        }
+    }
+}
+
+impl<R: Read + Seek> Read for ContentReader<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = (buf.len() as u64).min(self.len.saturating_sub(self.position)) as usize;
+        if n == 0 {
+            return Ok(0);
+        }
+        let Some(key) = &self.title_key else {
+            self.inner
+                .seek(SeekFrom::Start(self.start + self.position))?;
+            self.inner.read_exact(&mut buf[..n])?;
+            self.position += n as u64;
+            return Ok(n);
+        };
+        let block_start = self.position & !15;
+        let block_end = (self.position + n as u64).next_multiple_of(16);
+        let mut iv = self.first_iv;
+        if block_start == 0 {
+            self.inner.seek(SeekFrom::Start(self.start))?;
+        } else {
+            self.inner
+                .seek(SeekFrom::Start(self.start + block_start - 16))?;
+            self.inner.read_exact(&mut iv)?;
+        }
+        let mut blocks = vec![0u8; (block_end - block_start) as usize];
+        self.inner.read_exact(&mut blocks)?;
+        cbc_decrypt(key, &iv, &mut blocks).map_err(std::io::Error::other)?;
+        let skip = (self.position - block_start) as usize;
+        buf[..n].copy_from_slice(&blocks[skip..skip + n]);
+        self.position += n as u64;
+        Ok(n)
+    }
+}
+
+impl<R> Seek for ContentReader<R> {
+    fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
+        self.position = seek_target(self.position, self.len, pos)?;
+        Ok(self.position)
+    }
 }
 
 #[cfg(test)]
@@ -115,6 +175,35 @@ mod tests {
         assert_eq!(iv[0], 0xFF);
         assert_eq!(iv[1], 0x00);
         assert!(iv[2..].iter().all(|&b| b == 0));
+    }
+
+    #[test]
+    fn content_reader_decrypts_any_range_of_a_content() {
+        use aes::Aes128;
+        use block_padding::NoPadding;
+        use cbc::cipher::{BlockModeEncrypt, KeyIvInit};
+        use std::io::Cursor;
+
+        let key = [0x5A; 16];
+        let plain: Vec<u8> = (0..0x400u32).map(|i| (i % 251) as u8).collect();
+        let mut cipher = plain.clone();
+        cbc::Encryptor::<Aes128>::new_from_slices(&key, &gen_iv(3))
+            .unwrap()
+            .encrypt_padded::<NoPadding>(&mut cipher, plain.len())
+            .unwrap();
+        let mut file = vec![0xEE; 0x40];
+        file.extend_from_slice(&cipher);
+        file.extend_from_slice(&[0xEE; 0x40]);
+
+        let mut reader = ContentReader::new(Cursor::new(file), 0x40, 0x400, Some(key), 3);
+        for (at, len) in [(0, 0x200), (0x23, 40), (0x3F0, 0x10), (0x3F8, 0x20)] {
+            reader.seek(SeekFrom::Start(at)).unwrap();
+            let mut buf = vec![0; len];
+            let n = reader.read(&mut buf).unwrap();
+            let end = (at as usize + len).min(plain.len());
+            assert_eq!(&buf[..n], &plain[at as usize..end], "{at:#x}");
+        }
+        assert_eq!(reader.seek(SeekFrom::End(0)).unwrap(), 0x400);
     }
 
     #[test]

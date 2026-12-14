@@ -212,6 +212,10 @@ Bundles load in [Azahar 2127.0](https://github.com/azahar-emu/azahar/releases/ta
 
 `ctr bundle` packs members into a bundle and `ctr unbundle` extracts them. `organize --bundle` builds bundles from a library: a base game with its newest update and DLC, one bundle per base. It also merges newer updates or DLC into a bundle already in the output (see [3DS bundles](../organize.md#3ds-bundles)).
 
+### 3DS and DS info
+
+- A CIA takes its title and icon from its meta block. A CIA without one, such as the output of `ctr convert` or `ctr cdn-to-cia`, takes them from the ExeFS of its first content.
+
 ## Command reference
 
 ### `ctr` command
