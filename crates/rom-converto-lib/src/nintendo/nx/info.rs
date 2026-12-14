@@ -12,6 +12,7 @@ use crate::nintendo::nx::container::{
     ContainerEntry, ContainerKind, ContainerListing, list_container, read_xci_hfs0_offset,
     xci_root_partitions,
 };
+use crate::nintendo::nx::error::NxResult;
 use crate::nintendo::nx::keys::{KeySet, load_keyset, switch_keys};
 use crate::nintendo::nx::meta;
 use crate::nintendo::nx::models::cnmt::{
@@ -23,11 +24,14 @@ use crate::nintendo::nx::models::hfs0::Hfs0;
 use crate::nintendo::nx::models::nacp::{Nacp, NacpLanguage};
 use crate::nintendo::nx::models::nca::CONTENT_TYPE_CONTROL;
 use crate::nintendo::nx::models::ticket::Ticket;
+use crate::nintendo::nx::models::xci::MEDIA_UNIT;
 use crate::nintendo::nx::ncz::header::read_layout;
 use crate::nintendo::nx::romfs::RomfsReader;
 use crate::nintendo::nx::walker::{NcaWalker, is_plaintext_header};
+use crate::util::aes::aes128_cbc_decrypt_nopad;
 use crate::util::pread::file_read_exact_at;
 use anyhow::{Context, Result};
+use byteorder::{ByteOrder, LE};
 use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom};
@@ -66,6 +70,55 @@ pub struct NxInfo {
     /// expanded; `None` without NCZ entries.
     #[serde(default)]
     pub compression_ratio: Option<f64>,
+    /// Gamecard header of an XCI or XCZ.
+    #[serde(default)]
+    pub xci_header: Option<XciHeaderSummary>,
+}
+
+/// Plaintext fields of an XCI gamecard header plus its CardInfo block.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-export", ts(export_to = "info.ts"))]
+pub struct XciHeaderSummary {
+    /// Card capacity such as `4 GB`, or the `RomSize` byte in hex.
+    pub card_size: String,
+    pub header_version: u8,
+    pub flags: u8,
+    /// Names of the known `flags` bits that are set.
+    pub flag_names: Vec<String>,
+    pub kek_index: u8,
+    pub title_key_dec_index: u8,
+    /// The package ID, a little-endian u64, as 16 hex digits.
+    pub package_id: String,
+    /// Byte offset of the ROM area.
+    pub rom_area_start: u64,
+    /// Byte offset where the valid data ends.
+    pub valid_data_end: u64,
+    /// Byte offset of the limited area.
+    pub lim_area: u64,
+    pub sel_sec: u32,
+    /// Decrypted CardInfo, when `xci_header_key` is in `prod.keys`.
+    pub card_info: Option<XciCardInfo>,
+    /// Why `card_info` is missing.
+    pub card_info_note: Option<String>,
+}
+
+/// The CardInfo block of an XCI gamecard header.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-export", ts(export_to = "info.ts"))]
+pub struct XciCardInfo {
+    /// Gamecard firmware version the card asks for.
+    pub fw_version: u64,
+    /// `25 MHz`, `50 MHz`, or the `AccCtrl1` value in hex.
+    pub bus_speed: String,
+    pub fw_mode: u32,
+    /// Version of the system update the card carries.
+    pub cup_version: u32,
+    /// Title ID of that system update, as 16 hex digits.
+    pub cup_id: String,
+    /// `Global`, `China`, or the `CompatibilityType` byte.
+    pub compatibility: String,
 }
 
 /// Container file format for a Switch input.
@@ -409,7 +462,13 @@ pub fn read_info(path: &Path, keys_path: Option<&Path>, dirs: &[PathBuf]) -> Res
         None
     };
 
-    let full = try_full_info(path, &listing, keys_path, dirs).unwrap_or_else(|e| {
+    let keys = load_keyset(switch_keys(keys_path), dirs);
+    let xci_header = if listing.kind.is_xci() {
+        Some(read_xci_header(path, keys.as_ref().ok())?)
+    } else {
+        None
+    };
+    let full = try_full_info(path, &listing, keys).unwrap_or_else(|e| {
         log::debug!("nx info: full extraction skipped ({})", e);
         None
     });
@@ -443,6 +502,85 @@ pub fn read_info(path: &Path, keys_path: Option<&Path>, dirs: &[PathBuf]) -> Res
         full,
         ncz_files,
         compression_ratio,
+        xci_header,
+    })
+}
+
+/// The gamecard header at 0x100. `xci_header_key` decrypts its CardInfo
+/// block (AES-128-CBC, IV stored byte-reversed in the header).
+fn read_xci_header(path: &Path, keys: Option<&KeySet>) -> Result<XciHeaderSummary> {
+    let mut head = [0u8; 0x100];
+    file_read_exact_at(&File::open(path)?, &mut head, 0x100)
+        .with_context(|| format!("nx info: read gamecard header of {}", path.display()))?;
+    let page = |at: usize| u64::from(LE::read_u32(&head[at..])) * MEDIA_UNIT;
+    let card_size = match head[0x0D] {
+        0xFA => "1 GB".to_string(),
+        0xF8 => "2 GB".to_string(),
+        0xF0 => "4 GB".to_string(),
+        0xE0 => "8 GB".to_string(),
+        0xE1 => "16 GB".to_string(),
+        0xE2 => "32 GB".to_string(),
+        other => format!("0x{other:02X}"),
+    };
+    let flag_names = [
+        "AutoBoot",
+        "HistoryErase",
+        "RepairTool",
+        "DifferentRegionCupToTerraDevice",
+        "DifferentRegionCupToGlobalDevice",
+    ]
+    .iter()
+    .enumerate()
+    .filter(|(bit, _)| head[0x0F] & (1 << bit) != 0)
+    .map(|(_, name)| name.to_string())
+    .collect();
+    let mut block = [0u8; 0x70];
+    block.copy_from_slice(&head[0x90..]);
+    let (card_info, card_info_note) = match keys.and_then(|k| k.xci_header_key) {
+        // Images built without a card carry no CardInfo.
+        _ if block.iter().all(|&b| b == 0) => (None, Some("CardInfo is empty".to_string())),
+        Some(key) => {
+            let mut iv = [0u8; 16];
+            iv.copy_from_slice(&head[0x20..0x30]);
+            iv.reverse();
+            aes128_cbc_decrypt_nopad(&key, &iv, &mut block).map_err(|e| anyhow::anyhow!(e))?;
+            let info = XciCardInfo {
+                fw_version: LE::read_u64(&block),
+                bus_speed: match LE::read_u32(&block[0x08..]) {
+                    0x00A1_0011 => "25 MHz".to_string(),
+                    0x00A1_0010 => "50 MHz".to_string(),
+                    other => format!("0x{other:08X}"),
+                },
+                fw_mode: LE::read_u32(&block[0x1C..]),
+                cup_version: LE::read_u32(&block[0x20..]),
+                cup_id: format!("{:016X}", LE::read_u64(&block[0x30..])),
+                compatibility: match block[0x24] {
+                    0 => "Global".to_string(),
+                    1 => "China".to_string(),
+                    other => format!("0x{other:02X}"),
+                },
+            };
+            (Some(info), None)
+        }
+        None => (
+            None,
+            Some("CardInfo needs xci_header_key in prod.keys".to_string()),
+        ),
+    };
+    Ok(XciHeaderSummary {
+        card_size,
+        header_version: head[0x0E],
+        flags: head[0x0F],
+        flag_names,
+        kek_index: head[0x0C] & 0x0F,
+        title_key_dec_index: head[0x0C] >> 4,
+        package_id: format!("{:016X}", LE::read_u64(&head[0x10..])),
+        rom_area_start: page(0x04),
+        valid_data_end: page(0x18) + MEDIA_UNIT,
+        lim_area: page(0x8C),
+        sel_sec: LE::read_u32(&head[0x80..]),
+        card_info,
+        card_info_note,
     })
 }
 
@@ -515,12 +653,11 @@ fn classify_structure(listing: &ContainerListing) -> NxStructure {
 fn try_full_info(
     path: &Path,
     listing: &ContainerListing,
-    keys_path: Option<&Path>,
-    dirs: &[PathBuf],
+    keys: NxResult<KeySet>,
 ) -> Result<Option<NxFullInfo>> {
     // Plaintext NCAs read without keys, so a keyset that does not load
     // only matters once no CNMT reads without it.
-    let (mut keys, keys_err) = match load_keyset(switch_keys(keys_path), dirs) {
+    let (mut keys, keys_err) = match keys {
         Ok(keys) => (keys, None),
         Err(err) => (KeySet::default(), Some(err)),
     };
@@ -1219,5 +1356,70 @@ mod tests {
                 (titles::DLC, None)
             ]
         );
+    }
+
+    #[test]
+    fn xci_header_shows_the_card_and_decrypts_card_info_with_its_key() {
+        use crate::nintendo::nx::test_fixtures::{build_test_xci, titles};
+        use crate::util::aes::aes128_cbc_encrypt_nopad;
+
+        let dir = tempfile::tempdir().unwrap();
+        let xci = dir.path().join("game.xci");
+        let mut image = build_test_xci(&titles::base_title());
+        std::fs::write(&xci, &image).unwrap();
+
+        let header = read_info(&xci, None, &[]).unwrap().xci_header.unwrap();
+        assert_eq!(header.card_size, "1 GB");
+        // The XCI writer stores 0x8750F4C0A9C5A966 big-endian.
+        assert_eq!(header.package_id, "66A9C5A9C0F45087");
+        assert_eq!(header.rom_area_start % MEDIA_UNIT, 0);
+        assert_eq!(
+            header.valid_data_end,
+            image.len().next_multiple_of(0x200) as u64
+        );
+        assert_eq!(header.card_info_note.as_deref(), Some("CardInfo is empty"));
+
+        let key = [0x5Au8; 16];
+        let iv: [u8; 16] = std::array::from_fn(|i| i as u8);
+        let mut card_info = [0u8; 0x70];
+        card_info[..8].copy_from_slice(&2u64.to_le_bytes());
+        card_info[8..12].copy_from_slice(&0x00A1_0010u32.to_le_bytes());
+        card_info[0x20..0x24].copy_from_slice(&0x0C00_0000u32.to_le_bytes());
+        card_info[0x24] = 1;
+        card_info[0x30..0x38].copy_from_slice(&0x0100_0000_0000_0816u64.to_le_bytes());
+        aes128_cbc_encrypt_nopad(&key, &iv, &mut card_info).unwrap();
+        image[0x190..0x200].copy_from_slice(&card_info);
+        let mut reversed = iv;
+        reversed.reverse();
+        image[0x120..0x130].copy_from_slice(&reversed);
+        std::fs::write(&xci, &image).unwrap();
+
+        let without_key = read_info(&xci, None, &[]).unwrap().xci_header.unwrap();
+        assert_eq!(
+            without_key.card_info_note.as_deref(),
+            Some("CardInfo needs xci_header_key in prod.keys")
+        );
+
+        let keys = dir.path().join("prod.keys");
+        std::fs::write(
+            &keys,
+            format!(
+                "header_key = {}\nxci_header_key = {}\n",
+                "00".repeat(32),
+                hex::encode(key)
+            ),
+        )
+        .unwrap();
+        let header = read_info(&xci, Some(&keys), &[])
+            .unwrap()
+            .xci_header
+            .unwrap();
+        let card_info = header.card_info.unwrap();
+        assert_eq!(card_info.fw_version, 2);
+        assert_eq!(card_info.bus_speed, "50 MHz");
+        assert_eq!(card_info.cup_version, 0x0C00_0000);
+        assert_eq!(card_info.cup_id, "0100000000000816");
+        assert_eq!(card_info.compatibility, "China");
+        assert!(header.card_info_note.is_none());
     }
 }

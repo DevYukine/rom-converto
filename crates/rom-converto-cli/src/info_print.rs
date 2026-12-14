@@ -1071,6 +1071,45 @@ fn nup_package_table(p: &rom_converto_lib::nintendo::nup::info::NupPackageInfo) 
     t
 }
 
+fn xci_header_table(h: &rom_converto_lib::nintendo::nx::info::XciHeaderSummary) -> KeyValueTable {
+    let mut g = KeyValueTable::new();
+    g.push("Card size", h.card_size.clone());
+    g.push("Package ID", h.package_id.clone());
+    g.push("Header version", format!("{}", h.header_version));
+    let names = if h.flag_names.is_empty() {
+        String::new()
+    } else {
+        format!(" ({})", h.flag_names.join(", "))
+    };
+    g.push("Flags", format!("0x{:02X}{names}", h.flags));
+    g.push("KEK index", format!("{}", h.kek_index));
+    g.push("Title key index", format!("{}", h.title_key_dec_index));
+    g.push("ROM area start", format!("0x{:X}", h.rom_area_start));
+    g.push("Valid data end", format!("0x{:X}", h.valid_data_end));
+    g.push("Limited area", format!("0x{:X}", h.lim_area));
+    g.push("SelSec", format!("{}", h.sel_sec));
+    if let Some(ci) = &h.card_info {
+        let v = ci.cup_version;
+        g.push("Card firmware", format!("{}", ci.fw_version));
+        g.push("Bus speed", ci.bus_speed.clone());
+        g.push("Firmware mode", format!("0x{:08X}", ci.fw_mode));
+        g.push(
+            "Bundled update",
+            format!(
+                "{}.{}.{} ({v}), title {}",
+                v >> 26,
+                (v >> 20) & 0x3F,
+                (v >> 16) & 0xF,
+                ci.cup_id
+            ),
+        );
+        g.push("Compatibility", ci.compatibility.clone());
+    } else if let Some(note) = &h.card_info_note {
+        g.push("CardInfo", note.clone());
+    }
+    g
+}
+
 fn render_nxar(info: &rom_converto_lib::info::NxarInfo) -> String {
     let mut c = KeyValueTable::new();
     c.push("Format", "NX archive (decrypted Switch snapshots)");
@@ -1212,6 +1251,9 @@ fn render_nx(info: &rom_converto_lib::info::NxInfo) -> String {
 
     let mut out = String::new();
     section(&mut out, "Container", &c);
+    if let Some(h) = &info.xci_header {
+        section(&mut out, "Gamecard", &xci_header_table(h));
+    }
     section(&mut out, "ROM", &t);
 
     let mut inner = String::new();
@@ -3757,6 +3799,63 @@ mod tests {
         };
         let out = render_nx(&info);
         assert!(has_field(&out, "Encryption", "decrypted (plaintext NCAs)"));
+    }
+
+    #[test]
+    fn render_nx_shows_the_gamecard_header() {
+        use rom_converto_lib::nintendo::nx::info::{XciCardInfo, XciHeaderSummary};
+
+        let header = XciHeaderSummary {
+            card_size: "4 GB".to_string(),
+            package_id: "8750F4C0A9C5A966".to_string(),
+            flags: 0x03,
+            flag_names: vec!["AutoBoot".to_string(), "HistoryErase".to_string()],
+            card_info_note: Some("CardInfo needs xci_header_key in prod.keys".to_string()),
+            ..Default::default()
+        };
+        let mut info = rom_converto_lib::info::NxInfo {
+            xci_header: Some(header.clone()),
+            ..Default::default()
+        };
+        let out = render_nx(&info);
+        assert!(has_field(&out, "Card size", "4 GB"), "{out}");
+        assert!(has_field(&out, "Package ID", "8750F4C0A9C5A966"), "{out}");
+        assert!(
+            has_field(&out, "Flags", "0x03 (AutoBoot, HistoryErase)"),
+            "{out}"
+        );
+        assert!(
+            has_field(
+                &out,
+                "CardInfo",
+                "CardInfo needs xci_header_key in prod.keys"
+            ),
+            "{out}"
+        );
+
+        info.xci_header = Some(XciHeaderSummary {
+            card_info: Some(XciCardInfo {
+                fw_version: 2,
+                bus_speed: "50 MHz".to_string(),
+                cup_version: 0x0C00_0000,
+                cup_id: "0100000000000816".to_string(),
+                compatibility: "Global".to_string(),
+                ..Default::default()
+            }),
+            card_info_note: None,
+            ..header
+        });
+        let out = render_nx(&info);
+        assert!(has_field(&out, "Card firmware", "2"), "{out}");
+        assert!(
+            has_field(
+                &out,
+                "Bundled update",
+                "3.0.0 (201326592), title 0100000000000816"
+            ),
+            "{out}"
+        );
+        assert!(has_field(&out, "Compatibility", "Global"), "{out}");
     }
 
     #[test]

@@ -189,6 +189,8 @@ rom-converto nx rebuild game.nx --output-dir ./out
 
 On a merged NSP or XCI, `info` names each bundled title from the Control NCA its CNMT lists, and `--json` carries that title's NACP fields. DLC has no Control NCA, so it shows only its ID, kind, and version.
 
+On an XCI or XCZ, `info` shows the gamecard header: card size, package ID, flags, and area offsets. With `xci_header_key` in `prod.keys` it also decrypts CardInfo and shows the card firmware version, bus speed, bundled system update, and region compatibility. Without that key it says CardInfo needs it.
+
 ```sh
 # Show metadata of an NX archive
 rom-converto nx info game.nx

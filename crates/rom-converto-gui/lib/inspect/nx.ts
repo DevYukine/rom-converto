@@ -1,5 +1,5 @@
 import { ageRatingDisplayName, contentTypeDisplayName, enumDisplayName, languageDisplayName } from "../display";
-import { add, englishFirst, formatBytes, nxControlRows } from "./shared";
+import { add, englishFirst, formatBytes, hex, nxControlRows } from "./shared";
 import type { InspectBuild, InspectField, KindModule } from "./types";
 
 export const nx: KindModule<"nx"> = {
@@ -20,6 +20,31 @@ export const nx: KindModule<"nx"> = {
 				"XCI partitions",
 				info.xci_partitions.map((p) => `${p.name} (${p.file_count} files, ${formatBytes(p.total_size)})`).join("; "),
 			);
+		}
+		const card = info.xci_header;
+		if (card) {
+			add(container, "Card size", card.card_size);
+			add(container, "Package ID", card.package_id);
+			add(container, "Header version", card.header_version);
+			add(container, "Card flags", card.flag_names.join(", "));
+			add(container, "KEK index", card.kek_index);
+			add(container, "Title key index", card.title_key_dec_index);
+			add(container, "ROM area start", `0x${hex(card.rom_area_start, 0)}`);
+			add(container, "Valid data end", `0x${hex(card.valid_data_end, 0)}`);
+			add(container, "Limited area", `0x${hex(card.lim_area, 0)}`);
+			add(container, "SelSec", card.sel_sec);
+			const ci = card.card_info;
+			if (ci) {
+				const v = ci.cup_version;
+				add(container, "Card firmware", ci.fw_version);
+				add(container, "Bus speed", ci.bus_speed);
+				add(container, "Firmware mode", `0x${hex(ci.fw_mode, 8)}`);
+				add(container, "Bundled update", `${v >>> 26}.${(v >> 20) & 0x3f}.${(v >> 16) & 0xf}`);
+				add(container, "Bundled update ID", ci.cup_id);
+				add(container, "Compatibility", ci.compatibility);
+			} else {
+				add(container, "CardInfo", card.card_info_note);
+			}
 		}
 		const full = info.full;
 		const ctrl = full?.control;

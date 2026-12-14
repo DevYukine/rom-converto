@@ -150,6 +150,7 @@ const NX_INFO = {
 	xci_partitions: null,
 	ncz_files: [],
 	compression_ratio: null,
+	xci_header: null,
 	full: {
 		application_title_id: 0x0100aaaa00bbb000,
 		application_title_id_hex: "0100AAAA00BBB000",

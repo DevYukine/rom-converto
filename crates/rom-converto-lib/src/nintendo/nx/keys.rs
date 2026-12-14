@@ -54,6 +54,8 @@ pub struct KeySet {
     pub key_area_keys: HashMap<(KeyAreaKind, u8), [u8; 16]>,
     pub titlekeks: HashMap<u8, [u8; 16]>,
     pub title_keys: HashMap<[u8; 16], [u8; 16]>,
+    /// Decrypts the CardInfo block of an XCI gamecard header.
+    pub xci_header_key: Option<[u8; 16]>,
 }
 
 impl KeySet {
@@ -222,6 +224,10 @@ fn ingest(set: &mut KeySet, key: &str, value: &str) -> NxResult<()> {
         set.header_key = Some(decode_fixed::<32>(key, value)?);
         return Ok(());
     }
+    if key == "xci_header_key" {
+        set.xci_header_key = Some(decode_fixed::<16>(key, value)?);
+        return Ok(());
+    }
     if let Some(rest) = key.strip_prefix("master_key_") {
         if let Some(idx) = try_parse_index(rest) {
             set.master_keys.insert(idx, decode_fixed::<16>(key, value)?);
@@ -297,9 +303,14 @@ mod tests {
             "header_key = 00112233445566778899AABBCCDDEEFF112233445566778899AABBCCDDEEFF00\n\
              master_key_00 = 00010203040506070809000102030405\n\
              key_area_key_application_00 = AABBCCDDEEFF00112233445566778899\n\
+             xci_header_key = 0F0E0D0C0B0A09080706050403020100\n\
              # comment\n",
         );
         let set = load_keyset(Some(f.path()), &[]).unwrap();
+        assert_eq!(
+            set.xci_header_key.map(|k| (k[0], k[15])),
+            Some((0x0F, 0x00))
+        );
         assert_eq!(set.header_key.unwrap()[0], 0x00);
         assert_eq!(set.header_key.unwrap()[1], 0x11);
         assert_eq!(set.master_key(0).unwrap()[0], 0x00);

@@ -822,7 +822,11 @@ ncz_files: Array<NczFileSummary>,
  * Container bytes as a percentage of the container with every NCZ
  * expanded; `None` without NCZ entries.
  */
-compression_ratio: number | null, };
+compression_ratio: number | null, 
+/**
+ * Gamecard header of an XCI or XCZ.
+ */
+xci_header: XciHeaderSummary | null, };
 
 /**
  * One localized title entry from the NACP, giving the display name and
@@ -1403,6 +1407,68 @@ export type XbeInfo = { title_id: number, title_id_hex: string, title_id_code: s
  * an XPR0 texture in a format the decoder supports.
  */
 icon: Image | null, };
+
+/**
+ * The CardInfo block of an XCI gamecard header.
+ */
+export type XciCardInfo = { 
+/**
+ * Gamecard firmware version the card asks for.
+ */
+fw_version: number, 
+/**
+ * `25 MHz`, `50 MHz`, or the `AccCtrl1` value in hex.
+ */
+bus_speed: string, fw_mode: number, 
+/**
+ * Version of the system update the card carries.
+ */
+cup_version: number, 
+/**
+ * Title ID of that system update, as 16 hex digits.
+ */
+cup_id: string, 
+/**
+ * `Global`, `China`, or the `CompatibilityType` byte.
+ */
+compatibility: string, };
+
+/**
+ * Plaintext fields of an XCI gamecard header plus its CardInfo block.
+ */
+export type XciHeaderSummary = { 
+/**
+ * Card capacity such as `4 GB`, or the `RomSize` byte in hex.
+ */
+card_size: string, header_version: number, flags: number, 
+/**
+ * Names of the known `flags` bits that are set.
+ */
+flag_names: Array<string>, kek_index: number, title_key_dec_index: number, 
+/**
+ * The package ID, a little-endian u64, as 16 hex digits.
+ */
+package_id: string, 
+/**
+ * Byte offset of the ROM area.
+ */
+rom_area_start: number, 
+/**
+ * Byte offset where the valid data ends.
+ */
+valid_data_end: number, 
+/**
+ * Byte offset of the limited area.
+ */
+lim_area: number, sel_sec: number, 
+/**
+ * Decrypted CardInfo, when `xci_header_key` is in `prod.keys`.
+ */
+card_info: XciCardInfo | null, 
+/**
+ * Why `card_info` is missing.
+ */
+card_info_note: string | null, };
 
 /**
  * Summary of one HFS0 sub-partition inside an XCI/XCZ cartridge image.

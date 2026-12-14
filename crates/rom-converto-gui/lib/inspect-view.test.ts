@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { buildInspectView, moduleFor, pkgPlatformBadge, wupEncryption } from "./inspect-view";
 import { chd } from "./inspect/chd";
 import type { InfoOf } from "./inspect/types";
-import type { InfoResult, NxFullInfo } from "~/types";
+import type { InfoResult, NxFullInfo, XciHeaderSummary } from "~/types";
 
 function view(info: Partial<InfoResult> & { kind: InfoResult["kind"] }) {
 	return buildInspectView(info as InfoResult);
@@ -305,6 +305,66 @@ describe("buildInspectView nx", () => {
 			} as unknown as NxFullInfo,
 		});
 		expect(row(v.rom, "Bundled")).toBe("Game Plus 0100AAAA00BBB800 (Update v65536), 0100AAAA00BBC001 (DLC v0)");
+	});
+
+	it("shows the gamecard header and its CardInfo", () => {
+		const header = {
+			card_size: "4 GB",
+			header_version: 1,
+			flags: 1,
+			flag_names: ["AutoBoot"],
+			kek_index: 0,
+			title_key_dec_index: 2,
+			package_id: "66A9C5A9C0F45087",
+			rom_area_start: 0x10000,
+			valid_data_end: 0x2000000,
+			lim_area: 0x10000,
+			sel_sec: 1,
+			card_info: null,
+			card_info_note: "CardInfo needs xci_header_key in prod.keys",
+		} as unknown as XciHeaderSummary;
+		const xci = (xci_header: XciHeaderSummary) =>
+			view({
+				kind: "nx",
+				container_kind: "xci",
+				is_compressed: false,
+				distribution: "cartridge",
+				structure: "scene",
+				physical_bytes: 2048,
+				files: [],
+				nca_names: [],
+				cnmt_nca_names: [],
+				tickets: [],
+				xci_partitions: null,
+				ncz_files: [],
+				xci_header,
+				full: null,
+			});
+		const keyless = xci(header);
+		expect(row(keyless.container, "Card size")).toBe("4 GB");
+		expect(row(keyless.container, "Package ID")).toBe("66A9C5A9C0F45087");
+		expect(row(keyless.container, "Header version")).toBe("1");
+		expect(row(keyless.container, "KEK index")).toBe("0");
+		expect(row(keyless.container, "Title key index")).toBe("2");
+		expect(row(keyless.container, "ROM area start")).toBe("0x10000");
+		expect(row(keyless.container, "Valid data end")).toBe("0x2000000");
+		expect(row(keyless.container, "Limited area")).toBe("0x10000");
+		expect(row(keyless.container, "SelSec")).toBe("1");
+		expect(row(keyless.container, "CardInfo")).toBe("CardInfo needs xci_header_key in prod.keys");
+		const card_info = {
+			fw_version: 2,
+			bus_speed: "50 MHz",
+			fw_mode: 0x1a,
+			cup_version: 0x0c100000,
+			cup_id: "0100000000000816",
+			compatibility: "Global",
+		};
+		const keyed = xci({ ...header, card_info, card_info_note: null });
+		expect(row(keyed.container, "Bundled update")).toBe("3.1.0");
+		expect(row(keyed.container, "Bundled update ID")).toBe("0100000000000816");
+		expect(row(keyed.container, "Firmware mode")).toBe("0x0000001A");
+		expect(row(keyed.container, "Compatibility")).toBe("Global");
+		expect(row(keyed.container, "CardInfo")).toBeUndefined();
 	});
 
 	it("hints at prod.keys when no full metadata was decrypted", () => {
