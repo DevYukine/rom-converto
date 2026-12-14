@@ -2270,6 +2270,9 @@ fn render_pbp(info: &rom_converto_lib::info::PbpInfo) -> String {
             None => "absent".to_string(),
         },
     );
+    if !info.discs.is_empty() {
+        c.push("Discs", format!("{}", info.discs.len()));
+    }
 
     let mut t = KeyValueTable::new();
     if let Some(v) = &info.title {
@@ -2329,6 +2332,21 @@ fn render_pbp(info: &rom_converto_lib::info::PbpInfo) -> String {
     let mut out = String::new();
     section(&mut out, "Container", &c);
     section(&mut out, "ROM", &t);
+
+    if !info.discs.is_empty() {
+        let mut inner = String::new();
+        for (n, d) in info.discs.iter().enumerate() {
+            inner.push_str(&format!(
+                "  Disc {}  {}  {}  offset=0x{:X}  {} bytes\n",
+                n + 1,
+                d.serial.as_deref().unwrap_or("(no serial)"),
+                d.title.as_deref().unwrap_or("(no title)"),
+                d.offset,
+                d.size
+            ));
+        }
+        nested(&mut out, "Discs", &inner);
+    }
 
     if !info.segments.is_empty() {
         let mut inner = String::new();
@@ -3642,6 +3660,7 @@ mod tests {
                 },
             ],
             psar_kind: Some(PsarKind::Npumdimg),
+            discs: Vec::new(),
         };
         let out = render_pbp(&info);
         assert!(has_field(
@@ -3653,6 +3672,41 @@ mod tests {
         assert!(has_field(&out, "Background", "480x272 PNG (20 bytes)"));
         assert!(out.contains("PARAM.SFO"));
         assert!(out.contains("absent"));
+        assert!(!out.contains("Discs"));
+    }
+
+    #[test]
+    fn render_pbp_lists_every_disc_of_a_ps1_eboot() {
+        use rom_converto_lib::sony::psp::{PsarKind, info::PbpDiscInfo};
+
+        let disc = |serial: &str, offset| PbpDiscInfo {
+            serial: Some(serial.to_string()),
+            title: Some("Game".to_string()),
+            offset,
+            size: 0x10_0400,
+        };
+        let info = rom_converto_lib::info::PbpInfo {
+            physical_bytes: 0x30_0000,
+            version: 0x10000,
+            title: Some("Game".to_string()),
+            disc_id: Some("SLPS99998".to_string()),
+            disc_version: None,
+            category: None,
+            category_label: None,
+            content_kind: None,
+            psp_system_ver: None,
+            parental_level: None,
+            region: None,
+            icon: None,
+            background: None,
+            segments: Vec::new(),
+            psar_kind: Some(PsarKind::Pstitleimg),
+            discs: vec![disc("SLPS99998", 0x8000), disc("SLPS99997", 0x11_0000)],
+        };
+        let out = render_pbp(&info);
+        assert!(has_field(&out, "Discs", "2"));
+        assert!(out.contains("Disc 1  SLPS99998  Game  offset=0x8000"));
+        assert!(out.contains("Disc 2  SLPS99997  Game  offset=0x110000"));
     }
 
     #[test]

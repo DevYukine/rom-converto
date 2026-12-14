@@ -563,6 +563,7 @@ const PBP_INFO = {
 		{ name: "DATA.PSAR", offset: 21_024, size: 179_900_000, present: true },
 	],
 	psar_kind: { kind: "npumdimg" },
+	discs: [],
 	display: { title: "Sample PSP Title", publisher: null, description: null, icon: null, background: null },
 };
 

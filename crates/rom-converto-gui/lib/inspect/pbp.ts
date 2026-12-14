@@ -28,6 +28,10 @@ export const pbp: KindModule<"pbp"> = {
 		add(rom, "Parental level", info.parental_level);
 		add(rom, "Region", info.region);
 		add(rom, "DATA.PSAR", info.psar_kind ? psarKindLabel(info.psar_kind) : null);
+		if (info.discs.length) add(rom, "Discs", info.discs.length);
+		info.discs.forEach((d, i) => {
+			add(rom, `Disc ${i + 1}`, [d.serial, d.title, formatBytes(d.size)].filter(Boolean).join(" · "));
+		});
 		return {
 			rom,
 			innerTitle: "Segments",
@@ -46,6 +50,7 @@ export const pbp: KindModule<"pbp"> = {
 	],
 	stats: (info) => [
 		...(info.disc_id ? [{ label: "Disc ID", value: info.disc_id }] : []),
+		...(info.discs.length > 1 ? [{ label: "Discs", value: String(info.discs.length) }] : []),
 		{ label: "Segments", value: String(info.segments.filter((s) => s.present).length) },
 	],
 	titleId: (info) => info.disc_id ?? "",

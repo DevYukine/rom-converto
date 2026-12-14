@@ -786,6 +786,58 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn info_lists_every_disc_of_a_pstitleimg_eboot() {
+        static STAND_IN: [u8; MULTIDISC_TABLE_LEN] = [0x5A; MULTIDISC_TABLE_LEN];
+        let dir = tempfile::tempdir().unwrap();
+        let (m3u, _, _) = two_disc_playlist(dir.path());
+        let written = build_eboots(
+            &NoProgress,
+            &m3u,
+            &dir.path().join("out"),
+            &PbpOptions::default(),
+            Some(&STAND_IN),
+            CancelToken::new(),
+        )
+        .await
+        .unwrap();
+
+        let eboot = std::fs::read(&written[0]).unwrap();
+        let psar = word(&eboot, 0x24) as usize;
+        let info = read_info(&written[0]).unwrap();
+        assert_eq!(info.disc_id.as_deref(), Some("SLPS99998"));
+        let discs: Vec<_> = info
+            .discs
+            .iter()
+            .map(|d| (d.serial.as_deref(), d.title.as_deref(), d.offset))
+            .collect();
+        assert_eq!(
+            discs,
+            vec![
+                (Some("SLPS99998"), Some("game"), 0x8000),
+                (Some("SLPS99997"), Some("game"), word(&eboot, psar + 0x204)),
+            ]
+        );
+        for disc in &info.discs {
+            let iso = psar + disc.offset as usize;
+            assert_eq!(disc.size, word(&eboot, iso + 0x0C));
+        }
+        assert!(info.discs[0].offset + info.discs[0].size <= info.discs[1].offset);
+    }
+
+    #[tokio::test]
+    async fn info_lists_the_one_disc_of_a_psisoimg_eboot() {
+        let dir = tempfile::tempdir().unwrap();
+        let cue = write_disc(dir.path(), "My Game", &ps1_data_track("SCES_999.96", 40));
+        build_one(&cue, &dir.path().join("out"), &PbpOptions::default()).await;
+
+        let info = read_info(&dir.path().join("out/SCES99996/EBOOT.PBP")).unwrap();
+        assert_eq!(info.discs.len(), 1);
+        assert_eq!(info.discs[0].serial.as_deref(), Some("SCES99996"));
+        assert_eq!(info.discs[0].title.as_deref(), Some("My Game"));
+        assert_eq!(info.discs[0].offset, 0);
+    }
+
+    #[tokio::test]
     async fn a_later_disc_without_system_cnf_boots_under_disc_1s_id() {
         use super::disc::test_fixtures::data_track_without_system_cnf;
 

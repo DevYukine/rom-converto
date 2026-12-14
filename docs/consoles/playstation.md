@@ -325,6 +325,7 @@ rom-converto psp to-iso <INPUT> [OUTPUT] [--output-template TEMPLATE]
 **Notes**
 
 - `info` on an `EBOOT.PBP` reports the `PARAM.SFO` fields, the embedded icon, the `PIC1.PNG` background, the segment layout, and what `DATA.PSAR` holds (`NPUMDIMG` is an encrypted PSN image). See [JSON output](../library-tools.md#json-output) for the `display` block.
+- For a PS1 EBOOT, `info` also lists every disc with its own serial, title, offset and size, read from each disc's header. `PARAM.SFO` names only disc 1.
 - `extract` writes each present segment (`PARAM.SFO`, `ICON0.PNG`, ..., `DATA.PSAR`) into `OUTPUT_DIR` under its standard name. `DATA.PSAR` is written as stored, so it stays encrypted for an `NPUMDIMG` image.
 - `to-iso` decrypts an `NPUMDIMG` EBOOT into a plain ISO, and also accepts a PSN `.pkg` directly, reading the EBOOT out of the decrypted package. `OUTPUT` defaults to `<INPUT>.iso`. `--output-template` takes the same tokens as the other commands.
 

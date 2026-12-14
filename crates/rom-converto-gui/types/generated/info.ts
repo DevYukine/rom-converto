@@ -732,6 +732,24 @@ storage: string, };
 export type PartitionKind = "trimmed" | "xgd1" | "xgd2" | "xgd3" | { "x360_extra": number };
 
 /**
+ * One disc of a PS1 Classic EBOOT, read from its PSISOIMG header.
+ */
+export type PbpDiscInfo = { 
+/**
+ * The disc's own ID, such as `SLUS99999`. `PARAM.SFO` carries only
+ * the first disc's.
+ */
+serial: string | null, title: string | null, 
+/**
+ * Where the disc's PSISOIMG starts inside `DATA.PSAR`.
+ */
+offset: number, 
+/**
+ * Bytes the disc takes inside `DATA.PSAR`, its header included.
+ */
+size: number, };
+
+/**
  * Metadata read from an `EBOOT.PBP`.
  */
 export type PbpInfo = { physical_bytes: number, version: number, title: string | null, disc_id: string | null, disc_version: string | null, 
@@ -751,7 +769,11 @@ background: Image | null, segments: Array<PbpSegmentInfo>,
 /**
  * `None` when the container carries no `DATA.PSAR`.
  */
-psar_kind: PsarKind | null, };
+psar_kind: PsarKind | null, 
+/**
+ * Every disc of a PS1 Classic EBOOT, in order; empty for other kinds.
+ */
+discs: Array<PbpDiscInfo>, };
 
 /**
  * One PBP segment as reported by [`read_info`].

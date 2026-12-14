@@ -12,6 +12,10 @@ use crate::info::{ContentKind, Image};
 use crate::sony::psp::pbp::{
     DATA_PSAR, ICON0_PNG, PARAM_SFO, PIC1_PNG, Pbp, SEGMENT_NAMES, Segment,
 };
+use crate::sony::psx::pbp::DiscId;
+use crate::sony::psx::pbp::format::{
+    PSISOIMG_INFO_LEN, PSTITLEIMG_INFO_LEN, disc_offsets, read_psisoimg,
+};
 use crate::util::sfo::Sfo;
 
 /// Cap on a segment read whole into memory for metadata, so a corrupt
@@ -45,6 +49,21 @@ pub struct PbpSegmentInfo {
     pub present: bool,
 }
 
+/// One disc of a PS1 Classic EBOOT, read from its PSISOIMG header.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-export", ts(export_to = "info.ts"))]
+pub struct PbpDiscInfo {
+    /// The disc's own ID, such as `SLUS99999`. `PARAM.SFO` carries only
+    /// the first disc's.
+    pub serial: Option<String>,
+    pub title: Option<String>,
+    /// Where the disc's PSISOIMG starts inside `DATA.PSAR`.
+    pub offset: u64,
+    /// Bytes the disc takes inside `DATA.PSAR`, its header included.
+    pub size: u64,
+}
+
 /// Metadata read from an `EBOOT.PBP`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
@@ -72,6 +91,9 @@ pub struct PbpInfo {
     pub segments: Vec<PbpSegmentInfo>,
     /// `None` when the container carries no `DATA.PSAR`.
     pub psar_kind: Option<PsarKind>,
+    /// Every disc of a PS1 Classic EBOOT, in order; empty for other kinds.
+    #[serde(default)]
+    pub discs: Vec<PbpDiscInfo>,
 }
 
 /// Reads `EBOOT.PBP` metadata from `path`.
@@ -97,6 +119,9 @@ pub fn read_info(path: &Path) -> Result<PbpInfo> {
         .and_then(category_label)
         .map(str::to_string);
     let content_kind = category.as_deref().and_then(content_kind_from_category);
+    let psar = pbp.segments[DATA_PSAR];
+    let psar_kind = read_psar_kind(&mut file, psar)?;
+    let discs = read_discs(&mut file, psar, psar_kind.as_ref())?;
 
     Ok(PbpInfo {
         physical_bytes: pbp.file_size,
@@ -134,8 +159,63 @@ pub fn read_info(path: &Path) -> Result<PbpInfo> {
                 present: s.size > 0,
             })
             .collect(),
-        psar_kind: read_psar_kind(&mut file, pbp.segments[DATA_PSAR])?,
+        psar_kind,
+        discs,
     })
+}
+
+/// The discs a `PSISOIMG` or `PSTITLEIMG` `DATA.PSAR` holds. A disc whose
+/// header lies past the segment or lacks its magic is left out.
+fn read_discs<R: Read + Seek>(
+    reader: &mut R,
+    psar: Segment,
+    kind: Option<&PsarKind>,
+) -> Result<Vec<PbpDiscInfo>> {
+    let offsets = match kind {
+        Some(PsarKind::Psisoimg) => vec![0],
+        Some(PsarKind::Pstitleimg) => match read_at::<PSTITLEIMG_INFO_LEN, _>(reader, psar, 0)? {
+            Some(header) => disc_offsets(&header),
+            None => return Ok(Vec::new()),
+        },
+        _ => return Ok(Vec::new()),
+    };
+    let mut discs = Vec::with_capacity(offsets.len());
+    for offset in offsets {
+        let Some(header) = read_at::<PSISOIMG_INFO_LEN, _>(reader, psar, offset)? else {
+            continue;
+        };
+        let Some(iso) = read_psisoimg(&header) else {
+            continue;
+        };
+        discs.push(PbpDiscInfo {
+            serial: iso.id.map(|id| {
+                DiscId::parse(id.trim_start_matches('_')).map_or(id, |parsed| parsed.sfo())
+            }),
+            title: iso.title,
+            offset,
+            size: iso.len,
+        });
+    }
+    Ok(discs)
+}
+
+/// The `N` bytes at `offset` into `segment`, or `None` when they run past
+/// its end.
+fn read_at<const N: usize, R: Read + Seek>(
+    reader: &mut R,
+    segment: Segment,
+    offset: u64,
+) -> Result<Option<[u8; N]>> {
+    if offset
+        .checked_add(N as u64)
+        .is_none_or(|end| end > segment.size)
+    {
+        return Ok(None);
+    }
+    reader.seek(SeekFrom::Start(segment.offset + offset))?;
+    let mut buf = [0u8; N];
+    reader.read_exact(&mut buf)?;
+    Ok(Some(buf))
 }
 
 /// Only codes whose meaning is unambiguous are decoded; everything else
@@ -321,6 +401,22 @@ mod tests {
             let (_dir, path) = write(&eboot("UG", magic));
             assert_eq!(read_info(&path).expect("read info").psar_kind, Some(want));
         }
+    }
+
+    #[test]
+    fn a_disc_header_past_data_psar_is_left_out() {
+        let mut psar = b"PSTITLEIMG000000".to_vec();
+        psar.resize(PSTITLEIMG_INFO_LEN, 0);
+        for (i, offset) in [0x8000u32, 0x10000, 0x18000, 0x20000, 0x28000]
+            .iter()
+            .enumerate()
+        {
+            psar[0x200 + i * 4..0x204 + i * 4].copy_from_slice(&offset.to_le_bytes());
+        }
+        let (_dir, path) = write(&eboot("ME", &psar));
+        let info = read_info(&path).expect("read info");
+        assert_eq!(info.psar_kind, Some(PsarKind::Pstitleimg));
+        assert!(info.discs.is_empty());
     }
 
     #[test]

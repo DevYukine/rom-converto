@@ -599,6 +599,7 @@ fn pbp_background_is_the_pic1_image() {
         segments: Vec::new(),
         psar_kind: None,
         background: Some(image(480, 272)),
+        discs: Vec::new(),
     });
 
     let d = info.display();

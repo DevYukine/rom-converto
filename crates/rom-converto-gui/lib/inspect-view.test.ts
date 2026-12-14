@@ -693,6 +693,7 @@ describe("buildInspectView pbp", () => {
 				{ name: "DATA.PSAR", offset: 400, size: 2048, present: true },
 			],
 			psar_kind: { kind: "npumdimg" },
+			discs: [],
 		});
 		expect(row(v.rom, "DATA.PSAR")).toBe("NPUMDIMG (encrypted PSN image; DATA.PSAR is extracted as stored)");
 		expect(v.innerTitle).toBe("Segments");
@@ -700,6 +701,25 @@ describe("buildInspectView pbp", () => {
 			{ name: "PARAM.SFO", detail: "200 B · 0x00000000" },
 			{ name: "DATA.PSAR", detail: "2.0 KiB · 0x00000190" },
 		]);
+	});
+
+	it("lists each disc of a PS1 EBOOT with its own serial", () => {
+		const v = view({
+			kind: "pbp",
+			physical_bytes: 4096,
+			version: 0x10000,
+			title: "Game",
+			disc_id: "SLPS99998",
+			segments: [],
+			psar_kind: { kind: "pstitleimg" },
+			discs: [
+				{ serial: "SLPS99998", title: "Game", offset: 0x8000, size: 2048 },
+				{ serial: "SLPS99997", title: "Game", offset: 0x10000, size: 4096 },
+			],
+		});
+		expect(row(v.rom, "Discs")).toBe("2");
+		expect(row(v.rom, "Disc 1")).toBe("SLPS99998 · Game · 2.0 KiB");
+		expect(row(v.rom, "Disc 2")).toBe("SLPS99997 · Game · 4.0 KiB");
 	});
 });
 

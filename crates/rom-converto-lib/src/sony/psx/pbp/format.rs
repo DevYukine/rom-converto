@@ -6,6 +6,7 @@ use super::error::{PsxPbpError, PsxPbpResult};
 use crate::disc::cd::{FRAMES_PER_SECOND, SECONDS_PER_MINUTE};
 use crate::disc::cue::models::Msf;
 use crate::keys::console::{self, ConsoleKey};
+use crate::util::bytes::{cstr_ascii, u32_le};
 use crate::util::embedded_keys::{EmbeddedKey, embedded_key};
 use crate::util::template::truncate_bytes;
 
@@ -69,6 +70,11 @@ const TITLE_TITLE: usize = 0x30C;
 
 const DISC_ID_SLOT: usize = 0x20;
 const TITLE_SLOT: usize = 0x80;
+
+/// Bytes at the start of a PSISOIMG that [`read_psisoimg`] reads.
+pub(crate) const PSISOIMG_INFO_LEN: usize = ISO_TITLE + TITLE_SLOT;
+/// Bytes at the start of a PSTITLEIMG that [`disc_offsets`] reads.
+pub(crate) const PSTITLEIMG_INFO_LEN: usize = TITLE_DISC_OFFSETS + MAX_DISCS * 4;
 
 const TOC_ENTRY_LEN: usize = 10;
 const TOC_ADR_POSITION: u8 = 1;
@@ -168,6 +174,43 @@ pub(crate) fn pstitleimg_header(
         .copy_from_slice(table);
     put_text(&mut header, TITLE_TITLE, TITLE_SLOT, title);
     Ok(header)
+}
+
+/// What a PSISOIMG header says about its disc.
+pub(crate) struct PsisoimgInfo {
+    /// The disc ID as written, such as `_SLUS_99999`.
+    pub id: Option<String>,
+    pub title: Option<String>,
+    /// Bytes the PSISOIMG takes, its header included.
+    pub len: u64,
+}
+
+/// Reads [`PsisoimgInfo`] back from the first [`PSISOIMG_INFO_LEN`] bytes of
+/// a PSISOIMG. `None` when they do not start with its magic.
+pub(crate) fn read_psisoimg(header: &[u8; PSISOIMG_INFO_LEN]) -> Option<PsisoimgInfo> {
+    if !header.starts_with(PSISOIMG_MAGIC) {
+        return None;
+    }
+    let text = |at: usize, slot: usize| {
+        let text = cstr_ascii(&header[at..at + slot]);
+        let text = text.trim();
+        (!text.is_empty()).then(|| text.to_string())
+    };
+    Some(PsisoimgInfo {
+        id: text(ISO_DISC_ID, DISC_ID_SLOT),
+        title: text(ISO_TITLE, TITLE_SLOT),
+        len: u32_le(header, ISO_END_OF_DATA).into(),
+    })
+}
+
+/// The disc offsets, relative to `DATA.PSAR`, that the first
+/// [`PSTITLEIMG_INFO_LEN`] bytes of a PSTITLEIMG list, up to the first
+/// empty slot.
+pub(crate) fn disc_offsets(header: &[u8; PSTITLEIMG_INFO_LEN]) -> Vec<u64> {
+    (0..MAX_DISCS)
+        .map(|i| u64::from(u32_le(header, TITLE_DISC_OFFSETS + i * 4)))
+        .take_while(|&offset| offset != 0)
+        .collect()
 }
 
 /// The STARTDAT header that precedes a `png_len`-byte boot image.

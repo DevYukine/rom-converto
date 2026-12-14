@@ -113,6 +113,7 @@ const fixtures: Partial<{ [K in InfoKind]: InfoOf<K> }> = {
 		disc_id: "ULUS12345",
 		physical_bytes: 4096,
 		segments: [],
+		discs: [],
 	}),
 	vpk: fixture({
 		kind: "vpk",
