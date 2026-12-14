@@ -21,6 +21,12 @@ export const ctr: KindModule<"ctr"> = {
 			add(container, "Container", "Z3DS");
 			add(container, "Compression", "zstd");
 			add(container, "Compressed size", formatBytes(info.physical_bytes));
+			if (info.z3ds) {
+				add(container, "Original size", formatBytes(info.z3ds.uncompressed_size));
+				add(container, "Underlying format", info.z3ds.underlying_magic);
+				add(container, "Z3DS version", info.z3ds.version);
+				for (const item of info.z3ds.metadata) add(container, item.name, item.value);
+			}
 		}
 		const smdh = info.smdh;
 		const title = englishFirst(smdh?.titles, (t) => t.language);
@@ -59,7 +65,7 @@ export const ctr: KindModule<"ctr"> = {
 			innerTitle = "Bundled Titles";
 			innerFiles = info.bundled_titles.map((t) => ({
 				name: t.name,
-				detail: `${t.format.toUpperCase()} · ${formatBytes(t.size)}${t.main ? " · main" : ""}${t.compressed ? " · zstd" : ""}${t.encrypted ? " · encrypted" : ""}${t.title_id ? ` · ${t.title_id}` : ""}${t.content_kind ? ` · ${contentTypeDisplayName(t.content_kind)}` : ""}${t.title ? ` · ${t.title}` : ""}`,
+				detail: `${t.format.toUpperCase()} · ${formatBytes(t.size)}${t.main ? " · main" : ""}${t.z3ds ? ` · zstd of ${formatBytes(t.z3ds.uncompressed_size)}` : t.compressed ? " · zstd" : ""}${t.encrypted ? " · encrypted" : ""}${t.title_id ? ` · ${t.title_id}` : ""}${t.content_kind ? ` · ${contentTypeDisplayName(t.content_kind)}` : ""}${t.title ? ` · ${t.title}` : ""}`,
 			}));
 		} else if (info.ncsd_partitions.length) {
 			innerTitle = "Partitions";

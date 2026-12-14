@@ -209,6 +209,28 @@ describe("ctr", () => {
 		const cart = fixture({ ...base, format: "ncsd", title_version: null });
 		expect(ctr.build(cart).rom?.map((field) => field.label)).not.toContain("Version");
 	});
+
+	it("lists the Z3DS header and metadata of a compressed ROM", () => {
+		const ctr = kindModules.ctr!;
+		const info = fixture({
+			...fixtures.ctr!,
+			bundled_titles: [],
+			ncsd_partitions: [],
+			cia_contents: [],
+			compressed: true,
+			z3ds: {
+				underlying_magic: "NCSD",
+				version: 1,
+				compressed_size: 512,
+				uncompressed_size: 2048,
+				metadata: [{ name: "zstdlevel", value: "3" }],
+			},
+		});
+		const container = ctr.build(info).container;
+		expect(container).toContainEqual({ label: "Original size", value: formatBytes(2048) });
+		expect(container).toContainEqual({ label: "Underlying format", value: "NCSD" });
+		expect(container).toContainEqual({ label: "zstdlevel", value: "3" });
+	});
 });
 
 describe("Sega disc content", () => {

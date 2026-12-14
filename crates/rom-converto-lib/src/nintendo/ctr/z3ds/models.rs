@@ -127,10 +127,9 @@ impl Z3dsMetadata {
         Ok(buf)
     }
 
-    /// Parses metadata from a byte slice. Returns items found before TYPE_END.
-    /// Kept as the inverse of [`Z3dsMetadata::to_bytes`], which the encoder's
-    /// round-trip tests check against; nothing in the decode path needs it.
-    #[cfg(test)]
+    /// Parses metadata from a byte slice, the inverse of
+    /// [`Z3dsMetadata::to_bytes`]. Returns the items found before TYPE_END
+    /// and stops at the first item that overruns `data`.
     pub fn from_bytes(data: &[u8]) -> Vec<Z3dsMetadataItem> {
         if data.is_empty() {
             return vec![];

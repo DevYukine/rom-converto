@@ -23,7 +23,7 @@ use crate::nintendo::ctr::read_tmd_title;
 use crate::nintendo::ctr::seed::SeedSource;
 use crate::nintendo::ctr::util::is_twl_title_id;
 use crate::nintendo::ctr::z3ds::Z3dsReader;
-use crate::nintendo::ctr::z3ds::models::{Z3DS_HEADER_SIZE, Z3DS_MAGIC, Z3dsHeader};
+use crate::nintendo::ctr::z3ds::models::{Z3DS_HEADER_SIZE, Z3DS_MAGIC, Z3dsHeader, Z3dsMetadata};
 use crate::util::bytes::cstr_ascii;
 use crate::util::extent_end;
 use crate::util::pixel::{decode_rgb565_morton_tiled, encode_png};
@@ -70,6 +70,9 @@ pub struct CtrInfo {
     pub small_icon: Option<Image>,
     #[serde(default)]
     pub compressed: bool,
+    /// Z3DS container fields when the ROM is Z3DS compressed.
+    #[serde(default)]
+    pub z3ds: Option<CtrZ3dsInfo>,
     /// NCSD partition table entries. Empty for non-NCSD inputs.
     #[serde(default)]
     pub ncsd_partitions: Vec<CtrPartitionEntry>,
@@ -141,6 +144,33 @@ pub struct CtrSmdhAgeRating {
     pub banned: bool,
 }
 
+/// Header and metadata fields of a Z3DS container.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-export", ts(export_to = "info.ts"))]
+pub struct CtrZ3dsInfo {
+    /// Magic of the compressed ROM as the header names it: `CIA`, `NCSD`,
+    /// `NCCH` or `3DSX`.
+    pub underlying_magic: String,
+    pub version: u8,
+    /// Bytes of compressed ROM data.
+    pub compressed_size: u64,
+    /// Bytes of the original ROM.
+    pub uncompressed_size: u64,
+    /// Metadata items in file order, such as `compressor`, `date`,
+    /// `maxframesize` and `zstdlevel`.
+    pub metadata: Vec<CtrZ3dsMetadataItem>,
+}
+
+/// One item of a Z3DS metadata block, its value read as UTF-8.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-export", ts(export_to = "info.ts"))]
+pub struct CtrZ3dsMetadataItem {
+    pub name: String,
+    pub value: String,
+}
+
 /// A single partition entry from an NCSD partition table.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
@@ -183,6 +213,9 @@ pub struct CtrBundledTitle {
     pub content_kind: Option<ContentKind>,
     /// English SMDH long description when the member carries one.
     pub title: Option<String>,
+    /// Z3DS container fields of a compressed member.
+    #[serde(default)]
+    pub z3ds: Option<CtrZ3dsInfo>,
 }
 
 /// Detects the ROM format at `path` and extracts its [`CtrInfo`] metadata,
@@ -440,6 +473,7 @@ fn bundled_title_row(info: &CtrInfo, entry: &BundleEntry, is_main: bool) -> CtrB
         title_id: info.title_id.clone(),
         content_kind: info.content_kind,
         title,
+        z3ds: info.z3ds.clone(),
     }
 }
 
@@ -454,6 +488,7 @@ fn unknown_bundled_title(entry: &BundleEntry) -> CtrBundledTitle {
         title_id: String::new(),
         content_kind: None,
         title: None,
+        z3ds: None,
     }
 }
 
@@ -462,6 +497,29 @@ fn read_z3ds_info(reader: &mut dyn ReadSeek, seeds: &SeedSource) -> Result<CtrIn
     reader.read_exact(&mut header_buf)?;
     let header =
         Z3dsHeader::read(&mut Cursor::new(&header_buf)).context("ctr info: parse Z3DS header")?;
+
+    // Every item's data is under 64 KiB, so a block past the cap is
+    // crafted; reading only the cap keeps its claimed size off the heap.
+    reader.seek(SeekFrom::Start(u64::from(header.header_size)))?;
+    let mut metadata = Vec::new();
+    Read::take(
+        &mut *reader,
+        u64::from(header.metadata_size).min(Z3DS_METADATA_READ_CAP),
+    )
+    .read_to_end(&mut metadata)?;
+    let z3ds = CtrZ3dsInfo {
+        underlying_magic: cstr_ascii(&header.underlying_magic),
+        version: header.version,
+        compressed_size: header.compressed_size,
+        uncompressed_size: header.uncompressed_size,
+        metadata: Z3dsMetadata::from_bytes(&metadata)
+            .into_iter()
+            .map(|item| CtrZ3dsMetadataItem {
+                name: item.name,
+                value: String::from_utf8_lossy(&item.data).into_owned(),
+            })
+            .collect(),
+    };
 
     let payload_offset = header.header_size as u64 + header.metadata_size as u64;
     let mut z = Z3dsReader::open(reader, payload_offset, header.compressed_size)
@@ -472,8 +530,12 @@ fn read_z3ds_info(reader: &mut dyn ReadSeek, seeds: &SeedSource) -> Result<CtrIn
     refuse_nested_z3ds(&mut z).context("ctr info")?;
     let mut result = read_info_from(&mut z, seeds)?;
     result.compressed = true;
+    result.z3ds = Some(z3ds);
     Ok(result)
 }
+
+/// Largest Z3DS metadata block `info` reads.
+const Z3DS_METADATA_READ_CAP: u64 = 0x10000;
 
 /// Refuses a Z3DS payload that is Z3DS again. No image nests, and every
 /// level read would stack one more decoder over an untrusted file.
@@ -639,6 +701,7 @@ fn read_ncsd_info<R: Read + Seek>(reader: &mut R, seeds: &SeedSource) -> Result<
     Ok(CtrInfo {
         format: CtrFormat::Ncsd,
         compressed: false,
+        z3ds: None,
         physical_bytes: 0,
         bundle_kind: None,
         bundled_titles: Vec::new(),
@@ -681,6 +744,7 @@ fn read_ncch_info<R: Read + Seek>(reader: &mut R, seeds: &SeedSource) -> Result<
     Ok(CtrInfo {
         format: CtrFormat::Ncch,
         compressed: false,
+        z3ds: None,
         physical_bytes: 0,
         bundle_kind: None,
         bundled_titles: Vec::new(),
@@ -745,6 +809,7 @@ fn read_3dsx_info<R: Read + Seek>(reader: &mut R) -> Result<CtrInfo> {
     Ok(CtrInfo {
         format: CtrFormat::Threedsx,
         compressed: false,
+        z3ds: None,
         physical_bytes: 0,
         bundle_kind: None,
         bundled_titles: Vec::new(),
@@ -1376,6 +1441,36 @@ mod tests {
         assert_eq!(info.format, CtrFormat::Threedsx);
         assert!(info.compressed);
         assert!(info.smdh.is_some());
+    }
+
+    #[tokio::test]
+    async fn read_info_on_zcci_reports_the_z3ds_header_and_metadata() {
+        use crate::nintendo::ctr::test_fixtures::{SYNTH_CIA_TITLE_ID, make_fake_ncsd};
+
+        let dir = tempfile::tempdir().unwrap();
+        let cci = dir.path().join("game.cci");
+        let zcci = dir.path().join("game.zcci");
+        let image = make_fake_ncsd(SYNTH_CIA_TITLE_ID);
+        std::fs::write(&cci, &image).unwrap();
+        compress_rom(&cci, &zcci, Some(7), false, &NoProgress, CancelToken::new())
+            .await
+            .unwrap();
+
+        let info = read_info(&zcci, &SeedSource::default()).unwrap();
+        let z3ds = info.z3ds.expect("Z3DS fields");
+        assert_eq!(z3ds.underlying_magic, "NCSD");
+        assert_eq!(z3ds.version, 1);
+        assert_eq!(z3ds.uncompressed_size, image.len() as u64);
+        assert!(z3ds.compressed_size > 0);
+        let names: Vec<_> = z3ds.metadata.iter().map(|i| i.name.as_str()).collect();
+        assert_eq!(names, ["compressor", "date", "maxframesize", "zstdlevel"]);
+        assert_eq!(z3ds.metadata[3].value, "7");
+        assert!(
+            read_info(&cci, &SeedSource::default())
+                .unwrap()
+                .z3ds
+                .is_none()
+        );
     }
 
     #[tokio::test]

@@ -451,6 +451,18 @@ fn ctr_format_label(format: rom_converto_lib::nintendo::ctr::info::CtrFormat) ->
     }
 }
 
+fn z3ds_table(z3ds: &rom_converto_lib::nintendo::ctr::info::CtrZ3dsInfo) -> KeyValueTable {
+    let mut t = KeyValueTable::new();
+    t.push("Underlying format", z3ds.underlying_magic.clone());
+    t.push("Z3DS version", z3ds.version.to_string());
+    t.push("Compressed size", format!("{} bytes", z3ds.compressed_size));
+    t.push("Original size", format!("{} bytes", z3ds.uncompressed_size));
+    for item in &z3ds.metadata {
+        t.push(item.name.clone(), item.value.clone());
+    }
+    t
+}
+
 fn render_ctr(info: &rom_converto_lib::info::CtrInfo) -> String {
     use rom_converto_lib::nintendo::ctr::info::CtrFormat;
     let fmt = ctr_format_label(info.format);
@@ -510,6 +522,9 @@ fn render_ctr(info: &rom_converto_lib::info::CtrInfo) -> String {
 
     let mut out = String::new();
     section(&mut out, "ROM", &t);
+    if let Some(z3ds) = &info.z3ds {
+        section(&mut out, "Z3DS", &z3ds_table(z3ds));
+    }
 
     if let Some(s) = &info.smdh {
         out.push_str(&format!("Flags: 0x{:08X}\n\n", s.flags));
@@ -575,6 +590,11 @@ fn render_ctr(info: &rom_converto_lib::info::CtrInfo) -> String {
             }
             inner.push_str(&line);
             inner.push('\n');
+            if let Some(z3ds) = &bt.z3ds {
+                for row in z3ds_table(z3ds).render().lines() {
+                    inner.push_str(&format!("    {row}\n"));
+                }
+            }
         }
         if info.bundled_titles_truncated {
             inner.push_str(&format!(
@@ -3134,6 +3154,36 @@ mod tests {
         assert!(has_field(&out, "Content type", "System"));
     }
 
+    fn z3ds_fixture() -> rom_converto_lib::nintendo::ctr::info::CtrZ3dsInfo {
+        use rom_converto_lib::nintendo::ctr::info::{CtrZ3dsInfo, CtrZ3dsMetadataItem};
+        CtrZ3dsInfo {
+            underlying_magic: "CIA".to_string(),
+            version: 1,
+            compressed_size: 600,
+            uncompressed_size: 1200,
+            metadata: vec![CtrZ3dsMetadataItem {
+                name: "zstdlevel".to_string(),
+                value: "3".to_string(),
+            }],
+        }
+    }
+
+    #[test]
+    fn render_ctr_shows_the_z3ds_header_and_metadata() {
+        let info = rom_converto_lib::info::CtrInfo {
+            compressed: true,
+            z3ds: Some(z3ds_fixture()),
+            ..Default::default()
+        };
+        let out = render_ctr(&info);
+        assert!(out.contains("Z3DS:\n"));
+        assert!(has_field(&out, "Underlying format", "CIA"));
+        assert!(has_field(&out, "Compressed size", "600 bytes"));
+        assert!(has_field(&out, "Original size", "1200 bytes"));
+        assert!(has_field(&out, "zstdlevel", "3"));
+        assert!(!render_ctr(&rom_converto_lib::info::CtrInfo::default()).contains("Z3DS:"));
+    }
+
     #[test]
     fn render_ctr_shows_bundle_format_and_bundled_titles() {
         use rom_converto_lib::nintendo::ctr::bundle::BundleKind;
@@ -3153,6 +3203,7 @@ mod tests {
                     title_id: "0004000000030800".to_string(),
                     content_kind: Some(rom_converto_lib::info::ContentKind::Game),
                     title: Some("Test Game".to_string()),
+                    z3ds: None,
                 },
                 CtrBundledTitle {
                     name: "update.cia".to_string(),
@@ -3164,12 +3215,15 @@ mod tests {
                     title_id: String::new(),
                     content_kind: None,
                     title: None,
+                    z3ds: Some(z3ds_fixture()),
                 },
             ],
             ..Default::default()
         };
         let out = render_ctr(&info);
         assert!(has_field(&out, "Format", "Bundle (BCCI), 3DS NCSD/CCI"));
+        assert!(out.contains("      Underlying format:"));
+        assert!(has_field(&out, "zstdlevel", "3"));
         assert!(out.contains("Bundled titles:"));
         assert!(out.contains(
             "game.cci  536870912 bytes  main  3DS NCSD/CCI  0004000000030800  Game  Test Game"

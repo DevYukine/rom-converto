@@ -215,6 +215,7 @@ Bundles load in [Azahar 2127.0](https://github.com/azahar-emu/azahar/releases/ta
 ### 3DS and DS info
 
 - A CIA takes its title and icon from its meta block. A CIA without one, such as the output of `ctr convert` or `ctr cdn-to-cia`, takes them from the ExeFS of its first content.
+- A Z3DS file also shows its container: the format it holds, the compressed and original size, the Z3DS version, and the metadata the compressor wrote (`compressor`, `date`, `maxframesize`, `zstdlevel`). Bundle members show theirs too.
 
 ## Command reference
 

@@ -222,7 +222,11 @@ main: boolean, format: CtrFormat, compressed: boolean, encrypted: boolean, title
 /**
  * English SMDH long description when the member carries one.
  */
-title: string | null, };
+title: string | null, 
+/**
+ * Z3DS container fields of a compressed member.
+ */
+z3ds: CtrZ3dsInfo | null, };
 
 /**
  * A single content entry from a CIA's TMD content chunk records.
@@ -247,6 +251,10 @@ content_kind: ContentKind | null,
  * TMD title version of a CIA. `None` for other formats.
  */
 title_version: number | null, smdh: CtrSmdhInfo | null, icon: Image | null, small_icon: Image | null, compressed: boolean, 
+/**
+ * Z3DS container fields when the ROM is Z3DS compressed.
+ */
+z3ds: CtrZ3dsInfo | null, 
 /**
  * NCSD partition table entries. Empty for non-NCSD inputs.
  */
@@ -291,6 +299,34 @@ export type CtrSmdhInfo = { titles: Array<CtrSmdhTitle>, region_lock: number, re
  * A single language entry from the SMDH title table.
  */
 export type CtrSmdhTitle = { language: string, short_description: string, long_description: string, publisher: string, };
+
+/**
+ * Header and metadata fields of a Z3DS container.
+ */
+export type CtrZ3dsInfo = { 
+/**
+ * Magic of the compressed ROM as the header names it: `CIA`, `NCSD`,
+ * `NCCH` or `3DSX`.
+ */
+underlying_magic: string, version: number, 
+/**
+ * Bytes of compressed ROM data.
+ */
+compressed_size: number, 
+/**
+ * Bytes of the original ROM.
+ */
+uncompressed_size: number, 
+/**
+ * Metadata items in file order, such as `compressor`, `date`,
+ * `maxframesize` and `zstdlevel`.
+ */
+metadata: Array<CtrZ3dsMetadataItem>, };
+
+/**
+ * One item of a Z3DS metadata block, its value read as UTF-8.
+ */
+export type CtrZ3dsMetadataItem = { name: string, value: string, };
 
 /**
  * A PlayStation-family, Sega, or other ISO9660 disc found inside a
