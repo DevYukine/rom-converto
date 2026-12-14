@@ -356,19 +356,11 @@ Text output uses `Container`, `ROM`, and `Inner files` sections when relevant. `
 
 **Supported inputs**
 
-Supported inputs include every console and format listed in [Formats](formats.md), plus these:
+[Inspection support](formats.md#inspection-support) lists every file and folder `info` reads. NFS and TGC are unsupported.
 
-- Cartridge ROMs: NES, FDS, SNES, Nintendo 64, Game Boy, Game Boy Color, Game Boy Advance, Mega Drive, 32X, Master System, Game Gear, Virtual Boy, WonderSwan, Neo Geo Pocket, Atari Lynx, and Atari 7800.
-- PS1, PS2, and PSP discs.
-- PSP, PS3, Vita, PS4, and PS5 PKG files.
-- `.3dsx` and `.z3dsx`.
-- LaserDisc AVI files.
+A Switch firmware folder, firmware `.zip`, or firmware `.dnsp` shows its version, its NCA and title counts, and whether it is decrypted. A folder holds the NCAs at its top level or in a subfolder one level down. When several subfolders hold them, only the first by name is read. An encrypted dump needs `prod.keys`. A decrypted `.dnsp` does not.
 
-NFS and TGC are unsupported. See [Inspection support](formats.md#inspection-support).
-
-A Switch firmware folder, firmware `.zip`, or firmware `.dnsp` shows its version, its NCA and title counts, and whether it is decrypted. A folder must hold the NCAs at its top level. An encrypted dump needs `prod.keys`. A decrypted `.dnsp` does not.
-
-`chd info` and `cso info` probe an inner PS1, PS2, PSP, or PS3 disc when possible. A failed probe does not hide the outer container details.
+`chd info` and `cso info` probe an inner PS1, PS2, PSP, PS3, Saturn, Sega CD, or Dreamcast disc when possible, and show the ISO9660 volume fields of any other disc. A failed probe does not hide the outer container details.
 
 The generic `info` on an `.m3u` playlist reads each listed entry and shows its info, or why it failed. It reads the first 32 entries and says when there are more. A playlist over 1 MiB is refused. An entry outside the playlist's folder (an absolute path or one that climbs with `..`) and a playlist inside a playlist are listed but not read. Key files are looked up beside each entry. `--batch` skips `.m3u` files, since the discs they list are read on their own. The `display` block and `--save-icon` take the first entry that reads.
 

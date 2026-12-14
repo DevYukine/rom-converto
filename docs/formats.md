@@ -60,14 +60,27 @@ Notes on the table:
 
 ## Inspection support
 
-`rom-converto info` reads metadata from every conversion format above, plus:
+`rom-converto info` reads metadata from these files and folders.
 
-- PS1, PS2, PSP, and PS3 discs, also inside CHD and CSO
-- PKG files for PSP, PS3, PS Vita, PS4, and PS5; Vita VPK; PSP EBOOT.PBP
-- Switch firmware folders, firmware `.zip`, and firmware `.dnsp`
-- Cartridge ROMs for NES, FDS, SNES, Nintendo 64, Game Boy, Game Boy Color, Game Boy Advance, Virtual Boy, Mega Drive/Genesis, 32X, Master System, Game Gear, WonderSwan, Neo Geo Pocket, Lynx, and Atari 7800
+| Family | Files and folders |
+|---|---|
+| Nintendo 3DS | `.cia`, `.3ds`, `.cci`, `.cxi`, `.ncch`, `.3dsx`; Z3DS `.zcia`, `.zcci`, `.zcxi`, `.z3dsx`; Azahar bundles `.bcia`, `.bcci`, `.bcxi`; CDN title folders |
+| Nintendo DS | `.nds`, `.dsi` |
+| GameCube | `.iso`, `.gcm`, `.rvz`, `.gcz`, `.wia`, `.nkit.iso`, `.nkit.gcz`; GameCube dumps named `.ngc` |
+| Wii | `.iso`, `.wbfs` and its split parts `.wbf1` to `.wbf9`, `.rvz`, `.gcz`, `.wia`, `.nkit.iso`, `.nkit.gcz`; `.wad`; CDN title folders |
+| Wii U | `.wud`, `.wux`, `.wua`; NUS or CDN title folders; loadiine title folders |
+| Switch | `.nsp`, `.xci`, `.nsz`, `.xcz`, `.dnsp`, `.dxci`, `.nup`, `.nx`; RAW dump folders; firmware folders with the NCAs at the top level or in a subfolder one level down (the first such subfolder by name), firmware `.zip` and firmware `.dnsp` |
+| Switch 2 | `.nup`, `.nx`; RAW dump folders |
+| CHD and CSO | `.chd` of a CD, GD-ROM, DVD, LaserDisc, or hard disk; `.cso`, `.zso`, `.dax`. Both also read the PlayStation, Sega, or other ISO9660 disc inside |
+| CD discs | `.cue` sheets and `.iso` images of any CD system, with the ISO9660 volume fields when the data track has them; Saturn, Sega CD, and Dreamcast `.cue` and `.iso`; Dreamcast `.gdi` sets |
+| PlayStation | PS1, PS2, PSP, and PS3 `.iso`; PS1 and PS2 `.cue`; `EBOOT.PBP` and `.pbp`; PKG for PSP, PS3, PS Vita, PS4, and PS5; Vita `.vpk`; a game folder holding an `EBOOT.PBP`, a folder of such game folders as `psx to-pbp` writes them, read as its first game, a `psp extract` folder, and a Vita title folder holding `sce_sys/param.sfo` |
+| Xbox and Xbox 360 | XDVDFS `.iso` and `.xiso`; `.zar` of Xbox 360 and original Xbox games; a folder written by `xbox extract` or `xenon extract`; a Games on Demand install: the folder `xenon convert` writes, the title folder in it, its `00007000` folder, or the header file |
+| LaserDisc | `.avi` |
+| Cartridges | NES `.nes` (also headerless), FDS `.fds`, SNES `.sfc` and `.smc`, Nintendo 64 `.z64`, `.n64` and `.v64`, Game Boy `.gb`, Game Boy Color `.gbc`, Game Boy Advance `.gba`, Virtual Boy `.vb`, Mega Drive/Genesis `.md`, `.gen` and `.smd`, 32X `.32x`, Master System `.sms`, Game Gear `.gg`, WonderSwan `.ws` and `.wsc`, Neo Geo Pocket `.ngp` and `.ngc`, Lynx `.lnx` and headerless `.lyx`, Atari 7800 `.a78` (also headerless) |
+| Playlists | `.m3u`, read entry by entry |
+| Archives | `.zip`, `.7z`, `.rar`, `.tar`, `.tar.gz`, and `.tgz` holding a file with an extension `rom-converto capabilities` lists for `info`, read through one member (see [Which member is read](technical.md#which-member-is-read)), or holding one 3DS, Wii, or Wii U CDN title. A `.m3u`, a split WBFS part, or a Games on Demand header inside an archive is not read. In a `.rar`, a CDN content over 64 MiB (16 MiB for Wii) is skipped, so that title shows fewer fields |
 
-PS4 and PS5 packages are inspect-only (see [PS4 and PS5 PKG files](#ps4-and-ps5-pkg-files)). Shared extensions (`.iso`, `.rvz`, `.gcz`, `.wia`, `.cue`, `.ngc`) are told apart by file content. An extension alone is not proof that a file is a valid image.
+PS4 and PS5 packages are inspect-only (see [PS4 and PS5 PKG files](#ps4-and-ps5-pkg-files)). Shared extensions (`.iso`, `.rvz`, `.gcz`, `.wia`, `.cue`, `.ngc`, `.pkg`) are told apart by file content. An extension alone is not proof that a file is a valid image. A folder that matches none of these layouts fails, and the error names the layouts `info` reads.
 
 ### PS4 and PS5 PKG files
 
