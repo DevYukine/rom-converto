@@ -240,7 +240,13 @@ impl IndirectStorage {
         let mut table = vec![0u8; table_len as usize];
         patch.read_exact_at(&mut table, info.indirect_offset)?;
         // Patch data precedes the tables; nothing past it is file data.
-        let sizes = [base.size, info.indirect_offset];
+        // An empty AesCtrEx table leaves no readable patch data.
+        let patch_data = if info.aes_ctr_ex_size != 0 && info.aes_ctr_ex_entry_count == 0 {
+            0
+        } else {
+            info.indirect_offset
+        };
+        let sizes = [base.size, patch_data];
         Self::new(
             [Box::new(base), Box::new(patch)],
             sizes,
@@ -395,10 +401,11 @@ fn check_range(offset: u64, len: usize, size: u64) -> NxResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::nintendo::nx::constants::ENC_AES_CTR_EX;
     use crate::nintendo::nx::decrypt::bucket_tree::build_table;
     use crate::nintendo::nx::test_fixtures::{
-        MemInput, build_nca, build_plaintext_nca, noise, patch_romfs_section, romfs_section,
-        synthetic_keyset,
+        FIXTURE_GENERATION, FixtureSection, MemInput, build_nca, build_plaintext_nca, noise,
+        patch_romfs_section, romfs_section, synthetic_keyset,
     };
     use std::io::Write;
     use tempfile::NamedTempFile;
@@ -585,5 +592,53 @@ mod tests {
             .err()
             .unwrap();
         assert!(matches!(err, NxError::InvalidBucketTree { .. }));
+    }
+
+    #[test]
+    fn empty_aes_ctr_ex_table_leaves_no_patch_data_to_map() {
+        // 0x200 bytes of patch data, the indirect table, then with
+        // `aes_ctr_ex` an empty AesCtrEx table and meta hash data under
+        // which only the tables decrypt, or else a plain CTR section with
+        // no AesCtrEx table.
+        let open = |aes_ctr_ex: bool, entries: &[IndirectEntry]| {
+            let ex = |value: u64| if aes_ctr_ex { value } else { 0 };
+            let indirect_off = 0x200u64;
+            let table = build_table(entries, 0x200);
+            let ex_off = indirect_off + table.len() as u64;
+            let hash_off = ex_off + 0x200;
+            let mut body = noise(hash_off as usize + 0x200, 4);
+            body[indirect_off as usize..ex_off as usize].copy_from_slice(&table);
+            let mut fs = romfs_section(&[]).fs;
+            if aes_ctr_ex {
+                fs[4] = ENC_AES_CTR_EX;
+            }
+            for (at, value) in [
+                (0x100, indirect_off),
+                (0x108, table.len() as u64),
+                (0x120, ex(ex_off)),
+                (0x128, ex(0x200)),
+                (0x1A0, ex(hash_off)),
+                (0x1A8, ex(0x200)),
+            ] {
+                fs[at..at + 8].copy_from_slice(&value.to_le_bytes());
+            }
+            fs[0x118..0x11C].copy_from_slice(&(entries.len() as u32).to_le_bytes());
+            let patch = FixtureSection {
+                runs: vec![(ex(indirect_off), body.len() as u64, FIXTURE_GENERATION)],
+                body,
+                fs,
+            };
+            let base = romfs_section(&noise(0x1000, 3));
+            let base = open_section(&build_nca(0, 1, [0; 16], &[base]), 0).unwrap();
+            let patch = open_section(&build_nca(0, 1, [0; 16], &[patch]), 0).unwrap();
+            IndirectStorage::open(base, patch, "p.nca", &CancelToken::new())
+        };
+
+        assert!(open(true, &[entry(0, 0, 0)]).is_ok());
+        let err = open(true, &[entry(0, 0, 0), entry(0x100, 0, 1)])
+            .err()
+            .unwrap();
+        assert!(matches!(err, NxError::InvalidBucketTree { .. }));
+        assert!(open(false, &[entry(0, 0, 0), entry(0x100, 0, 1)]).is_ok());
     }
 }

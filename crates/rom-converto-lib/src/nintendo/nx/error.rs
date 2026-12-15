@@ -147,6 +147,15 @@ pub enum NxError {
         reason: &'static str,
     },
 
+    #[error(
+        "NCA {nca} section {section} declares {count} AesCtrEx entries, above the supported limit"
+    )]
+    UnsupportedAesCtrExEntryCount {
+        nca: String,
+        section: usize,
+        count: u32,
+    },
+
     #[error("container entries overlap or run past the end of the file")]
     OverlappingEntries,
 

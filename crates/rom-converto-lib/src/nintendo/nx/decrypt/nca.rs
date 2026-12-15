@@ -341,14 +341,32 @@ pub(crate) fn section_runs(
                 section: section.index,
                 reason,
             };
-            let table_len = bucket_tree::table_size::<AesCtrExEntry>(patch.aes_ctr_ex_entry_count)
-                .ok_or_else(|| invalid("AesCtrEx entry count is out of range"))?;
+            let table_len = if patch.aes_ctr_ex_entry_count == 0 {
+                // A patch section with no new data has an empty table;
+                // the FS driver reads both tables through the meta hash
+                // layer, never through the empty AesCtrEx storage.
+                if !patch.has_meta_hash_layer() {
+                    return Err(invalid(
+                        "AesCtrEx table is empty but the section has no patch meta hash layer",
+                    ));
+                }
+                0
+            } else {
+                bucket_tree::table_size::<AesCtrExEntry>(patch.aes_ctr_ex_entry_count).ok_or_else(
+                    || NxError::UnsupportedAesCtrExEntryCount {
+                        nca: name.to_string(),
+                        section: section.index,
+                        count: patch.aes_ctr_ex_entry_count,
+                    },
+                )?
+            };
             let table_end = patch
                 .aes_ctr_ex_size
                 .checked_next_multiple_of(NCA_XTS_SECTOR as u64)
                 .and_then(|aligned| patch.aes_ctr_ex_offset.checked_add(aligned))
                 .filter(|e| {
-                    table_len <= patch.aes_ctr_ex_size
+                    patch.aes_ctr_ex_size != 0
+                        && table_len <= patch.aes_ctr_ex_size
                         && patch.aes_ctr_ex_offset.is_multiple_of(16)
                         && *e <= section.raw_size
                 })
@@ -370,11 +388,15 @@ pub(crate) fn section_runs(
             } else {
                 patch.aes_ctr_ex_offset
             };
-            let mut table = vec![0u8; table_len as usize];
-            walker.read_section_plain(section, patch.aes_ctr_ex_offset, &mut table)?;
-            let (entries, _) =
+            let entries = if table_len == 0 {
+                Vec::new()
+            } else {
+                let mut table = vec![0u8; table_len as usize];
+                walker.read_section_plain(section, patch.aes_ctr_ex_offset, &mut table)?;
                 bucket_tree::parse_entries::<AesCtrExEntry>(&table, patch.aes_ctr_ex_entry_count)
-                    .map_err(invalid)?;
+                    .map_err(invalid)?
+                    .0
+            };
             for (i, entry) in entries.iter().enumerate() {
                 let run_end = entries
                     .get(i + 1)
@@ -729,6 +751,130 @@ mod tests {
 
         let out = decrypt(&nca);
         assert_eq!(&out[0x4000..], plain.as_slice());
+    }
+
+    /// A patch section with no new data declares an empty AesCtrEx
+    /// table and reads its tables through the meta hash layer.
+    #[test]
+    fn bktr_empty_aes_ctr_ex_table_with_meta_hash_layer_decrypts() {
+        let plain = body(0x800, 8);
+        let (mut header, starts) = plain_header(&[(ENC_AES_CTR_EX, &plain)]);
+        let fs = NCA_FS_HEADER_OFFSET;
+        header[fs + 0x100..fs + 0x108].copy_from_slice(&0u64.to_le_bytes());
+        header[fs + 0x108..fs + 0x110].copy_from_slice(&0x400u64.to_le_bytes());
+        header[fs + 0x120..fs + 0x128].copy_from_slice(&0x400u64.to_le_bytes());
+        header[fs + 0x128..fs + 0x130].copy_from_slice(&0x200u64.to_le_bytes());
+        header[fs + 0x138..fs + 0x13C].copy_from_slice(&0u32.to_le_bytes());
+        header[fs + 0x1A0..fs + 0x1A8].copy_from_slice(&0x600u64.to_le_bytes());
+        header[fs + 0x1A8..fs + 0x1B0].copy_from_slice(&0x200u64.to_le_bytes());
+
+        let mut nca = assemble(header, &[&plain]);
+        let s = starts[0];
+        encrypt_run(&mut nca, s, s + 0x800, GENERATION);
+
+        let out = decrypt(&nca);
+        assert_eq!(&out[0x4000..], plain.as_slice());
+    }
+
+    fn open_error(nca: &[u8]) -> NxError {
+        let mut tmp = NamedTempFile::new().unwrap();
+        tmp.write_all(nca).unwrap();
+        let file = Arc::new(File::open(tmp.path()).unwrap());
+        NcaPlainPlan::open(file, 0, nca.len() as u64, "test.nca", &synthetic_keyset())
+            .err()
+            .unwrap()
+    }
+
+    #[test]
+    fn bktr_empty_aes_ctr_ex_table_without_meta_hash_layer_is_rejected() {
+        let plain = body(0x800, 8);
+        let (mut header, starts) = plain_header(&[(ENC_AES_CTR_EX, &plain)]);
+        let fs = NCA_FS_HEADER_OFFSET;
+        header[fs + 0x100..fs + 0x108].copy_from_slice(&0u64.to_le_bytes());
+        header[fs + 0x108..fs + 0x110].copy_from_slice(&0x400u64.to_le_bytes());
+        header[fs + 0x120..fs + 0x128].copy_from_slice(&0x400u64.to_le_bytes());
+        header[fs + 0x128..fs + 0x130].copy_from_slice(&0x200u64.to_le_bytes());
+        header[fs + 0x138..fs + 0x13C].copy_from_slice(&0u32.to_le_bytes());
+
+        let mut nca = assemble(header, &[&plain]);
+        let s = starts[0];
+        encrypt_run(&mut nca, s, s + 0x800, GENERATION);
+
+        let err = open_error(&nca);
+        assert!(matches!(
+            err,
+            NxError::InvalidBucketTree { section: 0, reason, .. }
+                if reason.contains("meta hash layer")
+        ));
+    }
+
+    #[test]
+    fn bktr_aes_ctr_ex_entry_count_above_limit_names_the_count() {
+        let plain = body(0x800, 8);
+        let (mut header, starts) = plain_header(&[(ENC_AES_CTR_EX, &plain)]);
+        let fs = NCA_FS_HEADER_OFFSET;
+        header[fs + 0x100..fs + 0x108].copy_from_slice(&0u64.to_le_bytes());
+        header[fs + 0x108..fs + 0x110].copy_from_slice(&0x400u64.to_le_bytes());
+        header[fs + 0x120..fs + 0x128].copy_from_slice(&0x400u64.to_le_bytes());
+        header[fs + 0x128..fs + 0x130].copy_from_slice(&0x200u64.to_le_bytes());
+        header[fs + 0x138..fs + 0x13C].copy_from_slice(&((1u32 << 20) + 1).to_le_bytes());
+        header[fs + 0x1A0..fs + 0x1A8].copy_from_slice(&0x600u64.to_le_bytes());
+        header[fs + 0x1A8..fs + 0x1B0].copy_from_slice(&0x200u64.to_le_bytes());
+
+        let mut nca = assemble(header, &[&plain]);
+        let s = starts[0];
+        encrypt_run(&mut nca, s, s + 0x800, GENERATION);
+
+        let msg = open_error(&nca).to_string();
+        assert!(msg.contains("1048577"), "{msg}");
+        assert!(!msg.contains("key"), "{msg}");
+    }
+
+    #[test]
+    fn bktr_empty_aes_ctr_ex_table_without_table_size_is_rejected() {
+        let plain = body(0x800, 8);
+        let (mut header, starts) = plain_header(&[(ENC_AES_CTR_EX, &plain)]);
+        let fs = NCA_FS_HEADER_OFFSET;
+        header[fs + 0x100..fs + 0x108].copy_from_slice(&0u64.to_le_bytes());
+        header[fs + 0x108..fs + 0x110].copy_from_slice(&0x400u64.to_le_bytes());
+        header[fs + 0x120..fs + 0x128].copy_from_slice(&0x400u64.to_le_bytes());
+        header[fs + 0x128..fs + 0x130].copy_from_slice(&0u64.to_le_bytes());
+        header[fs + 0x138..fs + 0x13C].copy_from_slice(&0u32.to_le_bytes());
+        header[fs + 0x1A0..fs + 0x1A8].copy_from_slice(&0x600u64.to_le_bytes());
+        header[fs + 0x1A8..fs + 0x1B0].copy_from_slice(&0x200u64.to_le_bytes());
+
+        let mut nca = assemble(header, &[&plain]);
+        let s = starts[0];
+        encrypt_run(&mut nca, s, s + 0x800, GENERATION);
+
+        let err = open_error(&nca);
+        assert!(matches!(err, NxError::InvalidBucketTree { section: 0, .. }));
+    }
+
+    /// With no AesCtrEx entries the data region before the indirect
+    /// table gets no run, so its bytes pass through.
+    #[test]
+    fn bktr_empty_aes_ctr_ex_table_leaves_the_data_region_as_is() {
+        let plain = body(0xA00, 8);
+        let (mut header, starts) = plain_header(&[(ENC_AES_CTR_EX, &plain)]);
+        let fs = NCA_FS_HEADER_OFFSET;
+        header[fs + 0x100..fs + 0x108].copy_from_slice(&0x200u64.to_le_bytes());
+        header[fs + 0x108..fs + 0x110].copy_from_slice(&0x400u64.to_le_bytes());
+        header[fs + 0x120..fs + 0x128].copy_from_slice(&0x600u64.to_le_bytes());
+        header[fs + 0x128..fs + 0x130].copy_from_slice(&0x200u64.to_le_bytes());
+        header[fs + 0x138..fs + 0x13C].copy_from_slice(&0u32.to_le_bytes());
+        header[fs + 0x1A0..fs + 0x1A8].copy_from_slice(&0x800u64.to_le_bytes());
+        header[fs + 0x1A8..fs + 0x1B0].copy_from_slice(&0x200u64.to_le_bytes());
+
+        let mut nca = assemble(header, &[&plain]);
+        let s = starts[0];
+        let data = body(0x200, 0x5A);
+        nca[s as usize..s as usize + 0x200].copy_from_slice(&data);
+        encrypt_run(&mut nca, s + 0x200, s + 0xA00, GENERATION);
+
+        let out = decrypt(&nca);
+        assert_eq!(&out[0x4000..0x4200], data.as_slice());
+        assert_eq!(&out[0x4200..], &plain[0x200..]);
     }
 
     #[test]
