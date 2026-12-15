@@ -1325,7 +1325,9 @@ mod tests {
         assert!(!out.exists());
 
         // The input's name ignoring case is the input on a case-insensitive
-        // volume.
+        // volume. A case-sensitive one keeps them apart, so there the titles
+        // only collide with each other.
+        let folds_case = dir.path().join("SUPER.nsp").exists();
         let res = run_split(
             &nsp,
             json!({
@@ -1337,7 +1339,12 @@ mod tests {
             false,
         )
         .await;
-        assert!(!res.ok && res.message.contains("the input"), "{res:?}");
+        let refusal = if folds_case {
+            "the input"
+        } else {
+            "two titles"
+        };
+        assert!(!res.ok && res.message.contains(refusal), "{res:?}");
         assert_eq!(std::fs::read(&nsp).unwrap(), before);
     }
 
