@@ -283,6 +283,23 @@ pub struct NxFullInfo {
     pub control: Option<NxControl>,
 }
 
+impl NxFullInfo {
+    /// `(title_id, kind, version)` of the primary title, then of each
+    /// related title.
+    pub(crate) fn title_entries(&self) -> impl Iterator<Item = (u64, CnmtTitleKind, u32)> + '_ {
+        std::iter::once((
+            self.application_title_id,
+            self.title_kind,
+            self.title_version,
+        ))
+        .chain(
+            self.related_titles
+                .iter()
+                .map(|r| (r.title_id, r.kind, r.version)),
+        )
+    }
+}
+
 /// Decoded `control.nacp` fields plus the extracted icon, populated once
 /// the Control NCA has been located and successfully decrypted.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -358,7 +375,8 @@ pub enum CnmtTitleKind {
 }
 
 impl CnmtTitleKind {
-    fn from_byte(b: u8) -> Self {
+    /// The kind a CNMT content-type byte names.
+    pub(crate) fn from_byte(b: u8) -> Self {
         match b {
             CNMT_TYPE_APPLICATION => Self::Application,
             CNMT_TYPE_PATCH => Self::Patch,

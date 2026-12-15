@@ -9,6 +9,7 @@
 //!
 //! Supported tokens: `{title}`, `{titleId}`, `{region}`, `{console}`,
 //! `{serial}`, `{ext}`, `{basename}`, `{version}`, `{displayVersion}`,
+//! `{latestVersion}`, `{contentCounts}`,
 //! `{contentType}`, `{baseTitleId}`, `{disc}`, `{contentId}`,
 //! `{language}`, `{type}`, `{dat}`, `{game}`, `{input_dir}` (the unit's
 //! directory relative to the scan root; unlike every other token, its `/`
@@ -20,8 +21,9 @@
 //! frontend has no folder for that console (the segment is left out).
 //! `{title}`, `{titleId}` and `{serial}` fall back to the input basename,
 //! `{baseTitleId}` to what `{titleId}` resolves to, and `{displayVersion}`
-//! to `{version}`; every other missing token resolves to the empty string,
-//! and a template whose every component resolves empty is an error.
+//! and `{latestVersion}` to `{version}`; every other missing token
+//! (`{contentCounts}` outside Switch inputs included) resolves to the empty
+//! string, and a template whose every component resolves empty is an error.
 //! Unknown tokens are left as literal text.
 
 use crate::info::{
@@ -87,6 +89,11 @@ pub struct TemplateTokens {
     pub game: Option<String>,
     /// `{input_dir}`: the unit's directory relative to the scan root.
     pub input_dir: Option<String>,
+    /// `{latestVersion}`: the newest update version among the titles, else
+    /// the title's own version.
+    pub latest_version: Option<String>,
+    /// `{contentCounts}`: Switch title counts such as `1G+1U+8D`.
+    pub content_counts: Option<String>,
 }
 
 impl TemplateTokens {
@@ -122,6 +129,8 @@ impl TemplateTokens {
             dat: None,
             game: None,
             input_dir: None,
+            latest_version: None,
+            content_counts: None,
         };
 
         let input_ext = input
@@ -233,6 +242,8 @@ impl TemplateTokens {
                         "{:016X}",
                         f.base_application_id.unwrap_or(f.application_title_id)
                     ));
+                    (tokens.latest_version, tokens.content_counts) =
+                        nx_latest_version_and_counts(f.title_entries());
                 }
                 tokens.console = console_label(DetectedConsole::Nx).map(str::to_string);
             }
@@ -693,16 +704,32 @@ pub fn apply_template(template: &str, tokens: &TemplateTokens) -> Result<PathBuf
     let substituted = substitute(template, tokens);
 
     let mut out = PathBuf::new();
-    for raw in substituted.split(['/', '\\']) {
+    let parts: Vec<&str> = substituted.split(['/', '\\']).collect();
+    // A literal trailing separator ends the template, not its last name. Only
+    // {input_dir} adds separators and never a trailing one, so counting the
+    // template's trailing separators back from the end finds its final name.
+    let trailing = template
+        .split(['/', '\\'])
+        .rev()
+        .take_while(|raw| raw.is_empty())
+        .count();
+    let last = parts.len().checked_sub(1 + trailing);
+    for (i, raw) in parts.iter().enumerate() {
         let trimmed = raw.trim();
         if trimmed == ".." {
             bail!("output template must resolve to a relative path without parent traversal");
         }
-        if trimmed.is_empty() || trimmed == "." {
-            continue;
-        }
-        let component = sanitize_component(raw);
+        let component = if trimmed.is_empty() || trimmed == "." {
+            String::new()
+        } else {
+            sanitize_component(raw)
+        };
         if component.is_empty() {
+            // A dropped last name would collapse the output onto its parent
+            // folder; empty middle parts fold away.
+            if Some(i) == last {
+                bail!("output template resolved its final component to an empty name");
+            }
             continue;
         }
         out.push(component);
@@ -789,6 +816,12 @@ fn resolve_token(name: &str, tokens: &TemplateTokens) -> Option<String> {
             .clone()
             .or_else(|| tokens.version.clone())
             .unwrap_or_default(),
+        "latestVersion" => tokens
+            .latest_version
+            .clone()
+            .or_else(|| tokens.version.clone())
+            .unwrap_or_default(),
+        "contentCounts" => tokens.content_counts.clone().unwrap_or_default(),
         "contentType" => tokens.content_type.clone().unwrap_or_default(),
         "baseTitleId" => tokens
             .base_title_id
@@ -810,6 +843,45 @@ fn resolve_token(name: &str, tokens: &TemplateTokens) -> Option<String> {
         _ => return None,
     };
     Some(neutralize_separators(&value))
+}
+
+/// `{latestVersion}` and `{contentCounts}` for a set of Switch titles given
+/// as `(title_id, kind, version)`. Entries dedupe per `(title_id, kind)`
+/// keeping the highest version. The version is the highest Patch version,
+/// `None` without a Patch. The counts read like `1G+1U+8D` (Application,
+/// Patch, AddOnContent) with zero parts left out, `None` when nothing
+/// counted; other kinds are ignored.
+pub(crate) fn nx_latest_version_and_counts(
+    titles: impl IntoIterator<Item = (u64, CnmtTitleKind, u32)>,
+) -> (Option<String>, Option<String>) {
+    let mut unique: Vec<(u64, CnmtTitleKind, u32)> = Vec::new();
+    for (id, kind, version) in titles {
+        match unique.iter_mut().find(|(i, k, _)| *i == id && *k == kind) {
+            Some(entry) => entry.2 = entry.2.max(version),
+            None => unique.push((id, kind, version)),
+        }
+    }
+
+    let count = |kind| unique.iter().filter(|(_, k, _)| *k == kind).count();
+    let counts = [
+        (count(CnmtTitleKind::Application), 'G'),
+        (count(CnmtTitleKind::Patch), 'U'),
+        (count(CnmtTitleKind::AddOnContent), 'D'),
+    ]
+    .iter()
+    .filter(|(n, _)| *n > 0)
+    .map(|(n, c)| format!("{n}{c}"))
+    .collect::<Vec<_>>()
+    .join("+");
+
+    let latest = unique
+        .iter()
+        .filter(|(_, k, _)| *k == CnmtTitleKind::Patch)
+        .map(|(_, _, v)| *v)
+        .max()
+        .map(|v| v.to_string());
+
+    (latest, (!counts.is_empty()).then_some(counts))
 }
 
 fn neutralize_separators(s: &str) -> String {
@@ -895,6 +967,8 @@ mod tests {
             dat: Some("Nintendo - Wii".to_string()),
             game: Some("Mario Kart Wii".to_string()),
             input_dir: Some("wii/mario".to_string()),
+            latest_version: None,
+            content_counts: None,
         }
     }
 
@@ -1398,6 +1472,119 @@ mod tests {
             "contentId",
         ]
         .map(|name| resolve_token(name, &t).unwrap())
+    }
+
+    #[test]
+    fn nx_helper_dedupes_keeping_the_newest_version() {
+        let (latest, counts) = nx_latest_version_and_counts([
+            (1, CnmtTitleKind::Application, 0),
+            (2, CnmtTitleKind::Patch, 65536),
+            (2, CnmtTitleKind::Patch, 131072),
+            (3, CnmtTitleKind::AddOnContent, 0),
+            (4, CnmtTitleKind::AddOnContent, 0),
+        ]);
+        assert_eq!(latest.as_deref(), Some("131072"));
+        assert_eq!(counts.as_deref(), Some("1G+1U+2D"));
+    }
+
+    #[test]
+    fn an_empty_final_component_is_an_error_but_empty_middles_fold() {
+        let t = tokens(Some("..."));
+        assert!(apply_template("Switch/{title}", &t).is_err());
+        let t = tokens(Some("\u{1}"));
+        assert!(apply_template("Switch/{title}", &t).is_err());
+        assert_eq!(
+            apply_template("a/{title}/b", &t).unwrap(),
+            PathBuf::from("a/b")
+        );
+    }
+
+    #[test]
+    fn a_directory_input_is_named_by_its_file_stem() {
+        // Organize and every older template read a folder's stem; only the
+        // runner's game and title folders swap in the whole name.
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("Super Mario Bros. Wonder");
+        std::fs::create_dir(&folder).unwrap();
+        let t = TemplateTokens::new(None, &folder, "xci");
+        assert_eq!(t.basename, "Super Mario Bros");
+        let t = TemplateTokens::new(None, Path::new("Game v1.2.nsp"), "xci");
+        assert_eq!(t.basename, "Game v1.2");
+    }
+
+    #[test]
+    fn a_final_part_that_resolves_to_nothing_is_refused() {
+        let t = tokens(Some("."));
+        for template in [
+            "Switch/{title}",
+            "Switch/{title}/",
+            "Switch/ ",
+            "Switch/x/.",
+        ] {
+            let err = apply_template(template, &t).unwrap_err();
+            assert!(
+                err.to_string().contains("final component"),
+                "{template}: {err}"
+            );
+        }
+        // Empty middle parts still fold away.
+        let t = tokens(Some("Game"));
+        assert_eq!(
+            apply_template("Switch//./{title}/", &t).unwrap(),
+            PathBuf::from("Switch/Game")
+        );
+    }
+
+    #[test]
+    fn a_final_token_that_resolves_to_nothing_is_refused() {
+        let mut t = tokens(Some(""));
+        t.content_type = None;
+        for template in ["Switch/{contentType}", "Switch/{title}/"] {
+            let err = apply_template(template, &t).unwrap_err();
+            assert!(
+                err.to_string().contains("final component"),
+                "{template}: {err}"
+            );
+        }
+        let err = apply_template("", &t).unwrap_err();
+        assert!(err.to_string().contains("empty path"), "{err}");
+        // An empty middle token still folds away.
+        t.title = Some("Game".to_string());
+        t.region = None;
+        assert_eq!(
+            apply_template("{console}/{region}/{title}.{ext}", &t).unwrap(),
+            PathBuf::from("Wii/Game.rvz")
+        );
+    }
+
+    #[test]
+    fn nx_helper_omits_zero_parts() {
+        let counts = |kinds: &[CnmtTitleKind]| {
+            nx_latest_version_and_counts(kinds.iter().enumerate().map(|(i, k)| (i as u64, *k, 0))).1
+        };
+        assert_eq!(counts(&[CnmtTitleKind::Application]).as_deref(), Some("1G"));
+        assert_eq!(
+            counts(&[CnmtTitleKind::Application, CnmtTitleKind::AddOnContent]).as_deref(),
+            Some("1G+1D")
+        );
+        assert_eq!(counts(&[CnmtTitleKind::Patch]).as_deref(), Some("1U"));
+    }
+
+    #[test]
+    fn nx_helper_ignores_other_kinds_and_empty_input() {
+        let (latest, counts) = nx_latest_version_and_counts([
+            (1, CnmtTitleKind::Application, 7),
+            (2, CnmtTitleKind::Delta, 9),
+            (3, CnmtTitleKind::SystemUpdate, 9),
+            (4, CnmtTitleKind::Unknown, 9),
+        ]);
+        assert_eq!(latest, None);
+        assert_eq!(counts.as_deref(), Some("1G"));
+        assert_eq!(nx_latest_version_and_counts([]), (None, None));
+        assert_eq!(
+            nx_latest_version_and_counts([(1, CnmtTitleKind::Delta, 1)]),
+            (None, None)
+        );
     }
 
     fn strings<const N: usize>(values: [&str; N]) -> [String; N] {

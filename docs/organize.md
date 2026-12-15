@@ -569,6 +569,8 @@ Organize templates accept the shared `--output-template` tokens (see [Output-pat
 | `{dat}` | Name of the DAT the match came from |
 | `{input_dir}` | The input file's folder, relative to the scanned input folder |
 | `{region}` | With a DAT match, the DAT region code such as `USA`. Otherwise as documented under [Output-path templates](cli.md#output-path-templates) |
+| `{latestVersion}` | The newest update version in a Switch container. Otherwise the same as `{version}`. See [Output-path templates](cli.md#output-path-templates) |
+| `{contentCounts}` | Switch title counts such as `1G+1U+8D`. Empty for other consoles. See [Output-path templates](cli.md#output-path-templates) |
 
 A Switch, 3DS, or Wii U update or DLC without a title of its own takes `{title}` from its base game, or from an update of it, in the same run. It does not when that would give two outputs the same path. To keep the game, its updates, and its DLC under separate names, add `{contentType}` or `{titleId}` to the template, for example `{console}/{title} [{titleId}].{ext}`.
 
