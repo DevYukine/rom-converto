@@ -1,5 +1,5 @@
-use crate::commands::SourceArgs;
 use crate::commands::info_command::InfoCommand;
+use crate::commands::{OutputArgs, SourceArgs};
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
@@ -49,6 +49,9 @@ pub struct ConvertCommand {
     )]
     pub output_flag: Option<PathBuf>,
 
+    #[command(flatten)]
+    pub out: OutputArgs,
+
     /// Skip patching the XDK media-type check in every .xbe
     #[arg(long = "no-media-patch", default_value_t = false)]
     pub no_media_patch: bool,
@@ -73,8 +76,23 @@ pub struct ExtractCommand {
     pub input: PathBuf,
 
     /// Directory to extract into, created if missing
-    #[arg(value_name = "OUTPUT_DIR")]
-    pub output_dir: PathBuf,
+    #[arg(value_name = "OUTPUT_DIR", required_unless_present = "output_template")]
+    pub output_dir: Option<PathBuf>,
+
+    #[arg(
+        long = "output-template", value_name = "TEMPLATE", conflicts_with = "output_dir",
+        help = output_template_help!(folder)
+    )]
+    pub output_template: Option<String>,
+
+    /// Folder the --output-template result goes in. Defaults to the current directory.
+    #[arg(
+        long = "output-dir",
+        value_name = "DIR",
+        requires = "output_template",
+        conflicts_with = "output_dir"
+    )]
+    pub output_dir_flag: Option<PathBuf>,
 }
 
 /// Runs one `xbox` subcommand.
@@ -104,8 +122,8 @@ pub async fn run(command: XboxCommands, ctx: DispatchCtx<'_>) -> Result<()> {
             ensure_input_exists(&cmd.input)?;
             let mut options = RunOptions::from(batch::Common {
                 recursive: false,
-                output_dir: None,
-                output_template: None,
+                output_dir: cmd.out.output_dir,
+                output_template: cmd.out.output_template,
                 max_depth: None,
                 report: None,
                 policy: resolve_policy(None, cmd.force, ConflictPolicy::Error),
@@ -126,21 +144,14 @@ pub async fn run(command: XboxCommands, ctx: DispatchCtx<'_>) -> Result<()> {
             ensure_input_exists(&cmd.input)?;
             let options = RunOptions::from(batch::Common {
                 recursive: false,
-                output_dir: None,
-                output_template: None,
+                output_dir: cmd.output_dir_flag,
+                output_template: cmd.output_template,
                 max_depth: None,
                 report: None,
                 policy: ConflictPolicy::Error,
                 skip_space_check,
             });
-            batch::run(
-                &run,
-                "xbox.extract",
-                cmd.input,
-                Some(cmd.output_dir),
-                options,
-            )
-            .await?;
+            batch::run(&run, "xbox.extract", cmd.input, cmd.output_dir, options).await?;
         }
         XboxCommands::Info(cmd) => {
             let input = cmd.prepared_input(None)?;
@@ -211,12 +222,28 @@ mod tests {
             panic!("expected Extract");
         };
         assert_eq!(c.input, PathBuf::from("game.xiso"));
-        assert_eq!(c.output_dir, PathBuf::from("./out"));
+        assert_eq!(c.output_dir, Some(PathBuf::from("./out")));
     }
 
     #[test]
     fn extract_requires_output_dir() {
         let result = Harness::try_parse_from(["bin", "extract", "game.xiso"]);
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn extract_output_template_replaces_output_dir() {
+        let h = Harness::parse_from([
+            "bin",
+            "extract",
+            "game.xiso",
+            "--output-template",
+            "{title}",
+        ]);
+        let XboxCommands::Extract(c) = h.cmd else {
+            panic!("expected Extract");
+        };
+        assert_eq!(c.output_dir, None);
+        assert_eq!(c.output_template, Some("{title}".to_string()));
     }
 }

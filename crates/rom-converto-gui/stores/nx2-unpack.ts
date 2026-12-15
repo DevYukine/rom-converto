@@ -5,4 +5,5 @@ export const useNx2UnpackStore = makeOpStore("nx2-unpack", () => ({
   outputDir: "",
   onConflict: useUiStore().defaultOnConflict,
   skipSpaceCheck: false,
+  outputTemplate: "",
 }));

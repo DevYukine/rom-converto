@@ -29,6 +29,8 @@ rom-converto chd compress -R ./roms --output-dir ./chd --output-template "{conso
 
 `--output-dir` and `--output-template` conflict with an explicit output path. See [Output-path templates](cli.md#output-path-templates) for every token and the sanitizing rules.
 
+A batch cannot predict templated names in advance, so use a template with a unique token such as `{titleId}` or `{basename}`. See [Batch runs](cli.md#batch-runs).
+
 ## Preview with a dry run
 
 Add `--dry-run` before you convert. The CLI resolves inputs and output paths, checks conflicts, and prints one plan line per file. It writes no converted ROMs and deletes nothing.

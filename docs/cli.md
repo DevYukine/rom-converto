@@ -67,7 +67,7 @@ exact set it accepts.
 |---|---|
 | `[OUTPUT]` or `-o, --output <PATH>` | Set one output path. The positional and flag forms conflict |
 | `--output-dir <DIR>` | Put derived outputs under `DIR`. Conflicts with an explicit output |
-| `--output-template <TEMPLATE>` | Build output paths from metadata tokens. Conflicts with an explicit output |
+| `--output-template <TEMPLATE>` | Build output paths from metadata tokens. Conflicts with an explicit output. Every command that writes output takes it. See [Output-path templates](#output-path-templates) |
 | `-R, --recursive` | Process supported files under the input directory |
 | `--max-depth <N>` | Limit recursive depth. `1` scans only the input directory. Requires `-R` unless the command is always recursive |
 | `--on-conflict <POLICY>` | Choose how to handle an existing output |
@@ -224,7 +224,7 @@ DAT reports use `path`, `verdict`, `game_name`, `game_id`, `platform`, `signatur
 
 ### Output-path templates
 
-`--output-template <STRING>` builds each output path from tokens. rom-converto fills them
+`--output-template <TEMPLATE>` builds each output path from tokens. rom-converto fills them
 from the metadata it already reads, the same data the `info` command shows. One recursive
 run turns a flat folder of ROMs into a sorted tree. It uses only in-tool metadata, never an
 external DAT.
@@ -235,8 +235,9 @@ rom-converto dol compress -R roms/ --output-dir organized/ --output-template "{c
 ```
 
 The template is a relative path. Tokens are written as `{name}` and any other text is kept
-literally, so `/` in the template creates a subdirectory. The resolved path is joined under
-`--output-dir`, or the current directory when no output directory is given.
+literally, so `/` in the template creates a subdirectory. The result is placed under
+`--output-dir`, or the current directory when no output directory is given. The desktop app
+places it beside the input when no Directory is chosen.
 
 | Token | Resolves to |
 |---|---|
@@ -250,6 +251,8 @@ literally, so `/` in the template creates a subdirectory. The resolved path is j
 | `{version}` | The title, disc, or header version. See below |
 | `{displayVersion}` | Switch NACP display version, 3DS TMD version as `major.minor.micro`, NUP display version. Otherwise the same as `{version}` |
 | `{contentType}` | `Game`, `Update`, `DLC`, `Demo`, or `System`. See below |
+| `{latestVersion}` | The newest update version among the container's titles (Switch). Otherwise the same as `{version}` |
+| `{contentCounts}` | Switch title counts as `<n>G+<n>U+<n>D` (games, updates, DLC). See below. Empty for other consoles |
 | `{baseTitleId}` | The base game's title id for a Switch, 3DS, or Wii U update or DLC, else the title's own id, written like `{titleId}` |
 | `{disc}` | The disc number counted from 1 for GameCube, Wii, Xbox, and Xbox 360 |
 | `{contentId}` | The content id of a PlayStation `.pkg`, a Vita `.vpk`, and a PS4 or PS5 package |
@@ -267,6 +270,8 @@ Where each token reads from:
   - PS1/PS2 `VER`, PSP `DISC_VERSION`, PS3 and PS4 `APP_VER` (else `VERSION`), Vita `APP_VER`, PS5 content version
   - Xbox XBE version, Xbox and Xbox 360 XEX version
 - `{contentType}`: set for 3DS, Wii U, NUP, PS3, PSP, Vita, PS4, and PS5. Switch also names `Delta` and its system title kinds.
+- `{latestVersion}`: the highest update version among the titles a Switch container holds. A container with no update gives the same as `{version}`.
+- `{contentCounts}`: games, updates, and DLC in a Switch container, as `1G`, `1G+1U`, or `1G+1U+8D`. A part with a count of zero is left out. Each title counts once, at its newest version. For [`nx merge`](consoles/switch.md#merge-a-base-game-with-updates-and-dlc), `nx split`, and `nx rebuild`, see [Merge and split rules](consoles/switch.md#merge-and-split-rules). Both tokens also work in [`organize`](organize.md).
 
 Fallbacks and naming rules:
 
@@ -285,19 +290,38 @@ Fallbacks and naming rules:
 command-line only and not read from the config file. The exception is `organize`, which
 reads `[organize] output_template`. Recursive runs apply it to each file.
 
-These commands accept it:
+Every command that writes output takes `--output-template`, in the app as a Template row. These do not, because their names do not come from one input:
 
-- `chd compress`, `migrate`, `extract`, and `to-cso`
-- `cso compress`, `decompress`, and `to-chd`
-- `ctr decrypt`, `encrypt`, `compress`, `decompress`, and `convert`
-- `dol` and `rvl` `compress`, `convert`, and `decompress`
-- `nx compress`, `decompress`, and `decrypt`
-- `ntr encrypt` and `decrypt`
-- `ps3 decrypt`
-- `psp to-iso`
-- `wup to-wux` and `to-wud`
-- `patch apply`
-- `organize`
+- `cue merge`
+- `dat fixdat` and `dat rename`
+- `playlist`
+
+`organize` takes the flag too and adds its own tokens. See [Output tokens](organize.md#output-tokens).
+
+#### Folder outputs
+
+Some commands write a folder: `nx extract`, `nx unpack`, `nx2 unpack`, `xbox extract`, `xenon extract`, `psp extract`, `vita extract`, `ctr unbundle`, `wup decrypt`, `xenon convert`, and `psx to-pbp`. `chd extract` writes files, not a folder.
+
+- The template names the output folder, and `{ext}` is empty.
+- `--output-dir` becomes the parent folder, not the folder itself.
+- A command that needs an output folder (`xbox extract`, `xenon extract`, `psp extract`, `vita extract`, and `wup decrypt`) does not need it when you give a template. The same goes for `wup compress -o`, which writes a file.
+- A template that resolves to the input itself is refused.
+
+#### Per-title files
+
+`nx split` and `nx rebuild` write one file per title. The template names each file from that title's own metadata. See [Merge and split rules](consoles/switch.md#merge-and-split-rules).
+
+#### Batch runs
+
+With a template, a batch cannot predict names in advance. Pick a template with a token that is unique per input, such as `{titleId}` or `{basename}`.
+
+#### Template conflict rules
+
+- Two inputs of one run that resolve to the same output: under `overwrite` the later one is refused. Under `skip` it is skipped, under `error` it errors, and under `rename` it gets a numbered name.
+- Under `overwrite`, an output that would replace an input of the run is refused.
+- A template that names a folder never replaces an existing file at that path. Under `overwrite` it also refuses an existing folder that is not empty. `skip` and `error` behave as usual. To redo a templated extract or unpack, delete the old folder first or pick another template. This covers `nx unpack`, `nx2 unpack`, `xbox extract`, `xenon extract`, `psp extract`, `vita extract`, `xenon convert`, `ctr unbundle`, and `wup decrypt`.
+- An output inside a folder input, such as a CDN title folder or a merge game folder, is always refused.
+- A template whose last part resolves to nothing, for example a title of only dots, is an error. It does not write into the parent folder.
 
 ### Cancellation
 

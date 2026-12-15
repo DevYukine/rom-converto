@@ -8,4 +8,5 @@ export const useNxExtractStore = makeOpStore("nx-extract", () => ({
   exefs: true,
   onConflict: useUiStore().defaultOnConflict,
   skipSpaceCheck: false,
+  outputTemplate: "",
 }));

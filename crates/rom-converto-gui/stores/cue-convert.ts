@@ -6,6 +6,7 @@ export const useCueConvertStore = makeOpStore("cue-convert", () => ({
   format: "zso" as "iso" | "cso" | "zso",
   onConflict: useUiStore().defaultOnConflict,
   skipSpaceCheck: false,
+  outputTemplate: "",
   recursive: true,
   maxDepth: null as number | null,
 }));

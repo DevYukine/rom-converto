@@ -1104,7 +1104,9 @@
       "recursive"
     ],
     "ctr.bundle": [
-      "on_conflict"
+      "on_conflict",
+      "output_dir",
+      "output_template"
     ],
     "ctr.cdn-to-cia": [
       "cleanup",
@@ -1114,6 +1116,7 @@
       "keys",
       "on_conflict",
       "output_dir",
+      "output_template",
       "recursive",
       "seeddb"
     ],
@@ -1125,6 +1128,7 @@
       "keys",
       "on_conflict",
       "output_dir",
+      "output_template",
       "recursive",
       "seeddb"
     ],
@@ -1179,14 +1183,19 @@
       "seeddb"
     ],
     "ctr.generate-cdn-ticket": [
-      "keys"
+      "keys",
+      "output_dir",
+      "output_template"
     ],
     "ctr.generate_cdn_ticket": [
-      "keys"
+      "keys",
+      "output_dir",
+      "output_template"
     ],
     "ctr.unbundle": [
       "on_conflict",
-      "output_dir"
+      "output_dir",
+      "output_template"
     ],
     "ctr.verify": [
       "content_hashes",
@@ -1202,12 +1211,14 @@
       "max_depth",
       "on_conflict",
       "output_dir",
+      "output_template",
       "recursive"
     ],
     "cue.to-iso": [
       "max_depth",
       "on_conflict",
       "output_dir",
+      "output_template",
       "recursive"
     ],
     "cue.to_cso": [
@@ -1215,12 +1226,14 @@
       "max_depth",
       "on_conflict",
       "output_dir",
+      "output_template",
       "recursive"
     ],
     "cue.to_iso": [
       "max_depth",
       "on_conflict",
       "output_dir",
+      "output_template",
       "recursive"
     ],
     "dat.fixdat": [
@@ -1310,6 +1323,8 @@
       "chunk_size",
       "keys",
       "level",
+      "output_dir",
+      "output_template",
       "recursive",
       "skip_verify"
     ],
@@ -1410,13 +1425,15 @@
     "nx.decrypt_firmware": [
       "keys",
       "on_conflict",
-      "output_dir"
+      "output_dir",
+      "output_template"
     ],
     "nx.extract": [
       "exefs",
       "keys",
       "on_conflict",
       "output_dir",
+      "output_template",
       "romfs"
     ],
     "nx.merge": [
@@ -1425,6 +1442,7 @@
       "max_depth",
       "on_conflict",
       "output_dir",
+      "output_template",
       "recursive",
       "report"
     ],
@@ -1432,17 +1450,21 @@
       "format",
       "keys",
       "level",
-      "on_conflict"
+      "on_conflict",
+      "output_dir",
+      "output_template"
     ],
     "nx.rebuild": [
       "on_conflict",
-      "output_dir"
+      "output_dir",
+      "output_template"
     ],
     "nx.split": [
       "keys",
       "max_depth",
       "on_conflict",
       "output_dir",
+      "output_template",
       "recursive",
       "report"
     ],
@@ -1450,6 +1472,7 @@
       "max_depth",
       "on_conflict",
       "output_dir",
+      "output_template",
       "recursive",
       "report"
     ],
@@ -1461,12 +1484,15 @@
     "nx2.pack": [
       "format",
       "level",
-      "on_conflict"
+      "on_conflict",
+      "output_dir",
+      "output_template"
     ],
     "nx2.unpack": [
       "max_depth",
       "on_conflict",
       "output_dir",
+      "output_template",
       "recursive",
       "report"
     ],
@@ -1562,16 +1588,21 @@
       "skip_probe",
       "verify_after"
     ],
-    "psp.extract": [],
+    "psp.extract": [
+      "output_dir",
+      "output_template"
+    ],
     "psp.to-iso": [
       "keys",
       "on_conflict",
+      "output_dir",
       "output_template",
       "report"
     ],
     "psp.to_iso": [
       "keys",
       "on_conflict",
+      "output_dir",
       "output_template",
       "report"
     ],
@@ -1581,6 +1612,8 @@
       "icon0",
       "keys",
       "on_conflict",
+      "output_dir",
+      "output_template",
       "pic1",
       "report",
       "splash",
@@ -1592,6 +1625,8 @@
       "icon0",
       "keys",
       "on_conflict",
+      "output_dir",
+      "output_template",
       "pic1",
       "report",
       "splash",
@@ -1602,6 +1637,7 @@
       "keys",
       "on_conflict",
       "output_dir",
+      "output_template",
       "recursive"
     ],
     "rvl.cdn_to_wad": [
@@ -1609,6 +1645,7 @@
       "keys",
       "on_conflict",
       "output_dir",
+      "output_template",
       "recursive"
     ],
     "rvl.compress": [
@@ -1657,6 +1694,8 @@
       "deep_verify",
       "keys",
       "level",
+      "output_dir",
+      "output_template",
       "recursive",
       "skip_verify"
     ],
@@ -1698,17 +1737,22 @@
       "deep_verify",
       "keys",
       "level",
+      "output_dir",
+      "output_template",
       "recursive",
       "skip_verify"
     ],
     "vita.extract": [
-      "keys"
+      "keys",
+      "output_dir",
+      "output_template"
     ],
     "wup.cdn-to-wua": [
       "cleanup",
       "keys",
       "on_conflict",
       "output_dir",
+      "output_template",
       "recursive"
     ],
     "wup.cdn_to_wua": [
@@ -1716,6 +1760,7 @@
       "keys",
       "on_conflict",
       "output_dir",
+      "output_template",
       "recursive"
     ],
     "wup.compress": [
@@ -1724,11 +1769,15 @@
       "keys",
       "level",
       "on_conflict",
+      "output_dir",
+      "output_template",
       "verify_after"
     ],
     "wup.decrypt": [
       "keys",
-      "on_conflict"
+      "on_conflict",
+      "output_dir",
+      "output_template"
     ],
     "wup.to-wud": [
       "delete_source",
@@ -1778,11 +1827,18 @@
     ],
     "xbox.convert": [
       "delete_source",
+      "output_dir",
+      "output_template",
       "verify_after"
     ],
-    "xbox.extract": [],
+    "xbox.extract": [
+      "output_dir",
+      "output_template"
+    ],
     "xenon.compress": [
       "delete_source",
+      "output_dir",
+      "output_template",
       "verify_after"
     ],
     "xenon.convert": [
@@ -1790,11 +1846,15 @@
       "max_depth",
       "on_conflict",
       "output_dir",
+      "output_template",
       "recursive",
       "report",
       "title"
     ],
-    "xenon.extract": [],
+    "xenon.extract": [
+      "output_dir",
+      "output_template"
+    ],
     "xenon.verify": []
   },
   "output": {

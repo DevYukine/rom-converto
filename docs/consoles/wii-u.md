@@ -141,9 +141,9 @@ rom-converto wup <SUBCOMMAND> ...
 
 | Subcommand | Description |
 |---|---|
-| `compress -o <OUTPUT> <INPUTS>...` | Bundle one or more titles into a Cemu `.wua` archive |
+| `compress [-o OUTPUT] <INPUTS>...` | Bundle one or more titles into a Cemu `.wua` archive |
 | `cdn-to-wua <CDN_DIR> [OUTPUT]` | Convert a Wii U CDN directory or single-title archive to `.wua` |
-| `decrypt -o <OUTPUT> <INPUT>` | Decrypt a NUS directory into a loadiine `meta/code/content` tree |
+| `decrypt [-o OUTPUT] <INPUT>` | Decrypt a NUS directory into a loadiine `meta/code/content` tree |
 | `to-wux <INPUT> [OUTPUT]` | Convert a `.wud` disc image to the WUX container |
 | `to-wud <INPUT> [OUTPUT]` | Decompress a WUX container back to a plain `.wud` |
 | `verify <INPUT>` | Verify Wii U content SHA-1 against the TMD |
@@ -151,8 +151,8 @@ rom-converto wup <SUBCOMMAND> ...
 
 | Flag | Applies to | Description |
 |---|---|---|
-| `-o, --output <FILE>` | `compress` | Output `.wua` file path |
-| `-o, --output <DIR>` | `decrypt` | Output directory |
+| `-o, --output <FILE>` | `compress` | Output `.wua` file path. Not needed with `--output-template` |
+| `-o, --output <DIR>` | `decrypt` | Output directory. Not needed with `--output-template` |
 | `-o, --output <FILE>` | `to-wux`, `to-wud` | Output path, defaults to the input name with the extension replaced |
 | `-l, --level <LEVEL>` | `compress` | Zstd compression level 0..=22 (0 = Cemu default of 6) |
 | `--key <KEYFILE>` | `compress`, `verify` | Disc key file or disc key list for `.wud`/`.wux` inputs (optional). Pass once per disc input in positional order on `compress`. See the disc key note below |
@@ -163,6 +163,8 @@ rom-converto wup <SUBCOMMAND> ...
 | `--verify-after` | `compress`, `to-wux`, `to-wud` | Delete a source only after its output passed its check. Needs `--delete-source`. See [Delete sources after conversion](../batch-conversion.md#delete-sources-after-conversion) |
 | `-o, --output <FILE>` | `cdn-to-wua` | Output `.wua` path. Defaults to the folder or archive name with `.wua` |
 | `--output-dir <DIR>` | `cdn-to-wua` | Write the `.wua` into this directory under its derived name. Created if missing. Conflicts with an explicit output |
+| `--output-dir <DIR>` | `compress`, `decrypt` | Folder the template result goes in. Requires `--output-template`. Conflicts with an explicit output. Defaults to the current directory. |
+| `--output-template <TEMPLATE>` | `compress`, `cdn-to-wua`, `decrypt` | Name the output from metadata. See [Output-path templates](../cli.md#output-path-templates). Conflicts with an explicit output. On `decrypt` it names the folder. The result goes under `--output-dir`, else the current directory |
 | `-R, --recursive` | `cdn-to-wua` | Convert each title folder and each title archive directly inside `CDN_DIR` to its own `.wua` |
 | `-C, --cleanup` | `cdn-to-wua` | Remove the original CDN files after the `.wua` is written. See the cleanup note below |
 | `--on-conflict <POLICY>`, `-f, --force` | `cdn-to-wua` | The [conflict policies](../cli.md#conflict-policy). Without `--on-conflict`, `[wup] on_conflict` applies, else `error` |
@@ -171,7 +173,7 @@ rom-converto wup <SUBCOMMAND> ...
 
 - `-C, --cleanup` removes a folder or archive only when it holds nothing but the title. A multi-volume rar set is always kept.
 - `to-wux` and `to-wud` also take the common output and batch flags (`--output-dir`, `--output-template`, `-R`, `--max-depth`, `--on-conflict`/`-f`, `--report`). See [Common output and batch flags](../cli.md#common-output-and-batch-flags). They read `[wup] on_conflict` as the fallback conflict policy.
-- `compress` and `decrypt` take `--on-conflict`/`-f` only. They have no `--output-dir` or `--output-template`, because `compress` packs many inputs into one archive and `decrypt` writes a directory tree.
+- `compress` and `decrypt` take `--on-conflict`/`-f` and `--output-template`. With a template, `-o` is not needed on `compress` or `decrypt`. On `decrypt` the template names the output folder. See [Template conflict rules](../cli.md#template-conflict-rules).
 - `compress` and `verify` auto-detect each input as a loadiine directory, a NUS directory, or a disc image.
 - `verify` reads `.wua` and loadiine inputs with a structural readability check instead of a hash check.
 

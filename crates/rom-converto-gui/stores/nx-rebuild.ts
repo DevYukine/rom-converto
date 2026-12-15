@@ -5,4 +5,5 @@ export const useNxRebuildStore = makeOpStore("nx-rebuild", () => ({
   outputDir: "",
   onConflict: useUiStore().defaultOnConflict,
   skipSpaceCheck: false,
+  outputTemplate: "",
 }));

@@ -1,5 +1,5 @@
 use crate::commands::info_command::InfoCommand;
-use crate::commands::{BatchArgs, ConflictPolicyArg, KeysArgs, SourceArgs};
+use crate::commands::{BatchArgs, ConflictPolicyArg, KeysArgs, OutputArgs, SourceArgs};
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
@@ -51,6 +51,9 @@ pub struct CompressCommand {
     )]
     pub output_flag: Option<PathBuf>,
 
+    #[command(flatten)]
+    pub out: OutputArgs,
+
     /// Overwrite the output file if it already exists
     #[arg(long, short = 'f', default_value_t = false)]
     pub force: bool,
@@ -78,9 +81,15 @@ pub struct ConvertCommand {
     #[arg(value_name = "OUTPUT_DIR", conflicts_with = "recursive")]
     pub output_dir: Option<PathBuf>,
 
-    /// Output directory. With --recursive, each input gets its own `<stem>_god` directory under it, mirroring the scanned tree; without --recursive it is the GoD directory itself, like the positional OUTPUT_DIR
+    /// Output directory. With --recursive, each input gets its own `<stem>_god` directory under it, mirroring the scanned tree; without --recursive it is the GoD directory itself, like the positional OUTPUT_DIR. With --output-template it is the folder the template result goes in
     #[arg(long = "output-dir", value_name = "DIR", conflicts_with = "output_dir")]
     pub output_dir_flag: Option<PathBuf>,
+
+    #[arg(
+        long = "output-template", value_name = "TEMPLATE", conflicts_with = "output_dir",
+        help = output_template_help!(folder)
+    )]
+    pub output_template: Option<String>,
 
     /// Display name written into the GoD container header, overriding the name read from the executable
     #[arg(long, value_name = "NAME", conflicts_with = "recursive")]
@@ -122,8 +131,23 @@ pub struct ExtractCommand {
     pub input: PathBuf,
 
     /// Directory to extract into, created if missing
-    #[arg(value_name = "OUTPUT_DIR")]
-    pub output_dir: PathBuf,
+    #[arg(value_name = "OUTPUT_DIR", required_unless_present = "output_template")]
+    pub output_dir: Option<PathBuf>,
+
+    #[arg(
+        long = "output-template", value_name = "TEMPLATE", conflicts_with = "output_dir",
+        help = output_template_help!(folder)
+    )]
+    pub output_template: Option<String>,
+
+    /// Folder the --output-template result goes in. Defaults to the current directory.
+    #[arg(
+        long = "output-dir",
+        value_name = "DIR",
+        requires = "output_template",
+        conflicts_with = "output_dir"
+    )]
+    pub output_dir_flag: Option<PathBuf>,
 }
 
 /// Verify an Xbox 360 ZArchive
@@ -165,8 +189,8 @@ pub async fn run(command: XenonCommands, ctx: DispatchCtx<'_>) -> Result<()> {
             ensure_input_exists(&cmd.input)?;
             let mut options = RunOptions::from(batch::Common {
                 recursive: false,
-                output_dir: None,
-                output_template: None,
+                output_dir: cmd.out.output_dir,
+                output_template: cmd.out.output_template,
                 max_depth: None,
                 report: None,
                 policy: resolve_policy(None, cmd.force, ConflictPolicy::Error),
@@ -184,7 +208,7 @@ pub async fn run(command: XenonCommands, ctx: DispatchCtx<'_>) -> Result<()> {
         }
         XenonCommands::Convert(cmd) => {
             require_input(&cmd.input, cmd.recursive)?;
-            let (output, output_dir) = if cmd.recursive {
+            let (output, output_dir) = if cmd.recursive || cmd.output_template.is_some() {
                 (None, cmd.output_dir_flag)
             } else {
                 (
@@ -199,7 +223,7 @@ pub async fn run(command: XenonCommands, ctx: DispatchCtx<'_>) -> Result<()> {
             let mut options = RunOptions::from(batch::Common {
                 recursive: cmd.recursive,
                 output_dir,
-                output_template: None,
+                output_template: cmd.output_template,
                 max_depth: cmd.batch.max_depth,
                 report: cmd.batch.report,
                 policy: resolve_policy(Some(cmd.on_conflict), cmd.force, ConflictPolicy::Error),
@@ -218,21 +242,14 @@ pub async fn run(command: XenonCommands, ctx: DispatchCtx<'_>) -> Result<()> {
             ensure_input_exists(&cmd.input)?;
             let options = RunOptions::from(batch::Common {
                 recursive: false,
-                output_dir: None,
-                output_template: None,
+                output_dir: cmd.output_dir_flag,
+                output_template: cmd.output_template,
                 max_depth: None,
                 report: None,
                 policy: ConflictPolicy::Error,
                 skip_space_check,
             });
-            batch::run(
-                &run,
-                "xenon.extract",
-                cmd.input,
-                Some(cmd.output_dir),
-                options,
-            )
-            .await?;
+            batch::run(&run, "xenon.extract", cmd.input, cmd.output_dir, options).await?;
         }
         XenonCommands::Verify(cmd) => {
             ensure_input_exists(&cmd.input)?;
@@ -349,7 +366,7 @@ mod tests {
             panic!("expected Extract");
         };
         assert_eq!(c.input, PathBuf::from("game.zar"));
-        assert_eq!(c.output_dir, PathBuf::from("./out"));
+        assert_eq!(c.output_dir, Some(PathBuf::from("./out")));
     }
 
     #[test]

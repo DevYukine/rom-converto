@@ -261,6 +261,7 @@ rom-converto cso <SUBCOMMAND> <INPUT> [OUTPUT]
 | `--hunk-size <BYTES>` | `to-chd` | DVD hunk size, a multiple of 2048. Defaults to 4096, or 2048 for detected PSP images. |
 | `-c, --codecs <LIST>` | `to-chd` | Up to four comma-separated CHD codecs. Uses the same values and defaults as `chd compress`. |
 | `-l, --level <LEVEL>` | `to-chd` | Compression level 1..=22. Zlib and LZMA cap at 9. |
+| `--output-template <TEMPLATE>` | `compress`, `decompress`, `to-chd` | Build output paths from metadata tokens. See [Output path templates](../cli.md#output-path-templates). |
 | `--output-dir <DIR>` | `compress`, `decompress`, `to-chd` | Write outputs under this directory instead of beside each input. See [Common output and batch flags](../cli.md#common-output-and-batch-flags). |
 | `--full` | `verify` | Decode every block instead of only checking the index. |
 | `--delete-source` | `compress`, `decompress` | Delete the input after its output was written. See [Delete sources after conversion](../batch-conversion.md#delete-sources-after-conversion). |
@@ -319,11 +320,16 @@ A list file is matched by label first, and the sector probe picks the key. See [
 
 ```sh
 rom-converto psp info <INPUT> [--json] [--save-icon DIR]
-rom-converto psp extract <INPUT> <OUTPUT_DIR>
+rom-converto psp extract <INPUT> [OUTPUT_DIR] [--output-template TEMPLATE]
 rom-converto psp to-iso <INPUT> [OUTPUT] [--output-template TEMPLATE]
 ```
 
 `psp to-iso` takes `--keys <FILE>` (`psp.keys` or another console key file). See [Key files](../keys.md).
+
+| Flag | Applies to | Description |
+|---|---|---|
+| `--output-template <TEMPLATE>` | `extract`, `to-iso` | Build the output path from metadata tokens. See [Output path templates](../cli.md#output-path-templates). Conflicts with an explicit output. On `extract` the template names the folder, so `OUTPUT_DIR` is not needed. |
+| `--output-dir <DIR>` | `extract`, `to-iso` | Folder the template result goes in. Requires `--output-template`. Conflicts with the positional `OUTPUT_DIR` or `OUTPUT`. Defaults to the current directory. |
 
 **Notes**
 
@@ -331,7 +337,7 @@ rom-converto psp to-iso <INPUT> [OUTPUT] [--output-template TEMPLATE]
 - For a PS1 EBOOT, `info` also lists every disc with its own serial, title, offset and size, read from each disc's header. `PARAM.SFO` names only disc 1.
 - `extract` writes each present segment (`PARAM.SFO`, `ICON0.PNG`, ..., `DATA.PSAR`) into `OUTPUT_DIR` under its standard name. `DATA.PSAR` is written as stored, so it stays encrypted for an `NPUMDIMG` image.
 - `rom-converto info` also reads a folder. A game folder that holds an `EBOOT.PBP` reads as that EBOOT. A folder of game folders, the way `psx to-pbp` writes them, reads as the first game by name. `info --batch` reads each of its games instead. A folder of the segments `psp extract` writes reads the same fields as the EBOOT, but the PBP version and segment offsets are unknown.
-- `to-iso` decrypts an `NPUMDIMG` EBOOT into a plain ISO, and also accepts a PSN `.pkg` directly, reading the EBOOT out of the decrypted package. `OUTPUT` defaults to `<INPUT>.iso`. `--output-template` takes the same tokens as the other commands.
+- `to-iso` decrypts an `NPUMDIMG` EBOOT into a plain ISO, and also accepts a PSN `.pkg` directly, reading the EBOOT out of the decrypted package. `OUTPUT` defaults to `<INPUT>.iso`.
 
 ### `psx` command
 
@@ -350,6 +356,8 @@ rom-converto psx to-pbp <INPUT> [OUTPUT] [--compression deflate|stored] [--title
 | `--splash <IMAGE>` | Image shown while the game starts (480x272), in place of the built-in one. |
 | `--icon0 <IMAGE>` | XMB icon (144x80), such as the game's cover. |
 | `--pic1 <IMAGE>` | XMB background (480x272). |
+| `--output-template <TEMPLATE>` | Name the output folder from metadata tokens, with an empty `{ext}`. See [Output path templates](../cli.md#output-path-templates). Conflicts with `OUTPUT`. See [Template conflict rules](../cli.md#template-conflict-rules). |
+| `--output-dir <DIR>` | Folder the template result goes in. Requires `--output-template`. Conflicts with `OUTPUT`. Defaults to the current directory. |
 | `--on-conflict`, `-f`, `--report` | See [Conflict policy](../cli.md#conflict-policy) and [Run reports](../cli.md#run-reports). `rename` is rejected. |
 
 **Notes**
@@ -372,10 +380,15 @@ For example commands, see [Convert a PS1 game to a PSP EBOOT.PBP](#convert-a-ps1
 
 ```sh
 rom-converto vita info <INPUT> [--json] [--save-icon DIR]
-rom-converto vita extract <INPUT> <OUTPUT_DIR>
+rom-converto vita extract <INPUT> [OUTPUT_DIR] [--output-template TEMPLATE]
 ```
 
 `extract` takes `--keys <FILE>` (`vita.keys` or another console key file). See [Key files](../keys.md).
+
+| Flag | Applies to | Description |
+|---|---|---|
+| `--output-template <TEMPLATE>` | `extract` | Name the output folder from metadata tokens, with an empty `{ext}`. `OUTPUT_DIR` is not needed. See [Output path templates](../cli.md#output-path-templates) and [Template conflict rules](../cli.md#template-conflict-rules). |
+| `--output-dir <DIR>` | `extract` | Folder the template result goes in. Requires `--output-template`. Conflicts with the positional `OUTPUT_DIR`. Defaults to the current directory. |
 
 **Notes**
 

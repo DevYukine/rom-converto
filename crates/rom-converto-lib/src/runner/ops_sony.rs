@@ -5,7 +5,7 @@ use super::models::{RunRequest, RunResponse};
 use super::ops::{
     ConvertTarget, conflict_policy, convert_op, dir_op, dir_op_record, key_basis, output_exists,
     planned, preflight_space, required_input, required_output_dir, skipped, skipped_already_done,
-    stage_input, staged_path,
+    stage_input, staged_path, staged_template_dir,
 };
 use crate::util::ConflictPolicy;
 use std::path::{Path, PathBuf};
@@ -106,11 +106,10 @@ pub(crate) async fn psp_extract(
     cancel: CancelToken,
 ) -> Result<RunResponse> {
     let input = required_input(&req)?;
-    let desired = required_output_dir(&req)?;
     dir_op(
         &req,
         &input,
-        &desired,
+        || required_output_dir(&req),
         "psp.extract",
         file_len,
         cancel,
@@ -139,11 +138,18 @@ pub(crate) async fn psx_to_pbp(
     const OPERATION: &str = "psx.to_pbp";
     let input = required_input(&req)?;
     refuse_archived_playlist(&input, &cancel).await?;
-    let desired = req
-        .output
-        .clone()
-        .or_else(|| req.options.output_dir.clone())
-        .unwrap_or_else(|| derive_output_dir(&input));
+    // A template names the output from the staged member, so it stages the
+    // input even for a dry run. A name ending in `.pbp` is a file output.
+    let (desired, staged) = match staged_template_dir(&req, &input, OPERATION, &cancel).await? {
+        Some((desired, resolved)) => (desired, Some(resolved)),
+        None => (
+            req.output
+                .clone()
+                .or_else(|| req.options.output_dir.clone())
+                .unwrap_or_else(|| derive_output_dir(&input)),
+            None,
+        ),
+    };
     // An output folder holds one folder per game and may hold other games
     // (PSP/GAME), so the conflict policy applies to this game's EBOOTs, not
     // to the folder being non-empty.
@@ -213,7 +219,10 @@ pub(crate) async fn psx_to_pbp(
         }));
     }
 
-    let resolved = stage_input(&input, OPERATION, &cancel).await?;
+    let resolved = match staged {
+        Some(resolved) => resolved,
+        None => stage_input(&input, OPERATION, &cancel).await?,
+    };
     let source = staged_path(&resolved, &input).to_path_buf();
     if let Some(path) = find(source.clone()).await?? {
         match existing {
@@ -285,11 +294,10 @@ pub(crate) async fn vita_extract(
     cancel: CancelToken,
 ) -> Result<RunResponse> {
     let input = required_input(&req)?;
-    let desired = required_output_dir(&req)?;
     dir_op(
         &req,
         &input,
-        &desired,
+        || required_output_dir(&req),
         "vita.extract",
         file_len,
         cancel,

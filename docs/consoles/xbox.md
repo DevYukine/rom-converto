@@ -109,7 +109,7 @@ rom-converto info ./game_god/4D5307E6
 
 **Convert ISO to GoD** takes a disc ISO, plain or inside an archive, and writes `<stem>_god` by default. You can choose an output directory and title, start a dry run, or add folders to the queue.
 
-- The page has no key, report, output-template, or verification setting.
+- The page has no key, report, or verification setting. It has a Template row, which names the output folder. See [Output-path templates](../cli.md#output-path-templates).
 - Folder scanning creates separate queue jobs. It is not a recursive `xenon convert` run. The title applies to every job, while the CLI rejects `--title` with `-R`.
 
 Pages that write a folder do not offer Rename. These are Convert ISO to GoD, Convert PS1 disc to EBOOT.PBP, and the Xbox, Xbox 360, PSP, and PS Vita extract pages. On every one of them, **Overwrite if invalid** keeps existing output, since a folder has no integrity probe.
@@ -138,12 +138,14 @@ rom-converto xbox <SUBCOMMAND> <INPUT> [OUTPUT]
 | Subcommand | Description |
 |---|---|
 | `convert <INPUT> [OUTPUT]` | Convert a full disc image or a game directory to a trimmed `.xiso` |
-| `extract <INPUT> <OUTPUT_DIR>` | Extract a `.xiso` or full disc image to files |
+| `extract <INPUT> [OUTPUT_DIR]` | Extract a `.xiso` or full disc image to files |
 | `info <INPUT>` | Inspect Xbox disc layout. See [`info`](../library-tools.md#info-command) |
 
 | Flag | Applies to | Description |
 |---|---|---|
 | `-o, --output <FILE>` | `convert` | Output file path |
+| `--output-template <TEMPLATE>` | `convert`, `extract` | Build the output path from metadata tokens. See [Output-path templates](../cli.md#output-path-templates). Conflicts with an explicit output. On `extract` it names the folder, so `OUTPUT_DIR` is not needed |
+| `--output-dir <DIR>` | `convert`, `extract` | Folder the template result goes in. Requires `--output-template`. Conflicts with an explicit output. Defaults to the current directory |
 | `--no-media-patch` | `convert` | Skip XBE media patching, which runs by default |
 | `-f, --force` | `convert` | Overwrite an existing output. There is no `--on-conflict` |
 | `--delete-source` | `convert` | Delete the input after its output was written. See [Delete sources after conversion](../batch-conversion.md#delete-sources-after-conversion) |
@@ -168,7 +170,7 @@ rom-converto xenon <SUBCOMMAND> <INPUT>
 |---|---|
 | `compress <INPUT> [OUTPUT]` | Pack a disc ISO or extracted game folder into ZAR |
 | `convert <INPUT> [OUTPUT_DIR]` | Convert a disc ISO, or every disc ISO under a directory with `-R`, to an unsigned Games on Demand install tree |
-| `extract <INPUT> <OUTPUT_DIR>` | Extract ZAR files |
+| `extract <INPUT> [OUTPUT_DIR]` | Extract ZAR files |
 | `verify <INPUT>` | Verify a ZAR archive |
 | `info <INPUT>` | Inspect Xbox 360 disc or archive metadata. See [`info`](../library-tools.md#info-command) |
 
@@ -179,7 +181,9 @@ rom-converto xenon <SUBCOMMAND> <INPUT>
 | `--save-icon <DIR>` | `info` | Save the icon as `<title_id_hex>.png` |
 | `--keys <FILE>` | `convert` | `xbox360.keys` or another console key file. See [Key files](../keys.md#the---keys-flag) |
 | `--title <NAME>` | `convert` | Override the display title read from `default.xex`. Conflicts with `-R` |
-| `--output-dir <DIR>` | `convert` | Write each `<stem>_god` tree under this directory, mirroring the scanned tree with `-R`. Without `-R` it behaves like the positional `OUTPUT_DIR` |
+| `--output-template <TEMPLATE>` | `compress`, `convert`, `extract` | Build the output path from metadata tokens. See [Output-path templates](../cli.md#output-path-templates). Conflicts with an explicit output. On `convert` and `extract` it names the folder with an empty `{ext}`, and `OUTPUT_DIR` is not needed |
+| `--output-dir <DIR>` | `compress`, `convert` | `convert`: write each `<stem>_god` tree under this directory, mirroring the scanned tree with `-R`. Without `-R` it behaves like the positional `OUTPUT_DIR`. With `--output-template` it is the folder the template result goes in. `compress`: write the output under this directory instead of beside the input |
+| `--output-dir <DIR>` | `extract` | Folder the template result goes in. Requires `--output-template`. Conflicts with the positional `OUTPUT_DIR`. Defaults to the current directory. |
 | `-R, --recursive` | `convert` | Convert every `.iso` found in `INPUT` and its subdirectories. Conflicts with the positional `OUTPUT_DIR` |
 | `--max-depth <N>` | `convert` | Maximum directory depth under `--recursive`. 1 = top level only |
 | `--report <FILE>` | `convert` | Write a run report. See [Run reports](../cli.md#run-reports) |
@@ -195,7 +199,7 @@ rom-converto xenon <SUBCOMMAND> <INPUT>
 #### Convert to GoD
 
 - `convert` requires a disc ISO with a root `default.xex`, as a plain file or inside an archive. The CLI does not accept extracted folders.
-- There is no `-o`, output-template, or GoD verification option. No key file is required, but `--keys` is accepted.
+- There is no `-o` or GoD verification option. `--output-template` names the output folder, with an empty `{ext}`. See [Template conflict rules](../cli.md#template-conflict-rules). No key file is required, but `--keys` is accepted.
 - The default output is `<stem>_god` beside the input, one tree per input under `-R`.
 - The output layout and signing are described in [Format notes](#format-notes).
 - An existing non-empty directory fails by default. `skip` and `overwrite-invalid` skip existing directories because GoD has no integrity probe. CLI `rename` is unsupported.

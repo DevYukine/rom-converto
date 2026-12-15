@@ -35,6 +35,7 @@ pub(crate) use raw::{is_raw_dump, is_tree_folder};
 
 use crate::nintendo::nx::error::{NxError, NxResult};
 use crate::nintendo::nx::extract::write::publish_dirs;
+use crate::nintendo::nx::info::NxFullInfo;
 use crate::nintendo::nx::keys::KeySet;
 use crate::nintendo::nx::models::npdm::Platform;
 use crate::nintendo::nxar::native::{self, NativePlan, Recipe};
@@ -98,6 +99,37 @@ pub struct RebuildPlan {
     pub outputs: Vec<(PathBuf, u64)>,
     reader: NxReader,
     targets: Vec<(Recipe, PathBuf)>,
+}
+
+impl RebuildPlan {
+    /// The recipe name of every output, in `outputs` order, with the title
+    /// it rebuilds (see [`native::recipe_title`]). Reads the archive's
+    /// stored meta NCAs only, so it needs no keys.
+    ///
+    /// # Errors
+    /// A stored meta NCA that cannot be read.
+    pub(crate) fn titles(&self) -> NxResult<Vec<(&str, Option<NxFullInfo>)>> {
+        let metas = native::snapshot_metas(&self.reader);
+        self.targets
+            .iter()
+            .map(|(recipe, _)| {
+                Ok((
+                    recipe.name.as_str(),
+                    native::recipe_title(&self.reader, &metas, recipe)?,
+                ))
+            })
+            .collect()
+    }
+
+    /// Points the outputs at `paths`, given in `outputs` order.
+    pub(crate) fn retarget(&mut self, paths: Vec<PathBuf>) {
+        for (((output, _), (_, target)), path) in
+            self.outputs.iter_mut().zip(&mut self.targets).zip(paths)
+        {
+            output.clone_from(&path);
+            *target = path;
+        }
+    }
 }
 
 /// What `inputs` are, with the paths to read: Switch 1 containers given as

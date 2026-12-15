@@ -9,4 +9,5 @@ export const useWupCdnToWuaStore = makeOpStore("wup-cdn-to-wua", () => ({
   recursive: false,
   onConflict: useUiStore().defaultOnConflict,
   skipSpaceCheck: false,
+  outputTemplate: "",
 }));

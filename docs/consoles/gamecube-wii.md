@@ -125,7 +125,7 @@ For CDN dumps in a library, see [Wii CDN dumps](../organize.md#wii-cdn-dumps).
 
 ### Convert a whole folder
 
-Add `-R` to a disc command to scan a folder. Add `--output-dir` to `convert`, `compress` and `decompress` to collect the results. `migrate` and `verify` take `-R` but not `--output-dir`.
+Add `-R` to a disc command to scan a folder. Add `--output-dir` to `convert`, `compress`, `decompress` and `migrate` to collect the results. `verify` takes `-R` but not `--output-dir`.
 
 ```sh
 # Compress every GameCube image under a folder into one output folder
@@ -244,8 +244,8 @@ rom-converto dol <SUBCOMMAND> <INPUT> [OUTPUT]
 | `-l, --level <LEVEL>` | `convert`, `compress`, `migrate` | RVZ Zstandard compression level, -22 through 22 (defaults to 22, Dolphin's maximum non-extreme level) |
 | `--chunk-size <BYTES>` | `convert`, `compress`, `migrate` | RVZ chunk size in bytes, power of two between 32 KiB and 2 MiB (defaults to 128 KiB) |
 | `--block-size <BYTES>` | `convert` | GCZ block size in bytes, power of two between 32 KiB and 2 MiB (defaults to 128 KiB) |
-| `--output-dir <DIR>` | `convert`, `compress`, `decompress` | Write derived outputs under this directory instead of beside each input. See [Common output and batch flags](../cli.md#common-output-and-batch-flags) |
-| `--output-template <TEMPLATE>` | `convert`, `compress`, `decompress` | Build output paths from metadata tokens. See [Output path templates](../cli.md#output-path-templates) |
+| `--output-dir <DIR>` | `convert`, `compress`, `decompress`, `migrate` | Write derived outputs under this directory instead of beside each input. See [Common output and batch flags](../cli.md#common-output-and-batch-flags) |
+| `--output-template <TEMPLATE>` | `convert`, `compress`, `decompress`, `migrate` | Build output paths from metadata tokens. See [Output path templates](../cli.md#output-path-templates) |
 | `--on-conflict <POLICY>` | `convert`, `compress`, `decompress` | Choose how to handle existing output. See [Conflict policy](../cli.md#conflict-policy) |
 | `-f, --force` | `convert`, `compress`, `decompress`, `migrate` | Overwrite existing output. See [Conflict policy](../cli.md#conflict-policy) |
 | `--skip-verify` | `convert`, `decompress`, `migrate` | Skip the pre-conversion integrity pass on GCZ and NKit inputs |
@@ -304,6 +304,7 @@ Flags match the [`dol` flags](#dol-command), with these Wii additions:
 | `--keys <FILE>` | `compress`, `cdn-to-wad`, `convert`, `migrate`, `decompress`, `verify`, `info` | `wii.keys`, `common-key.bin`, or another console key file for the Wii common keys. See [Key files](../keys.md) |
 | `-o, --output <FILE>` | `cdn-to-wad` | Output `.wad` path. Defaults to the folder or archive name with `.wad` |
 | `--output-dir <DIR>` | `cdn-to-wad` | Write the `.wad` into this directory under its derived name. Created if missing. Conflicts with an explicit output |
+| `--output-template <TEMPLATE>` | `cdn-to-wad` | Name the `.wad` from its metadata. See [Output-path templates](../cli.md#output-path-templates). Conflicts with an explicit output. The result goes under `--output-dir`, else the current directory |
 | `-R, --recursive` | `cdn-to-wad` | Convert each title folder and each title archive directly inside `CDN_DIR` to its own `.wad` |
 | `-C, --cleanup` | `cdn-to-wad` | Remove the original CDN files after the `.wad` is written. See the cleanup note below |
 | `--on-conflict <POLICY>`, `-f, --force` | `cdn-to-wad` | The [conflict policies](../cli.md#conflict-policy). Without `--on-conflict`, `[rvl] on_conflict` applies, else `error` |

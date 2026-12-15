@@ -13,16 +13,20 @@ import LevelSlider from "~/components/ui/LevelSlider.vue";
 import ToggleSwitch from "~/components/ui/ToggleSwitch.vue";
 import ConflictPopover from "~/components/modals/ConflictPopover.vue";
 import PrimaryButton from "~/components/ui/PrimaryButton.vue";
+import KvRow from "~/components/ui/KvRow.vue";
+import TemplateEditorModal from "~/components/modals/TemplateEditorModal.vue";
 import DryRunModal from "~/components/modals/DryRunModal.vue";
 import { outcomeConflicts, outcomeNote, type DryRunLine } from "~/lib/dry-run";
 import type { InfoResult, RunOutcome, WupInfo } from "~/types";
-import { deleteSourceField, dryRunArgs, opCommand, opProgressKey, runArgs } from "~/lib/opdefs/types";
+import { deleteSourceField, dryRunArgs, opCommand, opProgressKey, runArgs, templateIsActive, withTemplate } from "~/lib/opdefs/types";
 import type { OpDef } from "~/lib/opdefs/types";
 
 const props = defineProps<{ def: OpDef }>();
 
 const deleteField = deleteSourceField();
 const store = props.def.useStore();
+const tmplRow = props.def.outputRows.find((row) => row.kind === "template")!;
+const tmplOpen = ref(false);
 const queue = useQueueStore();
 const { show: showToast } = useToast();
 
@@ -184,7 +188,7 @@ async function pickOutput(b: Bundle) {
 }
 
 function bundleArgs(b: Bundle, taskId = newTaskId()) {
-	return runArgs(
+	return withTemplate(store, runArgs(
 		"wup.compress",
 		null,
 		bundleOutput(b),
@@ -202,7 +206,7 @@ function bundleArgs(b: Bundle, taskId = newTaskId()) {
 		},
 		false,
 		taskId,
-	);
+	));
 }
 
 // Unique per bundle, so cancelling one bundle leaves the others running.
@@ -221,7 +225,7 @@ const cli = computed(() => {
 	return buildCliCommand(
 		b
 			? bundleArgs(b)
-			: runArgs("wup.compress", "input.wud", null, { level: store.level, delete_source: store.deleteSource }, false, newTaskId()),
+			: withTemplate(store, runArgs("wup.compress", "input.wud", null, { level: store.level, delete_source: store.deleteSource }, false, newTaskId())),
 	);
 });
 
@@ -347,7 +351,7 @@ function copied() {
 				</span>
 				<button v-if="!b.complete" type="button" class="rc-link" @click="browseFolder">Locate base…</button>
 			</div>
-			<div v-if="b.complete" class="rc-output-row">
+			<div v-if="b.complete && !templateIsActive(store)" class="rc-output-row">
 				<FieldLabel label="Output" />
 				<button type="button" class="rc-picker rc-bundle__output" :title="bundleOutput(b)" :aria-label="`Output: ${bundleOutput(b)}`" @click="pickOutput(b)">
 					<span class="rc-picker__value rc-picker__value--path"><bdi dir="ltr">{{ bundleOutput(b) }}</bdi></span>
@@ -395,6 +399,19 @@ function copied() {
 				/>
 			</ConfigCard>
 
+			<ConfigCard title="Output">
+				<KvRow
+					:label="tmplRow.label"
+					:value="tmplRow.display(store)"
+					:tooltip="tmplRow.tooltip"
+					:placeholder="tmplRow.placeholder"
+					clickable
+					stacked
+					icon="edit"
+					@click="tmplOpen = true"
+				/>
+			</ConfigCard>
+
 			<ConfigCard title="Safety">
 				<div class="rc-conflict-row">
 					<FieldLabel
@@ -439,6 +456,13 @@ function copied() {
 			<span class="rc-actions__note">{{ def.actionNote }}</span>
 		</div>
 
+		<TemplateEditorModal
+			v-if="tmplOpen"
+			:model-value="tmplRow.display(store)"
+			:placeholder="tmplRow.placeholder"
+			@update:model-value="tmplRow.set!(store, $event)"
+			@close="tmplOpen = false"
+		/>
 		<DryRunModal v-if="dryOpen" :command="dryCommand" :lines="dryLines" @close="dryOpen = false" />
 	</div>
 </template>

@@ -336,7 +336,10 @@ const PATH_FLAGS: &[(&str, &[&str])] = &[
         "cso verify",
         &["content_hashes", "full", "max_depth", "recursive"],
     ),
-    ("ctr bundle", &["on_conflict"]),
+    (
+        "ctr bundle",
+        &["on_conflict", "output_dir", "output_template"],
+    ),
     (
         "ctr cdn-to-cia",
         &[
@@ -347,6 +350,7 @@ const PATH_FLAGS: &[(&str, &[&str])] = &[
             "keys",
             "on_conflict",
             "output_dir",
+            "output_template",
             "recursive",
             "seeddb",
         ],
@@ -416,8 +420,14 @@ const PATH_FLAGS: &[(&str, &[&str])] = &[
             "seeddb",
         ],
     ),
-    ("ctr generate-cdn-ticket", &["keys"]),
-    ("ctr unbundle", &["on_conflict", "output_dir"]),
+    (
+        "ctr generate-cdn-ticket",
+        &["keys", "output_dir", "output_template"],
+    ),
+    (
+        "ctr unbundle",
+        &["on_conflict", "output_dir", "output_template"],
+    ),
     // The runner reads `content_hashes` here; `full` is the same `--full`
     // flag and would echo it twice.
     (
@@ -432,12 +442,19 @@ const PATH_FLAGS: &[(&str, &[&str])] = &[
             "max_depth",
             "on_conflict",
             "output_dir",
+            "output_template",
             "recursive",
         ],
     ),
     (
         "cue to-iso",
-        &["max_depth", "on_conflict", "output_dir", "recursive"],
+        &[
+            "max_depth",
+            "on_conflict",
+            "output_dir",
+            "output_template",
+            "recursive",
+        ],
     ),
     (
         "dat fixdat",
@@ -541,7 +558,15 @@ const PATH_FLAGS: &[(&str, &[&str])] = &[
     ),
     (
         "dol migrate",
-        &["chunk_size", "keys", "level", "recursive", "skip_verify"],
+        &[
+            "chunk_size",
+            "keys",
+            "level",
+            "output_dir",
+            "output_template",
+            "recursive",
+            "skip_verify",
+        ],
     ),
     (
         "dol verify",
@@ -621,11 +646,18 @@ const PATH_FLAGS: &[(&str, &[&str])] = &[
     ),
     (
         "nx decrypt-firmware",
-        &["keys", "on_conflict", "output_dir"],
+        &["keys", "on_conflict", "output_dir", "output_template"],
     ),
     (
         "nx extract",
-        &["exefs", "keys", "on_conflict", "output_dir", "romfs"],
+        &[
+            "exefs",
+            "keys",
+            "on_conflict",
+            "output_dir",
+            "output_template",
+            "romfs",
+        ],
     ),
     (
         "nx merge",
@@ -635,6 +667,7 @@ const PATH_FLAGS: &[(&str, &[&str])] = &[
             "max_depth",
             "on_conflict",
             "output_dir",
+            "output_template",
             "recursive",
             "report",
         ],
@@ -646,30 +679,55 @@ const PATH_FLAGS: &[(&str, &[&str])] = &[
             "max_depth",
             "on_conflict",
             "output_dir",
+            "output_template",
             "recursive",
             "report",
         ],
     ),
-    ("nx pack", &["format", "keys", "level", "on_conflict"]),
-    ("nx rebuild", &["on_conflict", "output_dir"]),
+    (
+        "nx pack",
+        &[
+            "format",
+            "keys",
+            "level",
+            "on_conflict",
+            "output_dir",
+            "output_template",
+        ],
+    ),
+    (
+        "nx rebuild",
+        &["on_conflict", "output_dir", "output_template"],
+    ),
     (
         "nx unpack",
         &[
             "max_depth",
             "on_conflict",
             "output_dir",
+            "output_template",
             "recursive",
             "report",
         ],
     ),
     ("nx verify", &["keys", "max_depth", "recursive"]),
-    ("nx2 pack", &["format", "level", "on_conflict"]),
+    (
+        "nx2 pack",
+        &[
+            "format",
+            "level",
+            "on_conflict",
+            "output_dir",
+            "output_template",
+        ],
+    ),
     (
         "nx2 unpack",
         &[
             "max_depth",
             "on_conflict",
             "output_dir",
+            "output_template",
             "recursive",
             "report",
         ],
@@ -764,10 +822,16 @@ const PATH_FLAGS: &[(&str, &[&str])] = &[
             "verify_after",
         ],
     ),
-    ("psp extract", &[]),
+    ("psp extract", &["output_dir", "output_template"]),
     (
         "psp to-iso",
-        &["keys", "on_conflict", "output_template", "report"],
+        &[
+            "keys",
+            "on_conflict",
+            "output_dir",
+            "output_template",
+            "report",
+        ],
     ),
     (
         "psx to-pbp",
@@ -777,6 +841,8 @@ const PATH_FLAGS: &[(&str, &[&str])] = &[
             "icon0",
             "keys",
             "on_conflict",
+            "output_dir",
+            "output_template",
             "pic1",
             "report",
             "splash",
@@ -785,7 +851,14 @@ const PATH_FLAGS: &[(&str, &[&str])] = &[
     ),
     (
         "rvl cdn-to-wad",
-        &["cleanup", "keys", "on_conflict", "output_dir", "recursive"],
+        &[
+            "cleanup",
+            "keys",
+            "on_conflict",
+            "output_dir",
+            "output_template",
+            "recursive",
+        ],
     ),
     (
         "rvl compress",
@@ -844,6 +917,8 @@ const PATH_FLAGS: &[(&str, &[&str])] = &[
             "deep_verify",
             "keys",
             "level",
+            "output_dir",
+            "output_template",
             "recursive",
             "skip_verify",
         ],
@@ -852,7 +927,7 @@ const PATH_FLAGS: &[(&str, &[&str])] = &[
         "rvl verify",
         &["content_hashes", "full", "keys", "max_depth", "recursive"],
     ),
-    ("vita extract", &["keys"]),
+    ("vita extract", &["keys", "output_dir", "output_template"]),
     (
         "wup compress",
         &[
@@ -861,14 +936,26 @@ const PATH_FLAGS: &[(&str, &[&str])] = &[
             "keys",
             "level",
             "on_conflict",
+            "output_dir",
+            "output_template",
             "verify_after",
         ],
     ),
     (
         "wup cdn-to-wua",
-        &["cleanup", "keys", "on_conflict", "output_dir", "recursive"],
+        &[
+            "cleanup",
+            "keys",
+            "on_conflict",
+            "output_dir",
+            "output_template",
+            "recursive",
+        ],
     ),
-    ("wup decrypt", &["keys", "on_conflict"]),
+    (
+        "wup decrypt",
+        &["keys", "on_conflict", "output_dir", "output_template"],
+    ),
     (
         "wup to-wud",
         &[
@@ -896,9 +983,25 @@ const PATH_FLAGS: &[(&str, &[&str])] = &[
         ],
     ),
     ("wup verify", &["key", "keys", "max_depth", "recursive"]),
-    ("xbox convert", &["delete_source", "verify_after"]),
-    ("xbox extract", &[]),
-    ("xenon compress", &["delete_source", "verify_after"]),
+    (
+        "xbox convert",
+        &[
+            "delete_source",
+            "output_dir",
+            "output_template",
+            "verify_after",
+        ],
+    ),
+    ("xbox extract", &["output_dir", "output_template"]),
+    (
+        "xenon compress",
+        &[
+            "delete_source",
+            "output_dir",
+            "output_template",
+            "verify_after",
+        ],
+    ),
     (
         "xenon convert",
         &[
@@ -906,12 +1009,13 @@ const PATH_FLAGS: &[(&str, &[&str])] = &[
             "max_depth",
             "on_conflict",
             "output_dir",
+            "output_template",
             "recursive",
             "report",
             "title",
         ],
     ),
-    ("xenon extract", &[]),
+    ("xenon extract", &["output_dir", "output_template"]),
     ("xenon verify", &[]),
 ];
 

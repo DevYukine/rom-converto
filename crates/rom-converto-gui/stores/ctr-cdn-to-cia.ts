@@ -12,4 +12,5 @@ export const useCtrCdnToCiaStore = makeOpStore("ctr-cdn-to-cia", () => ({
   ensureTicket: true,
   onConflict: useUiStore().defaultOnConflict,
   skipSpaceCheck: false,
+  outputTemplate: "",
 }));

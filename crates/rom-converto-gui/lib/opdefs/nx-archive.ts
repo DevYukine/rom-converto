@@ -10,6 +10,9 @@ import {
 	directoryConflict,
 	directoryOutputRows,
 	runArgs,
+	templateIsActive,
+	templateRow,
+	withTemplate,
 	type FieldDef,
 	type OpDef,
 	type OpStore,
@@ -70,7 +73,7 @@ export function nxPackDef(family: Family): OpDef {
 
 	const pack = (store: OpStore, inputs: string[], taskId: string): RunPayload => {
 		const first = inputs[0] ?? "";
-		return runArgs(
+		return withTemplate(store, runArgs(
 			`${family}.pack`,
 			first || null,
 			first ? withOutputDir(store.output || packPath(first, store.format, f.packExts), store.outputDir || dirName(first)) : null,
@@ -84,7 +87,7 @@ export function nxPackDef(family: Family): OpDef {
 			},
 			false,
 			taskId,
-		);
+		));
 	};
 
 	const fields: FieldDef[] = [
@@ -160,14 +163,15 @@ export function nxPackDef(family: Family): OpDef {
 				},
 				tooltip: "Directory the archive is written into.",
 			},
+			templateRow(),
 			{
 				kind: "save",
 				label: "File",
-				display: (store) => store.output,
+				display: (store) => (templateIsActive(store) ? "" : store.output),
 				placeholder: "Automatic",
 				set: setSavedFile,
 				filters: [{ name: "NUP / NX", extensions: ["nup", "nx"] }],
-				tooltip: "Filename for the archive. Leave empty to name it after the first input.",
+				tooltip: "Filename for the archive. Leave empty to name it after the first input. Ignored while a template is set.",
 			},
 		],
 		showConflict: true,
@@ -204,14 +208,14 @@ export function nxUnpackDef(family: Family): OpDef {
 		actionNote: "Unpacking never overwrites the archive.",
 		deriveOutput: (input, store) => withOutputDir(unpackDir(input), store.outputDir || ""),
 		buildArgs: (store, item, taskId) =>
-			runArgs(
+			withTemplate(store, runArgs(
 				`${family}.unpack`,
 				item.path,
 				withOutputDir(unpackDir(item.path), store.outputDir || ""),
 				{ on_conflict: directoryConflict(store.onConflict), skip_space_check: store.skipSpaceCheck },
 				false,
 				taskId,
-			),
+			)),
 		chips: () => "",
 	};
 }

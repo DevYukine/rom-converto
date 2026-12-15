@@ -32,8 +32,23 @@ pub struct ExtractCommand {
     pub input: PathBuf,
 
     /// Directory to extract into, created if missing
-    #[arg(value_name = "OUTPUT_DIR")]
-    pub output_dir: PathBuf,
+    #[arg(value_name = "OUTPUT_DIR", required_unless_present = "output_template")]
+    pub output_dir: Option<PathBuf>,
+
+    #[arg(
+        long = "output-template", value_name = "TEMPLATE", conflicts_with = "output_dir",
+        help = output_template_help!(folder)
+    )]
+    pub output_template: Option<String>,
+
+    /// Folder the --output-template result goes in. Defaults to the current directory.
+    #[arg(
+        long = "output-dir",
+        value_name = "DIR",
+        requires = "output_template",
+        conflicts_with = "output_dir"
+    )]
+    pub output_dir_flag: Option<PathBuf>,
 
     #[command(flatten)]
     pub keys: KeysArgs,
@@ -83,22 +98,15 @@ pub async fn run(command: VitaCommands, ctx: DispatchCtx<'_>) -> Result<()> {
             ensure_input_exists(&cmd.input)?;
             let mut options = RunOptions::from(batch::Common {
                 recursive: false,
-                output_dir: None,
-                output_template: None,
+                output_dir: cmd.output_dir_flag,
+                output_template: cmd.output_template,
                 max_depth: None,
                 report: None,
                 policy: ConflictPolicy::Error,
                 skip_space_check,
             });
             options.keys = cmd.keys.keys;
-            batch::run(
-                &run,
-                "vita.extract",
-                cmd.input,
-                Some(cmd.output_dir),
-                options,
-            )
-            .await?;
+            batch::run(&run, "vita.extract", cmd.input, cmd.output_dir, options).await?;
         }
     }
     Ok(())
@@ -121,7 +129,7 @@ mod tests {
             panic!("expected Extract");
         };
         assert_eq!(c.input, PathBuf::from("game.pkg"));
-        assert_eq!(c.output_dir, PathBuf::from("./out"));
+        assert_eq!(c.output_dir, Some(PathBuf::from("./out")));
     }
 
     #[test]

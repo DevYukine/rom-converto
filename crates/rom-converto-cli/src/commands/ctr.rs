@@ -60,6 +60,12 @@ pub struct CdnToCiaCommand {
     #[arg(long = "output-dir", value_name = "DIR", conflicts_with_all = ["output", "output_flag"])]
     pub output_dir: Option<PathBuf>,
 
+    #[arg(
+        long = "output-template", value_name = "TEMPLATE", conflicts_with_all = ["output", "output_flag"],
+        help = output_template_help!(joined)
+    )]
+    pub output_template: Option<String>,
+
     /// Clean up after conversion by removing the original CDN files. An archive is removed only when it holds nothing but the title; a multi-volume rar set is always kept
     #[arg(long, short = 'C', default_value = "false")]
     pub cleanup: bool,
@@ -105,6 +111,21 @@ pub struct GenerateCdnTicketCommand {
     /// Output Ticket file path
     #[arg(value_name = "OUTPUT", default_value = "ticket.tik")]
     pub output: PathBuf,
+
+    #[arg(
+        long = "output-template", value_name = "TEMPLATE", conflicts_with = "output",
+        help = output_template_help!(joined)
+    )]
+    pub output_template: Option<String>,
+
+    /// Folder the --output-template result goes in. Defaults to the current directory.
+    #[arg(
+        long = "output-dir",
+        value_name = "DIR",
+        requires = "output_template",
+        conflicts_with = "output"
+    )]
+    pub output_dir: Option<PathBuf>,
 
     #[command(flatten)]
     pub keys: KeysArgs,
@@ -366,6 +387,21 @@ pub struct BundleCommand {
     #[arg(short = 'o', long = "output", value_name = "OUTPUT")]
     pub output: Option<PathBuf>,
 
+    #[arg(
+        long = "output-template", value_name = "TEMPLATE", conflicts_with = "output",
+        help = output_template_help!(joined)
+    )]
+    pub output_template: Option<String>,
+
+    /// Folder the --output-template result goes in. Defaults to the current directory.
+    #[arg(
+        long = "output-dir",
+        value_name = "DIR",
+        requires = "output_template",
+        conflicts_with = "output"
+    )]
+    pub output_dir: Option<PathBuf>,
+
     #[command(flatten)]
     pub conflict: ConflictArgs,
 }
@@ -384,6 +420,12 @@ pub struct UnbundleCommand {
     /// Directory to write the members into. Created if missing. Defaults to <input's name>_unbundled next to the input
     #[arg(long = "output-dir", value_name = "DIR")]
     pub output_dir: Option<PathBuf>,
+
+    #[arg(
+        long = "output-template", value_name = "TEMPLATE",
+        help = output_template_help!(folder)
+    )]
+    pub output_template: Option<String>,
 
     /// What to do when the output directory already exists: error, overwrite, or skip. `rename` is rejected for directory outputs
     #[arg(long = "on-conflict", value_enum)]
@@ -458,7 +500,7 @@ pub async fn run(command: CtrCommands, ctx: DispatchCtx<'_>) -> Result<()> {
             let mut options = RunOptions::from(batch::Common {
                 recursive: cmd.recursive,
                 output_dir: cmd.output_dir,
-                output_template: None,
+                output_template: cmd.output_template,
                 max_depth: None,
                 report: None,
                 policy: resolve_policy(
@@ -490,6 +532,20 @@ pub async fn run(command: CtrCommands, ctx: DispatchCtx<'_>) -> Result<()> {
                 Some(&cmd.cdn_dir),
                 Some(Console::N3ds),
             )?;
+            if let Some(output_template) = cmd.output_template {
+                let mut options = RunOptions::from(batch::Common {
+                    recursive: false,
+                    output_dir: cmd.output_dir,
+                    output_template: Some(output_template),
+                    max_depth: None,
+                    report: None,
+                    policy: ConflictPolicy::Error,
+                    skip_space_check,
+                });
+                options.keys = cmd.keys.keys;
+                batch::run(&run, "ctr.generate_cdn_ticket", cmd.cdn_dir, None, options).await?;
+                return Ok(());
+            }
             if dry_run {
                 let decision = WriteDecision::Write(cmd.output.clone());
                 return dry_run::single(
@@ -643,8 +699,8 @@ pub async fn run(command: CtrCommands, ctx: DispatchCtx<'_>) -> Result<()> {
             }
             let mut options = RunOptions::from(batch::Common {
                 recursive: false,
-                output_dir: None,
-                output_template: None,
+                output_dir: cmd.output_dir,
+                output_template: cmd.output_template,
                 max_depth: None,
                 report: None,
                 policy: resolve_policy(
@@ -674,7 +730,7 @@ pub async fn run(command: CtrCommands, ctx: DispatchCtx<'_>) -> Result<()> {
             let options = RunOptions::from(batch::Common {
                 recursive: false,
                 output_dir: cmd.output_dir,
-                output_template: None,
+                output_template: cmd.output_template,
                 max_depth: None,
                 report: None,
                 policy: resolve_policy(cmd.on_conflict, cmd.force, ConflictPolicy::Error),

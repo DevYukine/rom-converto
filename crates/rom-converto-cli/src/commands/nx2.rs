@@ -38,6 +38,21 @@ pub struct Nx2PackCommand {
     #[arg(short = 'o', long = "output", value_name = "OUTPUT")]
     pub output: Option<PathBuf>,
 
+    #[arg(
+        long = "output-template", value_name = "TEMPLATE", conflicts_with = "output",
+        help = output_template_help!(joined)
+    )]
+    pub output_template: Option<String>,
+
+    /// Folder the --output-template result goes in. Defaults to the current directory.
+    #[arg(
+        long = "output-dir",
+        value_name = "DIR",
+        requires = "output_template",
+        conflicts_with = "output"
+    )]
+    pub output_dir: Option<PathBuf>,
+
     /// Archive format to write: `nup` or `nx`
     #[arg(long = "format", value_parser = ["nup", "nx"])]
     pub format: String,
@@ -69,6 +84,12 @@ pub struct Nx2UnpackCommand {
     /// Folder to write the dump into. Created if missing. Defaults to `<input's name>` next to the input. With --recursive, each input gets its own `<name>` folder under it, mirroring the scanned tree
     #[arg(long = "output-dir", value_name = "DIR")]
     pub output_dir: Option<PathBuf>,
+
+    #[arg(
+        long = "output-template", value_name = "TEMPLATE",
+        help = output_template_help!(folder)
+    )]
+    pub output_template: Option<String>,
 
     /// What to do when the output folder already holds files: error, overwrite, or skip. `rename` is rejected for directory outputs
     #[arg(long = "on-conflict", value_enum)]
@@ -137,8 +158,8 @@ pub async fn run(command: Nx2Commands, ctx: DispatchCtx<'_>) -> Result<()> {
             ensure_input_exists(&cmd.input)?;
             let mut options = RunOptions::from(batch::Common {
                 recursive: false,
-                output_dir: None,
-                output_template: None,
+                output_dir: cmd.output_dir,
+                output_template: cmd.output_template,
                 max_depth: None,
                 report: None,
                 policy: resolve_policy(
@@ -155,14 +176,14 @@ pub async fn run(command: Nx2Commands, ctx: DispatchCtx<'_>) -> Result<()> {
         Nx2Commands::Unpack(cmd) => {
             require_input(&cmd.input, cmd.recursive)?;
             // A single input's `--output-dir` is the dump folder itself.
-            let (output, output_dir) = match cmd.recursive {
+            let (output, output_dir) = match cmd.recursive || cmd.output_template.is_some() {
                 false => (cmd.output_dir, None),
                 true => (None, cmd.output_dir),
             };
             let options = RunOptions::from(batch::Common {
                 recursive: cmd.recursive,
                 output_dir,
-                output_template: None,
+                output_template: cmd.output_template,
                 max_depth: cmd.batch.max_depth,
                 report: cmd.batch.report,
                 policy: resolve_policy(cmd.on_conflict, cmd.force, ConflictPolicy::Error),

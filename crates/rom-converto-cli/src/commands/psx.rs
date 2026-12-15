@@ -59,6 +59,21 @@ pub struct ToPbpCommand {
     #[arg(value_name = "OUTPUT")]
     pub output: Option<PathBuf>,
 
+    #[arg(
+        long = "output-template", value_name = "TEMPLATE", conflicts_with = "output",
+        help = output_template_help!(folder)
+    )]
+    pub output_template: Option<String>,
+
+    /// Folder the --output-template result goes in. Defaults to the current directory.
+    #[arg(
+        long = "output-dir",
+        value_name = "DIR",
+        requires = "output_template",
+        conflicts_with = "output"
+    )]
+    pub output_dir: Option<PathBuf>,
+
     /// How to write each block of disc data
     #[arg(long, value_enum, default_value_t = BlockEncodingArg::Deflate)]
     pub compression: BlockEncodingArg,
@@ -131,8 +146,8 @@ pub async fn run(command: PsxCommands, ctx: DispatchCtx<'_>) -> Result<()> {
             ensure_input_exists(&cmd.input)?;
             let mut options = RunOptions::from(batch::Common {
                 recursive: false,
-                output_dir: None,
-                output_template: None,
+                output_dir: cmd.output_dir,
+                output_template: cmd.output_template,
                 max_depth: None,
                 report: cmd.report,
                 policy: resolve_policy(Some(cmd.on_conflict), cmd.force, ConflictPolicy::Error),

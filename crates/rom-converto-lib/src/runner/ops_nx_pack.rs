@@ -3,9 +3,10 @@
 use super::invalid_arg;
 use super::models::{RunData, RunOptions, RunRequest, RunResponse};
 use super::ops::{
-    ConvertTarget, batch_dir_output, conflict_policy, convert_op, dir_conflict_write,
-    dir_op_record, key_basis, planned, preflight_space, prepare_output_dir, required_input,
-    skipped, stage_input, staged_path,
+    ConvertTarget, batch_dir_output, check_templated_set, conflict_policy, convert_op,
+    dir_conflict_write, dir_op_record, key_basis, nx_title_tokens, output_template, planned,
+    preflight_space, prepare_output_dir, required_input, skipped, stage_input, staged_path,
+    staged_template_dir,
 };
 use super::ops_misc::{extract_response, option_inputs, plans_response};
 use super::organize::location_under_root;
@@ -17,7 +18,7 @@ use crate::nintendo::nx::{
 use crate::util::fs::{file_len, has_ext};
 use crate::util::{
     CancelToken, ConflictPolicy, OutputVerify, PlanDecision, PlanLine, ProgressReporter,
-    derive_output_stem, is_archive_path,
+    apply_template, derive_output_stem, is_archive_path,
 };
 use anyhow::Result;
 use std::collections::HashSet;
@@ -199,10 +200,16 @@ pub(crate) async fn nx_unpack(
     let input = required_input(&req)?;
     // `output` is the dump folder itself; `output_dir` is the parent it goes
     // under, so an overwrite never replaces a folder the user keeps other
-    // things in.
-    let desired = req.output.clone().unwrap_or_else(|| {
-        batch_dir_output(derive_unpack_dir, &input, req.options.output_dir.clone())
-    });
+    // things in. A template names the folder from the staged member.
+    let (desired, staged) = match staged_template_dir(&req, &input, operation, &cancel).await? {
+        Some((desired, resolved)) => (desired, Some(resolved)),
+        None => (
+            req.output.clone().unwrap_or_else(|| {
+                batch_dir_output(derive_unpack_dir, &input, req.options.output_dir.clone())
+            }),
+            None,
+        ),
+    };
     // A `.` or `..` name would make the publish replace a parent folder.
     if !matches!(desired.components().next_back(), Some(Component::Normal(_))) {
         return Err(invalid_arg(format!(
@@ -238,7 +245,10 @@ pub(crate) async fn nx_unpack(
             )));
         }
     }
-    let resolved = stage_input(&input, operation, &cancel).await?;
+    let resolved = match staged {
+        Some(resolved) => resolved,
+        None => stage_input(&input, operation, &cancel).await?,
+    };
     let source = staged_path(&resolved, &input).to_path_buf();
     let plan_dir = output.clone();
     let plan = tokio::task::spawn_blocking(move || plan_unpack(&source, plan_dir)).await??;
@@ -258,24 +268,28 @@ pub(crate) async fn nx_unpack(
         .with_record(dir_op_record(&input, &output, operation, written, started)))
 }
 
-/// What `policy` does with a rebuild: none of its files existing is new,
-/// else the first existing one follows the policy. Nothing is touched.
-fn rebuild_decision(plan: &RebuildPlan, policy: ConflictPolicy) -> Result<PlanDecision> {
-    match plan
-        .outputs
-        .iter()
-        .find(|(path, _)| path.symlink_metadata().is_ok())
+/// What `policy` does with a set of output files written together: none
+/// existing is new, else the first existing one follows the policy.
+/// Nothing is touched.
+pub(crate) fn files_decision<'a>(
+    paths: impl IntoIterator<Item = &'a Path>,
+    policy: ConflictPolicy,
+) -> Result<PlanDecision> {
+    match paths
+        .into_iter()
+        .find(|path| path.symlink_metadata().is_ok())
     {
         None => Ok(PlanDecision::New),
-        Some((path, _)) if dir_conflict_write(path, policy)? => Ok(PlanDecision::Overwrite),
+        Some(path) if dir_conflict_write(path, policy)? => Ok(PlanDecision::Overwrite),
         Some(_) => Ok(PlanDecision::Skip),
     }
 }
 
 /// Rebuilds the DNSP and DXCI files each `.nx` keeps recipes for, into the
-/// output directory or else the input's own folder. Every input is planned
-/// and its conflict settled before anything is written, so a refused input
-/// fails the job with nothing written.
+/// output directory or else the input's own folder; an output template
+/// names each file from the title its recipe rebuilds. Every input is
+/// planned and its conflict settled before anything is written, so a
+/// refused input fails the job with nothing written.
 pub(crate) async fn nx_rebuild(
     req: RunRequest,
     progress: &dyn ProgressReporter,
@@ -286,11 +300,12 @@ pub(crate) async fn nx_rebuild(
         Some(_) => option_inputs(&req)?,
         None => vec![required_input(&req)?],
     };
+    let template = output_template(&req)?.map(str::to_owned);
     let policy = conflict_policy(&req)?;
     let started = Instant::now();
     let mut jobs = Vec::new();
     let mut outputs = HashSet::new();
-    for input in inputs {
+    for input in &inputs {
         let output_dir = match req
             .output
             .clone()
@@ -305,12 +320,33 @@ pub(crate) async fn nx_rebuild(
         };
         // `resolved` owns the temp dir of an archive input until its
         // rebuild ran.
-        let resolved = stage_input(&input, OPERATION, &cancel).await?;
-        let source = staged_path(&resolved, &input).to_path_buf();
+        let resolved = stage_input(input, OPERATION, &cancel).await?;
+        let source = staged_path(&resolved, input).to_path_buf();
         let plan_dir = output_dir.clone();
-        let plan = tokio::task::spawn_blocking(move || plan_rebuild(&source, plan_dir)).await??;
+        let plan_template = template.clone();
+        let plan = tokio::task::spawn_blocking(move || -> Result<RebuildPlan> {
+            let mut plan = plan_rebuild(&source, plan_dir.clone())?;
+            if let Some(template) = plan_template {
+                let paths = plan
+                    .titles()?
+                    .into_iter()
+                    .map(|(name, title)| {
+                        let name = Path::new(name);
+                        let ext = name.extension().and_then(|ext| ext.to_str()).unwrap_or("");
+                        let tokens = nx_title_tokens(title, name, ext);
+                        Ok(plan_dir.join(apply_template(&template, &tokens)?))
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                plan.retarget(paths);
+            }
+            Ok(plan)
+        })
+        .await??;
+        // Templated names are swapped in by now, so the guards and the
+        // conflict decision below see what is really written. Templated
+        // duplicates are caught case-folded after the loop.
         for (path, _) in &plan.outputs {
-            if !outputs.insert(path.clone()) {
+            if template.is_none() && !outputs.insert(path.clone()) {
                 return Err(invalid_arg(format!(
                     "two inputs rebuild {}",
                     path.display()
@@ -318,8 +354,18 @@ pub(crate) async fn nx_rebuild(
             }
             super::release::check_output(path, false)?;
         }
-        let decision = rebuild_decision(&plan, policy)?;
-        jobs.push((input, output_dir, resolved, plan, decision));
+        let decision = files_decision(plan.outputs.iter().map(|(path, _)| path.as_path()), policy)?;
+        jobs.push((input.clone(), output_dir, resolved, plan, decision));
+    }
+    // One pass over every job's names, so aliased spellings across inputs
+    // count too.
+    if template.is_some() {
+        check_templated_set(
+            &req,
+            &inputs,
+            jobs.iter()
+                .flat_map(|(.., plan, _)| plan.outputs.iter().map(|(path, _)| path.as_path())),
+        )?;
     }
 
     if req.dry_run {
@@ -606,6 +652,74 @@ mod tests {
             assert!(!res.ok, "{output:?}");
             assert!(res.message.contains("does not name a folder"), "{res:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn rebuild_template_names_each_file_from_its_title() {
+        use crate::nintendo::nx::test_fixtures::build_test_nsp;
+        use crate::nintendo::nx::test_fixtures::synthetic_keyset;
+        use crate::nintendo::nx::test_fixtures::titles::{
+            APP, DLC, PATCH, V1, base_title, dlc_title, update_title,
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let inputs: Vec<PathBuf> = [
+            ("base.nsp", base_title()),
+            ("update.nsp", update_title()),
+            ("dlc.nsp", dlc_title()),
+        ]
+        .into_iter()
+        .map(|(name, members)| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, build_test_nsp(&members)).unwrap();
+            path
+        })
+        .collect();
+        let nx = dir.path().join("game.nx");
+        let plan = plan_pack(
+            &inputs,
+            nx.clone(),
+            PackFormat::Nx,
+            Platform::Switch1,
+            Some(synthetic_keyset()),
+        )
+        .unwrap();
+        pack_async(plan, 3, false, &crate::util::NoProgress, CancelToken::new())
+            .await
+            .unwrap();
+        let out = dir.path().join("out");
+        let rebuild = |dry_run: bool, template: &str| {
+            run(json!({
+                "operation": "nx.rebuild", "input": nx, "dry_run": dry_run,
+                "options": { "output_dir": out, "output_template": template }
+            }))
+        };
+        let template = "{baseTitleId}/{title} [{titleId}] [v{version}] ({contentCounts}).{ext}";
+
+        let planned = rebuild(true, template).await;
+        assert!(planned.ok, "{planned:?}");
+        assert!(!out.exists());
+        let rebuilt = rebuild(false, template).await;
+        assert!(rebuilt.ok, "{rebuilt:?}");
+        let mut names: Vec<String> = std::fs::read_dir(out.join(format!("{APP:016X}")))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        // The DLC has no NACP of its own, so it takes the app's title.
+        let mut want = [
+            format!("Game [{APP:016X}] [v0] (1G).dnsp"),
+            format!("Game Plus [{PATCH:016X}] [v{V1}] (1U).dnsp"),
+            format!("Game Plus [{DLC:016X}] [v0] (1D).dnsp"),
+        ];
+        want.sort();
+        assert_eq!(names, want);
+
+        let clash = rebuild(true, "{title}.{ext}").await;
+        assert!(
+            !clash.ok && clash.message.contains("two titles"),
+            "{clash:?}"
+        );
     }
 
     #[tokio::test]

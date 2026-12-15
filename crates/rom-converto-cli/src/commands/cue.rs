@@ -65,6 +65,12 @@ pub struct ToIsoCommand {
     #[arg(long = "output-dir", value_name = "DIR", conflicts_with = "output")]
     pub output_dir: Option<PathBuf>,
 
+    #[arg(
+        long = "output-template", value_name = "TEMPLATE", conflicts_with = "output",
+        help = output_template_help!(joined)
+    )]
+    pub output_template: Option<String>,
+
     /// What to do when an output already exists: error, overwrite, skip, or rename to a numbered sibling
     #[arg(long = "on-conflict", value_enum, default_value_t = ConflictPolicyArg::Error)]
     pub on_conflict: ConflictPolicyArg,
@@ -105,6 +111,12 @@ pub struct ToCsoCommand {
     /// Write output into this directory using the derived filename. Created if missing. Works with --recursive
     #[arg(long = "output-dir", value_name = "DIR", conflicts_with = "output")]
     pub output_dir: Option<PathBuf>,
+
+    #[arg(
+        long = "output-template", value_name = "TEMPLATE", conflicts_with = "output",
+        help = output_template_help!(joined)
+    )]
+    pub output_template: Option<String>,
 
     /// Output container format
     #[arg(long, value_enum, default_value_t = CsoFormatArg::Zso)]
@@ -180,7 +192,7 @@ pub async fn run(command: CueCommands, ctx: DispatchCtx<'_>) -> Result<()> {
             let options = RunOptions::from(batch::Common {
                 recursive: cmd.recursive,
                 output_dir: cmd.output_dir,
-                output_template: None,
+                output_template: cmd.output_template,
                 max_depth: cmd.max_depth,
                 report: None,
                 policy: resolve_policy(Some(cmd.on_conflict), cmd.force, ConflictPolicy::Error),
@@ -193,7 +205,7 @@ pub async fn run(command: CueCommands, ctx: DispatchCtx<'_>) -> Result<()> {
             let mut options = RunOptions::from(batch::Common {
                 recursive: cmd.recursive,
                 output_dir: cmd.output_dir,
-                output_template: None,
+                output_template: cmd.output_template,
                 max_depth: cmd.max_depth,
                 report: None,
                 policy: resolve_policy(Some(cmd.on_conflict), cmd.force, ConflictPolicy::Error),

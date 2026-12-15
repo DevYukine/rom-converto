@@ -202,10 +202,12 @@ export interface OpDef {
 }
 
 // Ops that write a whole directory instead of deriving a single output
-// file, so they have no template/report row. A row that names the output
+// file, so they have no report row. With a template the Directory is the
+// parent of the folder the template names, unless `templateNote` says the
+// template names files inside it. A row that names the output
 // folder itself (not its parent) passes that folder's default, such as
 // "<input>_unbundled", as the placeholder.
-export function directoryOutputRows(tooltip: string, placeholder = "Same as source"): OutputRow[] {
+export function directoryOutputRows(tooltip: string, placeholder = "Same as source", templateNote = ""): OutputRow[] {
 	return [
 		{
 			kind: "directory",
@@ -214,8 +216,9 @@ export function directoryOutputRows(tooltip: string, placeholder = "Same as sour
 			placeholder,
 			value: (s) => s.outputDir,
 			set: (s, v) => { s.outputDir = v; },
-			tooltip,
+			tooltip: templateNote ? tooltip : `${tooltip} With a template, this is the parent folder the template's folder goes into.`,
 		},
+		templateRow(templateNote),
 	];
 }
 
@@ -307,11 +310,7 @@ export function commonOptions(store: OpStore, noOutputCheck = false): Partial<Ru
 	return {
 		on_conflict: store.onConflict,
 		skip_space_check: store.skipSpaceCheck,
-		output_template: store.outputTemplate || null,
-		// A template alone leaves the output name to the runner, which places
-		// the file inside output_dir; without this a chosen Directory would be
-		// ignored and the echo would lack --output-dir.
-		...(templateIsActive(store) ? { output_dir: store.outputDir || null } : {}),
+		...templateOptions(store),
 		...("verifyAfter" in store ? { verify_after: store.verifyAfter } : {}),
 		...("deleteSource" in store ? { delete_source: store.deleteSource && !deleteSourceBlock(store, noOutputCheck) } : {}),
 	};
@@ -345,6 +344,39 @@ export function pageEchoArgs(
 
 export function templateIsActive(store: OpStore): boolean {
 	return typeof store.outputTemplate === "string" && store.outputTemplate.length > 0;
+}
+
+export const OUTPUT_TEMPLATE_TOOLTIP =
+	"Optional name pattern built from tokens like {title}, {titleId}, {region}, {console}, {serial}, {version}, {displayVersion}, {latestVersion}, {contentType}, {contentCounts}, {baseTitleId}, {disc}, {contentId}, {ext}, and {basename}. Values come from the file's extracted metadata; a token that can't be resolved falls back to the input's plain name. With a Directory set, the name goes inside it.";
+
+// The Template row every page that writes output shows. `note` adds a
+// page-specific sentence after the shared token list.
+export function templateRow(note = "", color?: OutputRow["color"]): OutputRow {
+	return {
+		kind: "template",
+		label: "Template",
+		color,
+		display: (s) => s.outputTemplate || "",
+		placeholder: "None",
+		set: (s, v) => { s.outputTemplate = v; },
+		tooltip: note ? `${OUTPUT_TEMPLATE_TOOLTIP} ${note}` : OUTPUT_TEMPLATE_TOOLTIP,
+	};
+}
+
+// With a template set the runner names the output, so the chosen directory
+// becomes the folder the name goes into. `dir` is the page's directory value
+// when it is not `outputDir`.
+export function templateOptions(store: OpStore, dir: string = store.outputDir): Partial<RunOptions> {
+	return {
+		output_template: store.outputTemplate || null,
+		...(templateIsActive(store) ? { output_dir: dir || null } : {}),
+	};
+}
+
+// For hand-built payloads: an active template drops the explicit output.
+export function withTemplate(store: OpStore, args: RunPayload, dir?: string): RunPayload {
+	if (!templateIsActive(store)) return args;
+	return { ...args, request: { ...args.request, output: null, options: { ...args.request.options, ...templateOptions(store, dir) } } };
 }
 
 // Shared body for buildArgs on pages whose output the runner derives: an

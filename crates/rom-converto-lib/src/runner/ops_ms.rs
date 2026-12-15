@@ -52,11 +52,10 @@ pub(crate) async fn xbox_extract(
     cancel: CancelToken,
 ) -> Result<RunResponse> {
     let input = required_input(&req)?;
-    let desired = required_output_dir(&req)?;
     dir_op(
         &req,
         &input,
-        &desired,
+        || required_output_dir(&req),
         "xbox.extract",
         |source| {
             crate::microsoft::xbox::read_info(source)
@@ -110,11 +109,10 @@ pub(crate) async fn xenon_extract(
     cancel: CancelToken,
 ) -> Result<RunResponse> {
     let input = required_input(&req)?;
-    let desired = required_output_dir(&req)?;
     dir_op(
         &req,
         &input,
-        &desired,
+        || required_output_dir(&req),
         "xenon.extract",
         |source| {
             crate::microsoft::xenon::read_info(source)
@@ -138,12 +136,11 @@ pub(crate) async fn xenon_convert(
     cancel: CancelToken,
 ) -> Result<RunResponse> {
     let input = required_input(&req)?;
-    let desired = required_output_dir(&req)?;
     let title = req.options.title.clone();
     dir_op(
         &req,
         &input,
-        &desired,
+        || required_output_dir(&req),
         "xenon.convert",
         // On top of the payload: one hash block per 0xCC data blocks, plus
         // the container header.

@@ -66,8 +66,28 @@ pub struct VerifyWupCommand {
 )]
 pub struct DecryptWupCommand {
     /// Output directory. Created if missing
-    #[arg(short, long, value_name = "OUTPUT")]
-    pub output: PathBuf,
+    #[arg(
+        short,
+        long,
+        value_name = "OUTPUT",
+        required_unless_present = "output_template"
+    )]
+    pub output: Option<PathBuf>,
+
+    #[arg(
+        long = "output-template", value_name = "TEMPLATE", conflicts_with = "output",
+        help = output_template_help!(folder)
+    )]
+    pub output_template: Option<String>,
+
+    /// Folder the --output-template result goes in. Defaults to the current directory.
+    #[arg(
+        long = "output-dir",
+        value_name = "DIR",
+        requires = "output_template",
+        conflicts_with = "output"
+    )]
+    pub output_dir: Option<PathBuf>,
 
     /// Input NUS directory (canonical `title.tmd` + `.app` or community `tmd.<N>` + numbered content files)
     #[arg(value_name = "INPUT")]
@@ -112,8 +132,28 @@ pub struct DecryptWupCommand {
 )]
 pub struct CompressWupCommand {
     /// Output .wua file path
-    #[arg(short, long, value_name = "OUTPUT")]
-    pub output: PathBuf,
+    #[arg(
+        short,
+        long,
+        value_name = "OUTPUT",
+        required_unless_present = "output_template"
+    )]
+    pub output: Option<PathBuf>,
+
+    #[arg(
+        long = "output-template", value_name = "TEMPLATE", conflicts_with = "output",
+        help = output_template_help!(joined)
+    )]
+    pub output_template: Option<String>,
+
+    /// Folder the --output-template result goes in. Defaults to the current directory.
+    #[arg(
+        long = "output-dir",
+        value_name = "DIR",
+        requires = "output_template",
+        conflicts_with = "output"
+    )]
+    pub output_dir: Option<PathBuf>,
 
     /// Zstd compression level (0 = Cemu default of 6, 22 = max ratio). Higher levels produce smaller output at the cost of compression time
     #[arg(
@@ -169,6 +209,12 @@ pub struct CdnToWuaCommand {
     /// Write output into this directory using the derived filename. Created if missing. Works with --recursive
     #[arg(long = "output-dir", value_name = "DIR", conflicts_with_all = ["output", "output_flag"])]
     pub output_dir: Option<PathBuf>,
+
+    #[arg(
+        long = "output-template", value_name = "TEMPLATE", conflicts_with_all = ["output", "output_flag"],
+        help = output_template_help!(joined)
+    )]
+    pub output_template: Option<String>,
 
     /// Clean up after conversion by removing the original CDN files. A folder or archive is removed only when it holds nothing but the title; a multi-volume rar set is always kept
     #[arg(long, short = 'C', default_value = "false")]
@@ -295,8 +341,8 @@ pub async fn run(command: WupCommands, ctx: DispatchCtx<'_>) -> Result<()> {
             let eff = &effective.wup;
             let mut options = RunOptions::from(batch::Common {
                 recursive: false,
-                output_dir: None,
-                output_template: None,
+                output_dir: cmd.output_dir,
+                output_template: cmd.output_template,
                 max_depth: None,
                 report: None,
                 policy: resolve_policy(
@@ -329,14 +375,10 @@ pub async fn run(command: WupCommands, ctx: DispatchCtx<'_>) -> Result<()> {
                     })
                     .collect(),
             );
-            let input = cmd
-                .inputs
-                .first()
-                .cloned()
-                .unwrap_or_else(|| cmd.output.clone());
+            let input = cmd.inputs[0].clone();
             cmd.source.apply(&mut options);
             options.keys = cmd.keys.keys;
-            batch::run(&run, "wup.compress", input, Some(cmd.output), options).await?;
+            batch::run(&run, "wup.compress", input, cmd.output, options).await?;
         }
         WupCommands::CdnToWua(cmd) => {
             let eff = &effective.wup;
@@ -344,7 +386,7 @@ pub async fn run(command: WupCommands, ctx: DispatchCtx<'_>) -> Result<()> {
             let mut options = RunOptions::from(batch::Common {
                 recursive: cmd.recursive,
                 output_dir: cmd.output_dir,
-                output_template: None,
+                output_template: cmd.output_template,
                 max_depth: None,
                 report: None,
                 policy: resolve_policy(
@@ -369,15 +411,15 @@ pub async fn run(command: WupCommands, ctx: DispatchCtx<'_>) -> Result<()> {
             ensure_input_exists(&cmd.input)?;
             let mut options = RunOptions::from(batch::Common {
                 recursive: false,
-                output_dir: None,
-                output_template: None,
+                output_dir: cmd.output_dir,
+                output_template: cmd.output_template,
                 max_depth: None,
                 report: None,
                 policy: resolve_policy(Some(cmd.on_conflict), cmd.force, ConflictPolicy::Error),
                 skip_space_check,
             });
             options.keys = cmd.keys.keys;
-            batch::run(&run, "wup.decrypt", cmd.input, Some(cmd.output), options).await?;
+            batch::run(&run, "wup.decrypt", cmd.input, cmd.output, options).await?;
         }
         WupCommands::ToWux(cmd) => {
             let eff = &effective.wup;
@@ -512,7 +554,7 @@ mod tests {
         let WupCommands::Compress(c) = h.cmd else {
             panic!("expected Compress");
         };
-        assert_eq!(c.output, PathBuf::from("out.wua"));
+        assert_eq!(c.output, Some(PathBuf::from("out.wua")));
         assert_eq!(c.key, vec![PathBuf::from("game.key")]);
         assert_eq!(c.inputs, vec![PathBuf::from("game.wud")]);
     }
@@ -553,7 +595,7 @@ mod tests {
         let WupCommands::Decrypt(c) = h.cmd else {
             panic!("expected Decrypt");
         };
-        assert_eq!(c.output, PathBuf::from("out_dir"));
+        assert_eq!(c.output, Some(PathBuf::from("out_dir")));
         assert_eq!(c.input, PathBuf::from("input_dir"));
     }
 

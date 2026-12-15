@@ -6,4 +6,5 @@ export const useWupDecryptStore = makeOpStore("wup-decrypt", () => ({
   output: "",
   onConflict: useUiStore().defaultOnConflict,
   skipSpaceCheck: false,
+  outputTemplate: "",
 }));

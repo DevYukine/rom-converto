@@ -6,6 +6,7 @@ export const usePsxToPbpStore = makeOpStore("psx-to-pbp", () => ({
   outputDir: "",
   onConflict: useUiStore().defaultOnConflict,
   skipSpaceCheck: false,
+  outputTemplate: "",
   compression: "deflate",
   title: "",
   discId: "",

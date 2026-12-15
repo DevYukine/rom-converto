@@ -33,8 +33,23 @@ pub struct ExtractCommand {
     #[arg(value_name = "INPUT")]
     pub input: PathBuf,
     /// Directory to extract into, created if missing
-    #[arg(value_name = "OUTPUT_DIR")]
-    pub output_dir: PathBuf,
+    #[arg(value_name = "OUTPUT_DIR", required_unless_present = "output_template")]
+    pub output_dir: Option<PathBuf>,
+
+    #[arg(
+        long = "output-template", value_name = "TEMPLATE", conflicts_with = "output_dir",
+        help = output_template_help!(folder)
+    )]
+    pub output_template: Option<String>,
+
+    /// Folder the --output-template result goes in. Defaults to the current directory.
+    #[arg(
+        long = "output-dir",
+        value_name = "DIR",
+        requires = "output_template",
+        conflicts_with = "output_dir"
+    )]
+    pub output_dir_flag: Option<PathBuf>,
 }
 
 /// Convert a PSP EBOOT.PBP or PSN .pkg to an ISO
@@ -54,18 +69,20 @@ pub struct ToIsoCommand {
     /// Output ISO path, defaults to <INPUT>.iso
     #[arg(value_name = "OUTPUT")]
     pub output: Option<PathBuf>,
-    /// Output path template applied per file. Tokens: {title}, {titleId}, {region},
-    /// {console}, {serial}, {version}, {displayVersion}, {contentType}, {baseTitleId},
-    /// {disc}, {contentId}, {ext}, {basename}. Resolves against extracted metadata;
-    /// {title}, {titleId}, and {serial} fall back to the input basename,
-    /// {baseTitleId} to {titleId}, {displayVersion} to {version}, and the other
-    /// tokens to an empty string
     #[arg(
-        long = "output-template",
-        value_name = "TEMPLATE",
-        conflicts_with = "output"
+        long = "output-template", value_name = "TEMPLATE", conflicts_with = "output",
+        help = output_template_help!(joined)
     )]
     pub output_template: Option<String>,
+
+    /// Folder the --output-template result goes in. Defaults to the current directory.
+    #[arg(
+        long = "output-dir",
+        value_name = "DIR",
+        requires = "output_template",
+        conflicts_with = "output"
+    )]
+    pub output_dir: Option<PathBuf>,
 
     /// What to do when an output already exists: error, overwrite, skip, or rename to a numbered sibling
     #[arg(long = "on-conflict", value_enum, default_value_t = ConflictPolicyArg::Error)]
@@ -124,27 +141,20 @@ pub async fn run(command: PspCommands, ctx: DispatchCtx<'_>) -> Result<()> {
             ensure_input_exists(&cmd.input)?;
             let options = RunOptions::from(batch::Common {
                 recursive: false,
-                output_dir: None,
-                output_template: None,
+                output_dir: cmd.output_dir_flag,
+                output_template: cmd.output_template,
                 max_depth: None,
                 report: None,
                 policy: ConflictPolicy::Error,
                 skip_space_check,
             });
-            batch::run(
-                &run,
-                "psp.extract",
-                cmd.input,
-                Some(cmd.output_dir),
-                options,
-            )
-            .await?;
+            batch::run(&run, "psp.extract", cmd.input, cmd.output_dir, options).await?;
         }
         PspCommands::ToIso(cmd) => {
             ensure_input_exists(&cmd.input)?;
             let mut options = RunOptions::from(batch::Common {
                 recursive: false,
-                output_dir: None,
+                output_dir: cmd.output_dir,
                 output_template: cmd.output_template,
                 max_depth: None,
                 report: cmd.report,
@@ -175,7 +185,7 @@ mod tests {
             panic!("expected Extract");
         };
         assert_eq!(c.input, PathBuf::from("EBOOT.PBP"));
-        assert_eq!(c.output_dir, PathBuf::from("./out"));
+        assert_eq!(c.output_dir, Some(PathBuf::from("./out")));
     }
 
     #[test]

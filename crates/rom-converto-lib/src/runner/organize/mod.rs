@@ -2400,7 +2400,7 @@ pub(super) fn entry_location_is_under_root(
 /// trees make clean dangerous, because excluded inputs live inside the
 /// cleaned tree. The kernel-resolved paths are compared as a fast path,
 /// then directory identities cover distinct spellings of the same tree.
-fn paths_overlap(a: &Path, b: &Path) -> bool {
+pub(super) fn paths_overlap(a: &Path, b: &Path) -> bool {
     let (a, b) = (real_layout(a), real_layout(b));
     if a == b || a.starts_with(&b) || b.starts_with(&a) {
         return true;

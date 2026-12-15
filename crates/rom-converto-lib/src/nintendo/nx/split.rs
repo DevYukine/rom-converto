@@ -10,6 +10,7 @@ use std::sync::atomic::AtomicU64;
 
 use crate::nintendo::nx::container::{ContainerKind, detect_container, list_container};
 use crate::nintendo::nx::error::{NxError, NxResult};
+use crate::nintendo::nx::extract::write::{create_dirs, remove_created_dirs};
 use crate::nintendo::nx::keys::KeySet;
 use crate::nintendo::nx::meta::{merge_inline_tickets, read_meta_cnmt};
 use crate::nintendo::nx::models::cnmt::{CNMT_TYPE_ADD_ON_CONTENT, CNMT_TYPE_PATCH};
@@ -34,7 +35,7 @@ pub fn split_container(
     cancel: &CancelToken,
 ) -> NxResult<Vec<PathBuf>> {
     let plan = settle_plan(plan_split(input, keys)?, input, progress)?;
-    publish(write_split(&plan, output_dir, progress, cancel)?)
+    publish(write_split(&plan, output_dir, None, progress, cancel)?)
 }
 
 /// The per-title source ranges a split will copy, plus the naming inputs
@@ -51,8 +52,22 @@ pub(crate) struct SplitPlan {
 }
 
 impl SplitPlan {
-    fn total_bytes(&self) -> u64 {
-        self.groups.values().flatten().map(|s| s.size).sum()
+    /// Bytes the split copies: every group, or only those `names` keeps.
+    fn total_bytes(&self, names: Option<&BTreeMap<u64, PathBuf>>) -> u64 {
+        self.groups
+            .iter()
+            .filter(|(id, _)| names.is_none_or(|names| names.contains_key(id)))
+            .flat_map(|(_, sources)| sources)
+            .map(|s| s.size)
+            .sum()
+    }
+
+    /// Each title group the split writes, by title id, with what its newest
+    /// CNMT says; `None` for a group no CNMT names.
+    pub(crate) fn titles(&self) -> impl Iterator<Item = (u64, Option<TitleInfo>)> + '_ {
+        self.groups
+            .keys()
+            .map(|id| (*id, self.titles.get(id).copied()))
     }
 
     /// A single-title container would only be re-copied when the output is
@@ -74,6 +89,7 @@ impl SplitPlan {
                 let info = self.titles.get(title_id).copied().unwrap_or(TitleInfo {
                     version: 0,
                     content_type: 0,
+                    base_id: None,
                 });
                 let suffix = match info.content_type {
                     CNMT_TYPE_PATCH => " [UPD]",
@@ -118,6 +134,7 @@ pub(crate) fn plan_split(input: &Path, keys: &KeySet) -> NxResult<SplitPlan> {
         let info = titles.entry(cnmt.title_id).or_insert(TitleInfo {
             version: cnmt.version,
             content_type: cnmt.content_type,
+            base_id: cnmt.base_application_id(),
         });
         if cnmt.version >= info.version {
             info.version = cnmt.version;
@@ -195,7 +212,7 @@ pub(crate) fn plan_split(input: &Path, keys: &KeySet) -> NxResult<SplitPlan> {
 /// Replays the plan's warnings and settles the two plans a split refuses:
 /// an empty container and, for an NSP input, a single title that would only
 /// be re-copied. A single-title XCI still converts to one NSP.
-fn settle_plan(
+pub(crate) fn settle_plan(
     plan: SplitPlan,
     input: &Path,
     progress: &dyn ProgressReporter,
@@ -212,19 +229,35 @@ fn settle_plan(
     Ok(plan)
 }
 
+/// Stages every group under its default name in `output_dir`, or with
+/// `names` only the groups it maps, each at its path; the scratch file
+/// creates a path's missing parent folders.
 fn write_split(
     plan: &SplitPlan,
     output_dir: &Path,
+    names: Option<&BTreeMap<u64, PathBuf>>,
     progress: &dyn ProgressReporter,
     cancel: &CancelToken,
 ) -> NxResult<(Vec<tempfile::TempPath>, Vec<PathBuf>)> {
     std::fs::create_dir_all(output_dir)?;
-    let paths = plan.output_paths(output_dir);
-    let mut temps = Vec::with_capacity(paths.len());
-    for (sources, out_path) in plan.groups.values().zip(&paths) {
-        let (file, temp) = crate::util::scratch_output_file(out_path)?.into_parts();
+    let targets: Vec<(&Vec<Pfs0Source>, PathBuf)> = match names {
+        Some(names) => names
+            .iter()
+            .filter_map(|(id, path)| Some((plan.groups.get(id)?, path.clone())))
+            .collect(),
+        None => plan
+            .groups
+            .values()
+            .zip(plan.output_paths(output_dir))
+            .collect(),
+    };
+    let mut temps = Vec::with_capacity(targets.len());
+    let mut paths = Vec::with_capacity(targets.len());
+    for (sources, out_path) in targets {
+        let (file, temp) = crate::util::scratch_output_file(&out_path)?.into_parts();
         write_pfs0_from_sources(file, sources, progress, cancel)?;
         temps.push(temp);
+        paths.push(out_path);
     }
 
     Ok((temps, paths))
@@ -258,24 +291,65 @@ pub async fn split_container_async(
     let planned_input = input.clone();
     let planned = tokio::task::spawn_blocking(move || plan_split(&input, &keys)).await??;
     let plan = settle_plan(planned, &planned_input, progress)?;
+    split_planned_async(plan, output_dir, None, progress, cancel).await
+}
+
+/// Writes a plan that [`settle_plan`] kept, off the async runtime: every
+/// group under its default name in `output_dir`, or with `names` only the
+/// groups it maps, each at its path. Returns the written paths.
+///
+/// # Errors
+/// I/O errors, and [`NxError::Cancelled`] when `cancel` fires.
+pub(crate) async fn split_planned_async(
+    plan: SplitPlan,
+    output_dir: PathBuf,
+    names: Option<BTreeMap<u64, PathBuf>>,
+    progress: &dyn ProgressReporter,
+    cancel: CancelToken,
+) -> NxResult<Vec<PathBuf>> {
     if cancel.is_cancelled() {
         return Err(Cancelled.into());
     }
-    progress.start(plan.total_bytes(), "Splitting Switch container");
-    let bytes_done = Arc::new(AtomicU64::new(0));
-    let proxy = AtomicProgress {
-        counter: bytes_done.clone(),
-    };
-    let cancel_bg = cancel.clone();
-    let handle =
-        tokio::task::spawn_blocking(move || write_split(&plan, &output_dir, &proxy, &cancel_bg));
-    publish(await_with_progress_cancel(progress, &bytes_done, handle, &cancel).await?)
+    // Named paths can sit in subfolders, which a failed or cancelled run
+    // takes back. Created here, not in the writer, because a cancel that
+    // lands after the write drops its result.
+    let mut created = Vec::new();
+    let result = async {
+        if let Some(names) = &names {
+            let parents = names.values().filter_map(|path| path.parent());
+            for dir in std::iter::once(output_dir.as_path()).chain(parents) {
+                create_dirs(dir, &mut created)?;
+            }
+        }
+        progress.start(
+            plan.total_bytes(names.as_ref()),
+            "Splitting Switch container",
+        );
+        let bytes_done = Arc::new(AtomicU64::new(0));
+        let proxy = AtomicProgress {
+            counter: bytes_done.clone(),
+        };
+        let cancel_bg = cancel.clone();
+        let handle = tokio::task::spawn_blocking(move || {
+            write_split(&plan, &output_dir, names.as_ref(), &proxy, &cancel_bg)
+        });
+        publish(await_with_progress_cancel(progress, &bytes_done, handle, &cancel).await?)
+    }
+    .await;
+    if result.is_err() {
+        remove_created_dirs(&created);
+    }
+    result
 }
 
+/// What the newest CNMT of one title says.
 #[derive(Clone, Copy)]
-struct TitleInfo {
-    version: u32,
-    content_type: u8,
+pub(crate) struct TitleInfo {
+    pub(crate) version: u32,
+    /// The CNMT content type, one of the `CNMT_TYPE_*` bytes.
+    pub(crate) content_type: u8,
+    /// The base application of an update or DLC.
+    pub(crate) base_id: Option<u64>,
 }
 
 /// Bare content id of an NCA filename: lowercased, minus a trailing

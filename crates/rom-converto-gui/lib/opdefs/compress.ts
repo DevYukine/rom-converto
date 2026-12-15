@@ -29,6 +29,8 @@ import {
 	runArgs,
 	runnerDerivedOutput,
 	templateIsActive,
+	templateRow,
+	withTemplate,
 	type OpDef,
 	type OpStore,
 	type OutputRow,
@@ -80,20 +82,7 @@ function outputRows(opts: { template?: boolean; report?: "field" | "static" }): 
 			},
 		},
 	];
-	if (opts.template) {
-		rows.push({
-			kind: "template",
-			label: "Template",
-			color: "blue",
-			tooltip:
-				"Output path template applied per file. Available tokens are {title}, {titleId}, {region}, {console}, {serial}, {version}, {displayVersion}, {contentType}, {baseTitleId}, {disc}, {contentId}, {ext} and {basename}. A missing token falls back to the input's file name.",
-			display: (s) => s.outputTemplate || "",
-			placeholder: "None",
-			set: (s, v) => {
-				s.outputTemplate = v;
-			},
-		});
-	}
+	if (opts.template) rows.push(templateRow("", "blue"));
 	if (opts.report === "field") {
 		rows.push({
 			kind: "report",
@@ -616,13 +605,13 @@ export const compressOps: OpDef[] = [
 		browseAlsoDirectory: true,
 		progressKey: "wup-compress",
 		fields: [],
-		outputRows: [],
+		outputRows: [templateRow("Replaces each bundle's Output file.")],
 		actionNote:
 			"Each bundle is one queue job producing one .wua. The orphan DLC stays staged until you add its base or remove it.",
 		// BundleView builds the real per-bundle payload; this only backs the CLI
 		// echo for a single staged title.
 		buildArgs: (store, item, taskId) =>
-			runArgs(
+			withTemplate(store, runArgs(
 				"wup.compress",
 				null,
 				deriveWuaPath(item.path),
@@ -635,7 +624,7 @@ export const compressOps: OpDef[] = [
 				},
 				false,
 				taskId,
-			),
+			)),
 		chips: (s) => `level ${s.level}`,
 	},
 	nxPackDef("nx"),

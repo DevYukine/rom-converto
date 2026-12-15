@@ -73,6 +73,8 @@ The app finds key files the same way as the CLI. See [Key files](keys.md). Put k
 - The app default is Overwrite, changeable in Settings. The CLI default is Error.
 - The command shown on each page carries `--on-conflict`, so it reproduces the job as configured.
 
+**Template.** Every page that writes output has a Template row in its output section. See [Output-path templates](cli.md#output-path-templates). With a template, the Directory row is the parent folder and the File row is ignored. The app's default conflict policy is Overwrite, which refuses an existing folder that is not empty when a template names a folder. Delete the old folder or pick another template. See [Template conflict rules](cli.md#template-conflict-rules).
+
 **Dry run and free space.**
 
 - Most write pages provide Dry run. It uses the same planning as CLI `--dry-run`, writes no conversion output, and lists every planned row in a scrollable dialog.

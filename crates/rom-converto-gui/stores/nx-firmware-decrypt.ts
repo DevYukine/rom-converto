@@ -6,4 +6,5 @@ export const useNxFirmwareDecryptStore = makeOpStore("nx-firmware-decrypt", () =
   keys: "",
   onConflict: useUiStore().defaultOnConflict,
   skipSpaceCheck: false,
+  outputTemplate: "",
 }));

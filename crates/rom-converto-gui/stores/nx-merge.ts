@@ -9,4 +9,5 @@ export const useNxMergeStore = makeOpStore("nx-merge", () => ({
   inputMode: "files",
   onConflict: useUiStore().defaultOnConflict,
   skipSpaceCheck: false,
+  outputTemplate: "",
 }));

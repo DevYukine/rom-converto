@@ -7,6 +7,7 @@ export const useXenonConvertStore = makeOpStore("xenon-convert", () => ({
   title: "",
   onConflict: useUiStore().defaultOnConflict,
   skipSpaceCheck: false,
+  outputTemplate: "",
   recursive: true,
   maxDepth: null as number | null,
 }));

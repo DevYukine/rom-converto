@@ -136,11 +136,7 @@ pub(crate) fn publish_dirs(
     let mut created = Vec::new();
     let result = write_and_publish(targets, progress, cancel, &mut write, &mut created);
     if result.is_err() {
-        // Leaves a parent that still holds something, such as a kept
-        // scratch dir.
-        for dir in created.iter().rev() {
-            let _ = fs::remove_dir(dir);
-        }
+        remove_created_dirs(&created);
     }
     result
 }
@@ -205,7 +201,7 @@ fn check_target(target: &Path, overwrite: bool) -> NxResult<()> {
 }
 
 /// Creates `dir` and its missing ancestors, recording each one it made.
-fn create_dirs(dir: &Path, created: &mut Vec<PathBuf>) -> io::Result<()> {
+pub(crate) fn create_dirs(dir: &Path, created: &mut Vec<PathBuf>) -> io::Result<()> {
     let missing: Vec<&Path> = dir
         .ancestors()
         .take_while(|d| !d.as_os_str().is_empty() && !d.exists())
@@ -218,6 +214,14 @@ fn create_dirs(dir: &Path, created: &mut Vec<PathBuf>) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// Removes the folders [`create_dirs`] recorded, deepest first. One that
+/// still holds something, such as a kept scratch dir, stays.
+pub(crate) fn remove_created_dirs(created: &[PathBuf]) {
+    for dir in created.iter().rev() {
+        let _ = fs::remove_dir(dir);
+    }
 }
 
 fn write_tree(

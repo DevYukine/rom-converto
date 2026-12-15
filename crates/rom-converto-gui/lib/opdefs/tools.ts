@@ -29,7 +29,7 @@ import {
 } from "~/composables/useDerivedPath";
 import type { RunOptions } from "~/types";
 import { nxKeysColor, nxKeysDisplay } from "./nx-keys";
-import { NX_KEYS_AUTO, NX_KEYS_TOOLTIP, commonOptions, directoryConflict, directoryOutputRows, runArgs, runnerDerivedOutput, type OpDef, type OpStore, type RunPayload } from "./types";
+import { NX_KEYS_AUTO, NX_KEYS_TOOLTIP, commonOptions, directoryConflict, directoryOutputRows, runArgs, runnerDerivedOutput, templateIsActive, templateRow, withTemplate, type OpDef, type OpStore, type RunPayload } from "./types";
 
 const ARCHIVE_EXTS = ["zip", "7z", "rar", "tar", "tgz", "gz"];
 
@@ -346,15 +346,7 @@ const patchApply: OpDef = {
 			},
 			tooltip: "Where the patched file is written. Leave empty to write it next to the source file.",
 		},
-		{
-			kind: "template",
-			label: "Template",
-			display: (store) => store.outputTemplate || "",
-			placeholder: "None",
-			set: (store, value) => { store.outputTemplate = value; },
-			tooltip:
-				"Optional filename pattern built from tokens like {title}, {titleId}, {region}, {console}, {serial}, {version}, {displayVersion}, {contentType}, {baseTitleId}, {disc}, {contentId}, {ext}, and {basename}. The tokens describe the ROM, not the patch, so pair a template with a different Directory: a name that lands on the ROM itself is refused.",
-		},
+		templateRow("The tokens describe the ROM, not the patch, so pair a template with a different Directory: a name that lands on the ROM itself is refused."),
 	],
 	showConflict: true,
 	showDryRun: true,
@@ -438,14 +430,15 @@ const cdn2cia: OpDef = {
 			},
 			tooltip: "Directory the CIA file is written into.",
 		},
+		templateRow(),
 		{
 			kind: "save",
 			label: "File",
-			display: (store) => (store.recursive ? "" : store.output),
+			display: (store) => (store.recursive || templateIsActive(store) ? "" : store.output),
 			placeholder: "Automatic",
 			set: setSavedFile,
 			filters: [{ name: "CIA", extensions: ["cia"] }],
-			tooltip: "Filename for the output CIA file. With Recursive on, every title folder writes its own CIA.",
+			tooltip: "Filename for the output CIA file. With Recursive on, every title folder writes its own CIA. Ignored while a template is set.",
 		},
 	],
 
@@ -464,7 +457,7 @@ const cdn2cia: OpDef = {
 	buildArgs: (store, item, taskId) => {
 		const recursive = store.recursive && !hasArchiveExt(item.path);
 		const explicit = !!store.output && !recursive;
-		return runArgs(
+		return withTemplate(store, runArgs(
 			"ctr.cdn_to_cia",
 			item.path,
 			explicit ? withOutputDir(store.output, store.outputDir || dirName(item.path)) : null,
@@ -480,7 +473,7 @@ const cdn2cia: OpDef = {
 			},
 			false,
 			taskId,
-		);
+		));
 	},
 	chips: (store) => [store.decrypt && "decrypt", store.compress && "compress", store.ensureTicket && "ticket"]
 		.filter(Boolean)
@@ -530,14 +523,15 @@ const cdn2wua: OpDef = {
 			},
 			tooltip: "Directory the WUA file is written into.",
 		},
+		templateRow(),
 		{
 			kind: "save",
 			label: "File",
-			display: (store) => (store.recursive ? "" : store.output),
+			display: (store) => (store.recursive || templateIsActive(store) ? "" : store.output),
 			placeholder: "Automatic",
 			set: setSavedFile,
 			filters: [{ name: "WUA", extensions: ["wua"] }],
-			tooltip: "Filename for the output WUA file. With Recursive on, every title folder writes its own WUA.",
+			tooltip: "Filename for the output WUA file. With Recursive on, every title folder writes its own WUA. Ignored while a template is set.",
 		},
 	],
 
@@ -553,7 +547,7 @@ const cdn2wua: OpDef = {
 	buildArgs: (store, item, taskId) => {
 		const recursive = store.recursive && !hasArchiveExt(item.path);
 		const explicit = !!store.output && !recursive;
-		return runArgs(
+		return withTemplate(store, runArgs(
 			"wup.cdn_to_wua",
 			item.path,
 			explicit ? withOutputDir(store.output, store.outputDir || dirName(item.path)) : null,
@@ -566,7 +560,7 @@ const cdn2wua: OpDef = {
 			},
 			false,
 			taskId,
-		);
+		));
 	},
 	chips: () => "",
 };
@@ -614,14 +608,15 @@ const cdn2wad: OpDef = {
 			},
 			tooltip: "Directory the WAD file is written into.",
 		},
+		templateRow(),
 		{
 			kind: "save",
 			label: "File",
-			display: (store) => (store.recursive ? "" : store.output),
+			display: (store) => (store.recursive || templateIsActive(store) ? "" : store.output),
 			placeholder: "Automatic",
 			set: setSavedFile,
 			filters: [{ name: "WAD", extensions: ["wad"] }],
-			tooltip: "Filename for the output WAD file. With Recursive on, every title folder writes its own WAD.",
+			tooltip: "Filename for the output WAD file. With Recursive on, every title folder writes its own WAD. Ignored while a template is set.",
 		},
 	],
 
@@ -637,7 +632,7 @@ const cdn2wad: OpDef = {
 	buildArgs: (store, item, taskId) => {
 		const recursive = store.recursive && !hasArchiveExt(item.path);
 		const explicit = !!store.output && !recursive;
-		return runArgs(
+		return withTemplate(store, runArgs(
 			"rvl.cdn_to_wad",
 			item.path,
 			explicit ? withOutputDir(store.output, store.outputDir || dirName(item.path)) : null,
@@ -650,7 +645,7 @@ const cdn2wad: OpDef = {
 			},
 			false,
 			taskId,
-		);
+		));
 	},
 	chips: () => "",
 };
@@ -683,15 +678,16 @@ const ticket: OpDef = {
 			},
 			tooltip: "Directory the ticket file is written into.",
 		},
+		templateRow(),
 		{
 			kind: "save",
 			label: "File",
-			display: (store) => store.output,
+			display: (store) => (templateIsActive(store) ? "" : store.output),
 			placeholder: "ticket.tik",
 			set: setSavedFile,
 			filters: [{ name: "Ticket", extensions: ["tik"] }],
 			defaultPath: "ticket.tik",
-			tooltip: "Filename for the generated ticket file.",
+			tooltip: "Filename for the generated ticket file. Ignored while a template is set.",
 		},
 	],
 
@@ -701,14 +697,14 @@ const ticket: OpDef = {
 
 	deriveOutput: (input, store) => withOutputDir(store.output || `${input}/ticket.tik`, store.outputDir || input),
 	buildArgs: (store, item, taskId) =>
-		runArgs(
+		withTemplate(store, runArgs(
 			"ctr.generate_cdn_ticket",
 			item.path,
 			withOutputDir(store.output || `${item.path}/ticket.tik`, store.outputDir || item.path),
 			{},
 			false,
 			taskId,
-		),
+		)),
 	chips: () => "ticket",
 };
 
@@ -789,14 +785,15 @@ const nxMerge: OpDef = {
 			},
 			tooltip: "Directory the merged container is written into.",
 		},
+		templateRow(),
 		{
 			kind: "save",
 			label: "File",
-			display: (store) => (nxGameFolders(store) ? "" : store.output),
+			display: (store) => (nxGameFolders(store) || templateIsActive(store) ? "" : store.output),
 			placeholder: "Automatic",
 			set: setSavedFile,
 			filters: [{ name: "Switch container", extensions: ["nsp", "xci"] }],
-			tooltip: "Filename for the merged container. With Game folders, every game is named after its folder.",
+			tooltip: "Filename for the merged container. With Game folders, every game is named after its folder. Ignored while a template is set.",
 		},
 	],
 
@@ -819,7 +816,7 @@ const nxMerge: OpDef = {
 // the runner expands and names the output after, so only the directory travels.
 function mergeArgs(store: OpStore, inputs: string[], taskId: string): RunPayload {
 	const folder = nxGameFolders(store);
-	return runArgs(
+	return withTemplate(store, runArgs(
 		"nx.merge",
 		inputs[0] ?? null,
 		folder
@@ -834,7 +831,7 @@ function mergeArgs(store: OpStore, inputs: string[], taskId: string): RunPayload
 		},
 		false,
 		taskId,
-	);
+	));
 }
 
 const nxSplit: OpDef = {
@@ -879,6 +876,7 @@ const nxSplit: OpDef = {
 			tooltip:
 				"Where the split titles are written. Leave empty to use a <name>_split folder next to the input file.",
 		},
+		templateRow("The template names each title's file."),
 	],
 
 	renameDisabled: true,
@@ -888,7 +886,7 @@ const nxSplit: OpDef = {
 
 	deriveOutput: (input, store) => store.outputDir || deriveNxSplitDir(input),
 	buildArgs: (store, item, taskId) =>
-		runArgs(
+		withTemplate(store, runArgs(
 			"nx.split",
 			item.path,
 			store.outputDir || deriveNxSplitDir(item.path),
@@ -899,7 +897,7 @@ const nxSplit: OpDef = {
 			},
 			false,
 			taskId,
-		),
+		)),
 	chips: () => "",
 };
 
@@ -968,8 +966,9 @@ const nxExtract: OpDef = {
 				store.outputDir = value;
 			},
 			tooltip:
-				"Where the <TITLE ID> folders are written. Leave empty to use a folder named after the first input, next to it.",
+				"Where the <TITLE ID> folders are written. Leave empty to use a folder named after the first input, next to it. With a template, this is the parent folder the template's folder goes into.",
 		},
+		templateRow(),
 	],
 
 	renameDisabled: true,
@@ -988,7 +987,7 @@ const nxExtract: OpDef = {
 // Every staged file extracts in one job, so the first input names the job and
 // the rest travel in `options.inputs`.
 function extractArgs(store: OpStore, inputs: string[], taskId: string): RunPayload {
-	return runArgs(
+	return withTemplate(store, runArgs(
 		"nx.extract",
 		inputs[0] ?? null,
 		store.outputDir || (inputs[0] ? deriveNxExtractDir(inputs[0]) : ""),
@@ -1001,13 +1000,13 @@ function extractArgs(store: OpStore, inputs: string[], taskId: string): RunPaylo
 		},
 		false,
 		taskId,
-	);
+	));
 }
 
 // A rebuild conflict is per written file and the default folder is never
 // empty, so rename has no meaning; it falls back to error like a directory.
 function rebuildArgs(store: OpStore, inputs: string[], taskId: string): RunPayload {
-	return runArgs(
+	return withTemplate(store, runArgs(
 		"nx.rebuild",
 		inputs[0] ?? null,
 		store.outputDir || null,
@@ -1018,7 +1017,7 @@ function rebuildArgs(store: OpStore, inputs: string[], taskId: string): RunPaylo
 		},
 		false,
 		taskId,
-	);
+	));
 }
 
 const nxRebuild: OpDef = {
@@ -1042,6 +1041,7 @@ const nxRebuild: OpDef = {
 	outputRows: directoryOutputRows(
 		"Where the DNSP and DXCI files are written. Leave empty to write them next to the input.",
 		"Next to the input",
+		"The template names each title's file.",
 	),
 
 	renameDisabled: true,
@@ -1066,7 +1066,7 @@ function bundleOutput(store: OpStore, inputs: string[]): string {
 // All staged files bundle into one container, so the first input names the
 // job and the rest travel in `options.inputs`.
 function bundleArgs(store: OpStore, inputs: string[], taskId: string): RunPayload {
-	return runArgs(
+	return withTemplate(store, runArgs(
 		"ctr.bundle",
 		inputs[0] ?? null,
 		bundleOutput(store, inputs),
@@ -1077,7 +1077,7 @@ function bundleArgs(store: OpStore, inputs: string[], taskId: string): RunPayloa
 		},
 		false,
 		taskId,
-	);
+	));
 }
 
 const ctrBundle: OpDef = {
@@ -1111,14 +1111,15 @@ const ctrBundle: OpDef = {
 			},
 			tooltip: "Directory the bundle is written into.",
 		},
+		templateRow(),
 		{
 			kind: "save",
 			label: "File",
-			display: (store) => store.output,
+			display: (store) => (templateIsActive(store) ? "" : store.output),
 			placeholder: "Automatic",
 			set: setSavedFile,
 			filters: [{ name: "3DS bundle", extensions: ["bcci", "bcxi", "bcia"] }],
-			tooltip: "Filename for the bundle. It must end in the extension the members produce.",
+			tooltip: "Filename for the bundle. It must end in the extension the members produce. Ignored while a template is set.",
 		},
 	],
 
@@ -1161,7 +1162,7 @@ const ctrUnbundle: OpDef = {
 
 	deriveOutput: (input, store) => store.outputDir || deriveCtrUnbundleDir(input),
 	buildArgs: (store, item, taskId) =>
-		runArgs(
+		withTemplate(store, runArgs(
 			"ctr.unbundle",
 			item.path,
 			store.outputDir || deriveCtrUnbundleDir(item.path),
@@ -1171,7 +1172,7 @@ const ctrUnbundle: OpDef = {
 			},
 			false,
 			taskId,
-		),
+		)),
 	chips: () => "",
 };
 

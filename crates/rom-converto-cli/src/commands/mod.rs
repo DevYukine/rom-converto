@@ -27,6 +27,32 @@ use rom_converto_lib::runner::models::RunOptions;
 use rom_converto_lib::util::ConflictPolicy;
 use std::path::PathBuf;
 
+/// Help text of every `--output-template` flag. The arm names what the
+/// template result is, so each command states where `--output-dir` fits.
+macro_rules! output_template_help {
+    (@base $tail:literal) => {
+        concat!(
+            "Output path template. Tokens: {title}, {titleId}, {region}, {console}, {serial}, ",
+            "{version}, {displayVersion}, {latestVersion}, {contentType}, {baseTitleId}, {disc}, ",
+            "{contentId}, {contentCounts}, {ext}, {basename}. Resolves against extracted metadata; ",
+            "{title}, {titleId}, and {serial} fall back to the input basename, {baseTitleId} to ",
+            "{titleId}, {displayVersion} to {version}, {latestVersion} (newest update version) to ",
+            "{version}, and the other tokens to an empty string. {contentCounts} is the Switch ",
+            "title counts such as 1G+1U+8D, empty elsewhere.",
+            $tail
+        )
+    };
+    (joined) => {
+        output_template_help!(@base " Joined under --output-dir.")
+    };
+    (folder) => {
+        output_template_help!(@base " The template names the output folder; --output-dir becomes its parent.")
+    };
+    (title) => {
+        output_template_help!(@base " The template names each title's file, joined under --output-dir.")
+    };
+}
+
 pub mod chd;
 pub mod completions;
 pub mod cso;
@@ -195,13 +221,12 @@ pub struct OutputArgs {
     #[arg(long = "output-dir", value_name = "DIR", conflicts_with_all = ["output", "output_flag"])]
     pub output_dir: Option<PathBuf>,
 
-    /// Output path template applied per file. Tokens: {title}, {titleId}, {region},
-    /// {console}, {serial}, {version}, {displayVersion}, {contentType}, {baseTitleId},
-    /// {disc}, {contentId}, {ext}, {basename}. Resolves against extracted metadata;
-    /// {title}, {titleId}, and {serial} fall back to the input basename,
-    /// {baseTitleId} to {titleId}, {displayVersion} to {version}, and the other
-    /// tokens to an empty string. Joined under --output-dir
-    #[arg(long = "output-template", value_name = "TEMPLATE", conflicts_with_all = ["output", "output_flag"])]
+    #[arg(
+        long = "output-template",
+        value_name = "TEMPLATE",
+        help = output_template_help!(joined),
+        conflicts_with_all = ["output", "output_flag"]
+    )]
     pub output_template: Option<String>,
 }
 
@@ -351,14 +376,14 @@ mod tests {
     const REQUIRED_EXTRA: &[(&str, &[&[&str]])] = &[
         ("chd extract", &[&["--output-dir", "out"]]),
         ("cue merge", &[&["out"]]),
-        ("psp extract", &[&["out"]]),
-        ("vita extract", &[&["out"]]),
-        ("xbox extract", &[&["out"]]),
-        ("xenon extract", &[&["out"]]),
+        ("psp extract", &[&["out"], &[]]),
+        ("vita extract", &[&["out"], &[]]),
+        ("xbox extract", &[&["out"], &[]]),
+        ("xenon extract", &[&["out"], &[]]),
         ("nx pack", &[&["--format", "nup"]]),
         ("nx2 pack", &[&["--format", "nup"]]),
-        ("wup compress", &[&["--output", "out"]]),
-        ("wup decrypt", &[&["--output", "out"]]),
+        ("wup compress", &[&["--output", "out"], &[]]),
+        ("wup decrypt", &[&["--output", "out"], &[]]),
         (
             "dat fixdat",
             &[
@@ -552,6 +577,12 @@ mod tests {
                         arg.is_require_equals_set(),
                         "{field}: needs require_equals so =false parses and the bare form stays true"
                     );
+                }
+                // --output-dir on a templated-only command requires --output-template.
+                if field == "output_dir"
+                    && cmd.get_arguments().any(|a| a.get_id() == "output_template")
+                {
+                    tokens.extend(["--output-template".to_string(), "x".to_string()]);
                 }
                 // --max-depth is only accepted alongside --recursive.
                 if field == "max_depth" && recursive {

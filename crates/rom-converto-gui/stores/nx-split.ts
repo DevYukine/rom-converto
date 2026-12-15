@@ -6,4 +6,5 @@ export const useNxSplitStore = makeOpStore("nx-split", () => ({
   outputDir: "",
   onConflict: useUiStore().defaultOnConflict,
   skipSpaceCheck: false,
+  outputTemplate: "",
 }));

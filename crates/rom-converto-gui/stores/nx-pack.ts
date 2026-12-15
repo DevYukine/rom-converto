@@ -9,4 +9,5 @@ export const useNxPackStore = makeOpStore("nx-pack", () => ({
   level: 3,
   onConflict: useUiStore().defaultOnConflict,
   skipSpaceCheck: false,
+  outputTemplate: "",
 }));

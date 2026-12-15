@@ -29,7 +29,11 @@ use crate::nintendo::nup::TreeNode;
 use crate::nintendo::nx::container::detect_container;
 use crate::nintendo::nx::decrypt::{DecryptPlan, DecryptSink, UPDATE_PARTITION, plan_pack};
 use crate::nintendo::nx::error::{NxError, NxResult};
+use crate::nintendo::nx::extract::write::{create_dirs, remove_created_dirs};
 use crate::nintendo::nx::extract::{NxExtractPart, PlainNcas, open_plain_section};
+use crate::nintendo::nx::info::{
+    CnmtTitleKind, NxControl, NxFullInfo, NxNacpTitle, RelatedTitleSummary,
+};
 use crate::nintendo::nx::keys::KeySet;
 use crate::nintendo::nx::meta::read_meta_cnmt;
 use crate::nintendo::nx::models::cnmt::{
@@ -449,9 +453,108 @@ pub(crate) fn rebuild_targets(
     Ok(targets)
 }
 
+/// Each snapshot's own meta NCA, keyed by its stored digest, with the first
+/// snapshot it belongs to. Built once per archive so naming every recipe
+/// does not walk every snapshot tree again.
+pub(crate) fn snapshot_metas(reader: &NxReader) -> HashMap<(u64, [u8; 32]), (NxFileRef, usize)> {
+    let mut metas = HashMap::new();
+    for (i, snap) in reader.snapshots().iter().enumerate() {
+        let Some(content_id) = snap.content_id else {
+            continue;
+        };
+        // An update's tree holds its base's meta NCA too, so the snapshot's
+        // own one is found by its content ID.
+        let name = format!("{}.cnmt.nca", hex::encode(content_id));
+        if let Some(f) = reader
+            .tree(i)
+            .into_iter()
+            .find_map(|(node, f)| f.filter(|_| node.path.eq_ignore_ascii_case(&name)))
+        {
+            let digest = reader.file_info(f);
+            metas.entry((digest.size, digest.sha256)).or_insert((f, i));
+        }
+    }
+    metas
+}
+
+/// The title `recipe` rebuilds, as `nx info` describes a container: the
+/// CNMT of the first snapshot whose meta NCA (from [`snapshot_metas`]) the
+/// recipe stores, the other such snapshots as related titles, and that
+/// snapshot's title (else the app's) and display version as its control.
+/// `None` when the recipe stores no snapshot's meta NCA. Stored NCAs are
+/// decrypted, so no keys are needed.
+///
+/// # Errors
+/// Fails when a stored meta NCA cannot be read.
+pub(crate) fn recipe_title(
+    reader: &NxReader,
+    metas: &HashMap<(u64, [u8; 32]), (NxFileRef, usize)>,
+    recipe: &Recipe,
+) -> NxResult<Option<NxFullInfo>> {
+    // Keyed by snapshot, so the first snapshot stored is the primary title.
+    let stored: BTreeMap<usize, NxFileRef> = recipe
+        .segments
+        .iter()
+        .filter_map(|segment| match *segment {
+            Segment::File(n, digest) => metas.get(&(n, digest)).map(|&(f, i)| (i, f)),
+            _ => None,
+        })
+        .collect();
+    let mut titles = Vec::with_capacity(stored.len());
+    for (i, f) in stored {
+        let size = reader.file_info(f).size;
+        let cnmt = read_meta_cnmt(reader.file_storage(f)?, 0, size, &KeySet::default())?;
+        titles.push((cnmt, &reader.snapshots()[i]));
+    }
+    let mut titles = titles.into_iter();
+    let Some((cnmt, snap)) = titles.next() else {
+        return Ok(None);
+    };
+    let title = snap
+        .metadata
+        .as_ref()
+        .and_then(|m| m.title.clone())
+        .or_else(|| {
+            reader
+                .apps()
+                .iter()
+                .find(|app| app.id == snap.app)
+                .and_then(|app| app.title.clone())
+        });
+    Ok(Some(NxFullInfo {
+        application_title_id: cnmt.title_id,
+        title_version: cnmt.version,
+        title_kind: CnmtTitleKind::from_byte(cnmt.content_type),
+        base_application_id: cnmt.base_application_id(),
+        related_titles: titles
+            .map(|(cnmt, _)| RelatedTitleSummary {
+                title_id: cnmt.title_id,
+                title_id_hex: format!("{:016X}", cnmt.title_id),
+                kind: CnmtTitleKind::from_byte(cnmt.content_type),
+                version: cnmt.version,
+                control: None,
+            })
+            .collect(),
+        control: Some(NxControl {
+            titles: title
+                .into_iter()
+                .map(|name| NxNacpTitle {
+                    language: "AmericanEnglish".into(),
+                    name,
+                    publisher: String::new(),
+                })
+                .collect(),
+            display_version: snap.display_version.clone().unwrap_or_default(),
+            ..NxControl::default()
+        }),
+        ..NxFullInfo::default()
+    }))
+}
+
 /// Rebuilds every target of [`rebuild_targets`] from `reader`. Each is
 /// written to a scratch file and checked, then all are published together;
-/// an existing output is replaced only with `overwrite`.
+/// an existing output is replaced only with `overwrite`. A failed or
+/// cancelled run removes the folders it created that are still empty.
 ///
 /// # Errors
 /// Fails when a stored file is corrupt, a result does not match its
@@ -464,9 +567,28 @@ pub(crate) fn rebuild(
     progress: &dyn ProgressReporter,
     cancel: &CancelToken,
 ) -> NxarResult<()> {
+    let mut created = Vec::new();
+    let result = stage_and_publish(reader, targets, overwrite, progress, cancel, &mut created);
+    if result.is_err() {
+        remove_created_dirs(&created);
+    }
+    result
+}
+
+fn stage_and_publish(
+    reader: &NxReader,
+    targets: &[(Recipe, PathBuf)],
+    overwrite: bool,
+    progress: &dyn ProgressReporter,
+    cancel: &CancelToken,
+    created: &mut Vec<PathBuf>,
+) -> NxarResult<()> {
     let files = stored_files(reader);
     let mut members = Vec::with_capacity(targets.len());
     for (recipe, path) in targets {
+        if let Some(parent) = path.parent() {
+            create_dirs(parent, created)?;
+        }
         let file = scratch_output_file(path)?;
         let mut out = BufWriter::new(file.as_file());
         apply(reader, &files, recipe, &mut out, progress, cancel)?;
@@ -1939,6 +2061,19 @@ mod tests {
         let (reader, path) = recipe_archive(out, "e.nx", &["Game.DNSP", "game.dxci"]);
         let targets = rebuild_targets(&reader, &path, out).unwrap();
         assert_eq!(targets.len(), 2);
+    }
+
+    #[test]
+    fn a_recipe_storing_no_meta_nca_maps_to_no_title() {
+        let dir = TempDir::new().unwrap();
+        let (reader, path) = recipe_archive(dir.path(), "a.nx", &["game.dnsp"]);
+        let targets = rebuild_targets(&reader, &path, dir.path()).unwrap();
+        let metas = snapshot_metas(&reader);
+        assert!(
+            recipe_title(&reader, &metas, &targets[0].0)
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]

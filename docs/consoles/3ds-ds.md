@@ -250,6 +250,8 @@ These flags are specific to `ctr`. For the shared conflict, recursion, template 
 | Flag | Applies to | Description |
 |---|---|---|
 | `--output-dir <DIR>` | `cdn-to-cia`, `decrypt`, `encrypt`, `compress`, `decompress`, `convert` | Write outputs under this directory instead of beside each input |
+| `--output-dir <DIR>` | `bundle`, `generate-cdn-ticket` | Folder the template result goes in. Requires `--output-template`. Conflicts with an explicit output. Defaults to the current directory. |
+| `--output-template <TEMPLATE>` | `cdn-to-cia`, `generate-cdn-ticket`, `bundle`, `unbundle`, `decrypt`, `encrypt`, `compress`, `decompress`, `convert` | Build output paths from metadata tokens. See [Output-path templates](../cli.md#output-path-templates). Conflicts with an explicit output. On `unbundle` it names the folder and `--output-dir` is its parent. The result goes under `--output-dir`, else the current directory |
 | `-o, --output <FILE>` | `bundle` | Output bundle file path. Defaults to `<main ROM name>.bcci`, `.bcxi`, or `.bcia` next to the main ROM |
 | `--output-dir <DIR>` | `unbundle` | Directory to extract members into. Defaults to `<input name>_unbundled` next to the input |
 | `-C, --cleanup` | `cdn-to-cia` | Remove original CDN files after conversion. See the notes below |
@@ -292,7 +294,7 @@ Default outputs:
 - Unbundle: a `<input name>_unbundled` directory beside the input.
 - An explicit `-o` (bundle) or `--output-dir` (unbundle) overrides both. A bundle `-o` must end in the bundle extension the member set produces (`.bcci`, `.bcxi`, or `.bcia`). Any other output is rejected.
 
-`ctr unbundle` writes every member under its own name into the output directory. It refuses a bundle with more than 50 members. Neither command supports recursion, reports, output templates, or a positional output.
+`ctr unbundle` writes every member under its own name into the output directory. It refuses a bundle with more than 50 members. Neither command supports recursion, reports, or a positional output. Both take `--output-template`. See [Template conflict rules](../cli.md#template-conflict-rules).
 
 Conflict handling:
 

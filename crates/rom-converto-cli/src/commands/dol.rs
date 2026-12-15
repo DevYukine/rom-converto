@@ -60,6 +60,9 @@ pub struct MigrateDiscCommand {
     )]
     pub output_flag: Option<PathBuf>,
 
+    #[command(flatten)]
+    pub out: OutputArgs,
+
     /// Zstandard compression level (signed, negative levels allowed).
     /// Defaults to 22 (archive quality)
     #[arg(
@@ -409,8 +412,8 @@ pub async fn run(command: DolCommands, ctx: DispatchCtx<'_>) -> Result<()> {
             require_input(&cmd.input, cmd.recursive)?;
             let mut options = RunOptions::from(batch::Common {
                 recursive: cmd.recursive,
-                output_dir: None,
-                output_template: None,
+                output_dir: cmd.out.output_dir,
+                output_template: cmd.out.output_template,
                 max_depth: None,
                 report: None,
                 policy: resolve_policy(

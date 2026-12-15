@@ -3,22 +3,29 @@
 use super::invalid_arg;
 use super::models::{RunData, RunPlansData, RunRequest, RunResponse, RunRow, WupTitleInputOption};
 use super::ops::{
-    ConvertTarget, conflict_policy, convert_op, cso_format, dir_conflict_write, dir_op,
-    dir_op_record, elapsed_ms, nx_keys_for_run, output_or, plan_record, preflight_space,
-    required_input, skipped as skipped_response, skipped_already_done, totals_for_records,
+    ConvertTarget, check_templated_set, conflict_policy, convert_op, cso_format,
+    dir_conflict_write, dir_op, dir_op_record, elapsed_ms, info_options, nx_keys_for_run,
+    nx_title_tokens, output_or, output_template, plan_record, preflight_space, required_input,
+    skipped as skipped_response, skipped_already_done, stage_input, staged_path, template_base,
+    template_output_dir, totals_for_records,
 };
+use super::ops_nx_pack::files_decision;
 use super::organize::{FileIdentity, location_under_root};
+use crate::info::InfoResult;
 use crate::nintendo::ntr::NtrError;
+use crate::nintendo::nx::info::{CnmtTitleKind, NxFullInfo};
+use crate::nintendo::nx::split::{settle_plan, split_planned_async};
 use crate::nintendo::nx::{
     NxError, NxExtractParts, NxExtractPlan, NxMergeFormat, extract_planned_async, plan_extract,
 };
 use crate::util::fs::file_len;
 use crate::util::{
     CancelToken, Cancelled, ConflictPolicy, OutputVerify, PlanDecision, PlanLine, ProgressReporter,
-    ReportRecord,
+    ReportRecord, apply_template,
 };
 use anyhow::{Context, Result};
-use std::path::PathBuf;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -166,7 +173,7 @@ pub(crate) async fn patch_apply(
     let patch =
         tokio::task::spawn_blocking(move || crate::patch::Patch::open(&open_path, &open_cancel))
             .await??;
-    let desired = output_or(&req, &input, || {
+    let desired = output_or(&req, &input, &input, || {
         crate::patch::patched_output_path(&input, &patch_path)
     })?;
     if let Ok(identity) = FileIdentity::probe(&desired) {
@@ -283,7 +290,18 @@ pub(crate) async fn nx_merge(
             })
             .await?
             .with_context(|| format!("scanning {}", folder.display()))?;
-            if let Some(out) = output_dir.and_then(|dir| dir.canonicalize().ok()) {
+            // `absolute` keeps a trailing `..`, which has no file name either.
+            let named = std::path::absolute(&folder)?;
+            let named = if named.file_name().is_some() {
+                named
+            } else {
+                folder.canonicalize()?
+            };
+            // Under a template, an output directory above the game, such as
+            // the working directory it resolves against, holds the whole game.
+            if let Some(out) = output_dir.and_then(|dir| dir.canonicalize().ok())
+                && (req.options.output_template.is_none() || !location_under_root(&named, &out))
+            {
                 inputs.retain(|input| !location_under_root(input, &out));
             }
             if inputs.is_empty() {
@@ -292,13 +310,6 @@ pub(crate) async fn nx_merge(
                     folder.display()
                 )));
             }
-            // `absolute` keeps a trailing `..`, which has no file name either.
-            let named = std::path::absolute(&folder)?;
-            let named = if named.file_name().is_some() {
-                named
-            } else {
-                folder.canonicalize()?
-            };
             (inputs, Some(named))
         }
         _ => (option_inputs(&req)?, None),
@@ -314,13 +325,82 @@ pub(crate) async fn nx_merge(
     };
     // The merge has many inputs but one record; the first one names it.
     let first = req.input.clone().unwrap_or_else(|| inputs[0].clone());
+    let template = output_template(&req)?;
     let (keys, missing_keys) = nx_keys_for_run(&req, &first)?;
     let skip_space_check = req.options.skip_space_check.unwrap_or(false);
+    // A template names the merge after the base game and every title the
+    // inputs hold, so they are staged and read first, in a dry run too.
+    let staged = match template {
+        Some(template) => {
+            fn nx_full(info: &InfoResult) -> Option<&NxFullInfo> {
+                match info {
+                    InfoResult::Nx(nx) => nx.full.as_ref(),
+                    _ => None,
+                }
+            }
+            let basis = game.as_deref().unwrap_or(&first);
+            let options = info_options(&req, &first);
+            let stage_list = inputs.clone();
+            let stage_cancel = cancel.clone();
+            let (staged, infos) = tokio::task::spawn_blocking(move || -> Result<_> {
+                let staged = stage_inputs(&stage_list, MERGE_EXTS, &stage_cancel)?;
+                // Without keys nothing is readable and the basename stands in.
+                let infos: Vec<InfoResult> = staged
+                    .iter()
+                    .filter_map(|resolved| crate::info::read_info(resolved.path(), &options).ok())
+                    .filter(|info| nx_full(info).is_some())
+                    .collect();
+                Ok((staged, infos))
+            })
+            .await??;
+            let base = infos
+                .iter()
+                .find(|info| {
+                    nx_full(info).is_some_and(|full| full.title_kind == CnmtTitleKind::Application)
+                })
+                .or(infos.first());
+            let mut tokens = crate::util::TemplateTokens::new(base, basis, ext);
+            // A game folder's name is whole; `file_stem` would cut a dotted
+            // one.
+            if let Some(name) = game
+                .as_deref()
+                .and_then(Path::file_name)
+                .and_then(|name| name.to_str())
+            {
+                tokens.basename = name.to_string();
+            }
+            (tokens.latest_version, tokens.content_counts) =
+                crate::util::template::nx_latest_version_and_counts(
+                    infos
+                        .iter()
+                        .filter_map(nx_full)
+                        .flat_map(NxFullInfo::title_entries),
+                );
+            let output =
+                template_base(&req, basis).join(crate::util::apply_template(template, &tokens)?);
+            // The game folder is an input too: a merge inside it would be
+            // scanned as one by the next run.
+            let guarded: Vec<PathBuf> = inputs.iter().chain(&game).cloned().collect();
+            check_templated_set(&req, &guarded, [output.as_path()])?;
+            Some((output, staged))
+        }
+        None => None,
+    };
     let mut req = req;
     req.input = Some(first.clone());
     // The staged total is the only honest preflight: convert_op would only
     // size the first input.
     req.options.skip_space_check = Some(true);
+    // Conflicts, plan lines and reports see the templated name as an
+    // explicit output.
+    let staged = match staged {
+        Some((output, staged)) => {
+            req.output = Some(output);
+            req.options.output_template = None;
+            Some(staged)
+        }
+        None => None,
+    };
     let mut response = convert_op(
         progress,
         &req,
@@ -335,11 +415,16 @@ pub(crate) async fn nx_merge(
         },
         cancel,
         |_input, output, cancel| async move {
-            let stage_cancel = cancel.clone();
-            let staged = tokio::task::spawn_blocking(move || {
-                stage_inputs(&inputs, MERGE_EXTS, &stage_cancel)
-            })
-            .await??;
+            let staged = match staged {
+                Some(staged) => staged,
+                None => {
+                    let stage_cancel = cancel.clone();
+                    tokio::task::spawn_blocking(move || {
+                        stage_inputs(&inputs, MERGE_EXTS, &stage_cancel)
+                    })
+                    .await??
+                }
+            };
             if !skip_space_check {
                 preflight_space(
                     output.parent().unwrap_or(&output),
@@ -378,11 +463,7 @@ pub(crate) async fn nx_extract(
     const OPERATION: &str = "nx.extract";
     let inputs = option_inputs(&req)?;
     let first = req.input.clone().unwrap_or_else(|| inputs[0].clone());
-    let output_dir = req
-        .output
-        .clone()
-        .or_else(|| req.options.output_dir.clone())
-        .unwrap_or_else(|| crate::nintendo::nx::derive_extract_dir(&first));
+    let template = output_template(&req)?;
     let (romfs, exefs) = (
         req.options.romfs.unwrap_or(false),
         req.options.exefs.unwrap_or(false),
@@ -395,6 +476,27 @@ pub(crate) async fn nx_extract(
     let policy = conflict_policy(&req)?;
     let (keys, missing_keys) = nx_keys_for_run(&req, &first)?;
     let started = Instant::now();
+    let stage = || {
+        let inputs = inputs.clone();
+        let cancel = cancel.clone();
+        tokio::task::spawn_blocking(move || stage_inputs(&inputs, EXTRACT_EXTS, &cancel))
+    };
+    // A template names the folder from the first staged input, so staging
+    // comes first, before a keyless dry run too.
+    let (output_dir, staged) = match template {
+        Some(template) => {
+            let staged = stage().await??;
+            let dir = template_output_dir(&req, template, &first, staged[0].path()).await?;
+            (dir, Some(staged))
+        }
+        None => (
+            req.output
+                .clone()
+                .or_else(|| req.options.output_dir.clone())
+                .unwrap_or_else(|| crate::nintendo::nx::derive_extract_dir(&first)),
+            None,
+        ),
+    };
     // Without keys nothing can be read, so a dry run plans the output
     // directory the way nx.merge and nx.split plan theirs. The targets
     // below it need the keys to be named; only a non-directory in the way
@@ -418,14 +520,12 @@ pub(crate) async fn nx_extract(
         return Ok(plans_response(vec![line], progress, started));
     }
 
-    let stage_inputs_list = inputs.clone();
-    let stage_cancel = cancel.clone();
     // `staged` owns the temp dirs of archive inputs; it must outlive the
     // extraction the plan reads from.
-    let staged = tokio::task::spawn_blocking(move || {
-        stage_inputs(&stage_inputs_list, EXTRACT_EXTS, &stage_cancel)
-    })
-    .await??;
+    let staged = match staged {
+        Some(staged) => staged,
+        None => stage().await??,
+    };
     let staged_paths: Vec<PathBuf> = staged
         .iter()
         .map(|resolved| resolved.path().to_path_buf())
@@ -668,6 +768,9 @@ pub(crate) async fn nx_split(
     cancel: CancelToken,
 ) -> Result<RunResponse> {
     let input = required_input(&req)?;
+    if let Some(template) = output_template(&req)? {
+        return nx_split_templated(&req, template, &input, progress, cancel).await;
+    }
     let desired = req
         .output
         .clone()
@@ -709,7 +812,7 @@ pub(crate) async fn nx_split(
     let mut response = match dir_op(
         &req,
         &input,
-        &desired,
+        || Ok(desired),
         "nx.split",
         file_len,
         cancel,
@@ -742,6 +845,176 @@ pub(crate) async fn nx_split(
     Ok(response)
 }
 
+/// Splits `input` into one NSP per title, each named by `template` from
+/// that title's own metadata under the template base. Every name and its
+/// conflict is settled before anything is written, so a refused file fails
+/// the job with nothing written and a skipped one keeps its target.
+async fn nx_split_templated(
+    req: &RunRequest,
+    template: &str,
+    input: &Path,
+    progress: &dyn ProgressReporter,
+    cancel: CancelToken,
+) -> Result<RunResponse> {
+    const OPERATION: &str = "nx.split";
+    let (keys, missing_keys) = nx_keys_for_run(req, input)?;
+    let policy = conflict_policy(req)?;
+    let started = Instant::now();
+    let base = template_base(req, input);
+    // `resolved` owns the temp dir of an archive input until the split ran.
+    let resolved = stage_input(input, OPERATION, &cancel).await?;
+    let source = staged_path(&resolved, input).to_path_buf();
+    let options = info_options(req, input);
+    let read = source.clone();
+    let (planned, info) = tokio::task::spawn_blocking(move || {
+        let planned = crate::nintendo::nx::plan_split(&read, &keys);
+        let info = planned
+            .is_ok()
+            .then(|| crate::info::read_info(&read, &options).ok())
+            .flatten();
+        (planned, info)
+    })
+    .await?;
+    let plan = match planned {
+        Ok(plan) => plan,
+        // Without keys no title can be named, so the dry run plans the
+        // folder the titles go to.
+        Err(_) if req.dry_run && missing_keys.is_some() => {
+            let line = PlanLine {
+                operation: OPERATION.to_string(),
+                input: input.to_path_buf(),
+                decision: PlanDecision::New,
+                output: base,
+                media: None,
+                missing_keys,
+            };
+            return Ok(plans_response(vec![line], progress, started));
+        }
+        Err(err) => return Err(err.into()),
+    };
+    let plan = match settle_plan(plan, input, progress) {
+        Err(NxError::SingleTitle) => {
+            return Ok(skipped_already_done(
+                input,
+                OPERATION,
+                "single title",
+                &NxError::SingleTitle,
+            ));
+        }
+        plan => plan?,
+    };
+
+    let full = match &info {
+        Some(InfoResult::Nx(nx)) => nx.full.as_ref(),
+        _ => None,
+    };
+    let controls: Vec<_> = full
+        .into_iter()
+        .flat_map(|full| {
+            std::iter::once((full.application_title_id, full.title_kind, &full.control)).chain(
+                full.related_titles
+                    .iter()
+                    .map(|r| (r.title_id, r.kind, &r.control)),
+            )
+        })
+        .filter_map(|(id, kind, control)| Some((id, kind, control.as_ref()?)))
+        .collect();
+    let mut targets = Vec::new();
+    for (title_id, title) in plan.titles() {
+        let base_id = title.and_then(|t| t.base_id).unwrap_or(title_id);
+        let own = controls
+            .iter()
+            .find(|(id, ..)| *id == title_id)
+            .map(|(.., control)| *control);
+        let base_game = controls
+            .iter()
+            .find(|(id, kind, _)| *id == base_id && *kind == CnmtTitleKind::Application)
+            .map(|(.., control)| *control);
+        let mut tokens = nx_title_tokens(
+            Some(NxFullInfo {
+                application_title_id: title_id,
+                title_version: title.map_or(0, |t| t.version),
+                title_kind: title.map_or(CnmtTitleKind::Unknown, |t| {
+                    CnmtTitleKind::from_byte(t.content_type)
+                }),
+                base_application_id: title.and_then(|t| t.base_id),
+                control: own.or(base_game).cloned(),
+                ..NxFullInfo::default()
+            }),
+            &source,
+            "nsp",
+        );
+        // A title without its own NACP borrows the base game's name only.
+        if own.is_none() {
+            tokens.display_version = None;
+        }
+        targets.push((title_id, base.join(apply_template(template, &tokens)?)));
+    }
+    check_templated_set(
+        req,
+        &[input.to_path_buf()],
+        targets.iter().map(|(_, path)| path.as_path()),
+    )?;
+    let decisions = targets
+        .iter()
+        .map(|(_, path)| files_decision([path.as_path()], policy))
+        .collect::<Result<Vec<_>>>()?;
+    for ((_, path), decision) in targets.iter().zip(&decisions) {
+        if *decision != PlanDecision::Skip {
+            super::release::check_output(path, false)?;
+        }
+    }
+
+    if req.dry_run {
+        let plans = targets
+            .into_iter()
+            .zip(decisions)
+            .map(|((_, output), decision)| PlanLine {
+                operation: OPERATION.to_string(),
+                input: input.to_path_buf(),
+                output,
+                decision,
+                media: None,
+                missing_keys: missing_keys.clone(),
+            })
+            .collect();
+        return Ok(plans_response(plans, progress, started));
+    }
+
+    let mut records = Vec::new();
+    let mut names = BTreeMap::new();
+    for ((title_id, path), decision) in targets.into_iter().zip(decisions) {
+        if decision == PlanDecision::Skip {
+            records.extend(skipped_response(input, &path, OPERATION, None).records);
+        } else {
+            names.insert(title_id, path);
+        }
+    }
+    if names.is_empty() {
+        return Ok(extract_response(
+            format!("Skipped existing files in {}", base.display()),
+            None,
+            records,
+            started,
+        ));
+    }
+    if !req.options.skip_space_check.unwrap_or(false) {
+        preflight_space(&base, file_len(&source))?;
+    }
+    let written = split_planned_async(plan, base, Some(names), progress, cancel).await?;
+    records.extend(
+        written
+            .iter()
+            .map(|path| dir_op_record(input, path, OPERATION, file_len(path), started)),
+    );
+    Ok(extract_response(
+        format!("Split into {} files", written.len()),
+        None,
+        records,
+        started,
+    ))
+}
+
 pub(crate) async fn ctr_bundle(
     req: RunRequest,
     progress: &dyn ProgressReporter,
@@ -750,17 +1023,26 @@ pub(crate) async fn ctr_bundle(
     let inputs = option_inputs(&req)?;
     let plan = crate::nintendo::ctr::bundle::plan_bundle(&inputs)
         .map_err(|e| invalid_arg(e.to_string()))?;
+    // The bundle has many inputs but one record; the first one names it.
+    let mut req = req;
+    let first = req.input.clone().unwrap_or_else(|| inputs[0].clone());
+    req.input = Some(first.clone());
+    let (basis, kind) = (plan.members[0].clone(), plan.kind);
+    // A templated name is resolved here so the extension check below sees it.
+    if output_template(&req)?.is_some() {
+        // Tokens read the main ROM, which also names the default bundle.
+        let output = output_or(&req, &first, &basis, || {
+            crate::nintendo::ctr::bundle::derive_bundle_path(&basis, kind)
+        })?;
+        req.output = Some(output);
+        req.options.output_template = None;
+    }
     // Check the extension before planning so a dry run and the conflict
     // handling see the rejection too, not only the real write.
     if let Some(output) = &req.output {
         plan.check_output_extension(output)
             .map_err(|e| invalid_arg(e.to_string()))?;
     }
-    // The bundle has many inputs but one record; the first one names it.
-    let mut req = req;
-    let first = req.input.clone().unwrap_or_else(|| inputs[0].clone());
-    req.input = Some(first.clone());
-    let (basis, kind) = (plan.members[0].clone(), plan.kind);
     let mut response = convert_op(
         progress,
         &req,
@@ -791,16 +1073,17 @@ pub(crate) async fn ctr_unbundle(
     cancel: CancelToken,
 ) -> Result<RunResponse> {
     let input = required_input(&req)?;
-    let desired = req
-        .output
-        .clone()
-        .or_else(|| req.options.output_dir.clone())
-        .unwrap_or_else(|| crate::nintendo::ctr::bundle::derive_unbundle_dir(&input));
     let user_input = input.clone();
     dir_op(
         &req,
         &input,
-        &desired,
+        || {
+            Ok(req
+                .output
+                .clone()
+                .or_else(|| req.options.output_dir.clone())
+                .unwrap_or_else(|| crate::nintendo::ctr::bundle::derive_unbundle_dir(&input)))
+        },
         "ctr.unbundle",
         file_len,
         cancel,
@@ -979,6 +1262,132 @@ mod tests {
         );
         // Nothing was written: the skip leaves no split directory behind.
         assert!(!dir.path().join("single_split").exists());
+    }
+
+    const SPLIT_APP: u64 = 0x0100_5252_0000_0000;
+
+    /// `super.nsp` in `dir`: a base, its update and one DLC, without NACPs.
+    fn write_super_nsp(dir: &std::path::Path) -> std::path::PathBuf {
+        use crate::nintendo::nx::models::cnmt::{
+            CNMT_TYPE_ADD_ON_CONTENT, CNMT_TYPE_APPLICATION, CNMT_TYPE_PATCH,
+        };
+        use crate::nintendo::nx::test_fixtures::{build_meta_nca, build_test_nsp};
+
+        let mut files = Vec::new();
+        for (n, title_id, version, kind) in [
+            (1u8, SPLIT_APP, 0, CNMT_TYPE_APPLICATION),
+            (2, SPLIT_APP | 0x800, 65536, CNMT_TYPE_PATCH),
+            (3, SPLIT_APP + 0x1001, 0, CNMT_TYPE_ADD_ON_CONTENT),
+        ] {
+            files.push((
+                format!("{}.cnmt.nca", hex::encode([n; 16])),
+                build_meta_nca(title_id, version, kind, &[[0x10 + n; 16]]),
+            ));
+            files.push((
+                format!("{}.nca", hex::encode([0x10 + n; 16])),
+                vec![0xAB; 0x800],
+            ));
+        }
+        let nsp = dir.join("super.nsp");
+        std::fs::write(&nsp, build_test_nsp(&files)).unwrap();
+        nsp
+    }
+
+    async fn run_split(
+        nsp: &std::path::Path,
+        options: serde_json::Value,
+        dry_run: bool,
+    ) -> crate::runner::models::RunResponse {
+        let req = json!({
+            "operation": "nx.split",
+            "input": nsp,
+            "dry_run": dry_run,
+            "options": options,
+        });
+        run_json(&req.to_string(), CancelToken::new()).await
+    }
+
+    #[tokio::test]
+    async fn nx_split_template_refuses_two_titles_or_the_input_on_one_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let nsp = write_super_nsp(dir.path());
+        let keys = write_keys_file(dir.path());
+        let before = std::fs::read(&nsp).unwrap();
+        let out = dir.path().join("out");
+
+        let res = run_split(
+            &nsp,
+            json!({ "keys": keys, "output_dir": out, "output_template": "game.{ext}" }),
+            false,
+        )
+        .await;
+        assert!(!res.ok && res.message.contains("two titles"), "{res:?}");
+        assert!(!out.exists());
+
+        // The input's name ignoring case is the input on a case-insensitive
+        // volume.
+        let res = run_split(
+            &nsp,
+            json!({
+                "keys": keys,
+                "output_dir": dir.path(),
+                "output_template": "SUPER.{ext}",
+                "on_conflict": "overwrite"
+            }),
+            false,
+        )
+        .await;
+        assert!(!res.ok && res.message.contains("the input"), "{res:?}");
+        assert_eq!(std::fs::read(&nsp).unwrap(), before);
+    }
+
+    #[tokio::test]
+    async fn nx_split_template_decides_each_file_on_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let nsp = write_super_nsp(dir.path());
+        let keys = write_keys_file(dir.path());
+        let out = dir.path().join("out");
+        std::fs::create_dir(&out).unwrap();
+        let name = |id: u64| format!("{id:016X}.nsp");
+        let existing = out.join(name(SPLIT_APP));
+        std::fs::write(&existing, b"keep").unwrap();
+        let options = |policy: &str| {
+            json!({
+                "keys": keys,
+                "output_dir": out,
+                "output_template": "{titleId}.{ext}",
+                "on_conflict": policy
+            })
+        };
+
+        let res = run_split(&nsp, options("error"), false).await;
+        assert!(!res.ok, "{res:?}");
+        assert_eq!(std::fs::read_dir(&out).unwrap().count(), 1);
+
+        let res = run_split(&nsp, options("skip"), true).await;
+        let decision = |id: u64, decision: &str| (name(id), decision.to_string());
+        assert_eq!(
+            plan_decisions(&res),
+            [
+                decision(SPLIT_APP, "Skip"),
+                decision(SPLIT_APP | 0x800, "New"),
+                decision(SPLIT_APP + 0x1001, "New"),
+            ]
+        );
+        assert_eq!(std::fs::read_dir(&out).unwrap().count(), 1);
+
+        let res = run_split(&nsp, options("skip"), false).await;
+        assert!(res.ok, "{res:?}");
+        assert_eq!(std::fs::read(&existing).unwrap(), b"keep");
+        for id in [SPLIT_APP | 0x800, SPLIT_APP + 0x1001] {
+            assert!(out.join(name(id)).is_file(), "{res:?}");
+        }
+        let skipped = res
+            .records
+            .iter()
+            .filter(|record| record.status == crate::util::FileStatus::Skipped)
+            .count();
+        assert_eq!((res.records.len(), skipped), (3, 1), "{res:?}");
     }
 
     #[tokio::test]

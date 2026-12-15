@@ -209,6 +209,12 @@ pub struct NxDecryptFirmwareCommand {
     #[arg(long = "output-dir", value_name = "DIR", conflicts_with = "output")]
     pub output_dir: Option<PathBuf>,
 
+    #[arg(
+        long = "output-template", value_name = "TEMPLATE", conflicts_with_all = ["output", "output_flag"],
+        help = output_template_help!(joined)
+    )]
+    pub output_template: Option<String>,
+
     #[command(flatten)]
     pub conflict: ConflictArgs,
 }
@@ -264,6 +270,12 @@ pub struct NxMergeCommand {
     #[arg(long = "output-dir", value_name = "DIR")]
     pub output_dir: Option<PathBuf>,
 
+    #[arg(
+        long = "output-template", value_name = "TEMPLATE", conflicts_with = "output",
+        help = output_template_help!(joined)
+    )]
+    pub output_template: Option<String>,
+
     /// Output container format. `nsp` (default) accepts a mix of NSP and XCI inputs; `xci` also accepts NSP inputs, converting title-key content with the common tickets in those NSPs
     #[arg(long = "format", value_parser = ["nsp", "xci"])]
     pub format: Option<String>,
@@ -296,6 +308,12 @@ pub struct NxSplitCommand {
     /// Directory to write the per-title `.nsp` outputs into. Created if missing. Defaults to `<input's name>_split` next to the input. With --recursive, each input gets its own `<name>_split` directory under it, mirroring the scanned tree
     #[arg(long = "output-dir", value_name = "DIR")]
     pub output_dir: Option<PathBuf>,
+
+    #[arg(
+        long = "output-template", value_name = "TEMPLATE",
+        help = output_template_help!(title)
+    )]
+    pub output_template: Option<String>,
 
     /// What to do when the output directory already exists: error, overwrite, or skip. `rename` is rejected for directory outputs
     #[arg(long = "on-conflict", value_enum)]
@@ -336,6 +354,12 @@ pub struct NxExtractCommand {
     /// Directory to write the `<TITLE ID>` folders into. Created if missing. Defaults to `<first input's name>` next to the first input
     #[arg(long = "output-dir", value_name = "DIR")]
     pub output_dir: Option<PathBuf>,
+
+    #[arg(
+        long = "output-template", value_name = "TEMPLATE",
+        help = output_template_help!(folder)
+    )]
+    pub output_template: Option<String>,
 
     /// Extract only the RomFS. With neither --romfs nor --exefs, both are extracted
     #[arg(long, default_value_t = false)]
@@ -378,6 +402,21 @@ pub struct NxPackCommand {
     #[arg(short = 'o', long = "output", value_name = "OUTPUT")]
     pub output: Option<PathBuf>,
 
+    #[arg(
+        long = "output-template", value_name = "TEMPLATE", conflicts_with = "output",
+        help = output_template_help!(joined)
+    )]
+    pub output_template: Option<String>,
+
+    /// Folder the --output-template result goes in. Defaults to the current directory.
+    #[arg(
+        long = "output-dir",
+        value_name = "DIR",
+        requires = "output_template",
+        conflicts_with = "output"
+    )]
+    pub output_dir: Option<PathBuf>,
+
     /// Archive format to write: `nup` or `nx`
     #[arg(long = "format", value_parser = ["nup", "nx"])]
     pub format: String,
@@ -409,6 +448,12 @@ pub struct NxUnpackCommand {
     /// Folder to write the dump into. Created if missing. Defaults to `<input's name>` next to the input. With --recursive, each input gets its own `<name>` folder under it, mirroring the scanned tree
     #[arg(long = "output-dir", value_name = "DIR")]
     pub output_dir: Option<PathBuf>,
+
+    #[arg(
+        long = "output-template", value_name = "TEMPLATE",
+        help = output_template_help!(folder)
+    )]
+    pub output_template: Option<String>,
 
     /// What to do when the output folder already holds files: error, overwrite, or skip. `rename` is rejected for directory outputs
     #[arg(long = "on-conflict", value_enum)]
@@ -445,6 +490,12 @@ pub struct NxRebuildCommand {
     /// Directory to write the rebuilt files into. Created if missing. Defaults to each input's folder
     #[arg(long = "output-dir", value_name = "DIR")]
     pub output_dir: Option<PathBuf>,
+
+    #[arg(
+        long = "output-template", value_name = "TEMPLATE",
+        help = output_template_help!(title)
+    )]
+    pub output_template: Option<String>,
 
     /// What to do when a rebuilt file already exists: error, overwrite, or skip that input. `rename` is rejected
     #[arg(long = "on-conflict", value_enum)]
@@ -668,7 +719,7 @@ pub async fn run(command: NxCommands, ctx: DispatchCtx<'_>) -> Result<()> {
             let mut options = RunOptions::from(batch::Common {
                 recursive: false,
                 output_dir: cmd.output_dir.or_else(|| eff.output_dir.clone()),
-                output_template: None,
+                output_template: cmd.output_template,
                 max_depth: None,
                 report: eff.report.clone(),
                 policy: resolve_policy(
@@ -733,7 +784,7 @@ pub async fn run(command: NxCommands, ctx: DispatchCtx<'_>) -> Result<()> {
             let mut options = RunOptions::from(batch::Common {
                 recursive: cmd.recursive,
                 output_dir: cmd.output_dir.or_else(|| eff.output_dir.clone()),
-                output_template: None,
+                output_template: cmd.output_template,
                 max_depth: cmd.batch.max_depth,
                 report: cmd.batch.report.or_else(|| eff.report.clone()),
                 policy: resolve_policy(
@@ -775,7 +826,7 @@ pub async fn run(command: NxCommands, ctx: DispatchCtx<'_>) -> Result<()> {
             let mut options = RunOptions::from(batch::Common {
                 recursive: false,
                 output_dir: cmd.output_dir.or_else(|| eff.output_dir.clone()),
-                output_template: None,
+                output_template: cmd.output_template,
                 max_depth: None,
                 report: None,
                 policy: resolve_policy(cmd.on_conflict, cmd.force, ConflictPolicy::Error),
@@ -804,8 +855,8 @@ pub async fn run(command: NxCommands, ctx: DispatchCtx<'_>) -> Result<()> {
             }
             let mut options = RunOptions::from(batch::Common {
                 recursive: false,
-                output_dir: None,
-                output_template: None,
+                output_dir: cmd.output_dir,
+                output_template: cmd.output_template,
                 max_depth: None,
                 report: None,
                 policy: resolve_policy(
@@ -836,14 +887,17 @@ pub async fn run(command: NxCommands, ctx: DispatchCtx<'_>) -> Result<()> {
             // A single input's `--output-dir` is the dump folder itself. The
             // config fallback is a parent that gets `<name>` under it, so an
             // overwrite never replaces the configured folder.
-            let (output, output_dir) = match (cmd.recursive, cmd.output_dir) {
+            let (output, output_dir) = match (
+                cmd.recursive || cmd.output_template.is_some(),
+                cmd.output_dir,
+            ) {
                 (false, Some(dir)) => (Some(dir), eff.output_dir.clone()),
                 (_, dir) => (None, dir.or_else(|| eff.output_dir.clone())),
             };
             let options = RunOptions::from(batch::Common {
                 recursive: cmd.recursive,
                 output_dir,
-                output_template: None,
+                output_template: cmd.output_template,
                 max_depth: cmd.batch.max_depth,
                 report: cmd.batch.report.or_else(|| eff.report.clone()),
                 policy: resolve_policy(cmd.on_conflict, cmd.force, ConflictPolicy::Error),
@@ -862,7 +916,7 @@ pub async fn run(command: NxCommands, ctx: DispatchCtx<'_>) -> Result<()> {
             let mut options = RunOptions::from(batch::Common {
                 recursive: false,
                 output_dir: cmd.output_dir.or_else(|| eff.output_dir.clone()),
-                output_template: None,
+                output_template: cmd.output_template,
                 max_depth: None,
                 report: None,
                 policy: resolve_policy(cmd.on_conflict, cmd.force, ConflictPolicy::Error),
@@ -889,7 +943,7 @@ pub async fn run(command: NxCommands, ctx: DispatchCtx<'_>) -> Result<()> {
             let mut options = RunOptions::from(batch::Common {
                 recursive: cmd.recursive,
                 output_dir: cmd.output_dir.or_else(|| eff.output_dir.clone()),
-                output_template: None,
+                output_template: cmd.output_template,
                 max_depth: cmd.batch.max_depth,
                 report: cmd.batch.report.or_else(|| eff.report.clone()),
                 policy: resolve_policy(cmd.on_conflict, cmd.force, ConflictPolicy::Error),
@@ -1107,6 +1161,39 @@ mod tests {
             panic!("expected Merge");
         };
         assert_eq!(c.format.as_deref(), Some("xci"));
+    }
+
+    #[test]
+    fn parses_merge_output_template() {
+        let h = Harness::parse_from([
+            "bin",
+            "merge",
+            "base.nsp",
+            "upd.nsp",
+            "--output-template",
+            "{title} [{latestVersion}]",
+        ]);
+        let NxCommands::Merge(c) = h.cmd else {
+            panic!("expected Merge");
+        };
+        assert_eq!(
+            c.output_template.as_deref(),
+            Some("{title} [{latestVersion}]")
+        );
+    }
+
+    #[test]
+    fn merge_output_template_conflicts_with_output() {
+        let result = Harness::try_parse_from([
+            "bin",
+            "merge",
+            "base.nsp",
+            "--output-template",
+            "{title}",
+            "-o",
+            "out.nsp",
+        ]);
+        assert!(result.is_err());
     }
 
     #[test]

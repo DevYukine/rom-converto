@@ -6,4 +6,5 @@ export const useCtrBundleStore = makeOpStore("ctr-bundle", () => ({
   outputDir: "",
   onConflict: useUiStore().defaultOnConflict,
   skipSpaceCheck: false,
+  outputTemplate: "",
 }));

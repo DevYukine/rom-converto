@@ -230,6 +230,7 @@ rom-converto chd <SUBCOMMAND> <INPUT> [OUTPUT]
 | `--verify-after` | `compress`, `migrate` | Delete a source only after its output passed its check. Needs `--delete-source`. See [Delete sources after conversion](../batch-conversion.md#delete-sources-after-conversion). |
 | `--format <cso\|zso>` | `to-cso` | Output container: CSO for PSP/PPSSPP, ZSO for PS2 via Open PS2 Loader. |
 | `--block-size <BYTES>` | `to-cso` | Block size, a power of two. Defaults to 2048 (16384 for 2 GiB+ inputs). |
+| `--output-template <TEMPLATE>` | `compress`, `migrate`, `extract`, `to-cso` | Build output paths from metadata tokens. See [Output path templates](../cli.md#output-path-templates). |
 | `--output-dir <DIR>` | `compress`, `migrate`, `extract`, `to-cso` | Write outputs under this directory instead of beside each input. See [Common output and batch flags](../cli.md#common-output-and-batch-flags). |
 | `-p, --parent <PARENT>` | `extract`, `verify` | Specify a parent CHD for parent-child relationships. |
 | `--fix` | `verify` | Correct SHA-1 values in the CHD header if mismatches are found. See [Notes on `verify`](#notes-on-verify). |
@@ -320,13 +321,14 @@ rom-converto cue <SUBCOMMAND> <INPUT> [OUTPUT]
 | Flag | Applies to | Description |
 |---|---|---|
 | `--output-dir <DIR>` | `to-iso`, `to-cso` | Write outputs under this directory instead of beside each input. See [Common output and batch flags](../cli.md#common-output-and-batch-flags). |
+| `--output-template <TEMPLATE>` | `to-iso`, `to-cso` | Build output paths from metadata tokens. See [Output path templates](../cli.md#output-path-templates). |
 | `--format <cso\|zso>` | `to-cso` | Output container: CSO for PSP/PPSSPP, ZSO for PS2 via Open PS2 Loader (default `zso`). |
 | `-R, --recursive` | `to-iso`, `to-cso` | Convert every `.cue` found in `INPUT` and its subdirectories. See [Batch conversion](../batch-conversion.md). |
 | `--max-depth <N>` | `to-iso`, `to-cso` | Maximum directory depth under `--recursive`. 1 = top level only. See [Common output and batch flags](../cli.md#common-output-and-batch-flags). |
 
 **Notes**
 
-- `merge` combines one `.bin` per track into a single `.bin` named after the output `.cue`. The `.bin` sidecar follows the renamed `.cue`. It takes `--on-conflict` (and `-f`) only.
+- `merge` combines one `.bin` per track into a single `.bin` named after the output `.cue`. The `.bin` sidecar follows the renamed `.cue`. It takes `--on-conflict` (and `-f`) only, and no `--output-template`.
 - `to-iso` extracts the first track, which must be a MODE1/MODE2 data track, to 2048-byte ISO sectors. Any audio tracks are skipped.
 - `to-cso` extracts the data track to a temporary ISO, compresses it, and always removes the temporary ISO afterward.
 - `to-iso` and `to-cso` lose Mode 2 Form 2 sectors (PlayStation XA audio and video). See [Convert a CUE/BIN to ISO, CSO or ZSO](#convert-a-cuebin-to-iso-cso-or-zso).

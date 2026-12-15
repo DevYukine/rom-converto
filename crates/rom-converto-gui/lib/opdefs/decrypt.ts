@@ -1,4 +1,4 @@
-import { NX_KEYS_AUTO, NX_KEYS_TOOLTIP, commonOptions, deleteSourceField, directoryConflict, recursiveFields, runArgs, runnerDerivedOutput, templateIsActive, type OpDef } from "./types";
+import { NX_KEYS_AUTO, NX_KEYS_TOOLTIP, commonOptions, deleteSourceField, directoryConflict, recursiveFields, runArgs, runnerDerivedOutput, templateIsActive, templateRow, withTemplate, type OpDef } from "./types";
 import { nxKeysColor, nxKeysDisplay } from "./nx-keys";
 import { useCtrDecryptStore } from "~/stores/ctr-decrypt";
 import { useWupDecryptStore } from "~/stores/wup-decrypt";
@@ -49,6 +49,7 @@ const ctr: OpDef = {
 			set: (s, v) => { s.outputDir = v; },
 			tooltip: "Where the decrypted file is written. Leave empty to write it next to the source file.",
 		},
+		templateRow(),
 		{
 			kind: "text",
 			label: "Filename",
@@ -109,8 +110,9 @@ const wup: OpDef = {
 			placeholder: "<input>_decrypted",
 			value: (s) => s.output,
 			set: (s, v) => { s.output = v; },
-			tooltip: "Where the decrypted folder tree is written. Created if missing. Leave empty to use the input name with a _decrypted suffix.",
+			tooltip: "Where the decrypted folder tree is written. Created if missing. Leave empty to use the input name with a _decrypted suffix. With a template, this is the parent folder the template's folder goes into.",
 		},
+		templateRow(),
 		{
 			kind: "text",
 			label: "Layout",
@@ -121,14 +123,14 @@ const wup: OpDef = {
 	renameDisabled: true,
 	actionNote: "Already-decrypted files are skipped automatically and never queued.",
 	buildArgs: (store, item, taskId) =>
-		runArgs(
+		withTemplate(store, runArgs(
 			"wup.decrypt",
 			item.path,
 			store.output || deriveDecryptedWupPath(item.path),
 			{ on_conflict: directoryConflict(store.onConflict), skip_space_check: store.skipSpaceCheck },
 			false,
 			taskId,
-		),
+		), store.output),
 	chips: () => "",
 };
 
@@ -176,6 +178,7 @@ const ps3: OpDef = {
 			set: (s, v) => { s.outputDir = v; },
 			tooltip: "Where the decrypted file is written. Leave empty to write it next to the source file.",
 		},
+		templateRow(),
 		{
 			kind: "text",
 			label: "Filename",
@@ -224,6 +227,7 @@ const ntr: OpDef = {
 			set: (s, v) => { s.outputDir = v; },
 			tooltip: "Where the decrypted file is written. Leave empty to write it next to the source file.",
 		},
+		templateRow(),
 		{
 			kind: "text",
 			label: "Filename",
@@ -287,15 +291,7 @@ const nx: OpDef = {
 			set: (s, v) => { s.outputDir = v; },
 			tooltip: "Where the decrypted file is written. Leave empty to write it next to the source file.",
 		},
-		{
-			kind: "template",
-			label: "Template",
-			display: (s) => s.outputTemplate || "",
-			placeholder: "None",
-			set: (s, v) => { s.outputTemplate = v; },
-			tooltip:
-				"Optional filename pattern built from tokens like {title}, {titleId}, {region}, {console}, {serial}, {version}, {displayVersion}, {contentType}, {baseTitleId}, {disc}, {contentId}, {ext}, and {basename}. Values come from the file's extracted metadata; a token that can't be resolved falls back to the input's plain filename. Combined with the output directory above.",
-		},
+		templateRow(),
 		{
 			kind: "report",
 			label: "Run report",
@@ -367,11 +363,12 @@ const nxFirmware: OpDef = {
 			set: (s, v) => { s.outputDir = v; },
 			tooltip: "Where the decrypted firmware is written. Leave empty to write it next to the source. The file is named after the firmware folder or zip.",
 		},
+		templateRow(),
 	],
 	showConflict: true,
 	actionNote: "Output only loads in NxEmu.",
 	buildArgs: (store, item, taskId) =>
-		runArgs(
+		withTemplate(store, runArgs(
 			"nx.decrypt_firmware",
 			item.path,
 			null,
@@ -383,7 +380,7 @@ const nxFirmware: OpDef = {
 			},
 			false,
 			taskId,
-		),
+		)),
 	chips: (store) => (store.keys ? "keys" : ""),
 };
 

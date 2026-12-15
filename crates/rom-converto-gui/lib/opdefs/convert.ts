@@ -7,6 +7,8 @@ import {
 	runArgs,
 	runnerDerivedOutput,
 	templateIsActive,
+	templateRow,
+	withTemplate,
 	type OpDef,
 	type OpStore,
 } from "./types";
@@ -44,15 +46,7 @@ function templateOutputRows(): OpDef["outputRows"] {
 			set: (s, v) => { s.outputDir = v; },
 			tooltip: "Where converted files are written. Leave empty to write each output next to its source file.",
 		},
-		{
-			kind: "template",
-			label: "Template",
-			display: (s) => s.outputTemplate || "",
-			placeholder: "None",
-			set: (s, v) => { s.outputTemplate = v; },
-			tooltip:
-				"Optional filename pattern built from tokens like {title}, {titleId}, {region}, {console}, {serial}, {version}, {displayVersion}, {contentType}, {baseTitleId}, {disc}, {contentId}, {ext}, and {basename}. Values come from the file's extracted metadata; a token that can't be resolved falls back to the input's plain filename. Combined with the output directory above.",
-		},
+		templateRow(),
 	];
 }
 
@@ -595,11 +589,12 @@ const cue: OpDef = {
 			set: (s, v) => { s.outputDir = v; },
 			tooltip: "Where the converted file is written. Leave empty to write it next to its source file.",
 		},
+		templateRow(),
 	],
 	actionNote: "Jobs start automatically. Parameters lock once queued.",
 	deriveOutput: (input, store) => deriveCueOutput(input, store.format),
 	buildArgs: (store, item, taskId) =>
-		runArgs(
+		withTemplate(store, runArgs(
 			store.format === "iso" ? "cue.to_iso" : "cue.to_cso",
 			item.path,
 			withOutputDir(deriveCueOutput(item.path, store.format), store.outputDir || ""),
@@ -610,7 +605,7 @@ const cue: OpDef = {
 			},
 			false,
 			taskId,
-		),
+		)),
 	chips: (store) => store.format,
 };
 
@@ -790,7 +785,7 @@ const psx: OpDef = {
 	// does in the CLI, so PSP/GAME works without nesting.
 	deriveOutput: (input, store) => store.outputDir || derivePbpDir(input),
 	buildArgs: (store, item, taskId) =>
-		runArgs(
+		withTemplate(store, runArgs(
 			"psx.to_pbp",
 			item.path,
 			store.outputDir || derivePbpDir(item.path),
@@ -807,7 +802,7 @@ const psx: OpDef = {
 			false,
 			taskId,
 			store.reportFile || null,
-		),
+		)),
 	chips: (store) => (store.compression === "stored" ? "stored" : ""),
 };
 
@@ -842,7 +837,7 @@ const xenon: OpDef = {
 	actionNote: "Jobs start automatically. Parameters lock once queued.",
 	deriveOutput: deriveGodDir,
 	buildArgs: (store, item, taskId) =>
-		runArgs(
+		withTemplate(store, runArgs(
 			"xenon.convert",
 			item.path,
 			withOutputDir(deriveGodDir(item.path), store.outputDir || ""),
@@ -853,7 +848,7 @@ const xenon: OpDef = {
 			},
 			false,
 			taskId,
-		),
+		)),
 	chips: (store) => (store.title ? "custom title" : ""),
 };
 

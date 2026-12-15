@@ -18,7 +18,9 @@ use super::ops_ms::{
 use super::ops_nx_pack::{derive_pack_path, derive_unpack_dir, nx_pack, nx_rebuild, nx_unpack};
 use super::ops_sony::{ps3_decrypt, psp_extract, psp_to_iso, psx_to_pbp, vita_extract};
 use super::organize::cdn::Platform;
-use super::organize::{FileIdentity, location_under_root, organize};
+use super::organize::{
+    FileIdentity, entry_location, location_under_root, organize, paths_overlap, real_layout,
+};
 use super::release::ReleaseScope;
 use super::{RUN_SCHEMA, invalid_arg, is_cancelled_error, planned_verb, record_verb};
 use crate::cso::{CsoCompressOptions, CsoFormat};
@@ -40,7 +42,7 @@ use crate::util::{
     space_shortfall, spawn_blocking_with_progress, verify_existing_cached, verify_existing_output,
 };
 use anyhow::{Context, Result};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -1268,20 +1270,17 @@ pub(crate) async fn run_batch_request(
     let root = required_input(&req)?;
     let op = find_op(&req.operation)
         .ok_or_else(|| invalid_arg(format!("unknown operation {:?}", req.operation)))?;
-    if op.batch_output_dir.is_some() && req.options.output_template.is_some() {
-        return Err(invalid_arg(
-            "output_template cannot be combined with recursive for this operation",
-        ));
-    }
     if op.name == "xenon.convert" && req.options.title.is_some() {
         return Err(invalid_arg("title cannot be combined with recursive"));
     }
     // A recursive run staged onto a single file still processes that file,
     // and directory-output ops still name the output the batch way so one
-    // file and a folder run agree on the layout. An explicit `output` stays.
+    // file and a folder run agree on the layout. An explicit `output` stays,
+    // and an output template names the folder itself.
     if !root.is_dir() {
         if let Some(derive) = op.batch_output_dir
             && req.output.is_none()
+            && req.options.output_template.is_none()
         {
             req.output = Some(batch_dir_output(
                 derive,
@@ -1473,6 +1472,27 @@ pub(crate) async fn run_batch_request(
         _ => None,
     };
     req.ctx.release = release.clone();
+    // Templated names are not predictable from the walk, so the children
+    // check what each resolves against the walked inputs and the names
+    // earlier children took, before anything is written.
+    if req.options.output_template.is_some() {
+        let mut batch = TemplatedBatch {
+            folder_ids: HashSet::new(),
+            input_ids: HashSet::new(),
+            locations: BTreeSet::new(),
+            claimed: overwrites(conflict_policy(&req)).then(Default::default),
+        };
+        for collected in &files {
+            let id = FileIdentity::probe(&collected.path).ok();
+            if collected.path.is_dir() {
+                batch.folder_ids.extend(id.clone());
+            }
+            batch.input_ids.extend(id);
+            batch.locations.insert(entry_location(&collected.path));
+            batch.locations.insert(real_layout(&collected.path));
+        }
+        req.ctx.templated = Some(std::sync::Arc::new(batch));
+    }
 
     let started = Instant::now();
     progress.batch_start(
@@ -1757,7 +1777,11 @@ pub(crate) async fn run_batch_request(
                     &root,
                     &input,
                 );
-                if let Some(derive) = op.batch_output_dir {
+                // A template names each child's folder under the plain
+                // output directory.
+                if let Some(derive) = op.batch_output_dir
+                    && req.options.output_template.is_none()
+                {
                     child.output = Some(batch_dir_output(
                         derive,
                         &input,
@@ -3140,7 +3164,7 @@ where
 {
     let operation = platform.target().op;
     let archive = input.is_file() && crate::util::is_archive_path(input);
-    let named = output_or(req, input, || {
+    let named = output_or(req, input, input, || {
         let name = match input.file_name() {
             Some(name) if archive => crate::util::archive::strip_archive_ext(name),
             name => name
@@ -3151,6 +3175,11 @@ where
         input.with_file_name(format!("{name}.{ext}"))
     })?;
     let output = written(&named);
+    // A compressed write lands beside the templated name, so that path is
+    // the one checked.
+    if output_template(req)?.is_some() {
+        check_templated_output(req, input, &output)?;
+    }
     let policy = conflict_policy(req)?;
     refuse_overwriting_input(policy, input, &output)?;
     let plan = prepare_output(
@@ -3271,7 +3300,7 @@ pub(crate) async fn ctr_generate_cdn_ticket(
     cancel: CancelToken,
 ) -> Result<RunResponse> {
     let input = required_input(&req)?;
-    let desired = output_or(&req, &input, || input.join("ticket.tik"))?;
+    let desired = output_or(&req, &input, &input, || input.join("ticket.tik"))?;
     let operation = "ctr.generate_cdn_ticket";
     let plan = prepare_output(
         progress,
@@ -3566,10 +3595,14 @@ pub(crate) async fn wup_decrypt(
     cancel: CancelToken,
 ) -> Result<RunResponse> {
     let input = required_input(&req)?;
-    let desired = req
-        .output
-        .clone()
-        .ok_or_else(|| invalid_arg("output path is required"))?;
+    // The input is a title folder, so there is nothing to stage.
+    let desired = match output_template(&req)? {
+        Some(template) => template_output_dir(&req, template, &input, &input).await?,
+        None => req
+            .output
+            .clone()
+            .ok_or_else(|| invalid_arg("output path is required"))?,
+    };
     let plan = prepare_output_dir(&req, &input, &desired, "wup.decrypt")?;
     let Some(output) = plan.output else {
         return Ok(skipped(&input, &desired, "wup.decrypt", None));
@@ -3991,7 +4024,7 @@ where
             return Ok(skipped_already_done(input, operation, &reason, &reason));
         }
     }
-    let desired = output_or(req, source, || derive(&basis, source))?;
+    let desired = output_or(req, input, source, || derive(&basis, source))?;
     let desired = if operation == "chd.extract" {
         chd_extract_target(desired, source, input, req.output.is_some())?
     } else {
@@ -4433,7 +4466,9 @@ pub(crate) fn dir_conflict_write(desired: &Path, policy: ConflictPolicy) -> Resu
 /// already holds files and `error` refuses it. `overwrite` removes an
 /// existing file at the path and writes into a non-empty directory as is,
 /// but refuses a path that is the input itself or a file inside a
-/// directory input.
+/// directory input. A templated path takes its name from untrusted
+/// metadata, which may spell any file or folder beside it, so `overwrite`
+/// never writes over an occupied one.
 pub(crate) fn prepare_output_dir(
     req: &RunRequest,
     input: &Path,
@@ -4444,6 +4479,19 @@ pub(crate) fn prepare_output_dir(
     let occupied =
         desired.is_file() || (desired.is_dir() && std::fs::read_dir(desired)?.next().is_some());
     let write = !occupied || dir_conflict_write(desired, policy)?;
+    if write && occupied && req.options.output_template.is_some() {
+        return Err(invalid_arg(if desired.is_file() {
+            format!(
+                "{} is a file where output_template names a folder; it is not replaced",
+                desired.display()
+            )
+        } else {
+            format!(
+                "{} already holds files; an output template never replaces an existing folder",
+                desired.display()
+            )
+        }));
+    }
     if write {
         super::release::check_output_dir(desired)?;
     }
@@ -4767,10 +4815,12 @@ where
 /// Shared directory-output prelude: resolve the output directory, short-circuit
 /// a skip or a dry run, check free space, then run `run` into it. `run`
 /// returns the bytes it wrote and any operation data for the response.
+/// The directory is `default` unless `output_template` names it, which
+/// stages the input first.
 pub(crate) async fn dir_op<F, Fut>(
     req: &RunRequest,
     input: &Path,
-    desired: &Path,
+    default: impl FnOnce() -> Result<PathBuf>,
     operation: &str,
     required_bytes: fn(&Path) -> u64,
     cancel: CancelToken,
@@ -4780,14 +4830,21 @@ where
     F: FnOnce(PathBuf, PathBuf, CancelToken) -> Fut,
     Fut: std::future::Future<Output = Result<(u64, Option<RunData>)>>,
 {
-    let plan = prepare_output_dir(req, input, desired, operation)?;
+    let (desired, staged) = match staged_template_dir(req, input, operation, &cancel).await? {
+        Some((dir, resolved)) => (dir, Some(resolved)),
+        None => (default()?, None),
+    };
+    let plan = prepare_output_dir(req, input, &desired, operation)?;
     let Some(output) = plan.output else {
-        return Ok(skipped(input, desired, operation, None));
+        return Ok(skipped(input, &desired, operation, None));
     };
     if let Some(line) = plan.line {
         return Ok(planned(line));
     }
-    let resolved = stage_input(input, operation, &cancel).await?;
+    let resolved = match staged {
+        Some(resolved) => resolved,
+        None => stage_input(input, operation, &cancel).await?,
+    };
     let source = staged_path(&resolved, input).to_path_buf();
     if !req.options.skip_space_check.unwrap_or(false) {
         preflight_space(&output, required_bytes(&source))?;
@@ -5072,51 +5129,333 @@ pub(crate) fn required_input(req: &RunRequest) -> Result<PathBuf> {
 
 /// The request's explicit output, else `default` re-rooted into `output_dir`
 /// or shaped by `output_template`. Template tokens read `source`, the file
-/// the conversion consumes (an archive's extracted member).
+/// the conversion consumes (an archive's extracted member); `input` stands
+/// in for `req.input` when the request names none (a bundle given only as
+/// `options.inputs`), so the template still sits beside a real input.
 pub(crate) fn output_or(
     req: &RunRequest,
+    input: &Path,
     source: &Path,
     default: impl FnOnce() -> PathBuf,
 ) -> Result<PathBuf> {
-    if req.output.is_some() && req.options.output_template.as_deref().is_some() {
-        return Err(invalid_arg(
-            "output_template conflicts with an explicit output path",
-        ));
-    }
+    let template = output_template(req)?;
     if let Some(output) = req.output.clone() {
         return Ok(output);
     }
     let derived = default();
-    if let (Some(template), Some(input)) =
-        (req.options.output_template.as_deref(), req.input.as_deref())
-    {
+    if let Some(template) = template {
+        let input = req.input.as_deref().unwrap_or(input);
         let ext = derived.extension().and_then(|s| s.to_str()).unwrap_or("");
-        let keys_path = req.options.keys.clone();
-        let info = crate::info::read_info(
-            source,
-            &crate::info::InfoOptions {
-                keys_path,
-                parent_path: None,
-                key: req.options.key.clone(),
-                basis: Some(key_basis(req, input).to_path_buf()),
-                seeddb: req.options.seeddb.clone(),
-            },
-        )
-        .ok();
-        let tokens = crate::util::TemplateTokens::new(info.as_ref(), source, ext);
-        let rel = crate::util::apply_template(template, &tokens)?;
-        let base = req
-            .options
-            .output_dir
-            .clone()
-            .or_else(|| input.parent().map(Path::to_path_buf))
-            .unwrap_or_else(|| PathBuf::from("."));
-        return Ok(base.join(rel));
+        let tokens = template_tokens(req, input, source, ext);
+        let path = template_base(req, input).join(crate::util::apply_template(template, &tokens)?);
+        check_templated_output(req, input, &path)?;
+        return Ok(path);
     }
     Ok(crate::util::place_in_dir(
         &derived,
         req.options.output_dir.as_deref(),
     ))
+}
+
+/// The request's `output_template`, refused next to an explicit output.
+pub(crate) fn output_template(req: &RunRequest) -> Result<Option<&str>> {
+    let template = req.options.output_template.as_deref();
+    if req.output.is_some() && template.is_some() {
+        return Err(invalid_arg(
+            "output_template conflicts with an explicit output path",
+        ));
+    }
+    Ok(template)
+}
+
+/// The metadata options template tokens for `input` are read with.
+pub(crate) fn info_options(req: &RunRequest, input: &Path) -> crate::info::InfoOptions {
+    crate::info::InfoOptions {
+        keys_path: req.options.keys.clone(),
+        parent_path: None,
+        key: req.options.key.clone(),
+        basis: Some(key_basis(req, input).to_path_buf()),
+        seeddb: req.options.seeddb.clone(),
+    }
+}
+
+/// Template tokens from the metadata of `source`, the file the operation
+/// reads. Blocking: it reads the metadata.
+fn template_tokens(
+    req: &RunRequest,
+    input: &Path,
+    source: &Path,
+    ext: &str,
+) -> crate::util::TemplateTokens {
+    let info = crate::info::read_info(source, &info_options(req, input)).ok();
+    crate::util::TemplateTokens::new(info.as_ref(), source, ext)
+}
+
+/// The folder a resolved template joins: `options.output_dir`, else beside
+/// `input`.
+pub(crate) fn template_base(req: &RunRequest, input: &Path) -> PathBuf {
+    req.options
+        .output_dir
+        .clone()
+        .or_else(|| input.parent().map(Path::to_path_buf))
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// Every input the request names: its own (`input` when `req.input` names
+/// none) first, then each `options.inputs` path.
+fn request_inputs(req: &RunRequest, input: &Path) -> Vec<PathBuf> {
+    let mut inputs = vec![req.input.clone().unwrap_or_else(|| input.to_path_buf())];
+    inputs.extend(
+        req.options
+            .inputs
+            .iter()
+            .flatten()
+            .map(|entry| match entry {
+                WupTitleInputOption::Path(path) | WupTitleInputOption::Object { path, .. } => {
+                    path.clone()
+                }
+            }),
+    );
+    inputs
+}
+
+/// [`check_templated_set`] for one templated file output of `input`. The
+/// op's own file input is left to the guard where the op writes, which
+/// refuses an overwrite of it under its own message.
+fn check_templated_output(req: &RunRequest, input: &Path, path: &Path) -> Result<()> {
+    let inputs = request_inputs(req, input);
+    let others: Vec<PathBuf> = inputs
+        .iter()
+        .filter(|other| other.is_dir() || **other != inputs[0])
+        .cloned()
+        .collect();
+    check_templated_set(req, &others, [path])
+}
+
+/// The folder `template` names for a folder-output operation, `{ext}`
+/// empty, resolved off the async runtime. A folder that is, holds, or lies
+/// inside an input (its own, one the request lists, or one a templated
+/// recursive run walked) is refused: writing there could replace it. A
+/// folder `source` (a Wii U title folder) names `{basename}` by its whole
+/// name, which `file_stem` would cut at a dot.
+pub(crate) async fn template_output_dir(
+    req: &RunRequest,
+    template: &str,
+    input: &Path,
+    source: &Path,
+) -> Result<PathBuf> {
+    let (req, template, input, source) = (
+        req.clone(),
+        template.to_owned(),
+        input.to_path_buf(),
+        source.to_path_buf(),
+    );
+    tokio::task::spawn_blocking(move || -> Result<PathBuf> {
+        let mut tokens = template_tokens(&req, &input, &source, "");
+        if source.is_dir()
+            && let Some(name) = source.file_name().and_then(|name| name.to_str())
+        {
+            tokens.basename = name.to_string();
+        }
+        let dir =
+            template_base(&req, &input).join(crate::util::apply_template(&template, &tokens)?);
+        let real_dir = real_layout(&dir);
+        let request = request_inputs(&req, &input);
+        let overlap = request
+            .iter()
+            .find(|input| paths_overlap(&dir, input) || location_under_root(input, &real_dir))
+            .cloned()
+            .or_else(|| {
+                let batch = req.ctx.templated.as_deref()?;
+                ancestor_in(&dir, &batch.input_ids).or_else(|| {
+                    batch
+                        .locations
+                        .range(real_dir.clone()..)
+                        .next()
+                        .filter(|held| held.starts_with(&real_dir))
+                        .cloned()
+                })
+            });
+        if let Some(input) = overlap {
+            return Err(invalid_arg(format!(
+                "output_template resolves to {}, which overlaps the input {}",
+                dir.display(),
+                input.display()
+            )));
+        }
+        check_templated_set(&req, &[], [dir.as_path()])?;
+        Ok(dir)
+    })
+    .await?
+}
+
+/// With `output_template` set, stages `input` and names the output folder
+/// from the staged member. The staged input comes back so the run reads it
+/// without extracting the archive again.
+pub(crate) async fn staged_template_dir(
+    req: &RunRequest,
+    input: &Path,
+    operation: &str,
+    cancel: &CancelToken,
+) -> Result<Option<(PathBuf, Option<ResolvedInput>)>> {
+    let Some(template) = output_template(req)? else {
+        return Ok(None);
+    };
+    let resolved = stage_input(input, operation, cancel).await?;
+    let dir = template_output_dir(req, template, input, staged_path(&resolved, input)).await?;
+    Ok(Some((dir, resolved)))
+}
+
+/// Template tokens for one Switch title of a split or rebuild, as if
+/// `source` held only `full` and its related titles; without `full`, the
+/// `source` basename stands in.
+pub(crate) fn nx_title_tokens(
+    full: Option<crate::nintendo::nx::info::NxFullInfo>,
+    source: &Path,
+    ext: &str,
+) -> crate::util::TemplateTokens {
+    let info = full.map(|full| {
+        crate::info::InfoResult::Nx(crate::nintendo::nx::info::NxInfo {
+            full: Some(full),
+            ..Default::default()
+        })
+    });
+    crate::util::TemplateTokens::new(info.as_ref(), source, ext)
+}
+
+/// What a templated recursive run shares with its children, so a templated
+/// name never replaces a walked input or another child's output.
+pub(crate) struct TemplatedBatch {
+    /// Identities of the walked folders, which no templated path may enter.
+    folder_ids: HashSet<FileIdentity>,
+    /// Identities of every walked input.
+    input_ids: HashSet<FileIdentity>,
+    /// Where every walked input sits and what it resolves to, so a
+    /// templated folder holding one is found.
+    locations: BTreeSet<PathBuf>,
+    /// The names earlier children took, each with the input that took it;
+    /// only kept when the policy writes over existing outputs.
+    claimed: Option<std::sync::Mutex<HashMap<String, PathBuf>>>,
+}
+
+/// Whether `policy` writes over an existing output.
+fn overwrites(policy: Result<ConflictPolicy>) -> bool {
+    matches!(
+        policy,
+        Ok(ConflictPolicy::Overwrite | ConflictPolicy::OverwriteInvalid)
+    )
+}
+
+/// The existing folder at or above `path`'s real layout, `path` included,
+/// whose identity is one of `ids`.
+fn ancestor_in(path: &Path, ids: &HashSet<FileIdentity>) -> Option<PathBuf> {
+    if ids.is_empty() {
+        return None;
+    }
+    real_layout(path)
+        .ancestors()
+        .find(|dir| FileIdentity::probe(dir).is_ok_and(|id| ids.contains(&id)))
+        .map(Path::to_path_buf)
+}
+
+/// A comparable spelling of a target that may not exist yet: its real
+/// layout, NFC-normalized and case-folded, as a case-insensitive volume
+/// maps such spellings to one file.
+fn output_key(path: &Path) -> String {
+    use unicode_normalization::UnicodeNormalization;
+    real_layout(path)
+        .to_string_lossy()
+        .nfc()
+        .collect::<String>()
+        .to_lowercase()
+}
+
+/// Refuses templated `paths` that would replace an input or one another.
+/// Always: a path at or under a folder input (`inputs`, or one a templated
+/// recursive run walked), and two paths naming one file. When the policy
+/// writes over existing outputs, also a path that is one of `inputs`, a
+/// walked input other than the request's own (its op guards that one), or
+/// a name an earlier child of the run took; other policies leave those to
+/// the normal conflict handling. The names this request takes are then
+/// claimed for the run. Existing files compare by identity, so links and
+/// aliased spellings count, and names by [`output_key`].
+pub(crate) fn check_templated_set<'a>(
+    req: &RunRequest,
+    inputs: &[PathBuf],
+    paths: impl IntoIterator<Item = &'a Path>,
+) -> Result<()> {
+    let batch = req.ctx.templated.as_deref();
+    let overwrite = overwrites(conflict_policy(req));
+    let ids = |dirs_only: bool| -> HashSet<FileIdentity> {
+        inputs
+            .iter()
+            .filter(|input| !dirs_only || input.is_dir())
+            .filter_map(|input| FileIdentity::probe(input).ok())
+            .collect()
+    };
+    let (folder_ids, input_ids) = (ids(true), ids(false));
+    let own = req
+        .input
+        .as_deref()
+        .and_then(|input| FileIdentity::probe(input).ok());
+    let mut claimed = batch
+        .and_then(|batch| batch.claimed.as_ref())
+        .map(|claimed| {
+            claimed
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        });
+    let mut seen_ids = HashSet::new();
+    let mut seen_keys = HashSet::new();
+    for path in paths {
+        if let Some(folder) = ancestor_in(path, &folder_ids)
+            .or_else(|| batch.and_then(|batch| ancestor_in(path, &batch.folder_ids)))
+        {
+            return Err(invalid_arg(format!(
+                "output_template resolves to {}, inside the input folder {}; writing there could replace the input",
+                path.display(),
+                folder.display()
+            )));
+        }
+        let id = FileIdentity::probe(path).ok();
+        if overwrite
+            && id.as_ref().is_some_and(|id| {
+                input_ids.contains(id)
+                    || (own.as_ref() != Some(id)
+                        && batch.is_some_and(|batch| batch.input_ids.contains(id)))
+            })
+        {
+            return Err(invalid_arg(format!(
+                "output_template resolves to the input {}; overwriting it would replace that input",
+                path.display()
+            )));
+        }
+        let key = output_key(path);
+        if let Some(owner) = claimed
+            .as_ref()
+            .and_then(|claimed| claimed.get(&key))
+            .filter(|owner| Some(owner.as_path()) != req.input.as_deref())
+        {
+            return Err(invalid_arg(format!(
+                "output_template resolves to {}, which {} of this run already writes",
+                path.display(),
+                owner.display()
+            )));
+        }
+        if id.is_some_and(|id| !seen_ids.insert(id)) || !seen_keys.insert(key) {
+            return Err(invalid_arg(format!(
+                "output_template resolves two titles to {}",
+                path.display()
+            )));
+        }
+    }
+    if let Some(claimed) = &mut claimed {
+        let owner = req.input.clone().unwrap_or_default();
+        for key in seen_keys {
+            claimed.entry(key).or_insert_with(|| owner.clone());
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn opt_chd_codecs(req: &RunRequest) -> Result<Option<Vec<ChdCodec>>> {
@@ -8123,19 +8462,23 @@ mod tests {
         let data = serde_json::to_value(res.data.unwrap()).unwrap();
         assert_eq!(data["output"].as_str(), Some("out/game_split"));
 
-        // A single file with an output template stays rejected, as in a
-        // recursive folder run.
+        // A template names each title's file, so the batch names no split
+        // folder; without keys the dry run plans the template base.
         let req = json!({
             "operation": "nx.split",
             "input": nsp,
+            "dry_run": true,
             "options": {
                 "recursive": true,
-                "output_template": "{stem}/split-{num}"
+                "output_template": "{titleId}.{ext}",
+                "keys": dir.path().join("missing.keys")
             }
         });
         let res = run_json(&req.to_string(), CancelToken::new()).await;
-        assert!(!res.ok, "{res:?}");
-        assert_eq!(res.status, RunStatus::InvalidArgument.as_i32(), "{res:?}");
+        assert!(res.ok, "{res:?}");
+        let data = serde_json::to_value(res.data.unwrap()).unwrap();
+        assert_eq!(data["plans"][0]["output"].as_str(), dir.path().to_str());
+        assert!(data["plans"][0]["missing_keys"].is_string(), "{data}");
 
         // An explicit output wins over the derived name.
         let req = json!({
@@ -8435,8 +8778,8 @@ mod tests {
         assert!(
             row.error
                 .as_deref()
-                .is_some_and(|error| error.starts_with("source kept: ")
-                    && error.contains("is the only copy of")),
+                .is_some_and(|error| error.starts_with("output_template resolves to ")
+                    && error.contains("A.iso of this run already writes")),
             "{row:?}"
         );
         let restore = json!({

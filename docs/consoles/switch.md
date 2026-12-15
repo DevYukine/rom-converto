@@ -96,6 +96,15 @@ Merge takes three kinds of input:
 | One game folder | `nx merge <GAME_FOLDER>` treats every NSP/XCI (or archive holding one) anywhere under the folder as an input. A folder with none is an error |
 | Base folder with `-R` | `nx merge -R <BASE_DIR>` writes one output per immediate subfolder that holds at least one NSP/XCI (or archive holding one) |
 
+To name the output after the game, pass `--output-template`. `{title}` is the base game's name, `{baseTitleId}` its ID, `{latestVersion}` the newest update, and `{contentCounts}` the merged counts (games, updates, DLC):
+
+```sh
+# Name each merged XCI like: Vampire Survivors [010089A0197E4000] [v1900544] (1G+1U+8D).xci
+rom-converto nx merge -R ./games --format xci --output-dir ./merged --output-template "{title} [{baseTitleId}] [v{latestVersion}] ({contentCounts}).{ext}"
+```
+
+See [Merge and split rules](#merge-and-split-rules) for the token rules.
+
 ### Split a merged NSP or XCI
 
 `nx split` writes one NSP per title from an NSP or XCI, or from every one under a directory. It cannot restore versions or files that a merge discarded.
@@ -236,7 +245,7 @@ Under Tools, **Merge Switch NSP/XCI** has an **Input** choice.
 | Files (default) | Stage files. All of them make one job |
 | Game folders | Drop or browse a base folder. Each game subfolder is its own job |
 
-In Files mode, the output defaults to `<first stem> (Merged).nsp` or `.xci`. Set **Output format** to NSP (default) or XCI. The page supports `prod.keys`, output directory and filename, conflicts, and a dry run. See [Merge and split rules](#merge-and-split-rules).
+In Files mode, the output defaults to `<first stem> (Merged).nsp` or `.xci`. Set **Output format** to NSP (default) or XCI. The page supports `prod.keys`, output directory and filename, a Template row, conflicts, and a dry run. See [Merge and split rules](#merge-and-split-rules).
 
 The page always shows a signature warning, for both output formats. The merge is for emulator use.
 
@@ -246,7 +255,7 @@ The page always shows a signature warning, for both output formats. The merge is
 In Game folders mode:
 
 - Each subfolder that holds an NSP/XCI (or an archive holding one) is staged as its own item. It runs as its own queue job with its own result.
-- The output is `<folder> (Merged).nsp` or `.xci`, beside the game folders or in the chosen Output directory. The File row does not apply.
+- The output is `<folder> (Merged).nsp` or `.xci`, beside the game folders or in the chosen Output directory. The File row does not apply. With a Template, the template names each output instead.
 - Choosing Game folders sets On conflict to Skip, so a rerun passes over games already merged.
 - Switching modes clears the staged items.
 - The page shows the per-game command (`rom-converto nx merge <game folder> ...`). The CLI differs: `nx merge -R <base folder>` runs the whole base folder as one command.
@@ -327,6 +336,13 @@ Merge rules:
 
 Split names its output from the input stem, title ID, version, and an update/DLC marker where applicable.
 
+Template rules:
+
+- `nx merge`: the tokens describe the merged result. `{title}` is the base game's name from its control data, and falls back to the folder or first file name. `{baseTitleId}` is the base game ID, `{latestVersion}` the newest update, and `{contentCounts}` the merged counts. Without `--output-template` the name stays `<name> (Merged).<ext>`.
+- Dry run and `--on-conflict skip` see the templated name.
+- `nx split` and `nx rebuild`: the template names each title's file from that title's metadata: `{titleId}`, `{version}`, `{contentType}`, `{baseTitleId}`, and `{title}` from the base game. `{contentCounts}` and `{latestVersion}` describe that one file, for example `1U`. A `/` makes subfolders. Two titles that resolve to the same name, or a name equal to the input, fail. Without a template both keep their default names.
+- With `-R`, use a template with a unique token such as `{titleId}`. See [Batch runs](../cli.md#batch-runs).
+
 #### XCI output
 
 `--format xci` accepts NSP and XCI inputs.
@@ -354,6 +370,7 @@ Split names its output from the input stem, title ID, version, and an update/DLC
 - Merge of a game folder: `<folder> (Merged).nsp` or `.xci`, beside the folder.
 - Merge with `-R`: `<folder> (Merged).nsp` or `.xci` for each game, in `BASE_DIR` beside the game folders, or in `--output-dir`.
 - Split: a `<stem>_split` directory beside the input.
+- `--output-template` replaces these names. See the template rules above.
 - The configured `[nx].output_dir`, including presets, overrides these directories. An explicit `-o` (merge) or `--output-dir` (merge, split) takes precedence.
 
 #### Split rules
@@ -511,7 +528,8 @@ rom-converto nx <SUBCOMMAND> <INPUT>
 | `--mode <MODE>` | `compress` | `solid` (one zstd frame per NCA, default for NSP) or `block` (default for XCI) |
 | `--block-size-exp <EXP>` | `compress` | Block size is `1 << exp` bytes. Range 14..=32, default 20 (1 MiB) |
 | `--output-dir <DIR>` | `compress`, `decompress`, `decrypt`, `decrypt-firmware`, `merge`, `split`, `extract`, `unpack`, `rebuild` | Choose the output folder. See the `--output-dir` notes below |
-| `--output-template <TEMPLATE>` | `compress`, `decompress`, `decrypt` | See [Output-path templates](../cli.md#output-path-templates) |
+| `--output-dir <DIR>` | `pack` | Folder the template result goes in. Requires `--output-template`. Conflicts with an explicit output. Defaults to the current directory. |
+| `--output-template <TEMPLATE>` | `compress`, `decompress`, `decrypt`, `decrypt-firmware`, `pack`, `merge`, `extract`, `split`, `unpack`, `rebuild` | See [Output-path templates](../cli.md#output-path-templates) and [Merge and split rules](#merge-and-split-rules). Conflicts with an explicit output. On `extract` and `unpack` it names the folder and `--output-dir` is its parent |
 | `--romfs`, `--exefs` | `extract` | Extract only the RomFS or only the ExeFS. With neither flag, or both, extract both |
 | `--format <nsp\|xci>` | `merge` | Default NSP. XCI output accepts NSP and XCI inputs. See [Merge and split rules](#merge-and-split-rules) |
 | `--on-conflict <POLICY>`, `-f, --force` | `compress`, `decompress`, `decrypt`, `decrypt-firmware`, `merge`, `split`, `extract`, `pack`, `unpack`, `rebuild` | See [Conflict policy](../cli.md#conflict-policy). Default `error`. `compress`, `decompress`, `decrypt`, and `decrypt-firmware` take the config's `on_conflict` first |
@@ -525,7 +543,7 @@ rom-converto nx <SUBCOMMAND> <INPUT>
 
 - A valid `prod.keys` is required and is never modified. Merge and split accept only uncompressed NSP/XCI inputs, so decompress NSZ/XCZ first.
 - `--output-dir` on `merge` conflicts with `-o`. On `decrypt-firmware` it conflicts with any output path.
-- For one `unpack` input, `--output-dir` is the dump folder itself, so `-f` replaces it. The exception is a folder that holds a `.nup`, `.nx`, or archive (zip, 7z, tar, tgz, gz, rar) outside its `exefs/`, `romfs/`, and `program<N>/` trees, which is refused. With `-R`, each input gets `<name>/` under it.
+- For one `unpack` input, `--output-dir` is the dump folder itself, so `-f` replaces it. The exception is a folder that holds a `.nup`, `.nx`, or archive (zip, 7z, tar, tgz, gz, rar) outside its `exefs/`, `romfs/`, and `program<N>/` trees, which is refused. With `-R`, each input gets `<name>/` under it. With `--output-template`, `--output-dir` is the parent folder instead.
 - `unpack` defaults to `<input stem>/` next to the input. `rebuild` defaults to the input's folder.
 - `--on-conflict` and `-f` conflict with each other. `-f` means overwrite.
 
@@ -549,7 +567,9 @@ rom-converto nx2 <SUBCOMMAND> <INPUT>
 | `--format <nup\|nx>` | `pack` | Choose the archive to write. Required |
 | `-o, --output <FILE>` | `pack` | Set the output path. Default: `<name>.<format>` next to the input |
 | `-l, --level <LEVEL>` | `pack` | Set the zstd level 1..=22. Default 3 |
+| `--output-dir <DIR>` | `pack` | Folder the template result goes in. Requires `--output-template`. Conflicts with an explicit output. Defaults to the current directory. |
 | `--output-dir <DIR>` | `unpack` | Choose the folder to write the dump into. With `-R`, each input gets `<name>/` under it. Default: `<input stem>/` next to the input |
+| `--output-template <TEMPLATE>` | `pack`, `unpack` | See [Output-path templates](../cli.md#output-path-templates). Conflicts with an explicit output. On `unpack` it names the folder, and `--output-dir` is its parent. See [Template conflict rules](../cli.md#template-conflict-rules). |
 | `--on-conflict <POLICY>`, `-f, --force` | `pack`, `unpack` | See [Conflict policy](../cli.md#conflict-policy). Default `error`. `-f` means overwrite |
 | `-R, --recursive` | `unpack`, `verify` | Process every `.nup` and `.nx` under a directory |
 | `--max-depth <N>` | `unpack`, `verify` | Limit directory depth under `--recursive` |

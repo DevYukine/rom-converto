@@ -8,4 +8,5 @@ export const useRvlCdnToWadStore = makeOpStore("rvl-cdn-to-wad", () => ({
   recursive: false,
   onConflict: useUiStore().defaultOnConflict,
   skipSpaceCheck: false,
+  outputTemplate: "",
 }));

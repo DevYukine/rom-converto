@@ -6,6 +6,7 @@ export const usePspExtractStore = makeOpStore("psp-extract", () => ({
   outputDir: "",
   onConflict: useUiStore().defaultOnConflict,
   skipSpaceCheck: false,
+  outputTemplate: "",
   recursive: true,
   maxDepth: null as number | null,
 }));

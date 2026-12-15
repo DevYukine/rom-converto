@@ -8,4 +8,5 @@ export const useNx2PackStore = makeOpStore("nx2-pack", () => ({
   level: 3,
   onConflict: useUiStore().defaultOnConflict,
   skipSpaceCheck: false,
+  outputTemplate: "",
 }));

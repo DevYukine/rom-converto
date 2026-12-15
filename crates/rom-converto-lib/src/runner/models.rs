@@ -671,6 +671,9 @@ pub struct RunContext {
     /// checked first. Organize sets it; the standalone command searches the
     /// folder as before.
     pub(crate) cdn_title_folder: bool,
+    /// The walked inputs and taken names a templated recursive run shares
+    /// with its children, so no templated name replaces either.
+    pub(crate) templated: Option<std::sync::Arc<super::ops::TemplatedBatch>>,
 }
 
 impl std::fmt::Debug for RunContext {
@@ -685,6 +688,7 @@ impl std::fmt::Debug for RunContext {
             .field("ps3_key_file", &self.ps3_key_file)
             .field("key_notes", &self.key_notes)
             .field("cdn_title_folder", &self.cdn_title_folder)
+            .field("templated", &self.templated.is_some())
             .finish()
     }
 }

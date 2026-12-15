@@ -11,6 +11,8 @@ import {
 	runArgs,
 	runnerDerivedOutput,
 	templateIsActive,
+	templateRow,
+	withTemplate,
 	type OpDef,
 	type OutputRow,
 } from "./types";
@@ -47,15 +49,7 @@ function outputRows(): OutputRow[] {
 			set: (s, v) => { s.outputDir = v; },
 			tooltip: "Where extracted files are written. Leave empty to write each output next to its source file.",
 		},
-		{
-			kind: "template",
-			label: "Template",
-			display: (s) => s.outputTemplate || "",
-			placeholder: "None",
-			set: (s, v) => { s.outputTemplate = v; },
-			tooltip:
-				"Optional filename pattern built from tokens like {title}, {titleId}, {region}, {console}, {serial}, {version}, {displayVersion}, {contentType}, {baseTitleId}, {disc}, {contentId}, {ext}, and {basename}. Values come from the file's extracted metadata; a token that can't be resolved falls back to the input's plain filename. Combined with the output directory above.",
-		},
+		templateRow(),
 	];
 }
 
@@ -380,14 +374,14 @@ const xbox: OpDef = {
 	actionNote: "Extraction never overwrites the source image.",
 	deriveOutput: deriveExtractDir,
 	buildArgs: (store, item, taskId) =>
-		runArgs(
+		withTemplate(store, runArgs(
 			"xbox.extract",
 			item.path,
 			withOutputDir(deriveExtractDir(item.path), store.outputDir || ""),
 			{ on_conflict: directoryConflict(store.onConflict), skip_space_check: store.skipSpaceCheck },
 			false,
 			taskId,
-		),
+		)),
 	chips: () => "",
 };
 
@@ -410,14 +404,14 @@ const xenon: OpDef = {
 	actionNote: "Extraction never overwrites the source archive.",
 	deriveOutput: deriveExtractDir,
 	buildArgs: (store, item, taskId) =>
-		runArgs(
+		withTemplate(store, runArgs(
 			"xenon.extract",
 			item.path,
 			withOutputDir(deriveExtractDir(item.path), store.outputDir || ""),
 			{ on_conflict: directoryConflict(store.onConflict), skip_space_check: store.skipSpaceCheck },
 			false,
 			taskId,
-		),
+		)),
 	chips: () => "",
 };
 
@@ -441,14 +435,14 @@ const psp: OpDef = {
 	actionNote: "Extraction never overwrites the source file.",
 	deriveOutput: deriveExtractDir,
 	buildArgs: (store, item, taskId) =>
-		runArgs(
+		withTemplate(store, runArgs(
 			"psp.extract",
 			item.path,
 			withOutputDir(deriveExtractDir(item.path), store.outputDir || ""),
 			{ on_conflict: directoryConflict(store.onConflict), skip_space_check: store.skipSpaceCheck },
 			false,
 			taskId,
-		),
+		)),
 	chips: () => "",
 };
 
@@ -471,14 +465,14 @@ const vita: OpDef = {
 	actionNote: "Extraction never overwrites the source file.",
 	deriveOutput: deriveExtractDir,
 	buildArgs: (store, item, taskId) =>
-		runArgs(
+		withTemplate(store, runArgs(
 			"vita.extract",
 			item.path,
 			withOutputDir(deriveExtractDir(item.path), store.outputDir || ""),
 			{ on_conflict: directoryConflict(store.onConflict), skip_space_check: store.skipSpaceCheck },
 			false,
 			taskId,
-		),
+		)),
 	chips: () => "",
 };
 

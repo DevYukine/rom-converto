@@ -59,6 +59,9 @@ pub struct MigrateDiscCommand {
     )]
     pub output_flag: Option<PathBuf>,
 
+    #[command(flatten)]
+    pub out: OutputArgs,
+
     /// Zstandard compression level (signed, negative levels allowed).
     /// Defaults to 22 (archive quality)
     #[arg(
@@ -210,6 +213,12 @@ pub struct CdnToWadCommand {
     /// Write output into this directory using the derived filename. Created if missing. Works with --recursive
     #[arg(long = "output-dir", value_name = "DIR", conflicts_with_all = ["output", "output_flag"])]
     pub output_dir: Option<PathBuf>,
+
+    #[arg(
+        long = "output-template", value_name = "TEMPLATE", conflicts_with_all = ["output", "output_flag"],
+        help = output_template_help!(joined)
+    )]
+    pub output_template: Option<String>,
 
     /// Clean up after conversion by removing the original CDN files. A folder or archive is removed only when it holds nothing but the title; a multi-volume rar set is always kept
     #[arg(long, short = 'C', default_value = "false")]
@@ -369,7 +378,7 @@ pub async fn run(command: RvlCommands, ctx: DispatchCtx<'_>) -> Result<()> {
             let mut options = RunOptions::from(batch::Common {
                 recursive: cmd.recursive,
                 output_dir: cmd.output_dir,
-                output_template: None,
+                output_template: cmd.output_template,
                 max_depth: None,
                 report: None,
                 policy: resolve_policy(
@@ -483,8 +492,8 @@ pub async fn run(command: RvlCommands, ctx: DispatchCtx<'_>) -> Result<()> {
             require_input(&cmd.input, cmd.recursive)?;
             let mut options = RunOptions::from(batch::Common {
                 recursive: cmd.recursive,
-                output_dir: None,
-                output_template: None,
+                output_dir: cmd.out.output_dir,
+                output_template: cmd.out.output_template,
                 max_depth: None,
                 report: None,
                 policy: resolve_policy(

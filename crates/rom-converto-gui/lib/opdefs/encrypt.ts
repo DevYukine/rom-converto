@@ -1,4 +1,4 @@
-import { commonOptions, recursiveFields, runArgs, runnerDerivedOutput, type OpDef } from "./types";
+import { commonOptions, recursiveFields, runArgs, runnerDerivedOutput, templateRow, type OpDef } from "./types";
 import { useCtrEncryptStore } from "~/stores/ctr-encrypt";
 import { useNtrEncryptStore } from "~/stores/ntr-encrypt";
 import { deriveEncryptedPath, hasArchiveExt } from "~/composables/useDerivedPath";
@@ -39,6 +39,7 @@ const ctr: OpDef = {
 			set: (s, v) => { s.outputDir = v; },
 			tooltip: "Where the encrypted file is written. Leave empty to write it next to the source file.",
 		},
+		templateRow(),
 		{
 			kind: "text",
 			label: "Filename",
@@ -90,6 +91,7 @@ const ntr: OpDef = {
 			set: (s, v) => { s.outputDir = v; },
 			tooltip: "Where the encrypted file is written. Leave empty to write it next to the source file.",
 		},
+		templateRow(),
 		{
 			kind: "text",
 			label: "Filename",

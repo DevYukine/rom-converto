@@ -290,6 +290,10 @@ mod tests {
     #[cfg(feature = "embedded-keys")]
     mod rvl_cdn_to_wad;
 
+    mod output_templates;
+
+    mod template_guards;
+
     #[test]
     fn status_codes_are_stable() {
         assert_eq!(RunStatus::Ok.as_i32(), 0);

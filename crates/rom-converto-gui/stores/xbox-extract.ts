@@ -6,6 +6,7 @@ export const useXboxExtractStore = makeOpStore("xbox-extract", () => ({
   outputDir: "",
   onConflict: useUiStore().defaultOnConflict,
   skipSpaceCheck: false,
+  outputTemplate: "",
   recursive: true,
   maxDepth: null as number | null,
 }));
