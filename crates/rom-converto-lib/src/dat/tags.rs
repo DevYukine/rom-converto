@@ -38,6 +38,9 @@ pub struct GameTags {
     pub disc: Option<u32>,
     /// Whether the name carries the classic `[!]` verified-dump marker.
     pub verified: bool,
+    /// Whether the name marks an update or DLC (`(Update)`, `(Patch)`,
+    /// `(DLC)`, `(Addon)`). `(Embedded Update)` is a full game.
+    pub addon: bool,
 }
 
 /// Kind of release a name belongs to; drives the `{type}` template token.
@@ -87,6 +90,7 @@ impl GameTags {
         let mut tags = GameTags {
             kinds: detect_kinds(&lower),
             verified: lower.contains("[!]"),
+            addon: ADDON_RE.is_match(name),
             ..GameTags::default()
         };
         for group in PAREN_GROUP_RE.find_iter(name) {
@@ -321,6 +325,9 @@ static VERSION_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)^(?:v|version\s+)(\d+(?:\.\d+)*)$").expect("valid regex"));
 static DISC_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)^(?:disc|disk|cd)\s+(\d+)(?:\s+of\s+\d+)?$").expect("valid regex")
+});
+static ADDON_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\((?:title )?(?:update|patch|dlc|addon)\b[^)]*\)").expect("valid regex")
 });
 static DEMO_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
@@ -610,6 +617,28 @@ mod tests {
         assert_eq!(GameTags::parse("Game (Disk 4)").disc, Some(4));
         assert_eq!(GameTags::parse("Game (CD 2)").disc, Some(2));
         assert_eq!(GameTags::parse("Game (Side B)").disc, None);
+    }
+
+    #[test]
+    fn update_and_dlc_names_are_addons() {
+        for name in [
+            "Game (USA) (v2.1.0, v2080) (Update)",
+            "Game (USA) (Update 1.2)",
+            "Game (World) (Title Update)",
+            "Game (Asia) (v1.11) (Patch)",
+            "Game (Europe) (DLC)",
+            "Game (World) (Addon)",
+        ] {
+            assert!(GameTags::parse(name).addon, "{name}");
+        }
+        for name in [
+            "Game (USA)",
+            "Game (USA) (v4.1, v7280) (Embedded Update)",
+            "Patch (USA)",
+            "Game (Patched 2)",
+        ] {
+            assert!(!GameTags::parse(name).addon, "{name}");
+        }
     }
 
     #[test]

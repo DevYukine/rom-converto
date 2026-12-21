@@ -400,7 +400,11 @@ Kinds are `bios`, `device`, `unlicensed`, `debug`, `demo`, `beta`, `sample`, `pr
 
 ### One release per game
 
-`--single` keeps one release per parent/clone group. Grouping needs `--dat`. The Playmatch match supplies the parent/clone link, and games without one are grouped by normalized title and platform.
+`--single` keeps one release per parent/clone group. Grouping needs `--dat`, because the Playmatch match supplies the parent/clone link. Games without a link are handled like this:
+
+- They are grouped by platform and by title without its tags, so `Game (USA)` and `Game (Europe)` count as one game. Each disc of a set is kept.
+- They stay out of a parent/clone group with the same title. A parent only counts as linked when the input also holds one of its clones.
+- Updates and DLC without a link are not grouped. They stay even when another region of their game is kept. With `--bundle`, 3DS updates and DLC that can be bundled [follow their base game](#3ds-bundles).
 
 Without `--dat`, these are rejected:
 
@@ -412,6 +416,8 @@ The explicit no-op forms (`--prefer-verified=false`, `--prefer-revision any`, `-
 `--prefer-filename-regex` also works without `--dat`. It breaks ties between inputs for the same game or the same output path (after the already-placed and format preferences), not group winners.
 
 The `--prefer-*` flags pick the winner inside a group, applied in this priority order: `--prefer-game-regex`, `--prefer-verified`, `--prefer-good`, `--prefer-language`, `--prefer-region`, `--prefer-revision`, `--prefer-retail`, `--prefer-parent`. Languages and regions are priority lists: the earliest listed code wins.
+
+When no preference decides, a retail release wins over a demo or beta, then the input scanned first wins. A preference can still pick the demo: `--prefer-region USA` takes a USA demo over a European full game. Add `--only-retail` to leave demos and betas out.
 
 | Flag | Description |
 |---|---|

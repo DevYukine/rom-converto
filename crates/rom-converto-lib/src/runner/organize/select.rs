@@ -296,26 +296,11 @@ pub(super) fn apply_single(
         return;
     }
     // Ids referenced as a parent: every game carrying one belongs to that
-    // parent's bucket rather than the title fallback.
+    // parent's bucket rather than the title fallback. Filtered plans count
+    // too: dropping every clone must not turn their parent into a title twin.
     let parents: HashSet<String> = plans
         .iter()
-        .filter(|plan| matches!(plan.decision, Decision::Keep))
         .filter_map(|plan| plan.game.as_ref().and_then(|game| game.parent_id.clone()))
-        .collect();
-    // Parent/clone inference is all-or-nothing per platform: the title
-    // fallback applies only when no game on the platform carries a parent.
-    // Filters run before apply_single and only set Decision::Skip; the
-    // GameRef survives on skipped plans, so this checks every plan
-    // carrying a GameRef rather than only the surviving Keep plans;
-    // dropping all clones must not flip a platform into title fallback.
-    let pc_platforms: HashSet<Option<String>> = plans
-        .iter()
-        .filter_map(|plan| {
-            plan.game
-                .as_ref()
-                .filter(|game| game.parent_id.is_some())
-                .map(|game| game.platform.clone())
-        })
         .collect();
     let mut buckets: HashMap<BucketKey, Vec<usize>> = HashMap::new();
     let mut followers = Vec::new();
@@ -330,9 +315,8 @@ pub(super) fn apply_single(
             followers.push(index);
             continue;
         }
-        let title_fallback = !pc_platforms.contains(&game.platform);
         buckets
-            .entry(bucket_key(game, &parents, title_fallback))
+            .entry(bucket_key(game, &parents))
             .or_default()
             .push(index);
     }
@@ -372,15 +356,16 @@ pub(super) fn apply_single(
 
 /// Best-release bucket: a DAT parent and its clones share one family bucket keyed
 /// by the parent's id; games without P/C information fall back to the
-/// normalized title plus platform only when no game
-/// on their platform carries a parent, otherwise they keep their own family
-/// bucket; disc number splits multi-disc sets into one bucket each.
+/// normalized title plus platform, except updates and DLC, which share their
+/// game's title and keep a bucket of their own; disc number splits multi-disc
+/// sets into one bucket each.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum BucketKey {
-    /// A DAT parent/clone family, keyed by the parent's game id.
+    /// A DAT parent/clone family, keyed by the parent's game id, or a lone
+    /// update or DLC, keyed by its own.
     Family { key: String, disc: Option<u32> },
-    /// A game on a platform without P/C information, keyed by normalized
-    /// title plus platform.
+    /// A game without P/C information, keyed by normalized title plus
+    /// platform.
     Title {
         title: String,
         platform: Option<String>,
@@ -388,32 +373,27 @@ enum BucketKey {
     },
 }
 
-fn bucket_key(game: &GameRef, parents: &HashSet<String>, title_fallback: bool) -> BucketKey {
+fn bucket_key(game: &GameRef, parents: &HashSet<String>) -> BucketKey {
     match &game.parent_id {
         Some(parent_id) => BucketKey::Family {
             key: parent_id.clone(),
             disc: game.tags.disc,
         },
-        None if parents.contains(&game.id) => BucketKey::Family {
+        None if parents.contains(&game.id) || game.tags.addon => BucketKey::Family {
             key: game.id.clone(),
             disc: game.tags.disc,
         },
-        None if title_fallback => BucketKey::Title {
+        None => BucketKey::Title {
             title: GameTags::normalized_title(&game.name),
             platform: game.platform.clone(),
-            disc: game.tags.disc,
-        },
-        // The platform carries P/C information, so an unreferenced game is
-        // its own family rather than a title twin of the parent.
-        None => BucketKey::Family {
-            key: game.id.clone(),
             disc: game.tags.disc,
         },
     }
 }
 
 /// The best-release preference chain in priority order; `Less` means `a`
-/// wins. Inactive preferences and ties fall through; the caller keeps the
+/// wins. Inactive preferences and ties fall through to retail over non-retail,
+/// so input order never picks a demo over its full game; the caller keeps the
 /// earlier plan on a full tie.
 fn single_prefer(a: &GameRef, b: &GameRef, preferences: &Preferences) -> Ordering {
     if !preferences.game_regex.is_empty() {
@@ -471,7 +451,7 @@ fn single_prefer(a: &GameRef, b: &GameRef, preferences: &Preferences) -> Orderin
             return order;
         }
     }
-    Ordering::Equal
+    a.tags.is_retail().cmp(&b.tags.is_retail()).reverse()
 }
 
 /// Position of the highest-priority code a game carries in the preference
@@ -1167,11 +1147,104 @@ mod tests {
         assert_eq!(plans[1].decision, Decision::Keep);
     }
 
-    /// The Title fallback is all-or-nothing per platform: once a platform
-    /// carries parent/clone information, cloneless games keep their own
-    /// family bucket instead of collapsing by title.
+    /// Games without a parent/clone link group by title even when other games
+    /// on their platform carry one.
     #[test]
-    fn single_keeps_cloneless_games_separate_on_pc_platforms() {
+    fn single_groups_unlinked_games_by_title_beside_linked_ones() {
+        let mut preferences = prefs();
+        preferences.regions = vec!["USA".to_string(), "EUR".to_string(), "JPN".to_string()];
+        let mut plans = vec![
+            plan(
+                0,
+                "Game (Europe).zip",
+                Some(game("g-eur", None, "Game (Europe) (eShop)")),
+                Action::Copy,
+            ),
+            plan(
+                1,
+                "Game (Japan).zip",
+                Some(game("g-jpn", None, "Game (Japan) (eShop)")),
+                Action::Copy,
+            ),
+            plan(
+                2,
+                "Game (USA).zip",
+                Some(game("g-usa", None, "Game (USA) (eShop)")),
+                Action::Copy,
+            ),
+            plan(
+                3,
+                "Other Game (USA).zip",
+                Some(game("clone1", Some("p1"), "Other Game (USA)")),
+                Action::Copy,
+            ),
+        ];
+        apply_single(&mut plans, &preferences, &|_| None);
+        let duplicate = Decision::Skip("duplicate of Game (USA).zip".to_string());
+        assert_eq!(
+            decisions(&plans),
+            [&duplicate, &duplicate, &Decision::Keep, &Decision::Keep]
+        );
+    }
+
+    /// An unlinked update or DLC shares its game's title but is no release of
+    /// it, so it neither replaces the game nor is dropped for it.
+    #[test]
+    fn single_keeps_unlinked_updates_and_dlc_beside_their_game() {
+        let mut plans = vec![
+            plan(
+                0,
+                "Game (USA) (DLC).zip",
+                Some(game("dlc", None, "Game (USA) (DLC)")),
+                Action::Copy,
+            ),
+            plan(
+                1,
+                "Game (USA) (Update).zip",
+                Some(game("update", None, "Game (USA) (v1.1) (Update)")),
+                Action::Copy,
+            ),
+            plan(
+                2,
+                "Game (USA).zip",
+                Some(game("base", None, "Game (USA)")),
+                Action::Copy,
+            ),
+        ];
+        apply_single(&mut plans, &prefs(), &|_| None);
+        assert_eq!(decisions(&plans), [&Decision::Keep; 3]);
+    }
+
+    /// With no preference to decide, the full game wins over its demo even
+    /// when the demo comes first.
+    #[test]
+    fn single_breaks_a_tie_for_the_full_game_over_its_demo() {
+        let mut plans = vec![
+            plan(
+                0,
+                "Game (Europe) (Demo).zip",
+                Some(game("demo", None, "Game (Europe) (Demo)")),
+                Action::Copy,
+            ),
+            plan(
+                1,
+                "Game (Europe).zip",
+                Some(game("base", None, "Game (Europe)")),
+                Action::Copy,
+            ),
+        ];
+        apply_single(&mut plans, &prefs(), &|_| None);
+        assert_eq!(
+            plans[0].decision,
+            Decision::Skip("duplicate of Game (Europe).zip".to_string())
+        );
+        assert_eq!(plans[1].decision, Decision::Keep);
+    }
+
+    /// An unlinked game never joins a parent/clone family by title: the DAT
+    /// may have left it out on purpose.
+    #[test]
+    fn single_keeps_unlinked_games_out_of_families() {
         let mut plans = vec![
             plan(
                 0,
@@ -1246,31 +1319,28 @@ mod tests {
         assert_eq!(kept, [0, 1]);
     }
 
-    /// Filters run before `apply_single` and only set `Decision::Skip`; the
-    /// `GameRef` survives on skipped plans. A platform's P/C presence must
-    /// come from every plan carrying a `GameRef`, not just the surviving
-    /// `Keep` plans, so dropping every clone (e.g. via a filter) must not
-    /// flip the platform into title fallback and collapse unrelated
-    /// cloneless games that merely share a normalized title.
+    /// Filters run before `apply_single`: a parent stays a family of its own
+    /// when a filter dropped every clone, instead of turning into a title twin
+    /// of an unlinked game.
     #[test]
-    fn single_pc_platform_survives_when_every_clone_is_filtered_out() {
+    fn single_keeps_a_parent_family_when_every_clone_is_filtered_out() {
         let mut plans = vec![
             plan(
                 0,
-                "Other Game (Europe).zip",
-                Some(game("clone1", Some("p1"), "Other Game (Europe)")),
+                "Game (Europe).zip",
+                Some(game("clone1", Some("p1"), "Game (Europe)")),
                 Action::Copy,
             ),
             plan(
                 1,
-                "Twin Game (USA).zip",
-                Some(game("twin-usa", None, "Twin Game (USA)")),
+                "Game (USA).zip",
+                Some(game("p1", None, "Game (USA)")),
                 Action::Copy,
             ),
             plan(
                 2,
-                "Twin Game (Europe).zip",
-                Some(game("twin-eur", None, "Twin Game (Europe)")),
+                "Game (Japan).zip",
+                Some(game("g-jpn", None, "Game (Japan)")),
                 Action::Copy,
             ),
         ];
