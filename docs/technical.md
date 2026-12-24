@@ -73,7 +73,7 @@ A conversion also skips an input that would write the same output as another one
 - Other policies keep or verify an existing output themselves.
 - Output names compare without regard to case, but not to Unicode normalization.
 - `--on-conflict rename` turns both checks off, since each input gets its own name.
-- An `--output-template` turns them off too, because the rendered paths are not known in advance. A collision between them follows `--on-conflict`.
+- With an `--output-template`, the [template conflict rules](cli.md#template-conflict-rules) replace both checks, because the rendered paths are not known in advance.
 
 ### Queued files in the app
 

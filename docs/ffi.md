@@ -277,7 +277,7 @@ With `on_conflict: "overwrite"`:
 - A same-extension writer whose destination input was never read is skipped too.
 - The check uses the mirrored path when `output_dir` is set.
 
-Other policies keep or verify an existing output themselves. `on_conflict: "rename"` turns both checks off, since each child gets its own output. An `output_template` does too. The rendered paths are not known in advance, so a collision between them follows `on_conflict`.
+Other policies keep or verify an existing output themselves. `on_conflict: "rename"` turns both checks off, since each child gets its own output. With an `output_template`, the [template conflict rules](cli.md#template-conflict-rules) replace both checks, because the rendered paths are not known in advance.
 
 #### Migrate runs
 
