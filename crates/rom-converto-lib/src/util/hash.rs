@@ -86,6 +86,7 @@ impl FileDigests {
 /// same byte chunks in a single pass. Each selected hasher is an
 /// `Option` so unrequested algorithms allocate no state and cost
 /// nothing in the update loop.
+#[derive(Clone)]
 pub struct MultiHasher {
     crc: Option<Crc32Digest>,
     sha1: Option<sha1::Sha1>,
@@ -313,7 +314,7 @@ pub fn hash_file(
 pub fn crc32_of_file(path: &Path, cancel: &CancelToken) -> std::io::Result<u32> {
     let mut file = std::fs::File::open(path)?;
     let mut crc = CRC32.digest();
-    pump_skip_pad(&mut file, &mut crc, 0, 0, 0, &NoProgress, cancel)?;
+    pump_skip_pad(&mut file, &mut crc, Reshape::default(), &NoProgress, cancel)?;
     Ok(crc.finalize())
 }
 
@@ -337,20 +338,56 @@ impl PumpSink for Crc32Digest {
     }
 }
 
-/// Streams `reader` from `skip` bytes in, then `pad` bytes of `fill`, into
-/// `sink`, one fixed-size chunk at a time, advancing `progress` per chunk.
-/// Cancellation stops at a chunk boundary as an `io::Error` carrying
-/// [`Cancelled`].
+/// What a payload drops from and adds to the file it is read from. The
+/// default takes the file as it is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Reshape {
+    /// Leading bytes left out (a console header).
+    pub skip: u64,
+    /// Trailing bytes left out (the restore footer of a trimmed ROM).
+    pub drop_tail: u64,
+    /// Bytes appended after the remaining content.
+    pub pad: u64,
+    /// Byte the appended bytes are written with.
+    pub fill: u8,
+}
+
+impl Reshape {
+    /// The payload size for a `source_len`-byte file, or `None` when the file
+    /// is too short for the bytes left out.
+    pub fn payload_len(self, source_len: u64) -> Option<u64> {
+        source_len
+            .checked_sub(self.skip)?
+            .checked_sub(self.drop_tail)?
+            .checked_add(self.pad)
+    }
+
+    /// How many bytes to read after `skip` in a `source_len`-byte file. With
+    /// no tail to leave out there is no limit, so a file that grew since it
+    /// was measured still shows as a size mismatch.
+    pub(crate) fn read_limit(self, source_len: u64) -> u64 {
+        if self.drop_tail == 0 {
+            return u64::MAX;
+        }
+        source_len
+            .saturating_sub(self.skip)
+            .saturating_sub(self.drop_tail)
+    }
+}
+
+/// Streams `reader` as `reshape` describes into `sink`, one fixed-size chunk
+/// at a time, advancing `progress` per chunk. Cancellation stops at a chunk
+/// boundary as an `io::Error` carrying [`Cancelled`].
 pub fn pump_skip_pad<R: Read + Seek, S: PumpSink>(
     reader: &mut R,
     sink: &mut S,
-    skip: u64,
-    pad: u64,
-    fill: u8,
+    reshape: Reshape,
     progress: &dyn ProgressReporter,
     cancel: &CancelToken,
 ) -> std::io::Result<()> {
-    reader.seek(SeekFrom::Start(skip))?;
+    let limit = reshape.read_limit(reader.seek(SeekFrom::End(0))?);
+    reader.seek(SeekFrom::Start(reshape.skip))?;
+    let mut reader = reader.take(limit);
     let cancelled = || std::io::Error::new(std::io::ErrorKind::Interrupted, Cancelled);
     let mut buf = vec![0u8; 4 * 1024 * 1024];
     loop {
@@ -364,8 +401,8 @@ pub fn pump_skip_pad<R: Read + Seek, S: PumpSink>(
         sink.absorb(&buf[..n])?;
         progress.inc(n as u64);
     }
-    buf.fill(fill);
-    let mut remaining = pad;
+    buf.fill(reshape.fill);
+    let mut remaining = reshape.pad;
     while remaining > 0 {
         if cancel.is_cancelled() {
             return Err(cancelled());
@@ -473,6 +510,44 @@ mod tests {
             err.get_ref().is_some_and(|inner| inner.is::<Cancelled>()),
             "{err}"
         );
+    }
+
+    #[test]
+    fn pumping_leaves_out_both_ends_and_appends_the_fill() {
+        let reshape = Reshape {
+            skip: 2,
+            drop_tail: 3,
+            pad: 4,
+            fill: 0xFF,
+        };
+        let pumped = |source: &[u8], reshape| {
+            let mut hasher = MultiHasher::new(&[HashAlgo::Sha1]);
+            pump_skip_pad(
+                &mut std::io::Cursor::new(source),
+                &mut hasher,
+                reshape,
+                &NoProgress,
+                &CancelToken::new(),
+            )
+            .unwrap();
+            hasher.finalize(0).sha1
+        };
+        let sha1 = |bytes: &[u8]| pumped(bytes, Reshape::default());
+        assert_eq!(
+            pumped(b"HHpayloadTTT", reshape),
+            sha1(b"payload\xFF\xFF\xFF\xFF")
+        );
+        assert_eq!(reshape.payload_len(12), Some(11));
+
+        // Nothing is left between the ends: only the fill remains.
+        assert_eq!(pumped(b"HHTTT", reshape), sha1(b"\xFF\xFF\xFF\xFF"));
+        assert_eq!(reshape.payload_len(5), Some(4));
+        assert_eq!(reshape.payload_len(4), None);
+        let endless = Reshape {
+            pad: u64::MAX,
+            ..Reshape::default()
+        };
+        assert_eq!(endless.payload_len(1), None);
     }
 
     #[test]

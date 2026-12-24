@@ -4,7 +4,7 @@
 //! general-purpose flag, fixed DOS timestamp, member name encoding) is
 //! written and checked byte for byte.
 
-use crate::util::hash::{CRC32, PumpSink, pump_skip_pad};
+use crate::util::hash::{CRC32, PumpSink, Reshape, pump_skip_pad};
 use crate::util::{CancelToken, ProgressReporter, publish_temp, scratch_output_file};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -147,19 +147,31 @@ fn entry_zip64(raw_size: u64) -> bool {
     raw_size.saturating_add(raw_size / 1000 + 65536) >= U32_SENTINEL
 }
 
-/// One input to archive: `path` is read from `skip` bytes in (console
-/// header strip), `pad` bytes of `fill` are appended, and the result is
-/// stored under `name`.
+/// One input to archive: `path` is read with `reshape` applied, and the
+/// result is stored under `name`.
 #[derive(Debug, Clone)]
 pub struct ZipMember {
     pub name: String,
     pub path: PathBuf,
-    /// Leading bytes omitted from the source file.
-    pub skip: u64,
-    /// Bytes appended after the source content; 0 = none.
-    pub pad: u64,
-    /// Byte the appended pad bytes are written with.
-    pub fill: u8,
+    /// Bytes left out of and appended to the source content.
+    pub reshape: Reshape,
+}
+
+impl ZipMember {
+    /// The payload size for a `source_len`-byte source file.
+    ///
+    /// # Errors
+    /// Errors when the file is too short for the bytes left out.
+    pub(crate) fn payload_len(&self, source_len: u64) -> anyhow::Result<u64> {
+        self.reshape.payload_len(source_len).ok_or_else(|| {
+            anyhow::anyhow!(
+                "{}: cannot leave {} bytes out of the {}-byte file",
+                self.path.display(),
+                self.reshape.skip.saturating_add(self.reshape.drop_tail),
+                source_len
+            )
+        })
+    }
 }
 
 /// An archive member's identity as written or read back: name, CRC-32
@@ -200,15 +212,7 @@ pub fn write_torrentzip(
     progress: &dyn ProgressReporter,
     cancel: &CancelToken,
 ) -> anyhow::Result<ZipEntry> {
-    let len = std::fs::metadata(&member.path)?.len();
-    let raw_size = len.checked_sub(member.skip).ok_or_else(|| {
-        anyhow::anyhow!(
-            "{}: header strip of {} bytes exceeds the {}-byte file",
-            member.path.display(),
-            member.skip,
-            len
-        )
-    })? + member.pad;
+    let raw_size = member.payload_len(std::fs::metadata(&member.path)?.len())?;
 
     let (mut file, temp) = scratch_output_file(output)?.into_parts();
     progress.start(raw_size, "zip");
@@ -397,15 +401,7 @@ fn pump_member(
         count,
         out: &mut *out,
     };
-    pump_skip_pad(
-        input,
-        &mut sink,
-        member.skip,
-        member.pad,
-        member.fill,
-        progress,
-        cancel,
-    )
+    pump_skip_pad(input, &mut sink, member.reshape, progress, cancel)
 }
 
 impl PumpSink for MemberSink<'_> {
@@ -1009,9 +1005,7 @@ mod tests {
         ZipMember {
             name: name.to_string(),
             path,
-            skip: 0,
-            pad: 0,
-            fill: 0,
+            reshape: Reshape::default(),
         }
     }
 
@@ -1136,13 +1130,13 @@ mod tests {
     }
 
     #[test]
-    fn skip_and_zero_pad_account_into_size_and_crc() {
+    fn skip_dropped_tail_and_zero_pad_account_into_size_and_crc() {
         let dir = tempdir().expect("temp dir");
         let output = dir.path().join("game.zip");
         let source = dir.path().join("cart.bin");
-        let content = b"0123456789abcdefpayload-payload";
+        let content = b"0123456789abcdefpayload-payloadfooter";
         std::fs::write(&source, content).expect("write source");
-        let stripped: Vec<u8> = content[16..]
+        let stripped: Vec<u8> = content[16..content.len() - 6]
             .iter()
             .copied()
             .chain(std::iter::repeat_n(0, 8))
@@ -1152,9 +1146,12 @@ mod tests {
             &ZipMember {
                 name: "cart.bin".to_string(),
                 path: source,
-                skip: 16,
-                pad: 8,
-                fill: 0,
+                reshape: Reshape {
+                    skip: 16,
+                    drop_tail: 6,
+                    pad: 8,
+                    fill: 0,
+                },
             },
             &output,
             ZipFormat::TorrentZip,
@@ -1163,7 +1160,7 @@ mod tests {
         )
         .expect("write succeeds");
 
-        assert_eq!(entries.size, (content.len() - 16 + 8) as u64);
+        assert_eq!(entries.size, (content.len() - 16 - 6 + 8) as u64);
         assert_eq!(entries.size, stripped.len() as u64);
         assert_eq!(entries.crc, CRC32.checksum(&stripped));
         assert_eq!(read_member(&output, "cart.bin"), stripped);
@@ -1658,9 +1655,10 @@ mod tests {
             &ZipMember {
                 name: "cart.bin".to_string(),
                 path: source,
-                skip: 0,
-                pad: U32_SENTINEL, // one step past the 32-bit sentinel
-                fill: 0,
+                reshape: Reshape {
+                    pad: U32_SENTINEL, // one step past the 32-bit sentinel
+                    ..Reshape::default()
+                },
             },
             &output,
             ZipFormat::TorrentZip,

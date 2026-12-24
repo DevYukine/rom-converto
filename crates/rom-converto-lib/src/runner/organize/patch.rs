@@ -144,8 +144,9 @@ pub(super) fn expand_patched(
 
 /// A copy of `plan` rebased onto `patch_path`: the patch file's stem names
 /// the output, the DAT game ref is dropped (the patched ROM is a distinct
-/// artifact), and the unit index is unchanged. Trim padding is dropped: a
-/// patch may change the ROM's size, so the padded form no longer applies.
+/// artifact), and the unit index is unchanged. Nothing of a trimmed ROM is
+/// restored: a patch applies to the file as it is on disk and may change its
+/// size, so neither the footer nor the padding applies.
 fn patched_variant(plan: &UnitPlan, patch_path: PathBuf) -> UnitPlan {
     let basename = patch_path
         .file_stem()
@@ -166,6 +167,7 @@ fn patched_variant(plan: &UnitPlan, patch_path: PathBuf) -> UnitPlan {
         header: plan.header.clone(),
         strip: plan.strip,
         trim: None,
+        drop_tail: 0,
         pad: 0,
         pad_fill: 0,
         patch: Some(patch_path),
@@ -186,9 +188,9 @@ fn patched_variant(plan: &UnitPlan, patch_path: PathBuf) -> UnitPlan {
 #[cfg(test)]
 mod tests {
     use super::super::plan::Action;
-    use super::super::trim;
     use super::*;
     use crate::runner::RecordingProgress;
+    use crate::trim::Restore;
     use crate::util::CancelToken;
     use std::path::Path;
 
@@ -204,6 +206,7 @@ mod tests {
             header: None,
             strip: 0,
             trim: None,
+            drop_tail: 0,
             pad: 0,
             pad_fill: 0,
             member: None,
@@ -275,9 +278,16 @@ mod tests {
         let (_dir, index) =
             index_with(&[("deadbeef-a.ips", b"" as &[u8]), ("deadbeef-b.ips", b"")]).await;
         let mut base = plan(0);
-        // Trim padding rides on the base plan; a patch may change the ROM's
-        // size, so variants must drop it.
-        base.trim = Some(trim::TrimInfo { padded_size: 4096 });
+        // The restore rides on the base plan; a patch applies to the file as
+        // it is on disk, so variants must drop it.
+        base.trim = Some(Restore {
+            data_len: 4088,
+            restored_len: 4096,
+            fill: 0xFF,
+            from_footer: true,
+            used_len: 0,
+        });
+        base.drop_tail = 12;
         base.pad = 8;
         let mut plans = vec![base];
         expand_patched(
@@ -293,14 +303,14 @@ mod tests {
         assert_eq!(plans[0].patch, None);
         assert_eq!(plans[0].tokens.basename, "Star Fox");
         assert_eq!(plans[1].decision, Decision::Keep);
-        assert!(plans[0].trim.is_some() && plans[0].pad > 0);
+        assert!(plans[0].trim.is_some() && plans[0].drop_tail > 0 && plans[0].pad > 0);
         for variant in &plans[1..] {
             assert_eq!(variant.index, 0);
             assert!(variant.patch.is_some());
             assert!(variant.game.is_none());
             assert_eq!(variant.action, Action::Copy);
             assert!(variant.trim.is_none());
-            assert!(variant.pad == 0);
+            assert!(!variant.rewrites_payload());
         }
         let mut basenames: Vec<&str> = plans[1..]
             .iter()

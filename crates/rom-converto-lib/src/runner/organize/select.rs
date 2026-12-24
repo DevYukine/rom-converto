@@ -733,12 +733,17 @@ fn in_place(plan: &UnitPlan) -> bool {
 }
 
 /// Tie-break between inputs competing for the same game id or output path:
-/// an already-placed unit first, then best format (copy/link beats re-zip
-/// beats convert), then a preferred filename match, then the plain-file
-/// preference (a plain file beats an archive input), then
-/// input path order. The earlier plan wins a full tie.
+/// an already-placed unit first, then a full ROM over one that stays trimmed,
+/// then best format (copy/link beats re-zip beats convert), then a preferred
+/// filename match, then the plain-file preference (a plain file beats an
+/// archive input), then input path order. The earlier plan wins a full tie.
 fn dedupe_prefer(a: &UnitPlan, b: &UnitPlan, preferences: &Preferences) -> Ordering {
     let order = in_place(b).cmp(&in_place(a));
+    if order != Ordering::Equal {
+        return order;
+    }
+    let stays_trimmed = |plan: &UnitPlan| plan.trim.is_some() && !plan.rewrites_payload();
+    let order = stays_trimmed(a).cmp(&stays_trimmed(b));
     if order != Ordering::Equal {
         return order;
     }
@@ -803,6 +808,7 @@ mod tests {
             header: None,
             strip: 0,
             trim: None,
+            drop_tail: 0,
             pad: 0,
             pad_fill: 0x00,
             patch: None,
@@ -1039,6 +1045,40 @@ mod tests {
             plans[2].decision,
             Decision::Skip("duplicate of Game (USA).zip".to_string())
         );
+    }
+
+    /// A trimmed ROM matches the game of its original, but a full dump of that
+    /// game wins whatever the path order, unless the run restores the other.
+    #[test]
+    fn dedupe_prefers_a_full_dump_over_a_rom_that_stays_trimmed() {
+        for (trimmed, pad, full, trimmed_wins) in [
+            ("A.gba", 0, "B.gba", false),
+            ("B.gba", 0, "A.gba", false),
+            ("A.gba", 24, "B.gba", true),
+        ] {
+            let mut plans = vec![
+                plan(
+                    0,
+                    trimmed,
+                    Some(game("g1", None, "Game (USA)")),
+                    Action::Copy,
+                ),
+                plan(1, full, Some(game("g1", None, "Game (USA)")), Action::Copy),
+            ];
+            plans[0].trim = Some(crate::trim::Restore {
+                data_len: 1000,
+                restored_len: 1024,
+                fill: 0xFF,
+                from_footer: false,
+                used_len: 0,
+            });
+            plans[0].pad = pad;
+            dedupe_by_game(&mut plans, &prefs());
+            let kept = [trimmed_wins, !trimmed_wins];
+            for (plan, kept) in plans.iter().zip(kept) {
+                assert_eq!(plan.decision == Decision::Keep, kept, "{trimmed} {pad}");
+            }
+        }
     }
 
     /// The plain-file preference: for the same game id a plain file

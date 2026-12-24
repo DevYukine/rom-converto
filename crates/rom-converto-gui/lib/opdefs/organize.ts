@@ -412,7 +412,7 @@ const fields: FieldDef[] = [
 		section: "Headers, trimming, and patching",
 		label: "Re-pad trimmed dumps",
 		tooltip:
-			"Trimmed GBA/NDS dumps are padded back to their official size. The default fill byte is 0xFF for unused retail GBA/NDS space; with a DAT match, a verified padded match uses its verified fill byte (0x00 or 0xFF).",
+			"Restores trimmed GBA and DS ROMs. A ROM with a restore footer comes back exactly as it was. Without one the size is a guess: DS ROMs use the chip size in their header, GBA ROMs the next power of two. A verified DAT match corrects the guess.",
 	},
 	{
 		kind: "text",

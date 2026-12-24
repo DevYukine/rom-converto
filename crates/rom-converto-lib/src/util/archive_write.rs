@@ -9,7 +9,7 @@ use crate::util::{
     CancelToken, ProgressReporter, ZipFormat, ZipMember, publish_temp, scratch_output_file,
     write_torrentzip,
 };
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Result, bail};
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
@@ -70,24 +70,18 @@ pub fn write_archive(
     if let ArchiveFormat::Zip(zip) = format {
         return write_torrentzip(member, output, zip, progress, cancel).map(drop);
     }
+    let reshape = member.reshape;
     let len = std::fs::metadata(&member.path)?.len();
-    let raw_size = len.checked_sub(member.skip).ok_or_else(|| {
-        anyhow!(
-            "{}: header strip of {} bytes exceeds the {}-byte file",
-            member.path.display(),
-            member.skip,
-            len
-        )
-    })? + member.pad;
+    let raw_size = member.payload_len(len)?;
     let mut source = File::open(&member.path)?;
-    source.seek(SeekFrom::Start(member.skip))?;
+    source.seek(SeekFrom::Start(reshape.skip))?;
 
     let (file, temp) = scratch_output_file(output)?.into_parts();
     progress.start(raw_size, format.ext());
     let mut payload = Payload {
         inner: CancelRead::new(
-            BufReader::with_capacity(1 << 20, source)
-                .chain(std::io::repeat(member.fill).take(member.pad)),
+            BufReader::with_capacity(1 << 20, source.take(reshape.read_limit(len)))
+                .chain(std::io::repeat(reshape.fill).take(reshape.pad)),
             cancel,
         ),
         progress,
@@ -411,6 +405,7 @@ pub(crate) fn split_name(path: &Path) -> (Option<&str>, Option<&str>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::util::hash::Reshape;
     use crate::util::verify::unverifiable;
     use crate::util::{Cancelled, NoProgress};
 
@@ -434,15 +429,13 @@ mod tests {
 
     /// Writes `source` to a file beside the archives and returns the member
     /// that archives it under `name`.
-    fn member(dir: &Path, name: &str, source: &[u8], skip: u64, pad: u64, fill: u8) -> ZipMember {
+    fn member(dir: &Path, name: &str, source: &[u8], reshape: Reshape) -> ZipMember {
         let path = dir.join("source.bin");
         std::fs::write(&path, source).unwrap();
         ZipMember {
             name: name.to_string(),
             path,
-            skip,
-            pad,
-            fill,
+            reshape,
         }
     }
 
@@ -510,7 +503,7 @@ mod tests {
     }
 
     /// Each format reads back as the one planned member, with the header
-    /// strip and pad applied, and a rewrite of the same member is
+    /// strip, dropped tail and pad applied, and a rewrite of the same member is
     /// byte-identical; a wrong name or CRC is rejected.
     #[test]
     fn formats_round_trip_with_strip_and_pad_and_rewrite_identically() {
@@ -518,7 +511,14 @@ mod tests {
         let body = payload(64 * 1024);
         let mut source = b"HDR".to_vec();
         source.extend_from_slice(&body);
-        let member = member(dir.path(), "Game.gba", &source, 3, 5, 0xFF);
+        source.extend_from_slice(b"FOOT");
+        let reshape = Reshape {
+            skip: 3,
+            drop_tail: 4,
+            pad: 5,
+            fill: 0xFF,
+        };
+        let member = member(dir.path(), "Game.gba", &source, reshape);
         let mut expected = body.clone();
         expected.extend_from_slice(&[0xFF; 5]);
         let size = expected.len() as u64;
@@ -568,7 +568,7 @@ mod tests {
         let long = format!("{}.gba", "N".repeat(120));
         for format in FORMATS {
             for (name, data) in [("Empty.gba", Vec::new()), (long.as_str(), payload(1000))] {
-                let member = member(dir.path(), name, &data, 0, 0, 0);
+                let member = member(dir.path(), name, &data, Reshape::default());
                 let output = dir.path().join(format!("out.{}", format.ext()));
                 write(&member, &output, format);
                 assert_eq!(
@@ -629,7 +629,7 @@ mod tests {
     fn a_corrupt_payload_is_rejected() {
         let dir = tempfile::tempdir().unwrap();
         let data = payload(64 * 1024);
-        let member = member(dir.path(), "Game.gba", &data, 0, 0, 0);
+        let member = member(dir.path(), "Game.gba", &data, Reshape::default());
         for format in FORMATS {
             let output = dir.path().join(format!("Game.{}", format.ext()));
             write(&member, &output, format);
@@ -661,7 +661,7 @@ mod tests {
     fn a_broken_gzip_trailer_is_rejected() {
         let dir = tempfile::tempdir().unwrap();
         let data = payload(4096);
-        let member = member(dir.path(), "Game.gba", &data, 0, 0, 0);
+        let member = member(dir.path(), "Game.gba", &data, Reshape::default());
         let output = dir.path().join("Game.tar.gz");
         write(&member, &output, ArchiveFormat::TarGz);
         let mut bytes = std::fs::read(&output).unwrap();
@@ -783,7 +783,7 @@ mod tests {
     fn a_truncated_tar_gz_is_a_mismatch() {
         let dir = tempfile::tempdir().unwrap();
         let data = payload(64 * 1024);
-        let member = member(dir.path(), "Game.gba", &data, 0, 0, 0);
+        let member = member(dir.path(), "Game.gba", &data, Reshape::default());
         let output = dir.path().join("Game.tar.gz");
         write(&member, &output, ArchiveFormat::TarGz);
         let bytes = std::fs::read(&output).unwrap();
@@ -811,7 +811,12 @@ mod tests {
     fn a_cancelled_write_removes_its_scratch_file() {
         let source = tempfile::tempdir().unwrap();
         let out = tempfile::tempdir().unwrap();
-        let member = member(source.path(), "Game.gba", &payload(4096), 0, 0, 0);
+        let member = member(
+            source.path(),
+            "Game.gba",
+            &payload(4096),
+            Reshape::default(),
+        );
         let cancel = CancelToken::new();
         cancel.cancel();
         for format in FORMATS {

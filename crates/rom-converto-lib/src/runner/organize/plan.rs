@@ -8,7 +8,6 @@ use super::ext_of;
 use super::headers;
 use super::place::LinkMode;
 use super::select::path_key;
-use super::trim;
 use crate::dat::tags::GameTags;
 use crate::dat::units::DatUnit;
 use crate::disc::cd::MAX_TRACKS;
@@ -16,6 +15,8 @@ use crate::info::{DetectedConsole, InfoOptions, InfoResult, SUPPORTED_INFO_EXTEN
 use crate::microsoft::xdvdfs::PartitionKind;
 use crate::runner::is_cancelled_error;
 use crate::runner::models::{RunOptions, RunRequest};
+use crate::trim::{Restore, TRIM_EXTS, detect_restore};
+use crate::util::hash::Reshape;
 use crate::util::template::{base_title_id, ctr_display_version, retro_label_for_ext};
 use crate::util::{
     CancelToken, Cancelled, ChecksumBounds, ProgressReporter, ResolvedInput, TemplateTokens,
@@ -108,11 +109,15 @@ pub(super) struct UnitPlan {
     pub header: Option<headers::RomHeader>,
     /// Bytes to skip when writing the source (console header strip).
     pub strip: u64,
-    pub trim: Option<trim::TrimInfo>,
+    /// How to restore a trimmed cartridge ROM, detected whether or not the
+    /// run restores it; `None` once a DAT verified the file as it is.
+    pub trim: Option<Restore>,
+    /// Bytes to leave off the end when writing (a restore footer); 0 = none.
+    pub drop_tail: u64,
     /// Bytes to append when writing (trim padding); 0 = none.
     pub pad: u64,
-    /// Fill byte for `pad` padding: 0xFF, or the fill a DAT match verified
-    /// the padded form against.
+    /// Fill byte for `pad` padding: the one `trim` names, or the one a DAT
+    /// match verified the padded form against.
     pub pad_fill: u8,
     /// This plan is a patched variant of `units[index]`, built from this
     /// patch file.
@@ -145,6 +150,22 @@ impl UnitPlan {
         } else {
             &self.source_ext
         }
+    }
+
+    /// What a zip or copy placement changes about the source's bytes.
+    pub(super) fn reshape(&self) -> Reshape {
+        Reshape {
+            skip: self.strip,
+            drop_tail: self.drop_tail,
+            pad: self.pad,
+            fill: self.pad_fill,
+        }
+    }
+
+    /// Whether the written payload differs from the source, so the source can
+    /// be neither linked, moved, nor passed through as it is.
+    pub(super) fn rewrites_payload(&self) -> bool {
+        self.strip > 0 || self.drop_tail > 0 || self.pad > 0
     }
 
     /// Whether the plan only decrypts a 3DS image to its own extension
@@ -593,16 +614,21 @@ async fn plan_unit(
     // Header stripping and trim padding are detected for cartridge-class
     // plain files; both are inert until the matching option is set.
     let mut header = None;
-    let mut trim_info = None;
+    let mut trim = None;
     let mut strip = 0u64;
+    let mut drop_tail = 0u64;
     let mut pad = 0u64;
     if matches!(kind, DetectedConsole::Retro | DetectedConsole::Ntr)
         && matches!(unit, DatUnit::File(_))
     {
         let size = std::fs::metadata(source).map(|m| m.len()).unwrap_or(0);
-        let head = read_head(source);
-        header = headers::detect_header(&source_ext, size, &head);
-        trim_info = trim::detect_trim(&source_ext, size, &head);
+        header = headers::detect_header(&source_ext, size, &read_head(source));
+        if TRIM_EXTS.contains(&source_ext.as_str()) {
+            // A ROM that cannot be restored is placed as it is.
+            trim = std::fs::File::open(source)
+                .ok()
+                .and_then(|mut rom| detect_restore(&mut rom).ok().flatten());
+        }
         if let Some(detected) = &header
             && let Some(list) = req.options.remove_headers.as_ref()
             // `all` strips any detected header; `none` names no header
@@ -615,10 +641,14 @@ async fn plan_unit(
         {
             strip = detected.len;
         }
+        // Data may be missing from an incomplete ROM, so only a DAT match
+        // gets it padded.
         if req.options.trim_add_padding == Some(true)
-            && let Some(detected) = &trim_info
+            && let Some(restore) = &trim
+            && !restore.is_incomplete()
         {
-            pad = detected.padded_size.saturating_sub(size);
+            drop_tail = size.saturating_sub(restore.data_len);
+            pad = restore.restored_len - restore.data_len;
         }
     }
 
@@ -644,7 +674,7 @@ async fn plan_unit(
                     &basis,
                     bounds,
                     header.as_ref().map(|header| header.len),
-                    trim_info.as_ref().map(|trim| trim.padded_size),
+                    trim,
                     req.ctx
                         .hash_cache
                         .as_deref()
@@ -702,11 +732,10 @@ async fn plan_unit(
         game: None,
         header,
         strip,
-        trim: trim_info,
+        trim,
+        drop_tail,
         pad,
-        // Retail GBA/NDS carts leave unused space at 0xFF; a DAT-verified
-        // padded match overrides this with the fill it verified.
-        pad_fill: 0xFF,
+        pad_fill: trim.map_or(0xFF, |restore| restore.fill),
         patch: None,
         staging_error: None,
         output_error: None,
@@ -776,6 +805,7 @@ fn cdn_plan(
         header: None,
         strip: 0,
         trim: None,
+        drop_tail: 0,
         pad: 0,
         pad_fill: 0xFF,
         patch: None,
@@ -821,6 +851,7 @@ fn skip_plan(
         header: None,
         strip: 0,
         trim: None,
+        drop_tail: 0,
         pad: 0,
         pad_fill: 0x00,
         patch: None,
@@ -859,6 +890,7 @@ fn skip_plan_with_tokens(
         header: None,
         strip: 0,
         trim: None,
+        drop_tail: 0,
         pad: 0,
         pad_fill: 0x00,
         patch: None,
@@ -880,8 +912,8 @@ fn input_subdir(unit: &DatUnit, root: &Path) -> PathBuf {
         .unwrap_or_default()
 }
 
-/// The first 512 bytes of a file, for header and trim detection; an empty
-/// vec when the file cannot be read.
+/// The first 512 bytes of a file, for header detection; an empty vec when
+/// the file cannot be read.
 fn read_head(path: &Path) -> Vec<u8> {
     let mut buf = vec![0u8; 512];
     let Ok(mut file) = std::fs::File::open(path) else {
@@ -2195,6 +2227,7 @@ mod tests {
             }),
             strip: 512,
             trim: None,
+            drop_tail: 0,
             pad: 0,
             pad_fill: 0x00,
             patch: None,
@@ -2974,6 +3007,7 @@ mod tests {
             header: None,
             strip: 0,
             trim: None,
+            drop_tail: 0,
             pad: 0,
             pad_fill: 0x00,
             patch: None,

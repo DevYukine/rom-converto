@@ -17,6 +17,12 @@ pub fn gba_rom(len: usize, data_end: usize, fill: u8) -> Vec<u8> {
     rom
 }
 
+/// Appends a restore footer to `rom` that records `pad_len` removed bytes of
+/// `fill`.
+pub fn footered(rom: &[u8], fill: u8, pad_len: u64) -> Vec<u8> {
+    [rom, &super::footer(fill, pad_len)].concat()
+}
+
 /// Builds a `len`-byte DS image with data up to `data_end` and `fill` after
 /// it, whose header gives `used` as the data size and `capacity` as the chip
 /// size code.

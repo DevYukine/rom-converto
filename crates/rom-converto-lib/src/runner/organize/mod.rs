@@ -28,7 +28,6 @@ mod patch;
 mod place;
 mod plan;
 mod select;
-mod trim;
 
 use super::defaults::apply_config_defaults;
 use super::models::{
@@ -1597,12 +1596,12 @@ async fn execute_unit(
 
     // Linked sources must be plain files: retained or fallback archive
     // members and patched ROMs live in temp directories. A link also cannot
-    // carry a rewritten payload, so a header strip or trim pad places as a
-    // copy too, and so does a cue or gdi set, whose sheet is rewritten.
+    // carry a rewritten payload, so a header strip or restored padding places
+    // as a copy too, and so does a cue or gdi set, whose sheet is rewritten.
     // Without 3DS keys, `allow_encrypted` copies an image `no_compress` only
     // decrypts as it is.
     let demote_reason = if matches!(plan.action, Action::Link) {
-        if plan.strip > 0 || plan.pad > 0 {
+        if plan.rewrites_payload() {
             Some("copied: link cannot carry a stripped/padded payload")
         } else if plan.member.is_some() || plan.patch.is_some() {
             Some("copied: linked sources must be plain files")
@@ -4895,6 +4894,7 @@ mod tests {
             header: None,
             strip: 0,
             trim: None,
+            drop_tail: 0,
             pad: 0,
             pad_fill: 0,
             patch: None,
@@ -5543,6 +5543,7 @@ mod tests {
             header: None,
             strip: 0,
             trim: None,
+            drop_tail: 0,
             pad: 0,
             pad_fill: 0,
             patch: None,
@@ -6216,6 +6217,7 @@ mod tests {
             }),
             strip: 512,
             trim: None,
+            drop_tail: 0,
             pad: 0,
             pad_fill: 0,
             patch: None,
@@ -7650,9 +7652,7 @@ mod tests {
             &crate::util::ZipMember {
                 name: "Game.gba".to_string(),
                 path: raw,
-                skip: 0,
-                pad: 0,
-                fill: 0,
+                reshape: crate::util::hash::Reshape::default(),
             },
             &target,
             crate::util::ZipFormat::TorrentZip,
@@ -7978,6 +7978,7 @@ mod tests {
             header: None,
             strip: 0,
             trim: None,
+            drop_tail: 0,
             pad: 0,
             pad_fill: 0,
             patch: None,
@@ -8856,6 +8857,7 @@ mod tests {
             header: None,
             strip: 0,
             trim: None,
+            drop_tail: 0,
             pad: 0,
             pad_fill: 0,
             patch: None,
@@ -8927,6 +8929,7 @@ mod tests {
             header: None,
             strip: 0,
             trim: None,
+            drop_tail: 0,
             pad: 0,
             pad_fill: 0,
             patch: None,
@@ -9684,6 +9687,7 @@ mod tests {
             header: None,
             strip: 0,
             trim: None,
+            drop_tail: 0,
             pad: 0,
             pad_fill: 0,
             patch: None,
@@ -10191,6 +10195,7 @@ mod tests {
             header: None,
             strip: 0,
             trim: None,
+            drop_tail: 0,
             pad: 0,
             pad_fill: 0,
             patch: None,

@@ -1889,6 +1889,7 @@ fn extract_rar_members(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::util::hash::Reshape;
     use crate::util::{CancelToken, NoProgress, ZipFormat, ZipMember};
 
     #[test]
@@ -1924,9 +1925,7 @@ mod tests {
             &ZipMember {
                 name: "Pok\u{e9}mon.gba".to_string(),
                 path: raw,
-                skip: 0,
-                pad: 0,
-                fill: 0,
+                reshape: Reshape::default(),
             },
             &zip_path,
             ZipFormat::TorrentZip,

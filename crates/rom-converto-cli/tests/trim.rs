@@ -1,5 +1,5 @@
 use std::fs::{self, File};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -38,6 +38,17 @@ fn assert_failed_run(output: &Output) {
     assert_ne!(output.status.code(), Some(2), "{}", combined(output));
 }
 
+fn organize(input: &Path, output_dir: &Path, extra: &[&str]) -> Output {
+    bin()
+        .arg("organize")
+        .arg(input)
+        .arg("--output-dir")
+        .arg(output_dir)
+        .args(extra)
+        .output()
+        .unwrap()
+}
+
 fn files_under(dir: &Path) -> Vec<PathBuf> {
     let Ok(entries) = fs::read_dir(dir) else {
         return Vec::new();
@@ -68,6 +79,21 @@ fn only_output(dir: &Path, suffix: &str) -> PathBuf {
         .collect();
     assert_eq!(found.len(), 1, "{found:?}");
     found.remove(0)
+}
+
+/// The first archived member whose name ends with `suffix`.
+fn zip_member(zip_path: &Path, suffix: &str) -> Vec<u8> {
+    let mut archive = zip::ZipArchive::new(File::open(zip_path).unwrap()).unwrap();
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i).unwrap();
+        let name = entry.name().unwrap().into_owned();
+        if name.ends_with(suffix) {
+            let mut bytes = Vec::new();
+            entry.read_to_end(&mut bytes).unwrap();
+            return bytes;
+        }
+    }
+    panic!("no {suffix} member in {}", zip_path.display());
 }
 
 fn assert_bytes_eq(actual: &[u8], expected: &[u8], what: &str) {
@@ -182,6 +208,17 @@ fn untrim_bytes(dir: &Path, name: &str, rom: &[u8]) -> Output {
     let input = dir.join(name);
     fs::write(&input, rom).unwrap();
     bin().arg("untrim").arg(&input).output().unwrap()
+}
+
+/// Organizes one ROM into a fresh folder and returns its archived member.
+fn organized_member(name: &str, rom: &[u8], extra: &[&str]) -> Vec<u8> {
+    let input = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    fs::write(input.path().join(name), rom).unwrap();
+    let output = organize(input.path(), out.path(), extra);
+    assert!(output.status.success(), "{}", combined(&output));
+    let ext = Path::new(name).extension().unwrap().to_string_lossy();
+    zip_member(&only_output(out.path(), ".zip"), &format!(".{ext}"))
 }
 
 /// Trims `name`, untrims the result, and checks the bytes match `original`.
@@ -708,6 +745,50 @@ fn trim_recursive_report_marks_padded_rom_ok_and_bare_rom_skipped() {
     assert_eq!(row("padded.gba")["status"], "ok");
     assert_eq!(row("bare.gba")["status"], "skipped");
     assert_eq!(row("bare.gba")["error"], "ROM has no padding to trim");
+}
+
+#[test]
+fn organize_trim_add_padding_restores_nds_to_its_chip_size() {
+    let data = nds(1536 * KIB, 5);
+    let expected = padded(data.clone(), 4 * MIB, 0xFF);
+
+    let member = organized_member("game.nds", &data, &["--trim-add-padding"]);
+
+    assert_bytes_eq(&member, &expected, "archived member");
+}
+
+#[test]
+fn organize_trim_add_padding_restores_gba_footer_original() {
+    let data = gba(3 * MIB);
+    let expected = padded(data.clone(), 8 * MIB, 0xFF);
+    let mut file = data;
+    file.extend(footer(0xFF, 5 * MIB));
+
+    let member = organized_member("game.gba", &file, &["--trim-add-padding"]);
+
+    assert_bytes_eq(&member, &expected, "archived member");
+}
+
+#[test]
+fn organize_trim_add_padding_restores_gba_footer_with_00_fill() {
+    let data = gba(3 * MIB);
+    let expected = padded(data.clone(), 8 * MIB, 0x00);
+    let mut file = data;
+    file.extend(footer(0x00, 5 * MIB));
+
+    let member = organized_member("game.gba", &file, &["--trim-add-padding"]);
+
+    assert_bytes_eq(&member, &expected, "archived member");
+}
+
+#[test]
+fn organize_without_trim_add_padding_copies_footer_file_as_is() {
+    let mut file = gba(3 * MIB);
+    file.extend(footer(0xFF, 5 * MIB));
+
+    let member = organized_member("game.gba", &file, &[]);
+
+    assert_bytes_eq(&member, &file, "archived member");
 }
 
 #[test]

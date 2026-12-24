@@ -462,6 +462,7 @@ mod tests {
             header: None,
             strip: 0,
             trim: None,
+            drop_tail: 0,
             pad: 0,
             pad_fill: 0,
             patch: None,

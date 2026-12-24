@@ -16,11 +16,12 @@ use crate::dat::tags::GameTags;
 use crate::dat::units::{ARCHIVE_IMAGE_EXTS, DatUnit, digest_unit, is_tierable, search_name};
 use crate::dat::verdict::{DatVerdict, MatchStrength, match_strength};
 use crate::runner::is_cancelled_error;
-use crate::util::hash::{MultiHasher, pump_skip_pad};
+use crate::trim::Restore;
+use crate::util::hash::{MultiHasher, Reshape, pump_skip_pad};
 use crate::util::{
     CancelToken, Cancelled, FileDigests, HashAlgo, HashCache, NoProgress, ProgressReporter,
 };
-use anyhow::Result;
+use anyhow::{Context, Result};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -47,6 +48,12 @@ impl Default for DatNaming {
         }
     }
 }
+
+/// Largest padded form to look up, as a multiple of the ROM's data or, when
+/// smaller, of the archive holding it. Without the bound a file of a few
+/// hundred bytes could cost a hash over 512 MiB. An emptier ROM is still
+/// restored, only without a DAT match.
+const MAX_PADDED_RATIO: u64 = 64;
 
 /// Plan-time DAT digests for an archive member. Retry failures are held
 /// separately so the primary digest can still be matched.
@@ -89,6 +96,7 @@ pub(super) async fn match_plans(
 ) -> Result<Vec<DatNaming>> {
     let algos = [HashAlgo::Crc32, HashAlgo::Sha1];
     let client = PlaymatchClient::new(req.options.api_base.as_deref());
+    let add_padding = req.options.trim_add_padding == Some(true);
     let mut naming = vec![DatNaming::default(); units.len()];
     // Skip decisions never dispatch. (Patched variants cannot appear here:
     // matching runs before patch expansion.)
@@ -304,20 +312,31 @@ pub(super) async fn match_plans(
                 .as_ref()
                 .filter(|m| m.game_match_type.is_hash_verified())
             {
-                // The unit matched as it sits on disk: no strip is forced.
+                // The unit matched as it sits on disk: no strip is forced,
+                // and a dump that is complete needs nothing restored.
+                plan.trim = None;
+                plan.drop_tail = 0;
+                plan.pad = 0;
                 accept_match(plan, verified);
+            } else if verdict == DatVerdict::Hint.as_str() {
+                // The DAT lists a file of this name at the size it has now,
+                // which outweighs a guessed one.
+                if plan.trim.is_some_and(|restore| !restore.from_footer) {
+                    plan.drop_tail = 0;
+                    plan.pad = 0;
+                }
             } else if verdict == DatVerdict::Unknown.as_str()
                 && (plan.header.is_some() || plan.trim.is_some())
             {
                 let header_len = plan.header.as_ref().map(|header| header.len);
-                let trim_padded = plan.trim.as_ref().map(|trim| trim.padded_size);
+                let trim = plan.trim;
                 let variants = match retries[pos].take() {
                     Some(variants) => variants,
                     None => {
                         let source = primary.clone();
                         let worker_cancel = cancel.clone();
                         match tokio::task::spawn_blocking(move || {
-                            retry_digests(&source, header_len, trim_padded, &worker_cancel)
+                            retry_digests(&source, &source, header_len, trim, &worker_cancel)
                         })
                         .await
                         {
@@ -345,7 +364,7 @@ pub(super) async fn match_plans(
                     let search = GameFileMatchSearch::from_digests(&first.name, &variant.digests);
                     match client.identify_relations(&search, cancel).await {
                         Ok(retry) if retry.game_match_type.is_hash_verified() => {
-                            accept_retry_match(plan, &retry, variant);
+                            accept_retry_match(plan, &retry, variant, add_padding);
                             platform = retry.platform.as_ref().map(|p| p.name.clone());
                             matched = Some(retry);
                             break;
@@ -521,16 +540,19 @@ fn accept_match(plan: &mut UnitPlan, matched: &GameAndRelationMatchResult) {
 }
 
 /// Adopts a verified retry match: the headerless variant's hit strips the
-/// header, the padded variant's hit records the fill byte that matched so
-/// placement pads identically.
+/// header, the padded variant's hit records the length and fill byte that
+/// matched, so a run that restores padding (`add_padding`) writes exactly that
+/// form.
 fn accept_retry_match(
     plan: &mut UnitPlan,
     matched: &GameAndRelationMatchResult,
     variant: &RetryVariant,
+    add_padding: bool,
 ) {
     if variant.headerless {
         plan.strip = plan.header.as_ref().map_or(0, |header| header.len);
-    } else {
+    } else if add_padding {
+        plan.pad = variant.pad;
         plan.pad_fill = variant.fill;
     }
     accept_match(plan, matched);
@@ -576,10 +598,12 @@ fn apply_dat_header_policy(plan: &mut UnitPlan, matched: &GameAndRelationMatchRe
 
 /// One headerless/padded digest variant to retry a match with. `headerless`
 /// marks the header-stripped form, whose verified match forces the strip;
-/// `fill` is the pad byte of a padded form (0 on the headerless form).
+/// `pad` and `fill` are the pad length and byte of a padded form (0 on the
+/// headerless form).
 pub(super) struct RetryVariant {
     digests: FileDigests,
     headerless: bool,
+    pad: u64,
     fill: u8,
 }
 
@@ -593,7 +617,7 @@ pub(super) async fn digest_staged(
     basis: &Path,
     bounds: &crate::util::ChecksumBounds,
     header_len: Option<u64>,
-    trim_padded: Option<u64>,
+    trim: Option<Restore>,
     cache: Option<&HashCache>,
     progress: &dyn ProgressReporter,
     cancel: &CancelToken,
@@ -636,12 +660,13 @@ pub(super) async fn digest_staged(
         }
     };
     let retry =
-        if header_len.is_some() || trim_padded.is_some() {
+        if header_len.is_some() || trim.is_some() {
             let member = member.to_path_buf();
+            let archive = archive.to_path_buf();
             let basis = basis.display().to_string();
             let worker_cancel = cancel.clone();
             let result = tokio::task::spawn_blocking(move || {
-                retry_digests(&member, header_len, trim_padded, &worker_cancel)
+                retry_digests(&member, &archive, header_len, trim, &worker_cancel)
             })
             .await;
             Some(match result {
@@ -660,53 +685,120 @@ pub(super) async fn digest_staged(
 }
 
 /// The digest variants to retry matching with: the headerless form first,
-/// then the padded form under each known fill byte. One streaming pass per
-/// variant over the source path, never touching the hash cache.
+/// then the [`padded_digests`]. One streaming pass over the source path for
+/// each of the two, never touching the hash cache. `input` is the file on
+/// disk: `source` itself, or the archive it was staged from.
 fn retry_digests(
     source: &Path,
+    input: &Path,
     header_len: Option<u64>,
-    trim_padded: Option<u64>,
+    trim: Option<Restore>,
     cancel: &CancelToken,
 ) -> Result<Vec<RetryVariant>> {
     let size = std::fs::metadata(source)?.len();
     let mut variants = Vec::new();
     if let Some(len) = header_len {
+        let reshape = Reshape {
+            skip: len,
+            ..Reshape::default()
+        };
         variants.push(RetryVariant {
-            digests: stream_digests(source, len, None, size, cancel)?,
+            digests: stream_digests(source, reshape, size, cancel)?,
             headerless: true,
+            pad: 0,
             fill: 0,
         });
     }
-    if let Some(padded_size) = trim_padded {
-        let pad = padded_size.saturating_sub(size);
-        if pad > 0 {
-            // The padded target may use either fill byte.
-            for fill in [0x00u8, 0xFF] {
-                variants.push(RetryVariant {
-                    digests: stream_digests(source, 0, Some((pad, fill)), size, cancel)?,
-                    headerless: false,
-                    fill,
-                });
-            }
-        }
+    if let Some(restore) = trim {
+        let largest = std::fs::metadata(input)?
+            .len()
+            .min(restore.data_len)
+            .saturating_mul(MAX_PADDED_RATIO);
+        variants.extend(padded_digests(source, size, &restore, largest, cancel)?);
     }
     Ok(variants)
 }
 
-/// CRC32+SHA1 over `source` after skipping `skip` leading bytes and
-/// appending `pad` bytes of `fill`: one streaming pass, no cache.
+/// Digests of the forms the original of a trimmed, `size`-byte ROM may have,
+/// in lookup order, up to `largest` bytes. A footer records the one form. A
+/// guess may be wrong about the fill, and about the size when the header
+/// overstates the chip, so the next power of two is tried as well.
+fn padded_digests(
+    source: &Path,
+    size: u64,
+    restore: &Restore,
+    largest: u64,
+    cancel: &CancelToken,
+) -> Result<Vec<RetryVariant>> {
+    let data_len = restore.data_len;
+    // Smallest first, so that each digest continues the one before it.
+    let mut lens = vec![restore.restored_len];
+    let mut fills = vec![restore.fill];
+    if !restore.from_footer {
+        lens.insert(0, data_len.next_power_of_two());
+        lens.dedup();
+        lens.retain(|&len| len > data_len);
+        fills = vec![0x00, 0xFF];
+    }
+    lens.retain(|&len| len <= largest);
+    if lens.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut data = MultiHasher::new(&[HashAlgo::Crc32, HashAlgo::Sha1]);
+    let reshape = Reshape {
+        drop_tail: size.saturating_sub(data_len),
+        ..Reshape::default()
+    };
+    let mut file = std::fs::File::open(source)?;
+    pump_skip_pad(&mut file, &mut data, reshape, &NoProgress, cancel)?;
+
+    let mut variants = Vec::new();
+    for fill in fills {
+        let mut hasher = data.clone();
+        let mut hashed = data_len;
+        for &len in &lens {
+            let padding = Reshape {
+                pad: len - hashed,
+                fill,
+                ..Reshape::default()
+            };
+            pump_skip_pad(
+                &mut std::io::empty(),
+                &mut hasher,
+                padding,
+                &NoProgress,
+                cancel,
+            )?;
+            hashed = len;
+            variants.push(RetryVariant {
+                digests: hasher.clone().finalize(len),
+                headerless: false,
+                pad: len - data_len,
+                fill,
+            });
+        }
+    }
+    // The chip size in the header is the better guess.
+    variants.sort_by_key(|variant| std::cmp::Reverse(variant.pad));
+    Ok(variants)
+}
+
+/// CRC32+SHA1 over the `size`-byte `source` with `reshape` applied: one
+/// streaming pass, no cache.
 fn stream_digests(
     source: &Path,
-    skip: u64,
-    pad: Option<(u64, u8)>,
+    reshape: Reshape,
     size: u64,
     cancel: &CancelToken,
 ) -> Result<FileDigests> {
-    let (pad, fill) = pad.unwrap_or((0, 0));
+    let payload_len = reshape
+        .payload_len(size)
+        .with_context(|| format!("{} is shorter than its header", source.display()))?;
     let mut file = std::fs::File::open(source)?;
     let mut hasher = MultiHasher::new(&[HashAlgo::Crc32, HashAlgo::Sha1]);
-    pump_skip_pad(&mut file, &mut hasher, skip, pad, fill, &NoProgress, cancel)?;
-    Ok(hasher.finalize(size.saturating_sub(skip) + pad))
+    pump_skip_pad(&mut file, &mut hasher, reshape, &NoProgress, cancel)?;
+    Ok(hasher.finalize(payload_len))
 }
 
 /// Applies the DAT naming to the surviving Keep plans: the rename stem from
@@ -765,6 +857,8 @@ mod tests {
         PlaymatchPlatform,
     };
     use crate::runner::models::{RunOptions, RunRequest};
+    use crate::trim::detect_restore;
+    use crate::trim::test_fixtures::{ds_rom, footered, gba_rom};
     use crate::util::TemplateTokens;
     use std::path::Path;
 
@@ -780,6 +874,7 @@ mod tests {
             header: None,
             strip: 0,
             trim: None,
+            drop_tail: 0,
             pad: 0,
             pad_fill: 0x00,
             patch: None,
@@ -850,11 +945,12 @@ mod tests {
         assert_eq!(plan.strip, 0);
     }
 
-    /// A padded retry hit records the fill byte that verified, so the
-    /// placement pads with the same byte the DAT entry describes; a
-    /// headerless retry hit applies the strip and leaves the fill alone.
+    /// A padded retry hit records the length and fill byte that verified, so
+    /// the placement writes the form the DAT entry describes, and pads nothing
+    /// when the run restores no padding; a headerless retry hit applies the
+    /// strip and leaves the fill alone.
     #[test]
-    fn retry_match_records_the_matching_fill_byte() {
+    fn retry_match_records_the_matching_pad_and_fill_byte() {
         let matched = headerless_match();
         let header = || headers::RomHeader {
             kind: "SMC",
@@ -871,11 +967,28 @@ mod tests {
             &RetryVariant {
                 digests: FileDigests::default(),
                 headerless: false,
+                pad: 2048,
                 fill: 0xFF,
             },
+            true,
         );
+        assert_eq!(padded.pad, 2048);
         assert_eq!(padded.pad_fill, 0xFF);
         assert_eq!(padded.strip, 0, "a padded hit forces no strip");
+
+        let mut unpadded = plan_with_action(0, Action::Zip);
+        accept_retry_match(
+            &mut unpadded,
+            &matched,
+            &RetryVariant {
+                digests: FileDigests::default(),
+                headerless: false,
+                pad: 2048,
+                fill: 0xFF,
+            },
+            false,
+        );
+        assert!(!unpadded.rewrites_payload());
 
         let mut zero_padded = plan_with_action(0, Action::Zip);
         zero_padded.pad = 4096;
@@ -886,8 +999,10 @@ mod tests {
             &RetryVariant {
                 digests: FileDigests::default(),
                 headerless: false,
+                pad: 4096,
                 fill: 0x00,
             },
+            true,
         );
         assert_eq!(
             zero_padded.pad_fill, 0x00,
@@ -902,8 +1017,10 @@ mod tests {
             &RetryVariant {
                 digests: FileDigests::default(),
                 headerless: true,
+                pad: 0,
                 fill: 0,
             },
+            false,
         );
         assert_eq!(headerless.strip, 512);
         assert_eq!(headerless.pad_fill, 0x00);
@@ -948,7 +1065,13 @@ mod tests {
     fn file_digests(dir: &tempfile::TempDir, name: &str, bytes: &[u8]) -> FileDigests {
         let path = dir.path().join(name);
         std::fs::write(&path, bytes).unwrap();
-        stream_digests(&path, 0, None, bytes.len() as u64, &CancelToken::new()).unwrap()
+        stream_digests(
+            &path,
+            Reshape::default(),
+            bytes.len() as u64,
+            &CancelToken::new(),
+        )
+        .unwrap()
     }
 
     #[test]
@@ -959,52 +1082,84 @@ mod tests {
         let path = dir.path().join("rom.sfc");
         std::fs::write(&path, &rom).unwrap();
 
+        let reshape = Reshape {
+            skip: 512,
+            ..Reshape::default()
+        };
         let stripped =
-            stream_digests(&path, 512, None, rom.len() as u64, &CancelToken::new()).unwrap();
+            stream_digests(&path, reshape, rom.len() as u64, &CancelToken::new()).unwrap();
         let expected = file_digests(&dir, "body.bin", BODY);
         assert_eq!(stripped.crc32, expected.crc32);
         assert_eq!(stripped.sha1, expected.sha1);
         assert_eq!(stripped.size_bytes, BODY.len() as u64);
     }
 
+    /// Each padded form hashes like the whole padded ROM. The chip size comes
+    /// before the next power of two, 0x00 before 0xFF, and a form more than 64
+    /// times the size of the data is left out.
     #[test]
     fn padded_digests_cover_both_fill_bytes() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("rom.nds");
-        std::fs::write(&path, BODY).unwrap();
-        let padded_size = (BODY.len() as u64).next_power_of_two();
-        let pad = padded_size - BODY.len() as u64;
+        let data_len = BODY.len() as u64;
+        let next = data_len.next_power_of_two();
+        let bound = data_len * 64;
+        for (from_footer, restored_len, expected) in [
+            (
+                false,
+                1024,
+                vec![(1024, 0x00), (1024, 0xFF), (next, 0x00), (next, 0xFF)],
+            ),
+            (false, next, vec![(next, 0x00), (next, 0xFF)]),
+            (false, bound + 1, vec![(next, 0x00), (next, 0xFF)]),
+            (true, data_len, vec![(data_len, 0xFF)]),
+            (true, bound, vec![(bound, 0xFF)]),
+            (true, bound + 1, vec![]),
+        ] {
+            let footer: &[u8] = if from_footer { b"twelve bytes" } else { b"" };
+            std::fs::write(&path, [BODY, footer].concat()).unwrap();
+            let restore = Restore {
+                data_len,
+                restored_len,
+                fill: 0xFF,
+                from_footer,
+                used_len: 0,
+            };
+            let variants =
+                retry_digests(&path, &path, None, Some(restore), &CancelToken::new()).unwrap();
+            let forms: Vec<(u64, u8)> = variants
+                .iter()
+                .map(|variant| (data_len + variant.pad, variant.fill))
+                .collect();
+            assert_eq!(forms, expected);
+            for (variant, (len, fill)) in variants.iter().zip(forms) {
+                let mut padded = BODY.to_vec();
+                padded.resize(len as usize, fill);
+                let whole = file_digests(&dir, "padded.bin", &padded);
+                assert_eq!(variant.digests.crc32, whole.crc32);
+                assert_eq!(variant.digests.sha1, whole.sha1);
+                assert_eq!(variant.digests.size_bytes, len);
+            }
+        }
 
-        let zeros = stream_digests(
-            &path,
-            0,
-            Some((pad, 0x00)),
-            BODY.len() as u64,
-            &CancelToken::new(),
-        )
-        .unwrap();
-        let mut with_zeros = BODY.to_vec();
-        with_zeros.resize(padded_size as usize, 0x00);
-        let expected_zeros = file_digests(&dir, "zeros.bin", &with_zeros);
-        assert_eq!(zeros.crc32, expected_zeros.crc32);
-        assert_eq!(zeros.size_bytes, padded_size);
-
-        let ffs = stream_digests(
-            &path,
-            0,
-            Some((pad, 0xFF)),
-            BODY.len() as u64,
-            &CancelToken::new(),
-        )
-        .unwrap();
-        let mut with_ffs = BODY.to_vec();
-        with_ffs.resize(padded_size as usize, 0xFF);
-        let expected_ffs = file_digests(&dir, "ffs.bin", &with_ffs);
-        assert_eq!(ffs.crc32, expected_ffs.crc32);
-        assert_eq!(ffs.size_bytes, padded_size);
-
-        // The two fill bytes must produce different digests.
-        assert_ne!(zeros.crc32, ffs.crc32);
+        // An archive smaller than the ROM it holds lowers the bound.
+        let archive = dir.path().join("rom.zip");
+        std::fs::write(&archive, b"zip").unwrap();
+        let restore = Restore {
+            data_len,
+            restored_len: 1024,
+            fill: 0xFF,
+            from_footer: false,
+            used_len: 0,
+        };
+        let variants =
+            retry_digests(&path, &archive, None, Some(restore), &CancelToken::new()).unwrap();
+        assert!(!variants.is_empty());
+        assert!(
+            variants
+                .iter()
+                .all(|variant| variant.digests.size_bytes == next)
+        );
     }
 
     // ---- batched bulk pairing ----
@@ -1057,7 +1212,7 @@ mod tests {
             &basis,
             bounds,
             plan.header.as_ref().map(|header| header.len),
-            plan.trim.as_ref().map(|trim| trim.padded_size),
+            plan.trim,
             None,
             &NoProgress,
             &CancelToken::new(),
@@ -1106,6 +1261,185 @@ mod tests {
             game_files: Vec::new(),
             external_metadata: Vec::new(),
         }
+    }
+
+    /// Plans the file `name` under `trim_add_padding`, matches it against a DAT
+    /// that lists only `original`, and returns the plan. Every other content
+    /// gets the match type `other`.
+    async fn match_trimmed(
+        name: &str,
+        rom: &[u8],
+        original: &[u8],
+        other: &'static str,
+    ) -> UnitPlan {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(name);
+        std::fs::write(&path, rom).unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let listed = file_digests(&scratch, "original.bin", original)
+            .sha1
+            .unwrap();
+        let server = crate::dat::client::mock_api::spawn(move |request_line, body| {
+            let answer = |verified: bool| {
+                let match_type = if verified { "SHA1" } else { other };
+                let game = (match_type != "NoMatch").then(|| {
+                    serde_json::json!({
+                        "id": "g1", "name": "Game (USA)", "currentInLatestDat": true
+                    })
+                });
+                serde_json::json!({"gameMatchType": match_type, "game": game})
+            };
+            if request_line.starts_with("POST /identify/bulk/relations") {
+                let request: serde_json::Value = serde_json::from_slice(body).unwrap();
+                let verified = request["items"][0]["sha1"] == listed.as_str();
+                serde_json::json!({
+                    "summary": {
+                        "total": 1, "succeeded": 1, "failed": 0,
+                        "matched": u8::from(verified), "unmatched": u8::from(!verified)
+                    },
+                    "results": [{"index": 0, "status": "ok", "match": answer(verified)}]
+                })
+                .to_string()
+            } else {
+                answer(request_line.contains(&format!("sha1={listed}"))).to_string()
+            }
+        });
+
+        let req = RunRequest {
+            schema: None,
+            operation: "organize".to_string(),
+            input: Some(dir.path().to_path_buf()),
+            output: None,
+            config: None,
+            preset: None,
+            options: RunOptions {
+                api_base: Some(server.url().to_string()),
+                trim_add_padding: Some(true),
+                ..RunOptions::default()
+            },
+            dry_run: false,
+            ctx: Default::default(),
+        };
+        let units = [DatUnit::File(path)];
+        let (mut plans, _, _) = super::super::plan::plan_units(
+            &req,
+            &units,
+            dir.path(),
+            None,
+            None,
+            &super::super::patch::PatchIndex::default(),
+            &NoProgress,
+            &NoProgress,
+            &CancelToken::new(),
+        )
+        .await
+        .unwrap();
+        tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            match_plans(
+                &req,
+                &units,
+                &mut plans,
+                &crate::util::ChecksumBounds::new(HashAlgo::Sha1, HashAlgo::Sha256).unwrap(),
+                &NoProgress,
+                &CancelToken::new(),
+            ),
+        )
+        .await
+        .expect("match_plans finished")
+        .unwrap();
+        plans.remove(0)
+    }
+
+    /// The DAT entry of the original names the trimmed file, whose footer
+    /// already says how to restore it.
+    #[tokio::test]
+    async fn a_footered_rom_matches_the_dat_entry_of_its_original() {
+        let original = gba_rom(5000, 3000, 0x00);
+        let dir = tempfile::tempdir().unwrap();
+        let (input, output) = (dir.path().join("a.gba"), dir.path().join("b.gba"));
+        std::fs::write(&input, &original).unwrap();
+        crate::trim::trim_rom(
+            &NoProgress,
+            input,
+            output.clone(),
+            false,
+            CancelToken::new(),
+        )
+        .await
+        .unwrap();
+        let trimmed = std::fs::read(output).unwrap();
+
+        let plan = match_trimmed("Game.gba", &trimmed, &original, "NoMatch").await;
+        assert!(plan.game.is_some(), "{:?}", plan.match_error);
+        assert_eq!(plan.drop_tail, 12);
+        assert_eq!(
+            trimmed.len() as u64 - plan.drop_tail + plan.pad,
+            original.len() as u64
+        );
+        assert_eq!(plan.pad_fill, 0x00);
+    }
+
+    /// Without a footer the DAT settles both the fill byte and the size: the
+    /// chip size in the header is tried first, then the next power of two.
+    #[tokio::test]
+    async fn a_dat_match_corrects_a_guessed_size_and_fill() {
+        const KIB: usize = 1024;
+        for (original_len, fill) in [(512 * KIB, 0x00), (128 * KIB, 0x00), (128 * KIB, 0xFF)] {
+            // The header names a 512 KiB chip.
+            let original = ds_rom(original_len, 100 * KIB, fill, 0x1000, 2);
+            let trimmed = &original[..100 * KIB];
+            let plan = match_trimmed("Game.nds", trimmed, &original, "NoMatch").await;
+            assert!(plan.game.is_some(), "{original_len} {fill:#x}");
+            assert_eq!(plan.pad, (original_len - trimmed.len()) as u64);
+            assert_eq!(plan.pad_fill, fill);
+        }
+    }
+
+    /// A ROM that ends before its header's data may miss some of it, so only a
+    /// DAT match of the padded form gets it padded.
+    #[tokio::test]
+    async fn an_incomplete_rom_is_padded_only_on_a_verified_match() {
+        const KIB: usize = 1024;
+        let original = ds_rom(512 * KIB, 100 * KIB, 0x00, 110 * KIB as u32, 2);
+        let trimmed = &original[..100 * KIB];
+
+        let verified = match_trimmed("Game.nds", trimmed, &original, "NoMatch").await;
+        assert!(verified.game.is_some(), "{:?}", verified.match_error);
+        assert_eq!(verified.pad, 412 * KIB as u64);
+        assert_eq!(verified.pad_fill, 0x00);
+
+        let unknown = match_trimmed("Game.nds", trimmed, b"another game", "NoMatch").await;
+        assert!(unknown.trim.is_some_and(|restore| restore.is_incomplete()));
+        assert!(!unknown.rewrites_payload());
+    }
+
+    /// A DAT that lists the name at the size the file has now overrules a
+    /// guessed size, but not one a footer recorded.
+    #[tokio::test]
+    async fn a_size_hint_overrules_only_a_guessed_restore() {
+        // The header names a 512 KiB chip.
+        let full = ds_rom(128 * 1024, 3000, 0xFF, 0x1000, 2);
+        let hinted = match_trimmed("Game.nds", &full, b"another dump", "FileNameAndSize").await;
+        assert!(hinted.trim.is_some());
+        assert!(!hinted.rewrites_payload());
+
+        let trimmed = footered(&full[..4096], 0xFF, 124 * 1024);
+        let hinted = match_trimmed("Game.nds", &trimmed, b"another dump", "FileNameAndSize").await;
+        assert_eq!((hinted.drop_tail, hinted.pad), (12, 124 * 1024));
+    }
+
+    /// A dump the DAT verifies as it is gets no padding and does not count as
+    /// trimmed, even when its header overstates the chip.
+    #[tokio::test]
+    async fn a_verified_full_dump_is_not_padded() {
+        let rom = ds_rom(128 * 1024, 3000, 0xFF, 0x1000, 2);
+        let guess = detect_restore(&mut std::io::Cursor::new(&rom)).unwrap();
+        assert!(guess.is_some(), "the header suggests a larger chip");
+        let plan = match_trimmed("Game.nds", &rom, &rom, "NoMatch").await;
+        assert!(plan.game.is_some(), "{:?}", plan.match_error);
+        assert!(plan.trim.is_none());
+        assert!(!plan.rewrites_payload());
     }
 
     /// A staged archive member carries plan-time first-pass and headerless

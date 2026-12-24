@@ -13,6 +13,7 @@ use crate::runner::ops::{conflict_policy, elapsed_ms, preflight_space};
 use crate::runner::{invalid_arg, is_cancelled_error};
 use crate::util::archive::kind_of;
 use crate::util::archive_write::{sole_member, split_name};
+use crate::util::hash::Reshape;
 use crate::util::{
     ArchiveFormat, CancelToken, Cancelled, ConflictPolicy, FileStatus, OutputExists, OutputVerify,
     PlanDecision, ProgressReporter, VerifyOutcome, ZipFormat, ZipMember, atomic_write,
@@ -125,6 +126,25 @@ pub(super) async fn run_place(
     };
     let action_str = action_label(action);
 
+    // The restore was sized for the file as it was scanned. On one replaced
+    // since then, such as by its full original, it would cut off real data.
+    if !dry_run
+        && plan.rewrites_payload()
+        && let Some(trim) = &plan.trim
+        && std::fs::metadata(source).map(|meta| meta.len()).ok()
+            != Some(trim.data_len + plan.drop_tail)
+    {
+        return Ok(super::failed_row(
+            &primary,
+            console,
+            action_str,
+            format!("{} changed since it was scanned", primary.display()),
+            input_bytes,
+            unit_started,
+            dry_run,
+        ));
+    }
+
     // Dry runs need the digest for `overwrite-invalid` only when an existing
     // unreleased output will be compared; real runs keep the existing behavior.
     let verify_after = !dry_run && req.options.verify_after == Some(true);
@@ -166,7 +186,7 @@ pub(super) async fn run_place(
             None => vec![source],
         };
         for path in payload {
-            match source_digest(path, plan.strip, plan.pad, plan.pad_fill, cancel).await {
+            match source_digest(path, plan.reshape(), cancel).await {
                 Ok(digest) => digests.push(digest),
                 Err(err) if is_cancelled_error(&err) => return Err(err),
                 Err(err) => {
@@ -337,16 +357,17 @@ pub(super) async fn run_place(
     // Conversions and copies can inflate a file well past its input size;
     // refuse the write when the output volume lacks room, per unit, unless
     // the run skipped the check. The payload is what lands: the source's
-    // size minus a stripped header plus trim padding, or a whole set. Links
-    // write nothing.
+    // size minus a stripped header or restore footer plus trim padding, or a
+    // whole set. Links write nothing.
     if *action != Action::Link && req.options.skip_space_check != Some(true) {
         let payload_bytes = match &set {
             Some(set) => set.size(),
-            None => std::fs::metadata(source)
-                .map(|meta| meta.len())
-                .unwrap_or(input_bytes)
-                .saturating_sub(plan.strip)
-                .saturating_add(plan.pad),
+            None => {
+                let source_len = std::fs::metadata(source)
+                    .map(|meta| meta.len())
+                    .unwrap_or(input_bytes);
+                plan.reshape().payload_len(source_len).unwrap_or(source_len)
+            }
         };
         if let Err(err) = preflight_space(output.parent().unwrap_or(&output), payload_bytes) {
             return Ok(super::failed_row(
@@ -386,10 +407,10 @@ pub(super) async fn run_place(
         }
         Action::Copy => match &set {
             Some(set) => copy_set(set, &output, cancel).await,
-            None if consume_source && plan.strip == 0 && plan.pad == 0 => {
+            None if consume_source && !plan.rewrites_payload() => {
                 move_output(source, &output, cancel).await
             }
-            None => copy_output(source, &output, plan.strip, plan.pad, plan.pad_fill, cancel).await,
+            None => copy_output(source, &output, plan.reshape(), cancel).await,
         },
         Action::Link => {
             let mode = link_mode.expect("Link plans imply a parsed link_mode");
@@ -541,14 +562,12 @@ impl crate::util::hash::PumpSink for WriterSink<'_> {
     }
 }
 
-/// Streams `source` through CRC-32 (ISO-HDLC) with the plan's strip and pad
+/// Streams `source` through CRC-32 (ISO-HDLC) with the plan's `reshape`
 /// applied (the payload a zip member or copy carries), returning the digest
 /// and size an output must match. One pass, no cache.
 async fn source_digest(
     source: &Path,
-    strip: u64,
-    pad: u64,
-    fill: u8,
+    reshape: Reshape,
     cancel: &CancelToken,
 ) -> Result<(u32, u64)> {
     let src = source.to_path_buf();
@@ -563,9 +582,7 @@ async fn source_digest(
         crate::util::hash::pump_skip_pad(
             &mut input,
             &mut sink,
-            strip,
-            pad,
-            fill,
+            reshape,
             &crate::util::NoProgress,
             &cancel,
         )?;
@@ -578,8 +595,8 @@ async fn source_digest(
 /// True when the unit's own archive input can be placed byte-for-byte instead
 /// of repacking: it is already in the chosen format (for zip, a structured
 /// zip of the requested flavour), holds exactly the one member this plan
-/// would write under its planned name, and needs no header strip or trim
-/// padding. A patched plan never passes through: its output is a different
+/// would write under its planned name, and needs no header strip or padding
+/// restored. A patched plan never passes through: its output is a different
 /// artifact than the input archive.
 async fn archive_passthrough(
     plan: &UnitPlan,
@@ -588,7 +605,7 @@ async fn archive_passthrough(
     desired: &Path,
     cancel: &CancelToken,
 ) -> bool {
-    if plan.patch.is_some() || plan.strip != 0 || plan.pad > 0 {
+    if plan.patch.is_some() || plan.rewrites_payload() {
         return false;
     }
     let same_kind = match format {
@@ -652,9 +669,7 @@ async fn write_zip_output(
     let member = ZipMember {
         name: zip_member_name(plan, desired),
         path: source.to_path_buf(),
-        skip: plan.strip,
-        pad: plan.pad,
-        fill: plan.pad_fill,
+        reshape: plan.reshape(),
     };
     let dst = output.to_path_buf();
     let cancel = cancel.clone();
@@ -666,15 +681,12 @@ async fn write_zip_output(
 
 /// Copies `source` to `output` through a scratch sibling and rename, in
 /// chunks so cancellation lands between them; the scratch file is removed on
-/// any failure or cancellation. `skip` bytes are omitted from the head of the
-/// source and `pad` bytes of `fill` appended, for header stripping and trim
+/// any failure or cancellation. `reshape` strips a header and restores the
 /// padding.
 async fn copy_output(
     source: &Path,
     output: &Path,
-    skip: u64,
-    pad: u64,
-    fill: u8,
+    reshape: Reshape,
     cancel: &CancelToken,
 ) -> Result<()> {
     let src = source.to_path_buf();
@@ -687,9 +699,7 @@ async fn copy_output(
             crate::util::hash::pump_skip_pad(
                 &mut input,
                 &mut sink,
-                skip,
-                pad,
-                fill,
+                reshape,
                 &crate::util::NoProgress,
                 &cancel,
             )?;
@@ -726,9 +736,7 @@ async fn copy_set(set: &SheetSet<'_>, output: &Path, cancel: &CancelToken) -> Re
             crate::util::hash::pump_skip_pad(
                 &mut input,
                 &mut WriterSink(&mut file),
-                0,
-                0,
-                0,
+                Reshape::default(),
                 &crate::util::NoProgress,
                 &cancel,
             )?;
@@ -778,7 +786,7 @@ async fn move_output(source: &Path, output: &Path, cancel: &CancelToken) -> Resu
     if std::fs::rename(source, output).is_ok() {
         return Ok(());
     }
-    copy_output(source, output, 0, 0, 0, cancel).await
+    copy_output(source, output, Reshape::default(), cancel).await
 }
 
 /// Places a filesystem link at `output` pointing at `source`. The link is
@@ -980,9 +988,7 @@ mod tests {
             &ZipMember {
                 name: "Test Game.gba".to_string(),
                 path: raw,
-                skip: 0,
-                pad: 0,
-                fill: 0,
+                reshape: Reshape::default(),
             },
             &zip_path,
             ZipFormat::TorrentZip,
@@ -1149,9 +1155,7 @@ mod tests {
             &ZipMember {
                 name: "Test Game.gba".to_string(),
                 path: stale,
-                skip: 0,
-                pad: 0,
-                fill: 0,
+                reshape: Reshape::default(),
             },
             &zip_path,
             ZipFormat::TorrentZip,
@@ -1345,6 +1349,7 @@ mod tests {
             header: None,
             strip: 0,
             trim: None,
+            drop_tail: 0,
             pad: 0,
             pad_fill: 0,
             patch: None,
@@ -1503,9 +1508,10 @@ mod tests {
     }
 
     /// A patched plan never passes its input zip through byte-for-byte: the
-    /// patched ROM is a different artifact than the archived source.
+    /// patched ROM is a different artifact than the archived source. Neither
+    /// does a plan that only drops a restore footer.
     #[tokio::test]
-    async fn torrentzip_passthrough_rejects_patched_plans() {
+    async fn torrentzip_passthrough_rejects_changed_payloads() {
         let lib = TempDir::new().unwrap();
         let scratch = TempDir::new().unwrap();
         let raw = scratch.path().join("Test Game.gba");
@@ -1515,9 +1521,7 @@ mod tests {
             &ZipMember {
                 name: "Test Game.gba".to_string(),
                 path: raw.clone(),
-                skip: 0,
-                pad: 0,
-                fill: 0,
+                reshape: Reshape::default(),
             },
             &zip_path,
             ZipFormat::TorrentZip,
@@ -1542,16 +1546,20 @@ mod tests {
 
         let mut patched = place_plan(0);
         patched.patch = Some(zip_path.clone());
-        assert!(
-            !archive_passthrough(
-                &patched,
-                ArchiveFormat::Zip(ZipFormat::TorrentZip),
-                &zip_path,
-                &desired,
-                &CancelToken::new()
-            )
-            .await
-        );
+        let mut footered = place_plan(0);
+        footered.drop_tail = 12;
+        for plan in [patched, footered] {
+            assert!(
+                !archive_passthrough(
+                    &plan,
+                    ArchiveFormat::Zip(ZipFormat::TorrentZip),
+                    &zip_path,
+                    &desired,
+                    &CancelToken::new()
+                )
+                .await
+            );
+        }
     }
 
     /// A padded placement writes exactly the padding bytes the plan names:
@@ -1641,6 +1649,207 @@ mod tests {
         assert!(bytes[gba_bytes().len()..].iter().all(|byte| *byte == 0xFF));
     }
 
+    /// `trim_add_padding` restores a DS ROM without a footer to its chip size
+    /// and a ROM with a footer to its exact original, whichever way it is
+    /// placed.
+    #[tokio::test]
+    async fn trimmed_roms_are_restored_in_every_placement() {
+        use crate::trim::test_fixtures::{ds_rom, gba_rom};
+
+        let lib = TempDir::new().unwrap();
+        // A 4 MiB chip trimmed to under 2 MiB.
+        let ds = ds_rom(4 << 20, 1_500_000, 0xFF, 0x1000, 5);
+        std::fs::write(lib.path().join("Chip.nds"), &ds[..1_500_000]).unwrap();
+        // Neither the size nor the fill of this one could be guessed.
+        let gba = gba_rom(5000, 3000, 0x00);
+        let scratch = TempDir::new().unwrap();
+        let original = scratch.path().join("Footer.gba");
+        std::fs::write(&original, &gba).unwrap();
+        crate::trim::trim_rom(
+            &crate::util::NoProgress,
+            original,
+            lib.path().join("Footer.gba"),
+            false,
+            CancelToken::new(),
+        )
+        .await
+        .unwrap();
+
+        for (archive_format, zip_exclude, action) in [
+            (None, None, "zip"),
+            (Some("7z"), None, "zip"),
+            (Some("tar"), None, "zip"),
+            (None, Some("**/*.zip"), "copy"),
+        ] {
+            let out = TempDir::new().unwrap();
+            let mut req = organize_request(lib.path(), Some(out.path()), false);
+            req.options.trim_add_padding = Some(true);
+            req.options.verify_after = Some(true);
+            req.options.archive_format = archive_format.map(str::to_string);
+            req.options.zip_exclude = zip_exclude.map(str::to_string);
+            let response =
+                super::super::organize(req, &RecordingProgress::default(), CancelToken::new())
+                    .await
+                    .unwrap();
+            let rows = rows_of(response);
+            for (name, expected) in [("Chip.nds", &ds), ("Footer.gba", &gba)] {
+                let row = row_for(&rows, name);
+                assert_eq!(row.status, FileStatus::Ok, "{row:?}");
+                assert_eq!(row.action, action);
+                assert_eq!(row.verify, Some(VerifyVerdict::Verified));
+                let output = crate::util::resolve_input(
+                    row.output.as_deref().unwrap(),
+                    crate::trim::TRIM_EXTS,
+                    &CancelToken::new(),
+                )
+                .unwrap();
+                let written = std::fs::read(output.path()).unwrap();
+                assert!(written == *expected, "{name} {archive_format:?} {action}");
+            }
+        }
+    }
+
+    /// Without `trim_add_padding` a trimmed ROM keeps its bytes.
+    #[tokio::test]
+    async fn a_trimmed_rom_is_placed_as_it_is_without_the_option() {
+        let lib = TempDir::new().unwrap();
+        let out = TempDir::new().unwrap();
+        let rom = crate::trim::test_fixtures::ds_rom(5000, 5000, 0xFF, 0x1000, 5);
+        std::fs::write(lib.path().join("Chip.nds"), &rom).unwrap();
+
+        let mut req = organize_request(lib.path(), Some(out.path()), false);
+        req.options.no_compress = Some(true);
+        let response =
+            super::super::organize(req, &RecordingProgress::default(), CancelToken::new())
+                .await
+                .unwrap();
+        let rows = rows_of(response);
+        let row = row_for(&rows, "Chip.nds");
+        assert_eq!(row.status, FileStatus::Ok, "{row:?}");
+        assert_eq!(std::fs::read(row.output.as_ref().unwrap()).unwrap(), rom);
+    }
+
+    /// With `trim_add_padding`, a footer that asks for more than a cartridge
+    /// holds and a ROM that ends before its header's data change nothing.
+    #[tokio::test]
+    async fn a_rom_that_cannot_be_restored_is_placed_as_it_is() {
+        use crate::trim::test_fixtures::{ds_rom, footered, gba_rom};
+
+        let lib = TempDir::new().unwrap();
+        let out = TempDir::new().unwrap();
+        let roms = [
+            (
+                "Huge.gba",
+                footered(&gba_rom(1000, 1000, 0xFF), 0xFF, 512 << 20),
+            ),
+            ("Short.nds", ds_rom(5000, 5000, 0xFF, 6000, 5)),
+        ];
+        for (name, rom) in &roms {
+            std::fs::write(lib.path().join(name), rom).unwrap();
+        }
+
+        let mut req = organize_request(lib.path(), Some(out.path()), false);
+        req.options.trim_add_padding = Some(true);
+        req.options.no_compress = Some(true);
+        let response =
+            super::super::organize(req, &RecordingProgress::default(), CancelToken::new())
+                .await
+                .unwrap();
+        let rows = rows_of(response);
+        for (name, rom) in &roms {
+            let row = row_for(&rows, name);
+            assert_eq!(row.status, FileStatus::Ok, "{row:?}");
+            let written = std::fs::read(row.output.as_ref().unwrap()).unwrap();
+            assert!(written == *rom, "{name}");
+        }
+    }
+
+    /// A restore that only drops a footer still rewrites the ROM, so the
+    /// source is neither linked nor moved as it is.
+    #[tokio::test]
+    async fn dropping_only_a_footer_writes_a_copy() {
+        use crate::trim::test_fixtures::{footered, gba_rom};
+
+        let rom = gba_rom(5000, 5000, 0xFF);
+        let with_footer = footered(&rom, 0xFF, 0);
+        for (link_mode, move_source, action) in
+            [(Some("hardlink"), None, "copy"), (None, Some(true), "move")]
+        {
+            let lib = TempDir::new().unwrap();
+            let out = TempDir::new().unwrap();
+            let source = lib.path().join("Full.gba");
+            std::fs::write(&source, &with_footer).unwrap();
+
+            let mut req = organize_request(lib.path(), Some(out.path()), false);
+            req.options.trim_add_padding = Some(true);
+            req.options.no_compress = Some(true);
+            req.options.link_mode = link_mode.map(str::to_string);
+            req.options.move_source = move_source;
+            let response =
+                super::super::organize(req, &RecordingProgress::default(), CancelToken::new())
+                    .await
+                    .unwrap();
+            let rows = rows_of(response);
+            let row = row_for(&rows, "Full.gba");
+            assert_eq!(row.status, FileStatus::Ok, "{row:?}");
+            assert_eq!(row.action, action);
+            assert!(std::fs::read(row.output.as_ref().unwrap()).unwrap() == rom);
+            if move_source.is_some() {
+                assert!(!source.exists());
+            } else {
+                assert!(std::fs::read(&source).unwrap() == with_footer);
+            }
+        }
+    }
+
+    /// A trimmed ROM that its full original replaced after the scan fails
+    /// instead of losing the bytes the footer took up.
+    #[tokio::test]
+    async fn a_rom_replaced_since_the_scan_is_not_restored() {
+        use crate::trim::test_fixtures::{footered, gba_rom};
+
+        let lib = TempDir::new().unwrap();
+        let out = TempDir::new().unwrap();
+        let source = lib.path().join("Test Game.gba");
+        let desired = out.path().join("Test Game.gba");
+        let original = gba_rom(8000, 5000, 0xFF);
+        let trimmed = footered(&original[..5000], 0xFF, 3000);
+
+        let mut plan = place_plan(0);
+        plan.action = Action::Copy;
+        plan.trim = crate::trim::detect_restore(&mut std::io::Cursor::new(&trimmed)).unwrap();
+        plan.drop_tail = 12;
+        plan.pad = 3000;
+        plan.pad_fill = 0xFF;
+        plan.desired = Some(desired.clone());
+        let req = organize_request(lib.path(), Some(out.path()), false);
+        let progress = RecordingProgress::default();
+        let guards = WriteGuards::never(out.path().to_path_buf());
+        for (on_disk, status) in [(&original, FileStatus::Failed), (&trimmed, FileStatus::Ok)] {
+            std::fs::write(&source, on_disk).unwrap();
+            let row = run_place(
+                &req,
+                &plan,
+                &DatUnit::File(source.clone()),
+                std::slice::from_ref(&source),
+                &source,
+                false,
+                None,
+                ArchiveFormat::Zip(ZipFormat::TorrentZip),
+                None,
+                &guards,
+                &progress,
+                &progress,
+                &CancelToken::new(),
+            )
+            .await
+            .unwrap();
+            assert_eq!(row.status, status, "{row:?}");
+            assert_eq!(desired.exists(), status == FileStatus::Ok);
+        }
+        assert!(std::fs::read(&desired).unwrap() == original);
+    }
+
     /// A minimal zip-action plan for a plain `.gba` source.
     fn place_plan(index: usize) -> UnitPlan {
         UnitPlan {
@@ -1654,6 +1863,7 @@ mod tests {
             header: None,
             strip: 0,
             trim: None,
+            drop_tail: 0,
             pad: 0,
             pad_fill: 0,
             patch: None,

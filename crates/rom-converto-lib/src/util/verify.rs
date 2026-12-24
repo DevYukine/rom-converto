@@ -736,9 +736,7 @@ mod tests {
             &crate::util::ZipMember {
                 name: name.to_string(),
                 path: raw,
-                skip: 0,
-                pad: 0,
-                fill: 0,
+                reshape: crate::util::hash::Reshape::default(),
             },
             path,
             crate::util::ZipFormat::TorrentZip,
@@ -981,9 +979,7 @@ mod tests {
             &crate::util::ZipMember {
                 name: "game.rom".to_string(),
                 path: raw,
-                skip: 0,
-                pad: 0,
-                fill: 0,
+                reshape: crate::util::hash::Reshape::default(),
             },
             &output,
             crate::util::ArchiveFormat::SevenZ,

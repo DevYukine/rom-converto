@@ -413,7 +413,7 @@ Without `--dat`, these are rejected:
 
 The explicit no-op forms (`--prefer-verified=false`, `--prefer-revision any`, `--prefer-game-regex=`) are accepted without `--dat`.
 
-`--prefer-filename-regex` also works without `--dat`. It breaks ties between inputs for the same game or the same output path (after the already-placed and format preferences), not group winners.
+`--prefer-filename-regex` also works without `--dat`. It breaks ties between inputs for the same game or the same output path (after the already-placed and format preferences), not group winners. A trimmed GBA or DS ROM that the run does not restore always loses to a full one, unless it is already placed.
 
 The `--prefer-*` flags pick the winner inside a group, applied in this priority order: `--prefer-game-regex`, `--prefer-verified`, `--prefer-good`, `--prefer-language`, `--prefer-region`, `--prefer-revision`, `--prefer-retail`, `--prefer-parent`. Languages and regions are priority lists: the earliest listed code wins.
 
@@ -480,7 +480,7 @@ An input archive in another format is repacked (`Game.zip` becomes `Game.7z`; `G
 | Flag | Description |
 |---|---|
 | `--remove-headers[=EXTS]` | Strip known ROM headers so the archived file hashes like its No-Intro/Redump dump. See the notes below |
-| `--trim-add-padding` | Re-pad trimmed GBA and NDS dumps to their full size, so the output matches the untrimmed checksum |
+| `--trim-add-padding` | Restore trimmed GBA and NDS dumps to their full size. See the notes below |
 | `--patch <PATH>` | Apply patches from files or folders, matched to inputs by CRC32. Repeatable. See the notes below |
 | `--patch-only` | Write only patched copies; inputs without a matching patch are skipped. Requires `--patch` |
 
@@ -489,7 +489,9 @@ An input archive in another format is repacked (`Game.zip` becomes `Game.7z`; `G
 - `--remove-headers` strips `nes`, `fds`, `a78`, `lnx` (becomes `.lyx`), and `smc`/`sfc` (become `.sfc`) headers.
 - `--remove-headers`: given bare, or `--remove-headers=all`, every detected header is stripped. `--remove-headers=nes,fds` limits which. `--remove-headers=none` strips nothing, overriding the config. An empty value (`--remove-headers=`) is rejected.
 - `--remove-headers` with `--dat`: a file that matches the DAT only once its header is removed is written headerless whatever this flag says, including `--remove-headers=none`. A match in a `(Headered)` DAT keeps the header.
-- `--trim-add-padding`: the default fill is `0xFF` for unused retail GBA/NDS space. With `--dat`, a verified padded match uses the fill byte it verified (`0x00` or `0xFF`).
+- `--trim-add-padding`: a ROM with the footer of [`trim`](library-tools.md#trim-and-untrim-commands) is restored to its exact original. Without a footer, the size is a guess: a ROM is padded with `0xFF` as [`untrim`](library-tools.md#trim-and-untrim-commands) does.
+- `--trim-add-padding` with `--dat`: a verified padded match uses the size and fill byte it verified. A ROM that matches the DAT without padding is not padded, and neither is a ROM without a footer that matches only by name and size. Padded forms above 64 times the size of the ROM's data, or of its archive when that is smaller, are not looked up.
+- `--trim-add-padding` writes a ROM that `untrim` refuses as it is. The exception is a DS ROM shorter than the data size in its header: it is padded when the DAT verifies the padded form.
 - `--patch` accepts `.aps`, `.bps`, `.ebp`, `.ips`, `.ips32`, `.ppf`, `.rup`, `.ups`, or `.vcdiff`/`.xdelta`/`.xdelta3`/`.xd3` (VCDIFF).
 - `--patch`: BPS and UPS carry the source CRC32. Every other format pairs through the CRC32 in the patch file name: `[XXXXXXXX]`, `(XXXXXXXX)`, `0xXXXXXXXX`, or a bare 8-hex run containing a letter A-F.
 - `--patch`: the APS declared size and the `.rup` source and target MD5 are checked when the patch is applied. APS per-block checksums are not checked, and APS patches pair to their source by the CRC32 in the patch file name.
