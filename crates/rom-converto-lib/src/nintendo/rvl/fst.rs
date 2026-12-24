@@ -8,6 +8,7 @@ use anyhow::{Result, anyhow};
 use byteorder::{BE, ReadBytesExt};
 use std::io::Cursor;
 
+use crate::nintendo::dol::fst::MAX_PATH_BYTES;
 use crate::util::bytes::cstr_shift_jis;
 
 pub const FST_ENTRY_SIZE: usize = 0x0C;
@@ -44,6 +45,7 @@ pub fn list_files(fst: &[u8]) -> Result<Vec<FstNode>> {
     let mut out = Vec::new();
     let mut dir_stack: Vec<(usize, String)> = vec![(total_entries, String::new())];
 
+    let mut path_bytes = 0usize;
     let mut idx = 1usize;
     while idx < total_entries {
         let off = idx * FST_ENTRY_SIZE;
@@ -68,6 +70,12 @@ pub fn list_files(fst: &[u8]) -> Result<Vec<FstNode>> {
         } else {
             format!("{parent_path}/{name}")
         };
+        path_bytes += full_path.len();
+        if path_bytes > MAX_PATH_BYTES {
+            return Err(anyhow!(
+                "Wii FST paths take more than {MAX_PATH_BYTES} bytes"
+            ));
+        }
 
         if kind == 0 {
             // Wii files: data_offset is u32 shifted left by 2 to get
@@ -166,6 +174,16 @@ mod tests {
             }
             _ => panic!("expected file"),
         }
+    }
+
+    #[test]
+    fn entries_repeating_one_huge_name_are_refused() {
+        const ENTRIES: u32 = 80;
+        let mut fst = vec![0u8; ENTRIES as usize * FST_ENTRY_SIZE];
+        fst[0] = 1;
+        fst[8..12].copy_from_slice(&ENTRIES.to_be_bytes());
+        fst.resize(fst.len() + 1024 * 1024, b'a');
+        assert!(list_files(&fst).is_err());
     }
 
     #[test]

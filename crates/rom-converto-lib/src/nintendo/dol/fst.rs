@@ -13,6 +13,10 @@ use std::io::Cursor;
 
 pub const FST_ENTRY_SIZE: usize = 0x0C;
 
+/// The paths of a real disc take a few megabytes. A crafted table can repeat
+/// one long name in every entry, or nest directories, to need far more.
+pub(crate) const MAX_PATH_BYTES: usize = 64 * 1024 * 1024;
+
 /// One entry decoded from an FST: a file with its data offset and size,
 /// or a directory (its extent is only used internally while walking).
 #[derive(Debug, Clone)]
@@ -48,6 +52,7 @@ pub fn list_files(fst: &[u8]) -> Result<Vec<FstNode>> {
     let mut out = Vec::new();
     let mut dir_stack: Vec<(usize, String)> = vec![(total_entries, String::new())];
 
+    let mut path_bytes = 0usize;
     let mut idx = 1usize;
     while idx < total_entries {
         let off = idx * FST_ENTRY_SIZE;
@@ -73,6 +78,10 @@ pub fn list_files(fst: &[u8]) -> Result<Vec<FstNode>> {
         } else {
             format!("{parent_path}/{name}")
         };
+        path_bytes += full_path.len();
+        if path_bytes > MAX_PATH_BYTES {
+            return Err(anyhow!("FST paths take more than {MAX_PATH_BYTES} bytes"));
+        }
 
         if kind == 0 {
             let offset = read_u32_be(fst, off + 4)? as u64;
@@ -171,5 +180,17 @@ mod tests {
             }
             _ => panic!("expected nested file"),
         }
+    }
+
+    #[test]
+    fn deeply_nested_directories_are_refused() {
+        const ENTRIES: u32 = 1024;
+        let mut fst = Vec::new();
+        for _ in 0..ENTRIES {
+            fst.extend_from_slice(&[1, 0, 0, 0, 0, 0, 0, 0]);
+            fst.extend_from_slice(&ENTRIES.to_be_bytes());
+        }
+        fst.resize(fst.len() + 255, b'a');
+        assert!(list_files(&fst).is_err());
     }
 }
