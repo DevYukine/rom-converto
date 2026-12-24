@@ -175,6 +175,14 @@ fn mark_wii_partition_files<R: Read + Seek>(
     ) as u64)
         << 2;
 
+    // A blank or corrupt partition decrypts to a random header; marking what
+    // it claims would keep the rest of the disc.
+    if fst_offset + fst_size > payload.payload_len() {
+        return Err(WbfsError::Custom(
+            "Wii FST lies outside its partition".into(),
+        ));
+    }
+
     // boot.bin, bi2, apploader, main DOL, and the FST all precede the
     // file data on a real disc, so one range covers the front matter.
     mark_payload_range(usage, base_sector, 0, fst_offset + fst_size);
@@ -319,5 +327,39 @@ mod tests {
         assert!(usage.sector_used(4), "FST-listed file");
         assert!(!usage.sector_used(2), "gap before file is unused");
         assert!(!usage.sector_used(6), "zero tail is unused");
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[test]
+    fn wii_partition_marks_its_files_but_not_the_gaps() {
+        use crate::nintendo::disc::nkit::test_fixtures::make_fake_wii_fs_iso;
+        use std::io::Cursor;
+
+        // Partition data starts at sector 16. The FST lists 0x5000 bytes at
+        // payload offset 0x8000 and 0x9000 bytes at 0x40000.
+        let disc = make_fake_wii_fs_iso();
+        let usage = build_disc_usage(&mut Cursor::new(&disc), disc.len() as u64).unwrap();
+        let used: Vec<u64> = (10..usage.sector_count)
+            .filter(|&sector| usage.sector_used(sector))
+            .collect();
+        assert_eq!(used, [12, 13, 14, 15, 16, 17, 24, 25]);
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[test]
+    fn blank_wii_partition_does_not_mark_the_rest_of_the_disc() {
+        use crate::nintendo::rvl::test_fixtures::make_fake_wii_iso_with_partition;
+        use std::io::Cursor;
+
+        const DATA_START: usize = 0x70000;
+        let mut disc = make_fake_wii_iso_with_partition(1);
+        let partition_end = disc.len() as u64;
+        disc[DATA_START..].fill(0);
+        disc.resize(disc.len() + 0x100_0000, 0);
+
+        let usage = build_disc_usage(&mut Cursor::new(&disc), disc.len() as u64).unwrap();
+        let end_sector = partition_end / WII_SECTOR_SIZE_U64;
+        assert!((0..end_sector).all(|sector| usage.sector_used(sector)));
+        assert!((end_sector..usage.sector_count).all(|sector| !usage.sector_used(sector)));
     }
 }

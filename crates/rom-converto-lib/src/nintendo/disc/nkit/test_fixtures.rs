@@ -483,6 +483,7 @@ fn fake_wii_fs_iso(data_sectors: usize) -> Vec<u8> {
     let fst_size = n_entries * 12 + 16;
     {
         let fst = &mut data[fst_off..fst_off + fst_size];
+        fst[0] = 1;
         fst[8..12].copy_from_slice(&(n_entries as u32).to_be_bytes());
         for (i, (off, size)) in files.iter().enumerate() {
             let e = (i + 1) * 12;
