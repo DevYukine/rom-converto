@@ -10,7 +10,8 @@ use flate2::{Compress, Compression, FlushCompress, Status};
 
 use super::error::{GczError, GczResult};
 use super::format::{GCZ_HEADER_SIZE, GCZ_MAGIC, GCZ_UNCOMPRESSED_FLAG, GczHeader, adler32};
-use crate::nintendo::disc::input::{disc_size_of, open_disc_input};
+use crate::nintendo::disc::input::disc_size_of;
+use crate::nintendo::disc::partitions::{PartitionRemoval, open_disc_input_without};
 use crate::nintendo::{dol::is_gamecube, rvl::is_wii};
 use crate::util::worker_pool::{Budget, Pool, Worker, drive, parallelism, with_writer_thread};
 use crate::util::{CancelToken, Cancelled, ProgressReporter, run_scratch_write};
@@ -31,7 +32,8 @@ pub fn validate_block_size(block_size: u32) -> GczResult<()> {
     Ok(())
 }
 
-/// Compresses a logical GameCube or Wii disc from any supported container to GCZ.
+/// Compresses a logical GameCube or Wii disc from any supported container to GCZ,
+/// without the Wii partitions `removal` names.
 ///
 /// # Errors
 /// Returns an error for an invalid block size or disc header, an input or
@@ -41,6 +43,7 @@ pub async fn compress_to_gcz(
     input: &Path,
     output: &Path,
     block_size: u32,
+    removal: PartitionRemoval,
     progress: &dyn ProgressReporter,
     cancel: CancelToken,
 ) -> GczResult<()> {
@@ -60,7 +63,7 @@ pub async fn compress_to_gcz(
         progress,
         &cancel,
         move |file, bytes_done, cancel| {
-            compress_blocking(&input, file, block_size, bytes_done, &cancel)
+            compress_blocking(&input, file, block_size, removal, bytes_done, &cancel)
         },
     )
     .await
@@ -111,13 +114,14 @@ fn compress_blocking(
     input: &Path,
     output: std::fs::File,
     block_size: u32,
+    removal: PartitionRemoval,
     bytes_done: Arc<AtomicU64>,
     cancel: &CancelToken,
 ) -> GczResult<()> {
     if cancel.is_cancelled() {
         return Err(Cancelled.into());
     }
-    let disc = open_disc_input(input)?;
+    let disc = open_disc_input_without(input, removal)?;
     let logical_size = disc.logical_size();
     let mut reader = BufReader::with_capacity(4 * 1024 * 1024, disc);
     if logical_size < 0x80 {
@@ -242,9 +246,16 @@ mod tests {
         let input = dir.path().join("disc.iso");
         let output = dir.path().join("disc.gcz");
         std::fs::write(&input, iso).unwrap();
-        compress_to_gcz(&input, &output, BLOCK_SIZE, &NoProgress, CancelToken::new())
-            .await
-            .unwrap();
+        compress_to_gcz(
+            &input,
+            &output,
+            BLOCK_SIZE,
+            PartitionRemoval::default(),
+            &NoProgress,
+            CancelToken::new(),
+        )
+        .await
+        .unwrap();
         let layout = GczLayout::parse(&mut std::fs::File::open(&output).unwrap()).unwrap();
         assert_eq!(layout.header.sub_type, sub_type);
         assert_eq!(layout.header.data_size, iso.len() as u64);
@@ -302,9 +313,16 @@ mod tests {
         let input = dir.path().join("disc.iso");
         let output = dir.path().join("disc.gcz");
         std::fs::write(&input, &iso).unwrap();
-        compress_to_gcz(&input, &output, BLOCK_SIZE, &NoProgress, CancelToken::new())
-            .await
-            .unwrap();
+        compress_to_gcz(
+            &input,
+            &output,
+            BLOCK_SIZE,
+            PartitionRemoval::default(),
+            &NoProgress,
+            CancelToken::new(),
+        )
+        .await
+        .unwrap();
         let mut file = std::fs::File::open(&output).unwrap();
         let layout = GczLayout::parse(&mut file).unwrap();
         let (_, zero_len, _) = layout.stored_extent(1).unwrap();
@@ -341,7 +359,15 @@ mod tests {
         std::fs::write(&input, make_fake_gamecube_iso(BLOCK_SIZE as usize)).unwrap();
         let cancel = CancelToken::new();
         cancel.cancel();
-        let result = compress_to_gcz(&input, &output, BLOCK_SIZE, &NoProgress, cancel).await;
+        let result = compress_to_gcz(
+            &input,
+            &output,
+            BLOCK_SIZE,
+            PartitionRemoval::default(),
+            &NoProgress,
+            cancel,
+        )
+        .await;
         assert!(matches!(result, Err(GczError::Cancelled(_))));
         assert!(!output.exists());
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
@@ -367,6 +393,7 @@ mod tests {
             &input,
             &output,
             BLOCK_SIZE,
+            PartitionRemoval::default(),
             &CancelOnStart(cancel.clone()),
             cancel,
         )
@@ -384,12 +411,28 @@ mod tests {
         std::fs::write(&input, vec![0u8; BLOCK_SIZE as usize]).unwrap();
         for block_size in [0, 0x4000, 0x8001, 0x40_0000] {
             assert!(matches!(
-                compress_to_gcz(&input, &output, block_size, &NoProgress, CancelToken::new()).await,
+                compress_to_gcz(
+                    &input,
+                    &output,
+                    block_size,
+                    PartitionRemoval::default(),
+                    &NoProgress,
+                    CancelToken::new()
+                )
+                .await,
                 Err(GczError::Custom(_))
             ));
         }
         assert!(matches!(
-            compress_to_gcz(&input, &output, BLOCK_SIZE, &NoProgress, CancelToken::new()).await,
+            compress_to_gcz(
+                &input,
+                &output,
+                BLOCK_SIZE,
+                PartitionRemoval::default(),
+                &NoProgress,
+                CancelToken::new()
+            )
+            .await,
             Err(GczError::Custom(_))
         ));
         assert!(!output.exists());

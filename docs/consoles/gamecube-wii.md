@@ -13,6 +13,7 @@ rom-converto compresses GameCube and Wii disc images to the RVZ format of [Dolph
 - [Compress a Wii ISO or WBFS to RVZ](#compress-a-wii-iso-or-wbfs-to-rvz)
 - [Restore an RVZ to ISO](#restore-an-rvz-to-iso)
 - [Convert between ISO, WBFS, GCZ, WIA and RVZ](#convert-between-iso-wbfs-gcz-wia-and-rvz)
+- [Remove the update or channel partition of a Wii disc](#remove-the-update-or-channel-partition-of-a-wii-disc)
 - [Migrate legacy GCZ, WIA and NKit images to RVZ](#migrate-legacy-gcz-wia-and-nkit-images-to-rvz)
 - [Verify a disc image](#verify-a-disc-image)
 - [Convert Wii CDN content to WAD](#convert-wii-cdn-content-to-wad)
@@ -80,6 +81,20 @@ rom-converto rvl convert game.iso game.wia --compression lzma2
 rom-converto dol convert game.iso game.gcz --block-size 65536
 ```
 
+### Remove the update or channel partition of a Wii disc
+
+Many Wii discs carry a system update, and some carry a channel that installs on the console. `rvl convert` can leave them out to save space:
+
+```sh
+# Write an RVZ without the system update
+rom-converto rvl convert game.iso --format rvz --remove-partitions update
+
+# Leave out both, from a WBFS that stays a WBFS
+rom-converto rvl convert game.wbfs --format wbfs --remove-partitions update,channel --output-dir ./small
+```
+
+Keep the original if you want to match [Redump](http://redump.org/) or restore the full disc later. [Partition removal](#partition-removal) lists the limits.
+
 ### Migrate legacy GCZ, WIA and NKit images to RVZ
 
 `dol migrate` converts a legacy `.gcz`, `.nkit.iso` or `.nkit.gcz` to `.rvz`. `rvl migrate` also accepts `.wia`. Both check the source first. Use `--keys` to give the key file for NKit Wii images.
@@ -145,7 +160,7 @@ Choose **GameCube** or **Wii** under Convert. The **Format** picker offers the t
 | GameCube | ISO (default), GCZ, RVZ | `.iso`, `.gcm`, `.rvz`, `.gcz` |
 | Wii | ISO (default), WBFS, GCZ, WIA, RVZ | `.iso`, `.wbfs`, `.rvz`, `.gcz`, `.wia` |
 
-Both pages also accept NKit ISO and GCZ inputs, which are restored to full images, and supported archives. A plain input already in the selected format is skipped unless you give an output filename or compression settings.
+Both pages also accept NKit ISO and GCZ inputs, which are restored to full images, and supported archives. An input already in the selected format needs another output path: set an output directory, or set On conflict to Rename. With a template it is skipped, unless you also set compression options or remove a partition.
 
 | Option | Applies to | Description |
 |---|---|---|
@@ -154,6 +169,8 @@ Both pages also accept NKit ISO and GCZ inputs, which are restored to full image
 | Chunk size | RVZ | Power of two in bytes from 32768 (32 KiB) through 2097152 (2 MiB). Default 131072 (128 KiB) |
 | Block size | GCZ | Power of two in bytes from 32768 (32 KiB) through 2097152 (2 MiB). Default 131072 (128 KiB) |
 | Skip verify | GCZ, WIA, NKit input | Skip the integrity pass before conversion |
+| Remove update partition | Wii page | Leave out the system update. Same as `--remove-partitions update`. Off by default |
+| Remove channel partition | Wii page | Leave out the channel. Same as `--remove-partitions channel`. Off by default |
 
 Level ranges are listed under [Format notes](#rvz-and-legacy-nintendo-disc-containers). RVZ uses the configured Zstandard level, or 22. WIA defaults to 6.
 
@@ -169,7 +186,7 @@ Under Tools, **Convert CDN to WAD** takes a Wii CDN title folder or an archive (
 
 ### RVZ and legacy Nintendo disc containers
 
-`dol convert` writes ISO (default), GCZ, or RVZ from any supported GameCube container. `rvl convert` also reads and writes WBFS and WIA. Inputs already in the target format are skipped. When `--format` is omitted, an explicit output extension selects the target. A `--format` that conflicts with the output extension is an error.
+`dol convert` writes ISO (default), GCZ, or RVZ from any supported GameCube container. `rvl convert` also reads and writes WBFS and WIA. Inputs already in the target format are skipped, unless you give an output path, a compression setting, or `--remove-partitions`. When `--format` is omitted, an explicit output extension selects the target. A `--format` that conflicts with the output extension is an error.
 
 | Target | Notes |
 |---|---|
@@ -200,6 +217,17 @@ Chunk size limits:
 - Raw-only (GameCube) containers that follow that rule decode like any other container. A chunk is streamed in bounded windows only when it exceeds the decoder working set or the disc reader's whole-chunk limit. Otherwise it is decoded whole.
 - Partitioned containers walk one 2 MiB cluster of sectors per chunk. A larger chunk is reported as unverifiable by `verify` and refused by conversion. It is not treated as corrupt.
 - Partition data entries must also be split on a chunk boundary. When a partition has two data entries, the first entry's byte span must be a whole number of chunks. Otherwise the groups of the second entry would not start on a chunk boundary. The decoder rejects such containers, and this writer always splits there.
+
+### Partition removal
+
+`rvl convert --remove-partitions` fills the named partitions, and the padding after them, with zeroes. It also takes them out of the disc's partition table. The game data keeps its place on the disc.
+
+- The removal cannot be undone. The output does not match Redump, and Dolphin's Verify tab may report a missing partition.
+- WBFS, GCZ, WIA and RVZ output gets smaller. ISO output stays full size.
+- Only the update and channel partitions can go. Game data and custom partitions stay, such as the Masterpieces demos of Super Smash Bros. Brawl.
+- A disc without the named partition converts as usual. A disc that would be left without any partition is an error.
+- An input already in the target format is converted instead of skipped. A conversion never overwrites its input, so choose another folder with `--output-dir`. This also works with `-R`. For a single file you can give another output path instead.
+- A damaged partition table is an error. So is a partition to remove that starts inside one that stays.
 
 ### Container details in `info`
 
@@ -298,6 +326,7 @@ Flags match the [`dol` flags](#dol-command), with these Wii additions:
 | `--compression <CODEC>` | `convert` | WIA codec: `none`, `bzip2`, `lzma`, or `lzma2` (defaults to `lzma2`) |
 | `-l, --level <LEVEL>` | `convert` | RVZ Zstandard level, or WIA level. Ranges are under [Format notes](#rvz-and-legacy-nintendo-disc-containers) |
 | `--skip-verify` | `convert`, `decompress`, `migrate` | Skip the integrity pass on GCZ, WIA, and NKit inputs |
+| `--remove-partitions <PARTITIONS>` | `convert` | Leave out `update`, `channel`, or both, separated by a comma. See [Partition removal](#partition-removal) |
 | `--deep` | `migrate` | Decode every WIA group during verification instead of only the SHA-1 header chain |
 | `--delete-source` | `compress`, `decompress` | Delete the input after its output was written. See [Delete sources after conversion](../batch-conversion.md#delete-sources-after-conversion) |
 | `--verify-after` | `compress`, `decompress` | Delete a source only after its output passed its check. Needs `--delete-source`. See [Delete sources after conversion](../batch-conversion.md#delete-sources-after-conversion) |

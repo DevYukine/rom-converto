@@ -103,6 +103,7 @@ mod tests {
     };
     use super::test_fixtures::make_wia;
     use super::*;
+    use crate::nintendo::disc::partitions::PartitionRemoval;
     use crate::nintendo::dol::test_fixtures::make_fake_gamecube_iso;
     #[cfg(feature = "embedded-keys")]
     use crate::nintendo::rvl::test_fixtures::{
@@ -301,6 +302,7 @@ mod tests {
             &input,
             &output,
             WiaCompressOptions { compression, level },
+            PartitionRemoval::default(),
             &NoProgress,
             crate::util::CancelToken::new(),
         )
@@ -405,6 +407,7 @@ mod tests {
             &input,
             &output,
             WiaCompressOptions::default(),
+            PartitionRemoval::default(),
             &NoProgress,
             CancelToken::new(),
         )
@@ -425,6 +428,7 @@ mod tests {
                 &input,
                 &output,
                 WiaCompressOptions { compression, level },
+                PartitionRemoval::default(),
                 &NoProgress,
                 CancelToken::new(),
             )

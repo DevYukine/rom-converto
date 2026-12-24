@@ -238,8 +238,8 @@ pub struct CdnToWadCommand {
 /// Convert a Wii disc image to ISO, WBFS, GCZ, WIA, or RVZ
 #[derive(Parser, Debug, Clone, Eq, PartialEq)]
 #[command(
-    long_about = "Convert a Wii disc image to ISO, WBFS, GCZ, WIA, or RVZ\n\nSupported input: .iso, .wbfs, .rvz, .gcz, .wia, .nkit.iso, and .nkit.gcz. Output defaults to the input path with the target extension; the .nkit suffix is removed. The default target is ISO. Plain inputs already in the target format are skipped unless an output or encoding option is set.",
-    after_long_help = "EXAMPLES:\n  Restore ISO:     rom-converto rvl convert game.wia\n  Write WBFS:      rom-converto rvl convert game.rvz --format wbfs\n  Compress WIA:    rom-converto rvl convert game.iso --format wia --compression lzma2\n  Whole directory: rom-converto rvl convert -R ./roms --format rvz --output-dir ./rvz\n"
+    long_about = "Convert a Wii disc image to ISO, WBFS, GCZ, WIA, or RVZ\n\nSupported input: .iso, .wbfs, .rvz, .gcz, .wia, .nkit.iso, and .nkit.gcz. Output defaults to the input path with the target extension; the .nkit suffix is removed. The default target is ISO. Plain inputs already in the target format are skipped unless an output path, an encoding option, or --remove-partitions is given.",
+    after_long_help = "EXAMPLES:\n  Restore ISO:     rom-converto rvl convert game.wia\n  Write WBFS:      rom-converto rvl convert game.rvz --format wbfs\n  Compress WIA:    rom-converto rvl convert game.iso --format wia --compression lzma2\n  Drop the update: rom-converto rvl convert game.iso --format rvz --remove-partitions update\n  Whole directory: rom-converto rvl convert -R ./roms --format rvz --output-dir ./rvz\n"
 )]
 pub struct ConvertDiscCommand {
     /// Input disc image path, or a directory with --recursive
@@ -282,6 +282,10 @@ pub struct ConvertDiscCommand {
     /// Skip the integrity pass on GCZ, WIA, and NKit inputs
     #[arg(long)]
     pub skip_verify: bool,
+
+    /// Leave out the system update partition, the channel partition, or both (update,channel). Game data stays where it is and custom partitions are kept. This cannot be undone, and the output does not match Redump. ISO output stays full size
+    #[arg(long, value_name = "PARTITIONS", value_delimiter = ',', value_parser = ["update", "channel"])]
+    pub remove_partitions: Option<Vec<String>>,
 
     #[command(flatten)]
     pub out: OutputArgs,
@@ -432,6 +436,7 @@ pub async fn run(command: RvlCommands, ctx: DispatchCtx<'_>) -> Result<()> {
             options.block_size = cmd.block_size;
             options.compression = cmd.compression;
             options.skip_verify = Some(cmd.skip_verify);
+            options.remove_partitions = cmd.remove_partitions;
             if format == DiscFormat::Rvz
                 && let Some(msg) = oversized_rvz_chunk(
                     options
@@ -647,6 +652,20 @@ mod tests {
         };
         assert!(c.recursive);
         assert_eq!(c.output, None);
+    }
+
+    #[test]
+    fn parses_convert_remove_partitions() {
+        let args = ["bin", "convert", "game.iso", "--remove-partitions"];
+        let h = Harness::parse_from(args.into_iter().chain(["update,channel"]));
+        let RvlCommands::Convert(c) = h.cmd else {
+            panic!("expected Convert");
+        };
+        assert_eq!(
+            c.remove_partitions,
+            Some(vec!["update".to_string(), "channel".to_string()])
+        );
+        assert!(Harness::try_parse_from(args.into_iter().chain(["update,game"])).is_err());
     }
 
     #[test]

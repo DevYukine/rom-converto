@@ -720,6 +720,8 @@ pub struct RunOptions {
     pub level: Option<i32>,
     pub chunk_size: Option<u32>,
     pub skip_verify: Option<bool>,
+    /// Wii partitions `rvl.convert` leaves out: `update`, `channel`.
+    pub remove_partitions: Option<Vec<String>>,
     pub deep: Option<bool>,
     pub deep_verify: Option<bool>,
     pub algo: Option<String>,

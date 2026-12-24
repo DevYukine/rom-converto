@@ -30,6 +30,7 @@ use crate::nintendo::disc::convert::{
     DiscConvertOptions, DiscFormat, convert_disc, derive_convert_path, detect_disc_format,
 };
 use crate::nintendo::disc::legacy::{ALL_MIGRATE_FORMATS, DOL_MIGRATE_FORMATS, MigrateOptions};
+use crate::nintendo::disc::partitions::PartitionRemoval;
 use crate::nintendo::disc::rvz::RvzCompressOptions;
 use crate::nintendo::disc::wia::{WiaCompressOptions, WiaCompression};
 use crate::util::fs::{file_len, has_ext};
@@ -1536,7 +1537,8 @@ pub(crate) async fn run_batch_request(
     };
     // Under `overwrite` a walked input must be read before a same-format
     // output replaces it. Cross-format conversions must keep the original
-    // even after reading it: converting back cannot restore every field.
+    // even after reading it: converting back cannot restore every field, and
+    // nothing brings back a removed partition.
     // Other policies keep or verify an existing output themselves
     // (`overwrite-invalid` may repair one), so they are left alone.
     let guard_walked =
@@ -1740,6 +1742,7 @@ pub(crate) async fn run_batch_request(
                             walked.contains_key(*dest)
                                 && own.as_ref() != Some(*dest)
                                 && (!consumed.contains(*dest)
+                                    || removes_partitions(&req.options)
                                     || Path::new(dest).extension()
                                         != own.as_deref().and_then(|own| Path::new(own).extension()))
                         })
@@ -2383,6 +2386,36 @@ fn can_skip_disc_convert(req: &RunRequest, input: &Path) -> bool {
         && req.options.chunk_size.is_none()
         && req.options.block_size.is_none()
         && req.options.compression.is_none()
+        && !removes_partitions(&req.options)
+}
+
+fn removes_partitions(options: &RunOptions) -> bool {
+    options
+        .remove_partitions
+        .as_ref()
+        .is_some_and(|names| !names.is_empty())
+}
+
+fn partition_removal(req: &RunRequest) -> Result<PartitionRemoval> {
+    let names = req.options.remove_partitions.as_deref().unwrap_or(&[]);
+    if req.operation == "dol.convert" && !names.is_empty() {
+        return Err(invalid_arg(
+            "remove_partitions applies to Wii disc images only; use rvl convert",
+        ));
+    }
+    let mut removal = PartitionRemoval::default();
+    for name in names {
+        match name.as_str() {
+            "update" => removal.update = true,
+            "channel" => removal.channel = true,
+            _ => {
+                return Err(invalid_arg(format!(
+                    "invalid remove_partitions entry {name:?}; expected update or channel"
+                )));
+            }
+        }
+    }
+    Ok(removal)
 }
 
 fn convert_required_bytes(req: &RunRequest, source: &Path) -> u64 {
@@ -2423,6 +2456,7 @@ async fn disc_convert(
             .block_size
             .unwrap_or(crate::nintendo::disc::gcz::DEFAULT_BLOCK_SIZE),
         skip_verify: req.options.skip_verify.unwrap_or(false),
+        remove_partitions: partition_removal(&req)?,
         allowed_legacy: allowed,
         next_command: if req.operation == "dol.convert" {
             "dol convert"

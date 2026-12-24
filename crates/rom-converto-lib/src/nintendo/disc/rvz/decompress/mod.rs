@@ -25,7 +25,8 @@ pub mod sink;
 
 pub use disc_reader::RvzDiscReader;
 
-use crate::nintendo::disc::input::{disc_size_of, open_disc_input};
+use crate::nintendo::disc::input::disc_size_of;
+use crate::nintendo::disc::partitions::{PartitionRemoval, open_disc_input_without};
 use crate::nintendo::disc::rvz::constants::RVZ_MAGIC;
 use crate::nintendo::disc::rvz::error::{RvzError, RvzResult};
 use crate::nintendo::disc::rvz::format::sha1::{compute_disc_hash, compute_file_head_hash};
@@ -59,7 +60,8 @@ pub async fn decompress_disc(
     cancel: CancelToken,
 ) -> RvzResult<()> {
     if !is_rvz(input).await? {
-        return decompress_generic(input, output, progress, cancel, false).await;
+        let removal = PartitionRemoval::default();
+        return decompress_generic(input, output, removal, progress, cancel, false).await;
     }
 
     let iso_size_guess = tokio::fs::metadata(input).await?.len();
@@ -98,7 +100,8 @@ pub async fn decompress_disc_to_wbfs(
     cancel: CancelToken,
 ) -> RvzResult<()> {
     if !is_rvz(input).await? {
-        return decompress_generic(input, output, progress, cancel, true).await;
+        let removal = PartitionRemoval::default();
+        return decompress_generic(input, output, removal, progress, cancel, true).await;
     }
 
     let rvz_size = tokio::fs::metadata(input).await?.len();
@@ -137,9 +140,12 @@ async fn is_rvz(input: &Path) -> std::io::Result<bool> {
     }
 }
 
-async fn decompress_generic(
+/// Copies the logical disc at `input`, without the partitions `removal` names,
+/// to an ISO or a scrubbed WBFS at `output`.
+pub(crate) async fn decompress_generic(
     input: &Path,
     output: &Path,
+    removal: PartitionRemoval,
     progress: &dyn ProgressReporter,
     cancel: CancelToken,
     wbfs: bool,
@@ -163,7 +169,7 @@ async fn decompress_generic(
         progress,
         &cancel,
         move |file, bytes_done, cancel| {
-            let mut reader = open_disc_input(&input)?;
+            let mut reader = open_disc_input_without(&input, removal)?;
             let disc_size = reader.logical_size();
             let mut dhead = [0u8; 0x80];
             match reader.read_exact(&mut dhead) {
@@ -485,6 +491,7 @@ fn decompress_to_wbfs_blocking(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::nintendo::disc::input::open_disc_input;
     use crate::nintendo::disc::rvz::format::WiaPartData;
     use crate::nintendo::disc::rvz::verify::test_support;
     use binrw::BinWrite;
@@ -1700,6 +1707,7 @@ mod tests {
                 &input,
                 &rvz,
                 RvzCompressOptions::default(),
+                PartitionRemoval::default(),
                 &NoProgress,
                 CancelToken::new(),
             )

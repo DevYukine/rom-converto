@@ -301,7 +301,7 @@ describe("disc convert page args", () => {
 		expect(payload.request.operation).toBe(`${console}.convert`);
 		expect(payload.request.output).toBe("/roms/game.iso");
 		expect(payload.request.options.format).toBe("iso");
-		for (const key of ["level", "chunk_size", "block_size", "compression", "skip_verify"]) {
+		for (const key of ["level", "chunk_size", "block_size", "compression", "skip_verify", "remove_partitions"]) {
 			expect(payload.request.options).not.toHaveProperty(key);
 		}
 	});
@@ -416,6 +416,58 @@ describe("disc convert page args", () => {
 		expect(request.output).toBeNull();
 		expect(request.options.output_dir).toBe("/out");
 		expect(request.options.output_template).toBe("{title}.{ext}");
+	});
+
+	it("sends remove_partitions for the update toggle and echoes it", () => {
+		const def = defs.find((def) => def.storeId === "rvl-convert")!;
+		const store = def.useStore();
+		expect(def.buildArgs(store, ITEM, "task-1").request.options).not.toHaveProperty("remove_partitions");
+		store.removeUpdate = true;
+		const payload = def.buildArgs(store, ITEM, "task-1");
+		expect(payload.request.options.remove_partitions).toEqual(["update"]);
+		expect(buildCliCommand(payload)).toContain("--remove-partitions update");
+	});
+
+	it("sends both removals in update, channel order and echoes them together", () => {
+		const def = defs.find((def) => def.storeId === "rvl-convert")!;
+		const store = def.useStore();
+		store.removeUpdate = true;
+		store.removeChannel = true;
+		const payload = def.buildArgs(store, ITEM, "task-1");
+		expect(payload.request.options.remove_partitions).toEqual(["update", "channel"]);
+		expect(buildCliCommand(payload)).toContain("--remove-partitions update,channel");
+	});
+
+	it("omits remove_partitions once both removal toggles are off again", () => {
+		const def = defs.find((def) => def.storeId === "rvl-convert")!;
+		const store = def.useStore();
+		store.removeUpdate = true;
+		store.removeChannel = true;
+		store.removeUpdate = false;
+		store.removeChannel = false;
+		expect(def.buildArgs(store, ITEM, "task-1").request.options).not.toHaveProperty("remove_partitions");
+	});
+
+	it("sends remove_partitions for every Wii output format", () => {
+		const def = defs.find((def) => def.storeId === "rvl-convert")!;
+		const store = def.useStore();
+		store.removeUpdate = true;
+		for (const format of ["iso", "wbfs", "gcz", "wia", "rvz"]) {
+			store.format = format;
+			expect(def.buildArgs(store, ITEM, "task-1").request.options.remove_partitions, format).toEqual(["update"]);
+		}
+	});
+
+	it("keeps the removal toggles off the GameCube page", () => {
+		const def = defs.find((def) => def.storeId === "dol-convert")!;
+		const keys = def.fields.map((field) => field.key);
+		expect(keys).not.toContain("removeUpdate");
+		expect(keys).not.toContain("removeChannel");
+	});
+
+	it.each(["removeUpdate", "removeChannel"])("shows %s as a toggle on the Wii page", (key) => {
+		const def = defs.find((def) => def.storeId === "rvl-convert")!;
+		expect(def.fields.find((field) => field.key === key)?.kind, key).toBe("toggle");
 	});
 });
 

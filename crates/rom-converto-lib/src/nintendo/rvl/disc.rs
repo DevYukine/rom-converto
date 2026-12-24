@@ -29,7 +29,7 @@ pub fn is_wii(dhead: &[u8; 128]) -> bool {
 }
 
 /// A single partition entry from the Wii partition table.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WiiPartitionEntry {
     /// File offset of the partition in the raw ISO.
     pub offset: u64,

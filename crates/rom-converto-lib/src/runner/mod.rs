@@ -595,6 +595,321 @@ mod tests {
         assert!(!input.with_extension("gcz").exists());
     }
 
+    /// Partitions of the Wii fixture as `(group, type)`: update, data,
+    /// channel, and a Masterpiece-style custom type that removal keeps.
+    #[cfg(feature = "embedded-keys")]
+    const WII_LAYOUT: [(u8, u32); 4] = [(0, 1), (0, 0), (0, 2), (1, 0x4841_3845)];
+
+    #[cfg(feature = "embedded-keys")]
+    fn write_wii_iso(path: &std::path::Path, layout: &[(u8, u32)]) -> (Vec<u8>, Vec<u64>) {
+        let (bytes, offsets) =
+            crate::nintendo::rvl::test_fixtures::make_fake_wii_iso_with_partitions(layout);
+        std::fs::write(path, &bytes).unwrap();
+        (bytes, offsets)
+    }
+
+    /// The first `len` logical bytes. WBFS stores no disc size and reads as a
+    /// full-size disc; every other format must report exactly `len`.
+    #[cfg(feature = "embedded-keys")]
+    fn read_logical(path: &std::path::Path, len: usize) -> Vec<u8> {
+        use std::io::Read;
+        let mut reader = crate::nintendo::disc::input::open_disc_input(path).unwrap();
+        if reader.container_name() != "WBFS" {
+            assert_eq!(reader.logical_size(), len as u64, "{}", path.display());
+        }
+        let mut bytes = vec![0u8; len];
+        reader.read_exact(&mut bytes).unwrap();
+        bytes
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    async fn convert_wii(
+        input: &std::path::Path,
+        output: Option<&std::path::Path>,
+        options: Value,
+    ) -> RunResponse {
+        let req = json!({
+            "operation": "rvl.convert", "input": input, "output": output, "options": options
+        });
+        run_json(&req.to_string(), CancelToken::new()).await
+    }
+
+    /// Asserts that `output` is `source` with the `removed` types zeroed up to
+    /// the next partition and dropped from the table. WBFS drops unused
+    /// blocks, so its padding after each kept partition is not compared.
+    #[cfg(feature = "embedded-keys")]
+    fn assert_partitions_removed(
+        output: &[u8],
+        source: &[u8],
+        offsets: &[u64],
+        removed: &[u32],
+        format: &str,
+    ) {
+        use crate::nintendo::rvl::disc::read_partition_table;
+        use std::io::Cursor;
+
+        const PARTITION_LEN: usize = 0x220000;
+
+        let mut expected: Vec<(u64, u32, u8)> = WII_LAYOUT
+            .iter()
+            .zip(offsets)
+            .filter(|((_, kind), _)| !removed.contains(kind))
+            .map(|(&(group, kind), &offset)| (offset, kind, group))
+            .collect();
+        let mut actual: Vec<(u64, u32, u8)> = read_partition_table(&mut Cursor::new(output))
+            .unwrap()
+            .iter()
+            .map(|entry| (entry.offset, entry.partition_type, entry.group))
+            .collect();
+        expected.sort_unstable();
+        actual.sort_unstable();
+        assert_eq!(actual, expected, "{format}: partition table");
+
+        assert!(
+            output[..0x40000] == source[..0x40000],
+            "{format}: disc header"
+        );
+        for (i, &(_, kind)) in WII_LAYOUT.iter().enumerate() {
+            let start = offsets[i] as usize;
+            let end = offsets
+                .get(i + 1)
+                .map_or(source.len(), |&next| next as usize);
+            if removed.contains(&kind) {
+                assert!(
+                    output[start..end].iter().all(|&b| b == 0),
+                    "{format}: type {kind:#x} not zeroed"
+                );
+                continue;
+            }
+            assert!(
+                output[start..start + PARTITION_LEN] == source[start..start + PARTITION_LEN],
+                "{format}: type {kind:#x} changed"
+            );
+            if format != "wbfs" {
+                assert!(
+                    output[start + PARTITION_LEN..end] == source[start + PARTITION_LEN..end],
+                    "{format}: type {kind:#x} padding changed"
+                );
+            }
+        }
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn rvl_convert_removes_update_partition_in_every_format() {
+        for format in ["iso", "wbfs", "gcz", "wia", "rvz"] {
+            let dir = tempfile::tempdir().unwrap();
+            let input = dir.path().join("game.iso");
+            let (source, offsets) = write_wii_iso(&input, &WII_LAYOUT);
+            let output = dir.path().join(format!("out.{format}"));
+            let options = json!({
+                "format": format, "level": 1, "remove_partitions": ["update"],
+                "skip_space_check": true
+            });
+            let res = convert_wii(&input, Some(&output), options).await;
+            assert!(res.ok, "{format}: {res:?}");
+            assert_partitions_removed(
+                &read_logical(&output, source.len()),
+                &source,
+                &offsets,
+                &[1],
+                format,
+            );
+
+            let verify = json!({
+                "operation": "rvl.verify", "input": output, "options": { "full": true }
+            });
+            let res = run_json(&verify.to_string(), CancelToken::new()).await;
+            let Some(models::RunData::RvlVerify(verified)) = &res.data else {
+                panic!("{format}: {res:?}");
+            };
+            assert!(verified.ok, "{format}: {res:?}");
+            assert_eq!(verified.partitions.len(), 3, "{format}: {res:?}");
+        }
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn rvl_convert_without_partitions_shrinks_every_format_but_iso() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("game.iso");
+        // Two removed neighbours cover a whole 2 MiB WBFS block.
+        write_wii_iso(&input, &[(0, 0), (0, 1), (0, 1)]);
+        for format in ["iso", "wbfs", "gcz", "wia", "rvz"] {
+            let mut sizes = Vec::new();
+            for removed in [json!([]), json!(["update"])] {
+                let output = dir.path().join(format!("out{}.{format}", sizes.len()));
+                let options = json!({
+                    "format": format, "level": 1, "remove_partitions": removed,
+                    "skip_space_check": true
+                });
+                let res = convert_wii(&input, Some(&output), options).await;
+                assert!(res.ok, "{format}: {res:?}");
+                sizes.push(std::fs::metadata(&output).unwrap().len());
+            }
+            if format == "iso" {
+                assert_eq!(sizes[1], sizes[0]);
+            } else {
+                assert!(sizes[1] < sizes[0], "{format}: {sizes:?}");
+            }
+        }
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn rvl_convert_removes_update_and_channel_partitions() {
+        for format in ["wbfs", "rvz"] {
+            let dir = tempfile::tempdir().unwrap();
+            let input = dir.path().join("game.iso");
+            let (source, offsets) = write_wii_iso(&input, &WII_LAYOUT);
+            let output = dir.path().join(format!("out.{format}"));
+            let options = json!({
+                "format": format, "level": 1,
+                "remove_partitions": ["update", "channel"],
+                "skip_space_check": true
+            });
+            let res = convert_wii(&input, Some(&output), options).await;
+            assert!(res.ok, "{format}: {res:?}");
+            assert_partitions_removed(
+                &read_logical(&output, source.len()),
+                &source,
+                &offsets,
+                &[1, 2],
+                format,
+            );
+        }
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn rvl_convert_removes_update_from_rvz_input() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("game.iso");
+        let (source, offsets) = write_wii_iso(&input, &WII_LAYOUT);
+        let rvz = dir.path().join("game.rvz");
+        let options = json!({ "format": "rvz", "level": 1, "skip_space_check": true });
+        let res = convert_wii(&input, Some(&rvz), options).await;
+        assert!(res.ok, "{res:?}");
+        for format in ["iso", "wbfs", "gcz", "wia", "rvz"] {
+            let output = dir.path().join(format!("out.{format}"));
+            let options = json!({
+                "format": format, "level": 1, "remove_partitions": ["update"],
+                "skip_space_check": true
+            });
+            let res = convert_wii(&rvz, Some(&output), options).await;
+            assert!(res.ok, "{format}: {res:?}");
+            assert_partitions_removed(
+                &read_logical(&output, source.len()),
+                &source,
+                &offsets,
+                &[1],
+                format,
+            );
+        }
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn rvl_convert_same_format_writes_when_partitions_are_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let iso = dir.path().join("game.iso");
+        let (source, offsets) = write_wii_iso(&iso, &WII_LAYOUT);
+        let wbfs = dir.path().join("game.wbfs");
+        let res = convert_wii(
+            &iso,
+            Some(&wbfs),
+            json!({ "format": "wbfs", "skip_space_check": true }),
+        )
+        .await;
+        assert!(res.ok, "{res:?}");
+
+        let out_dir = dir.path().join("out");
+        let plain = json!({ "format": "wbfs", "output_dir": out_dir, "skip_space_check": true });
+        let res = convert_wii(&wbfs, None, plain.clone()).await;
+        assert!(res.ok, "{res:?}");
+        assert_eq!(res.records[0].status, FileStatus::Skipped);
+        assert!(!out_dir.join("game.wbfs").exists());
+
+        let mut options = plain;
+        options["remove_partitions"] = json!(["update"]);
+        let res = convert_wii(&wbfs, None, options).await;
+        assert!(res.ok, "{res:?}");
+        assert_eq!(res.records[0].status, FileStatus::Ok);
+        let output = out_dir.join("game.wbfs");
+        assert_partitions_removed(
+            &read_logical(&output, source.len()),
+            &source,
+            &offsets,
+            &[1],
+            "wbfs",
+        );
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn rvl_convert_batch_never_replaces_an_input_with_a_reduced_disc() {
+        let dir = tempfile::tempdir().unwrap();
+        let sub = dir.path().join("sub");
+        std::fs::create_dir(&sub).unwrap();
+        write_wii_iso(&dir.path().join("game.iso"), &WII_LAYOUT);
+        let (source, _) = write_wii_iso(&sub.join("game.iso"), &WII_LAYOUT);
+        let options = json!({
+            "format": "iso", "recursive": true, "output_dir": sub, "on_conflict": "overwrite",
+            "remove_partitions": ["update"], "skip_space_check": true
+        });
+        let res = convert_wii(dir.path(), None, options).await;
+        assert!(res.ok, "{res:?}");
+        assert_eq!(res.totals.as_ref().map(|t| (t.ok, t.skipped)), Some((1, 1)));
+        assert_eq!(std::fs::read(sub.join("game.iso")).unwrap(), source);
+        assert!(sub.join("sub").join("game.iso").exists());
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn rvl_convert_rejects_an_unknown_partition_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("game.iso");
+        write_wii_iso(&input, &WII_LAYOUT);
+        let output = dir.path().join("out.iso");
+        let options = json!({ "remove_partitions": ["game"] });
+        let res = convert_wii(&input, Some(&output), options).await;
+        assert!(!res.ok, "{res:?}");
+        assert_eq!(res.status, RunStatus::InvalidArgument.as_i32());
+    }
+
+    #[tokio::test]
+    async fn dol_convert_rejects_remove_partitions() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("game.iso");
+        let bytes = crate::nintendo::dol::test_fixtures::make_fake_gamecube_iso(0x20000);
+        std::fs::write(&input, &bytes).unwrap();
+        let req = json!({
+            "operation": "dol.convert", "input": input, "output": dir.path().join("out.iso"),
+            "options": { "remove_partitions": ["update"] }
+        });
+        let res = run_json(&req.to_string(), CancelToken::new()).await;
+        assert!(!res.ok, "{res:?}");
+        assert_eq!(res.status, RunStatus::InvalidArgument.as_i32());
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test]
+    async fn rvl_convert_refuses_to_remove_the_only_partition() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("game.iso");
+        write_wii_iso(&input, &[(0, 1)]);
+        let output = dir.path().join("out.iso");
+        let options = json!({ "remove_partitions": ["update"], "skip_space_check": true });
+        let res = convert_wii(&input, Some(&output), options).await;
+        assert!(!res.ok, "{res:?}");
+        assert!(!output.exists());
+        assert_eq!(
+            std::fs::read_dir(dir.path()).unwrap().count(),
+            1,
+            "only the input remains"
+        );
+    }
+
     #[tokio::test]
     async fn dol_decompress_respects_wbfs_output_extension() {
         let dir = tempfile::tempdir().unwrap();

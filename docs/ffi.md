@@ -135,12 +135,13 @@ Operations added since the first ABI v1 release:
   - `block_size` (GCZ, default 131072 bytes)
   - `compression` (WIA: `none`, `bzip2`, `lzma`, `lzma2`, default `lzma2`)
   - `skip_verify` (skip the integrity pass on GCZ, WIA, and NKit inputs)
+- `options.remove_partitions` is a list of `update` and `channel`. The output leaves these partitions out. It works for `rvl.convert` only. Another name, or a value on `dol.convert`, returns `invalid_argument`.
 - RVZ uses a Zstandard level. WIA uses 0 through 9 for LZMA/LZMA2 or 1 through 9 for bzip2, and ignores level for `none`.
 - WIA is Wii-only and uses 2 MiB chunks.
 - GCZ block size must be a power of two from 32 KiB through 2 MiB.
 - Without `options.format`, an explicit output extension selects the target. Otherwise the default is ISO.
 - A conflicting format and output extension returns `invalid_argument`.
-- An input already in the target format returns a `skipped` record.
+- An input already in the target format returns a `skipped` record, unless `output`, a format-specific encoding option, or `remove_partitions` is set.
 - NKit input is restored to a full image. NKit output is not supported.
 - Both take the common output, conflict, recursive, depth, and report options.
 - `dol.decompress` and `rvl.decompress` accept the same containers and integrity-skip option. They write ISO, or WBFS for Wii when `output` ends in `.wbfs`.
@@ -272,7 +273,7 @@ With `on_conflict: "overwrite"`:
 
 - A child whose output is another input of the run waits until that input's own child has finished before replacing it. Records follow that order.
 - A walked input is replaced only by an output with the same extension. For example, `ctr decrypt -R -f` regenerates `game.decrypted.cia` from `game.cia`.
-- A conversion into another format never overwrites a walked input. It is skipped.
+- A conversion into another format, or one with `remove_partitions`, never overwrites a walked input. It is skipped. With an `output_template`, such an output is an error.
 - A same-extension writer whose destination input was never read is skipped too.
 - The check uses the mirrored path when `output_dir` is set.
 

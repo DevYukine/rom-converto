@@ -30,7 +30,7 @@ const WII_SECTOR_PAYLOAD_SIZE_U64: u64 = WII_SECTOR_PAYLOAD_SIZE as u64;
 
 /// Disc header, region info, and partition table all sit in the first
 /// part of the disc; reserve through here so none of it is scrubbed.
-const WII_RESERVED_HEAD: u64 = WII_PARTITION_INFO_OFFSET + 0x10000;
+pub(in crate::nintendo::disc) const WII_RESERVED_HEAD: u64 = WII_PARTITION_INFO_OFFSET + 0x10000;
 
 /// A Wii FST never reaches this size; a larger declared size means a
 /// corrupt header, so this bails to the conservative fallback instead of

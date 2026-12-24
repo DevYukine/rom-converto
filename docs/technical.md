@@ -65,7 +65,7 @@ A conversion also skips an input that would write the same output as another one
 
 - The first one that succeeds keeps the output, and a plain file is decided before an archive.
 - With `--on-conflict overwrite`, an input whose output is another input of the run waits until that input was processed. Then it replaces it.
-- A walked input is only replaced by an output with the same extension (`ctr decrypt -R -f` regenerating `game.decrypted.cia` from `game.cia`). A conversion into another format never overwrites a walked input and is skipped.
+- A walked input is only replaced by an output with the same extension (`ctr decrypt -R -f` regenerating `game.decrypted.cia` from `game.cia`). A conversion into another format, or one with `--remove-partitions`, never overwrites a walked input and is skipped. With an `--output-template`, such an output is an error. See [Template conflict rules](cli.md#template-conflict-rules).
 - A same-extension writer whose destination input was never read is skipped too.
 - `ctr convert -R` over `game.3ds` and `game.cia` skips both, since each would produce the other. It also skips a `game.cci` whose output is that `game.cia`.
 - An input counts as read once its own conversion ran, even if it failed or was skipped as already done.
@@ -85,7 +85,7 @@ The app does not compare the outputs of queued files. With On conflict set to Ov
   - a `.cue` and an archive holding its `.iso`
 - a file whose output is another queued input (converting `game.3ds` replaces a queued `game.cia`)
 
-The CLI's `-R` skips such duplicates (see above). There, a same-extension output only replaces an input already read. A cross-format output that would replace a walked input is always skipped.
+The CLI's `-R` skips such duplicates (see above). There, a same-extension output only replaces an input already read. An output that would replace a walked input is always skipped when it has another format or leaves out partitions.
 
 ## Source deletion
 

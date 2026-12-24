@@ -5,6 +5,7 @@ pub mod gcz;
 pub mod input;
 pub mod legacy;
 pub mod nkit;
+pub mod partitions;
 pub mod rvz;
 pub mod wbfs;
 pub mod wia;

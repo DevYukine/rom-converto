@@ -11,6 +11,8 @@ export const useRvlConvertStore = makeOpStore("rvl-convert", () => ({
   chunkSize: null as number | null,
   blockSize: null as number | null,
   skipVerify: false,
+  removeUpdate: false,
+  removeChannel: false,
   onConflict: useUiStore().defaultOnConflict,
   skipSpaceCheck: false,
   outputTemplate: "",

@@ -892,6 +892,12 @@
       "kind": "equals_list",
       "explicit_off": false
     },
+    "remove_partitions": {
+      "flag": "--remove-partitions",
+      "global": false,
+      "kind": "list",
+      "explicit_off": false
+    },
     "report": {
       "flag": "--report",
       "global": false,
@@ -1673,6 +1679,7 @@
       "output_dir",
       "output_template",
       "recursive",
+      "remove_partitions",
       "report",
       "skip_verify"
     ],

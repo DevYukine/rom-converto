@@ -36,7 +36,8 @@ mod codec;
 pub mod partition;
 pub mod raw;
 
-use crate::nintendo::disc::input::{disc_size_of, open_disc_input};
+use crate::nintendo::disc::input::disc_size_of;
+use crate::nintendo::disc::partitions::{PartitionRemoval, open_disc_input_without};
 use crate::nintendo::disc::rvz::constants::{
     DEFAULT_CHUNK_SIZE, DEFAULT_COMPRESSION_LEVEL, MAX_CHUNK_SIZE, MIN_CHUNK_SIZE, RVZ_MAGIC,
 };
@@ -131,7 +132,8 @@ pub async fn compress_disc(
         )
         .await;
     }
-    compress_iso(input, output, options, progress, cancel).await
+    let removal = PartitionRemoval::default();
+    compress_iso(input, output, options, removal, progress, cancel).await
 }
 
 /// The raw cancellable RVZ writer. Performs no legacy detection or
@@ -139,13 +141,15 @@ pub async fn compress_disc(
 /// legacy container reconstructs its logical disc on the fly), streams
 /// it to a sibling temp file, and renames into place only on success.
 /// An `.rvz` input is transcoded through the RVZ reader rather than
-/// copied raw. On cancel the partial RVZ is removed. This is the single point every
+/// copied raw. The Wii partitions `removal` names are left out.
+/// On cancel the partial RVZ is removed. This is the single point every
 /// compress path bottoms out in, which keeps the migrate route free of
 /// recursion.
 pub(crate) async fn compress_iso(
     input: &Path,
     output: &Path,
     options: RvzCompressOptions,
+    removal: PartitionRemoval,
     progress: &dyn ProgressReporter,
     cancel: CancelToken,
 ) -> RvzResult<()> {
@@ -159,13 +163,15 @@ pub(crate) async fn compress_iso(
             chunk_size: options.chunk_size,
             compression: WiaCompression::None,
         },
+        removal,
         progress,
         cancel,
     )
     .await
 }
 
-/// Compresses a Wii disc from any supported container to WIA with 2 MiB chunks.
+/// Compresses a Wii disc from any supported container to WIA with 2 MiB chunks,
+/// without the partitions `removal` names.
 ///
 /// Writes through a sibling temporary file published only on success.
 ///
@@ -176,6 +182,7 @@ pub async fn compress_wia(
     input: &Path,
     output: &Path,
     options: WiaCompressOptions,
+    removal: PartitionRemoval,
     progress: &dyn ProgressReporter,
     cancel: CancelToken,
 ) -> RvzResult<()> {
@@ -199,6 +206,7 @@ pub async fn compress_wia(
             chunk_size: WIA_CHUNK_GRANULARITY,
             compression: options.compression,
         },
+        removal,
         progress,
         cancel,
     )
@@ -209,6 +217,7 @@ async fn compress_container(
     input: &Path,
     output: &Path,
     options: EncodeOptions,
+    removal: PartitionRemoval,
     progress: &dyn ProgressReporter,
     cancel: CancelToken,
 ) -> RvzResult<()> {
@@ -231,7 +240,15 @@ async fn compress_container(
         progress,
         &cancel,
         move |file, bytes_done, cancel| {
-            compress_blocking(&input_owned, file, options, iso_size, bytes_done, &cancel)
+            compress_blocking(
+                &input_owned,
+                removal,
+                file,
+                options,
+                iso_size,
+                bytes_done,
+                &cancel,
+            )
         },
     )
     .await?;
@@ -302,13 +319,14 @@ pub(super) struct PartitionLayout {
 /// the file. No temporary ISO is materialized either way.
 fn compress_blocking(
     input: &Path,
+    removal: PartitionRemoval,
     output: std::fs::File,
     options: EncodeOptions,
     iso_size: u64,
     bytes_done: Arc<AtomicU64>,
     cancel: &CancelToken,
 ) -> RvzResult<u64> {
-    let disc = open_disc_input(input)?;
+    let disc = open_disc_input_without(input, removal)?;
     let reader = BufReader::with_capacity(4 * 1024 * 1024, disc);
     compress_reader(reader, output, options, iso_size, bytes_done, cancel)
 }

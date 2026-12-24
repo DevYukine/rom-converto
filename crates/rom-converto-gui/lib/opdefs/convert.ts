@@ -198,7 +198,7 @@ function discConvert(console: "dol" | "rvl"): OpDef {
 				label: "Format",
 				options: formats.map((value) => ({ label: value.toUpperCase(), value })),
 				onSet: (store) => { store.level = null; },
-				tooltip: "The target disc format. Inputs already in this format are skipped.",
+				tooltip: "The target disc format. An input already in this format needs another output path, such as an output directory.",
 			},
 			...(wii ? [{
 				kind: "select" as const,
@@ -258,14 +258,36 @@ function discConvert(console: "dol" | "rvl"): OpDef {
 				section: "Conversion",
 				tooltip: "Skip the integrity check before converting GCZ, WIA, or NKit input.",
 			},
+			...(wii ? [
+				{
+					kind: "toggle" as const,
+					key: "removeUpdate",
+					label: "Remove update partition",
+					section: "Conversion",
+					tooltip: "Leaves out the system update stored on the disc. This cannot be undone. Makes every format except ISO smaller.",
+				},
+				{
+					kind: "toggle" as const,
+					key: "removeChannel",
+					label: "Remove channel partition",
+					section: "Conversion",
+					tooltip: "Leaves out the channel that some discs install on the console. This cannot be undone. Makes every format except ISO smaller.",
+					note: (s: OpStore) => (s.removeUpdate || s.removeChannel)
+						&& "Removed partitions cannot be restored, and the output does not match Redump.",
+				},
+			] : []),
 			...recursiveFields(),
 		],
-		note: "Inputs already in the selected format are skipped. NKit inputs rebuild omitted data; NKit output is not supported.",
+		note: "An input already in the selected format needs another output path, such as an output directory. NKit inputs rebuild omitted data; NKit output is not supported.",
 		outputRows: templateOutputRowsWithReport(),
 		actionNote: "Jobs start automatically. Parameters lock once queued.",
 		deriveOutput: (input, store) => deriveDiscPath(input, store.format),
 		buildArgs: (store, item, taskId) => {
 			const derived = runnerDerivedOutput(store, item.path, (input) => deriveDiscPath(input, store.format));
+			const removed = [
+				...(store.removeUpdate ? ["update"] : []),
+				...(store.removeChannel ? ["channel"] : []),
+			];
 			return runArgs(
 				`${console}.convert`,
 				item.path,
@@ -277,6 +299,7 @@ function discConvert(console: "dol" | "rvl"): OpDef {
 					...(store.format === "gcz" && store.blockSize != null ? { block_size: store.blockSize } : {}),
 					...(store.format === "wia" && store.compression ? { compression: store.compression } : {}),
 					...(store.skipVerify ? { skip_verify: true } : {}),
+					...(removed.length ? { remove_partitions: removed } : {}),
 					...derived.options,
 					...commonOptions(store),
 				},

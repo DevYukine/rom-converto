@@ -11,9 +11,10 @@ use super::legacy::{
     gate_legacy_input,
 };
 use super::nkit::format::{NKIT_HEADER_OFFSET, NKIT_MAGIC_VERSION};
+use super::partitions::PartitionRemoval;
 use super::rvz::compress::{RvzCompressOptions, compress_iso};
 use super::rvz::constants::RVZ_MAGIC;
-use super::rvz::decompress::{decompress_disc, decompress_disc_to_wbfs};
+use super::rvz::decompress::{decompress_disc, decompress_disc_to_wbfs, decompress_generic};
 use super::rvz::error::{RvzError, RvzResult};
 use super::wbfs::format::WBFS_MAGIC;
 use super::wia::format::WIA_MAGIC;
@@ -93,6 +94,8 @@ pub struct DiscConvertOptions {
     pub gcz_block_size: u32,
     /// Skips the legacy-container integrity pass before conversion.
     pub skip_verify: bool,
+    /// Wii partitions left out of the output.
+    pub remove_partitions: PartitionRemoval,
     /// Legacy containers accepted by the caller's console policy.
     pub allowed_legacy: &'static [LegacyFormat],
     /// Command suggested when the source belongs to another console.
@@ -107,6 +110,7 @@ impl Default for DiscConvertOptions {
             wia: WiaCompressOptions::default(),
             gcz_block_size: DEFAULT_BLOCK_SIZE,
             skip_verify: false,
+            remove_partitions: PartitionRemoval::default(),
             allowed_legacy: ALL_MIGRATE_FORMATS,
             next_command: "rvl convert",
         }
@@ -135,15 +139,27 @@ pub async fn convert_disc(
         &cancel,
     )
     .await?;
+    let removal = options.remove_partitions;
     match options.format {
+        // The RVZ fast path decodes regions straight to the output, so it
+        // cannot leave a partition out.
+        DiscFormat::Iso | DiscFormat::Wbfs if !removal.is_empty() => {
+            let wbfs = options.format == DiscFormat::Wbfs;
+            decompress_generic(input, output, removal, progress, cancel, wbfs).await
+        }
         DiscFormat::Iso => decompress_disc(input, output, progress, cancel).await,
         DiscFormat::Wbfs => decompress_disc_to_wbfs(input, output, progress, cancel).await,
         DiscFormat::Gcz => {
-            gcz::compress_to_gcz(input, output, options.gcz_block_size, progress, cancel).await?;
+            let block_size = options.gcz_block_size;
+            gcz::compress_to_gcz(input, output, block_size, removal, progress, cancel).await?;
             Ok(())
         }
-        DiscFormat::Wia => compress_to_wia(input, output, options.wia, progress, cancel).await,
-        DiscFormat::Rvz => compress_iso(input, output, options.rvz, progress, cancel).await,
+        DiscFormat::Wia => {
+            compress_to_wia(input, output, options.wia, removal, progress, cancel).await
+        }
+        DiscFormat::Rvz => {
+            compress_iso(input, output, options.rvz, removal, progress, cancel).await
+        }
     }
 }
 

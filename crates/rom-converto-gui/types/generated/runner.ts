@@ -323,7 +323,11 @@ export type RunData = PlanLine | RunPlansData | FileDigests | Array<HashRow> | R
  * Per-operation options accepted in a [`RunRequest`], validated
  * per-operation by the handler that reads them.
  */
-export type RunOptions = { config: string | null, preset: string | null, on_conflict: string | null, recursive: boolean | null, output_dir: string | null, output_template: string | null, max_depth: number | null, report: string | null, format: string | null, compression: string | null, block_size: number | null, hunk_size: number | null, codecs: Array<string> | null, mode: string | null, parent: string | null, full: boolean | null, fix: boolean | null, level: number | null, chunk_size: number | null, skip_verify: boolean | null, deep: boolean | null, deep_verify: boolean | null, algo: string | null, allow_encrypted: boolean | null, content_hashes: boolean | null, trim: boolean | null, compress: boolean | null, cleanup: boolean | null, ensure_ticket_exists: boolean | null, decrypt: boolean | null, output_dir_cia: string | null, keys: string | null, block_size_exp: number | null, key: string | null, 
+export type RunOptions = { config: string | null, preset: string | null, on_conflict: string | null, recursive: boolean | null, output_dir: string | null, output_template: string | null, max_depth: number | null, report: string | null, format: string | null, compression: string | null, block_size: number | null, hunk_size: number | null, codecs: Array<string> | null, mode: string | null, parent: string | null, full: boolean | null, fix: boolean | null, level: number | null, chunk_size: number | null, skip_verify: boolean | null, 
+/**
+ * Wii partitions `rvl.convert` leaves out: `update`, `channel`.
+ */
+remove_partitions: Array<string> | null, deep: boolean | null, deep_verify: boolean | null, algo: string | null, allow_encrypted: boolean | null, content_hashes: boolean | null, trim: boolean | null, compress: boolean | null, cleanup: boolean | null, ensure_ticket_exists: boolean | null, decrypt: boolean | null, output_dir_cia: string | null, keys: string | null, block_size_exp: number | null, key: string | null, 
 /**
  * 3DS seed database read instead of searching for `seeddb.bin`; a seed
  * it lacks is an error, with no CDN fetch.

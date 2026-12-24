@@ -19,6 +19,7 @@ use log::{info, warn};
 use tokio::task;
 
 use super::gcz;
+use super::partitions::PartitionRemoval;
 use super::rvz::compress::{RvzCompressOptions, compress_iso};
 use super::rvz::error::{RvzError, RvzResult};
 use crate::util::{CancelToken, Cancelled, ProgressReporter, await_with_progress_cancel};
@@ -299,7 +300,8 @@ pub async fn migrate_disc(
         )
     })?;
     info!("Migrating {} input {} to RVZ", fmt.name(), input.display());
-    compress_iso(input, output, options, progress, cancel).await
+    let removal = PartitionRemoval::default();
+    compress_iso(input, output, options, removal, progress, cancel).await
 }
 
 /// Migrate every legacy container directly inside `dir` (top level

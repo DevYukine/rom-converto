@@ -6,9 +6,10 @@ use crate::nintendo::rvl::constants::{WII_MAGIC, WII_MAGIC_OFFSET};
 
 use crate::nintendo::rvl::common_keys::WII_COMMON_KEY;
 use crate::nintendo::rvl::constants::{
-    WII_BLOCKS_PER_GROUP, WII_GROUP_TOTAL_SIZE, WII_PARTITION_HEADER_DATA_OFFSET_OFFSET,
-    WII_PARTITION_HEADER_DATA_SIZE_OFFSET, WII_PARTITION_INFO_OFFSET, WII_SECTOR_PAYLOAD_SIZE,
-    WII_SECTOR_SIZE, WII_TICKET_TITLE_ID_OFFSET, WII_TICKET_TITLE_KEY_OFFSET,
+    WII_BLOCKS_PER_GROUP, WII_GROUP_TOTAL_SIZE, WII_PARTITION_GROUPS,
+    WII_PARTITION_HEADER_DATA_OFFSET_OFFSET, WII_PARTITION_HEADER_DATA_SIZE_OFFSET,
+    WII_PARTITION_INFO_OFFSET, WII_SECTOR_PAYLOAD_SIZE, WII_SECTOR_SIZE,
+    WII_TICKET_TITLE_ID_OFFSET, WII_TICKET_TITLE_KEY_OFFSET,
 };
 use crate::nintendo::rvl::disc::encrypt_sector;
 use crate::nintendo::rvl::partition::{HASH_REGION_BYTES, recompute_hash_regions};
@@ -292,6 +293,67 @@ pub fn make_fake_wii_iso_with_partition(n_clusters: usize) -> Vec<u8> {
     }
 
     data
+}
+
+/// Build a fake Wii disc with one partition per `(group, type)` entry, in
+/// slice order. Each partition is the image [`make_fake_wii_iso_with_partition`]
+/// builds, followed by 0x5A padding up to the next partition or the disc end.
+/// Returns the disc and each partition's offset, in slice order.
+pub fn make_fake_wii_iso_with_partitions(partitions: &[(u8, u32)]) -> (Vec<u8>, Vec<u64>) {
+    const FIRST_PARTITION_OFFSET: usize = 0x050000;
+    const PARTITION_STRIDE: usize = 0x240000;
+    const PARTITION_TABLE_OFFSET: usize = 0x040100;
+    const GROUP_TABLE_SIZE: usize = 0x40;
+    const PADDING: u8 = 0x5A;
+
+    assert!(
+        partitions
+            .iter()
+            .all(|&(group, _)| usize::from(group) < WII_PARTITION_GROUPS),
+        "partition group out of range"
+    );
+    let source = make_fake_wii_iso_with_partition(1);
+    let image = &source[FIRST_PARTITION_OFFSET..];
+    let offsets: Vec<usize> = (0..partitions.len())
+        .map(|i| FIRST_PARTITION_OFFSET + i * PARTITION_STRIDE)
+        .collect();
+    let disc_len = FIRST_PARTITION_OFFSET + partitions.len() * PARTITION_STRIDE;
+
+    let mut data = vec![0u8; disc_len];
+    data[..0x40000].copy_from_slice(&source[..0x40000]);
+    for (i, &offset) in offsets.iter().enumerate() {
+        let end = offsets.get(i + 1).copied().unwrap_or(disc_len);
+        data[offset..offset + image.len()].copy_from_slice(image);
+        data[offset + image.len()..end].fill(PADDING);
+    }
+
+    let info = WII_PARTITION_INFO_OFFSET as usize;
+    for group in 0..WII_PARTITION_GROUPS {
+        let entries: Vec<(u32, u32)> = partitions
+            .iter()
+            .zip(&offsets)
+            .filter(|((g, _), _)| usize::from(*g) == group)
+            .map(|((_, kind), &offset)| ((offset >> 2) as u32, *kind))
+            .collect();
+        if entries.is_empty() {
+            continue;
+        }
+        assert!(
+            entries.len() * 8 <= GROUP_TABLE_SIZE,
+            "a group holds 8 partitions"
+        );
+        let table = PARTITION_TABLE_OFFSET + group * GROUP_TABLE_SIZE;
+        let header = info + group * 8;
+        data[header..header + 4].copy_from_slice(&(entries.len() as u32).to_be_bytes());
+        data[header + 4..header + 8].copy_from_slice(&((table as u32) >> 2).to_be_bytes());
+        for (i, (offset_word, kind)) in entries.iter().enumerate() {
+            let at = table + i * 8;
+            data[at..at + 4].copy_from_slice(&offset_word.to_be_bytes());
+            data[at + 4..at + 8].copy_from_slice(&kind.to_be_bytes());
+        }
+    }
+
+    (data, offsets.iter().map(|&offset| offset as u64).collect())
 }
 
 #[cfg(feature = "embedded-keys")]
