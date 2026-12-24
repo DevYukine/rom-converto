@@ -13,6 +13,8 @@ import { useNxExtractStore } from "~/stores/nx-extract";
 import { useNxRebuildStore } from "~/stores/nx-rebuild";
 import { useCtrBundleStore } from "~/stores/ctr-bundle";
 import { useCtrUnbundleStore } from "~/stores/ctr-unbundle";
+import { useTrimStore } from "~/stores/trim";
+import { useUntrimStore } from "~/stores/untrim";
 import {
 	basename,
 	deriveCtrBundlePath,
@@ -22,6 +24,8 @@ import {
 	deriveNxMergedPath,
 	deriveNxSplitDir,
 	derivePatchedPath,
+	deriveTrimmedPath,
+	deriveUntrimmedPath,
 	dirName,
 	hasArchiveExt,
 	stripArchiveExt,
@@ -29,7 +33,7 @@ import {
 } from "~/composables/useDerivedPath";
 import type { RunOptions } from "~/types";
 import { nxKeysColor, nxKeysDisplay } from "./nx-keys";
-import { NX_KEYS_AUTO, NX_KEYS_TOOLTIP, commonOptions, directoryConflict, directoryOutputRows, runArgs, runnerDerivedOutput, templateIsActive, templateRow, withTemplate, type OpDef, type OpStore, type RunPayload } from "./types";
+import { NX_KEYS_AUTO, NX_KEYS_TOOLTIP, commonOptions, directoryConflict, directoryOutputRows, recursiveFields, runArgs, runnerDerivedOutput, templateIsActive, templateRow, withTemplate, type OpDef, type OpStore, type RunPayload } from "./types";
 
 const ARCHIVE_EXTS = ["zip", "7z", "rar", "tar", "tgz", "gz"];
 
@@ -365,6 +369,121 @@ const patchApply: OpDef = {
 		);
 	},
 	chips: (store) => `${store.patchFile ? basename(store.patchFile) : "no patch"} · onConflict:${store.onConflict}`,
+};
+
+const trim: OpDef = {
+	op: "tools",
+	console: "trim",
+	opLabel: "Tools",
+	storeId: "trim",
+	useStore: () => useTrimStore(),
+	command: "cmd_run",
+	resultKind: "convert",
+
+	title: "Trim GBA and DS ROMs",
+	subtitle: "Removes the unused padding at the end of a ROM. Untrim restores the exact original.",
+	dropText: "Drop .gba, .nds or .dsi files or folders",
+	acceptedExts: ["gba", "nds", "dsi", ...ARCHIVE_EXTS],
+	browseFilters: [{ name: "GBA and DS ROMs", extensions: ["gba", "nds", "dsi"] }],
+
+	fields: [...recursiveFields()],
+	note: "A trimmed ROM does not match a DAT until it is untrimmed. Untrim a ROM before you patch it.",
+	outputRows: [
+		{
+			kind: "directory",
+			label: "Directory",
+			display: (store) => store.outputDir || "",
+			placeholder: "Same as source",
+			value: (store) => store.outputDir,
+			set: (store, value) => {
+				store.outputDir = value;
+			},
+			tooltip: "Where the trimmed file is written. Leave empty to write it next to the source file.",
+		},
+		templateRow(),
+		{
+			kind: "text",
+			label: "Filename",
+			display: () => "{name}.trimmed.{ext}",
+			tooltip: "The suffix keeps the output from colliding with the source.",
+		},
+	],
+
+	showConflict: true,
+	showDryRun: true,
+	actionNote: "ROMs without padding and ROMs that are already trimmed are skipped.",
+
+	deriveOutput: (input) => (hasArchiveExt(input) ? "" : deriveTrimmedPath(input)),
+	buildArgs: (store, item, taskId) => {
+		const derived = runnerDerivedOutput(store, item.path, deriveTrimmedPath);
+		return runArgs(
+			"trim",
+			item.path,
+			derived.output,
+			{ ...derived.options, ...commonOptions(store) },
+			false,
+			taskId,
+		);
+	},
+	chips: () => "",
+};
+
+const untrim: OpDef = {
+	op: "tools",
+	console: "untrim",
+	opLabel: "Tools",
+	storeId: "untrim",
+	useStore: () => useUntrimStore(),
+	command: "cmd_run",
+	resultKind: "convert",
+
+	title: "Untrim GBA and DS ROMs",
+	subtitle: "Restores the padding of a trimmed ROM.",
+	dropText: "Drop trimmed .gba, .nds or .dsi files or folders",
+	acceptedExts: ["gba", "nds", "dsi", ...ARCHIVE_EXTS],
+	browseFilters: [{ name: "GBA and DS ROMs", extensions: ["gba", "nds", "dsi"] }],
+
+	fields: [...recursiveFields()],
+	warning:
+		"A ROM with a restore footer comes back exactly as it was. Without one the original size is a guess: DS ROMs use the chip size in their header, GBA ROMs the next power of two.",
+	outputRows: [
+		{
+			kind: "directory",
+			label: "Directory",
+			display: (store) => store.outputDir || "",
+			placeholder: "Same as source",
+			value: (store) => store.outputDir,
+			set: (store, value) => {
+				store.outputDir = value;
+			},
+			tooltip: "Where the restored file is written. Leave empty to write it next to the source file.",
+		},
+		templateRow(),
+		{
+			kind: "text",
+			label: "Filename",
+			display: () => "{name}.untrimmed.{ext}",
+			tooltip: "The suffix keeps the output from colliding with the source.",
+		},
+	],
+
+	showConflict: true,
+	showDryRun: true,
+	actionNote: "ROMs that are already full size are skipped.",
+
+	deriveOutput: (input) => (hasArchiveExt(input) ? "" : deriveUntrimmedPath(input)),
+	buildArgs: (store, item, taskId) => {
+		const derived = runnerDerivedOutput(store, item.path, deriveUntrimmedPath);
+		return runArgs(
+			"untrim",
+			item.path,
+			derived.output,
+			{ ...derived.options, ...commonOptions(store) },
+			false,
+			taskId,
+		);
+	},
+	chips: () => "",
 };
 
 const cdn2cia: OpDef = {
@@ -1181,6 +1300,8 @@ export const toolOps: OpDef[] = [
 	playlist,
 	merge,
 	patchApply,
+	trim,
+	untrim,
 	cdn2cia,
 	cdn2wua,
 	cdn2wad,

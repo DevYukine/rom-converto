@@ -266,6 +266,8 @@ async fn dispatch_command(command: Commands, ctx: DispatchCtx<'_>) -> Result<()>
         Commands::Psx(inner) => c::psx::run(inner, ctx).await,
         Commands::Vita(inner) => c::vita::run(inner, ctx).await,
         Commands::Ntr(inner) => c::ntr::run(inner, ctx).await,
+        Commands::Trim(cmd) => c::trim::trim(cmd, ctx).await,
+        Commands::Untrim(cmd) => c::trim::untrim(cmd, ctx).await,
         Commands::Chd(inner) => c::chd::run(inner, ctx).await,
         Commands::Cso(inner) => c::cso::run(inner, ctx).await,
         Commands::Cue(inner) => c::cue::run(inner, ctx).await,

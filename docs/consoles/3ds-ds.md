@@ -157,6 +157,8 @@ rom-converto ntr decrypt ./roms -R --output-dir ./decrypted
 rom-converto ntr decrypt game.nds --keys bios7.bin
 ```
 
+To remove or restore the padding of a DS ROM, see [Trim GBA and DS ROMs](../library-tools.md#trim-gba-and-ds-roms).
+
 For batch runs on many files, see [Batch conversion](../batch-conversion.md).
 
 ## Desktop app

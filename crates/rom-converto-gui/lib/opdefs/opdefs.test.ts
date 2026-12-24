@@ -191,6 +191,8 @@ describe("archive outputs on runner-derived pages", () => {
 		["ntr-decrypt", "/roms/Game (USA).nds", "/roms/Game (USA).decrypted.nds"],
 		["ctr-encrypt", "/roms/Game (USA).3ds", "/roms/Game (USA).encrypted.3ds"],
 		["ntr-encrypt", "/roms/Game (USA).nds", "/roms/Game (USA).encrypted.nds"],
+		["trim", "/roms/Game (USA).gba", "/roms/Game (USA).trimmed.gba"],
+		["untrim", "/roms/Game (USA).nds", "/roms/Game (USA).untrimmed.nds"],
 		["ctr-compress", "/roms/Game (USA).3ds", "/roms/Game (USA).zcci"],
 		["ctr-convert", "/roms/Game (USA).cia", "/roms/Game (USA).3ds"],
 		["nx-compress", "/roms/Game (USA).nsp", "/roms/Game (USA).nsz"],

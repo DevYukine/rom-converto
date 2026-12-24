@@ -10,7 +10,7 @@ use super::models::{
 };
 use super::ops_misc::{
     ctr_bundle, ctr_unbundle, cue_to_cso, cue_to_iso, game_scan, ntr_decrypt, ntr_encrypt,
-    nx_decrypt_firmware, nx_extract, nx_merge, nx_split, patch_apply,
+    nx_decrypt_firmware, nx_extract, nx_merge, nx_split, patch_apply, trim, untrim,
 };
 use super::ops_ms::{
     xbox_convert, xbox_extract, xenon_compress, xenon_convert, xenon_extract, xenon_verify,
@@ -754,6 +754,39 @@ pub(crate) static OPS: &[OpSpec] = &[
         required_bytes: None,
         derive_output: Some(|_, p| crate::nintendo::ntr::derive_decrypted_path(p)),
         run: |req, progress, cancel| Box::pin(ntr_decrypt(req, progress, cancel)),
+    },
+    OpSpec {
+        name: "trim",
+        aliases: &[],
+        batch_exts: Some(crate::trim::TRIM_EXTS),
+        input_exts: None,
+        batch_output_dir: None,
+        writes_output: true,
+        required_bytes: None,
+        derive_output: Some(|_, p| crate::trim::derive_trimmed_path(p)),
+        run: |req, progress, cancel| Box::pin(trim(req, progress, cancel)),
+    },
+    OpSpec {
+        name: "untrim",
+        aliases: &[],
+        batch_exts: Some(crate::trim::TRIM_EXTS),
+        input_exts: None,
+        batch_output_dir: None,
+        writes_output: true,
+        required_bytes: Some(|_, source| {
+            // An archive's ROM is not staged yet.
+            if crate::util::is_archive_path(source) {
+                return file_len(source);
+            }
+            // A ROM that untrim skips or refuses writes nothing.
+            std::fs::File::open(source)
+                .ok()
+                .and_then(|mut rom| crate::trim::detect_restore(&mut rom).ok().flatten())
+                .filter(|restore| !restore.is_incomplete())
+                .map_or(0, |restore| restore.restored_len)
+        }),
+        derive_output: Some(|_, p| crate::trim::derive_untrimmed_path(p)),
+        run: |req, progress, cancel| Box::pin(untrim(req, progress, cancel)),
     },
     OpSpec {
         name: "nx.merge",
@@ -7175,6 +7208,8 @@ mod tests {
             ("info", None),
             ("organize", None),
             ("hash", None),
+            ("trim", None),
+            ("untrim", None),
         ] {
             assert_eq!(console_of(op), console, "{op}");
         }
@@ -7935,6 +7970,28 @@ mod tests {
         };
         assert_eq!(status("game.gcz"), Some(FileStatus::Failed), "{res:?}");
         assert_eq!(status("aaa.zip"), Some(FileStatus::Ok), "{res:?}");
+    }
+
+    /// The space check counts the restored size, nothing for a ROM the run
+    /// skips or refuses, and the file itself for an archive.
+    #[tokio::test]
+    async fn untrim_requires_the_restored_size() {
+        let dir = tempfile::tempdir().unwrap();
+        let trimmed = crate::trim::test_fixtures::gba_rom(5000, 5000, 0xFF);
+        let full = crate::trim::test_fixtures::gba_rom(8192, 5000, 0xFF);
+        let incomplete = crate::trim::test_fixtures::ds_rom(5000, 5000, 0xFF, 6000, 12);
+        let archive = dir.path().join("game.zip");
+        write_zip(&archive, &[("game.gba", &trimmed)]);
+        let input = dir.path().join("game.gba");
+        let op = find_op("untrim").unwrap();
+        let req: RunRequest =
+            serde_json::from_value(json!({ "operation": "untrim", "input": input })).unwrap();
+
+        for (rom, required) in [(&trimmed, 8192), (&full, 0), (&incomplete, 0)] {
+            std::fs::write(&input, rom).unwrap();
+            assert_eq!(required_bytes(op, &req, &input).await, required);
+        }
+        assert_eq!(required_bytes(op, &req, &archive).await, file_len(&archive));
     }
 
     #[tokio::test]

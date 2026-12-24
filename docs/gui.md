@@ -41,6 +41,7 @@ The sidebar groups pages by task: Compress, Extract, Verify, Decrypt, Encrypt, C
 |---|---|---|
 | Nintendo 3DS | Compress, Extract, Verify, Decrypt, Encrypt, Convert (CIA ↔ CCI); Tools: CDN → CIA, Generate ticket, Bundle 3DS ROM (Azahar), Unbundle 3DS ROM | [3DS and DS](consoles/3ds-ds.md#desktop-app) |
 | Nintendo DS | Decrypt and Encrypt (Nintendo DS) | [3DS and DS](consoles/3ds-ds.md#desktop-app) |
+| Game Boy Advance, Nintendo DS | Tools: Trim GBA / DS ROM, Untrim GBA / DS ROM | [Library tools](library-tools.md#trim-and-untrim) |
 | GameCube, Wii | Compress, Extract, Verify, Convert; Tools: CDN → WAD | [GameCube and Wii](consoles/gamecube-wii.md#desktop-app) |
 | Wii U | Compress (Bundle to WUA), Verify, Decrypt, Convert (WUD and WUX); Tools: CDN → WUA | [Wii U](consoles/wii-u.md#desktop-app) |
 | Switch | Compress (NSZ/XCZ, NUP/NX), Extract (NSZ/XCZ, NUP/NX), Verify, Decrypt, Decrypt (Switch firmware); Tools: Merge Switch NSP/XCI, Split Switch NSP/XCI, Extract Switch RomFS/ExeFS, Rebuild Switch DNSP/DXCI | [Switch](consoles/switch.md#desktop-app) |

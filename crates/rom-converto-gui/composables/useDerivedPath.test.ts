@@ -13,6 +13,8 @@ import {
   deriveDnspPath,
   deriveEncryptedPath,
   deriveGodDir,
+  deriveTrimmedPath,
+  deriveUntrimmedPath,
   deriveMergedCuePath,
   deriveNszPath,
   deriveNxMergedPath,
@@ -110,6 +112,13 @@ describe("plain image inputs keep extension replacement", () => {
   it("derives decrypted/encrypted nds paths", () => {
     expect(deriveDecryptedPath("game.nds")).toBe("game.decrypted.nds");
     expect(deriveEncryptedPath("game.nds")).toBe("game.encrypted.nds");
+  });
+
+  it("derives trimmed/untrimmed names, through archives and dotted titles", () => {
+    expect(deriveTrimmedPath("Game.gba.zip")).toBe("Game.trimmed.gba");
+    expect(deriveUntrimmedPath("Game.gba.zip")).toBe("Game.untrimmed.gba");
+    expect(deriveTrimmedPath(`${DOTTED}.dsi`)).toBe(`${DOTTED}.trimmed.dsi`);
+    expect(deriveUntrimmedPath(`${DOTTED}.nds`)).toBe(`${DOTTED}.untrimmed.nds`);
   });
 
   it("derives nx decrypt output names for nsp and xci", () => {

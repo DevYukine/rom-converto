@@ -27,6 +27,7 @@ Find your console or task, then follow the command link to its page. To convert 
 | Sort a library | [`organize`](organize.md) | Sort a ROM library into per-console folders and convert each file to its best format |
 | Identify and rename | [`dat`](library-tools.md#dat-command) | Identify, verify, and rename ROMs against the Playmatch database |
 | Patch a ROM | [`patch`](library-tools.md#patch-command) | Apply a ROM patch to a ROM |
+| GBA and DS padding | [`trim`, `untrim`](library-tools.md#trim-and-untrim-commands) | Remove the padding of a GBA or DS ROM, and restore it |
 | Hashes | [`hash`](library-tools.md#hash-command) | Compute CRC32, SHA-1, MD5, and SHA-256 digests |
 | Multi-disc sets | [`playlist`](library-tools.md#playlist-command) | Generate `.m3u` files for multi-disc sets |
 | Any ROM or disc image | [`info`](library-tools.md#info-command) | Auto-detect the console and inspect any supported ROM or disc image |
@@ -176,7 +177,7 @@ and `.tgz` archives. That covers:
 - conversion, extraction, verification, and info under `ctr`, `dol`, `rvl`, `nx`, `nx2`,
   `chd`, `cso`, `wup`, `ntr`, `cue`, `ps3`, `psp`, `psx`, `vita`, `xbox`, and `xenon`,
   including `nx merge`, `nx split`, `nx extract`, and `xenon convert`
-- `hash`, `info`, `dat verify`, and `dat identify`
+- `trim`, `untrim`, `hash`, `info`, `dat verify`, and `dat identify`
 
 Not supported as archives:
 
@@ -195,8 +196,8 @@ runs, and inputs that write the same output.
 ### Run reports
 
 `--report <FILE>` is available on conversion commands, `chd extract`, `ps3 decrypt`,
-`ntr encrypt` and `decrypt`, `hash`, and `dat verify`, `scan`, and `rename`. The extension
-picks the format:
+`ntr encrypt` and `decrypt`, `trim`, `untrim`, `hash`, and `dat verify`, `scan`, and
+`rename`. The extension picks the format:
 
 - `.csv` writes CSV.
 - `.html` or `.htm` writes HTML. It is self-contained.

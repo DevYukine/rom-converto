@@ -107,7 +107,7 @@ Not sure which format to pick? [Recommended formats](docs/formats.md#recommended
 | [PSP, PS1 on PSP, PS3, PS Vita](docs/consoles/playstation.md) | ISO to CSO and ZSO; PS1 games to EBOOT.PBP; decrypt PS3 ISOs and compress them to CHD; extract PKG |
 | [Xbox and Xbox 360](docs/consoles/xbox.md) | Disc images to XISO; Xbox 360 ZAR and GoD |
 | LaserDisc | AVI to CHD |
-| [Any ROM](docs/library-tools.md) | IPS, BPS, UPS, and xdelta patches; hashes; identify and rename against a DAT |
+| [Any ROM](docs/library-tools.md) | IPS, BPS, UPS, and xdelta patches; trim and untrim GBA and DS ROMs; hashes; identify and rename against a DAT |
 
 `info` also inspects PS4 and PS5 packages and classic cartridge ROMs. See [Formats](docs/formats.md) for every input, output, and limit.
 

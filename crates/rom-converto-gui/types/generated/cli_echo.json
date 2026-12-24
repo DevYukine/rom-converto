@@ -310,6 +310,12 @@
       "rvl",
       "migrate"
     ],
+    "trim": [
+      "trim"
+    ],
+    "untrim": [
+      "untrim"
+    ],
     "vita.extract": [
       "vita",
       "extract"
@@ -1749,6 +1755,22 @@
       "recursive",
       "skip_verify"
     ],
+    "trim": [
+      "max_depth",
+      "on_conflict",
+      "output_dir",
+      "output_template",
+      "recursive",
+      "report"
+    ],
+    "untrim": [
+      "max_depth",
+      "on_conflict",
+      "output_dir",
+      "output_template",
+      "recursive",
+      "report"
+    ],
     "vita.extract": [
       "keys",
       "output_dir",
@@ -1944,6 +1966,8 @@
     "rvz.compress": "positional",
     "rvz.decompress": "positional",
     "rvz.migrate": "positional",
+    "trim": "positional",
+    "untrim": "positional",
     "vita.extract": "positional",
     "wup.cdn-to-wua": "positional",
     "wup.cdn_to_wua": "positional",

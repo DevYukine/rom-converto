@@ -929,6 +929,28 @@ const PATH_FLAGS: &[(&str, &[&str])] = &[
         "rvl verify",
         &["content_hashes", "full", "keys", "max_depth", "recursive"],
     ),
+    (
+        "trim",
+        &[
+            "max_depth",
+            "on_conflict",
+            "output_dir",
+            "output_template",
+            "recursive",
+            "report",
+        ],
+    ),
+    (
+        "untrim",
+        &[
+            "max_depth",
+            "on_conflict",
+            "output_dir",
+            "output_template",
+            "recursive",
+            "report",
+        ],
+    ),
     ("vita extract", &["keys", "output_dir", "output_template"]),
     (
         "wup compress",

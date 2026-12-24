@@ -1,4 +1,4 @@
-//! Cue, NTR, NX, CTR and ROM patch handlers.
+//! Cue, NTR, trim, NX, CTR and ROM patch handlers.
 
 use super::invalid_arg;
 use super::models::{RunData, RunPlansData, RunRequest, RunResponse, RunRow, WupTitleInputOption};
@@ -18,6 +18,7 @@ use crate::nintendo::nx::split::{settle_plan, split_planned_async};
 use crate::nintendo::nx::{
     NxError, NxExtractParts, NxExtractPlan, NxMergeFormat, extract_planned_async, plan_extract,
 };
+use crate::trim::TrimError;
 use crate::util::fs::file_len;
 use crate::util::{
     CancelToken, Cancelled, ConflictPolicy, OutputVerify, PlanDecision, PlanLine, ProgressReporter,
@@ -151,6 +152,60 @@ pub(crate) async fn ntr_decrypt(
     ntr_already_done(result, &input, "ntr.decrypt", "already decrypted")
 }
 
+pub(crate) async fn trim(
+    req: RunRequest,
+    progress: &dyn ProgressReporter,
+    cancel: CancelToken,
+) -> Result<RunResponse> {
+    let input = required_input(&req)?;
+    let result = convert_op(
+        progress,
+        &req,
+        ConvertTarget {
+            skip_if_already: None,
+            input: &input,
+            derive: &|basis, _| crate::trim::derive_trimmed_path(basis),
+            operation: "trim",
+            verify: OutputVerify::None,
+        },
+        cancel,
+        |input, output, cancel| async move {
+            crate::trim::trim_rom(progress, input, output, true, cancel)
+                .await
+                .map_err(anyhow::Error::from)
+        },
+    )
+    .await;
+    trim_skipped(result, &input, "trim")
+}
+
+pub(crate) async fn untrim(
+    req: RunRequest,
+    progress: &dyn ProgressReporter,
+    cancel: CancelToken,
+) -> Result<RunResponse> {
+    let input = required_input(&req)?;
+    let result = convert_op(
+        progress,
+        &req,
+        ConvertTarget {
+            skip_if_already: None,
+            input: &input,
+            derive: &|basis, _| crate::trim::derive_untrimmed_path(basis),
+            operation: "untrim",
+            verify: OutputVerify::None,
+        },
+        cancel,
+        |input, output, cancel| async move {
+            crate::trim::untrim_rom(progress, input, output, true, cancel)
+                .await
+                .map_err(anyhow::Error::from)
+        },
+    )
+    .await;
+    trim_skipped(result, &input, "untrim")
+}
+
 /// Applies one patch to a ROM while keeping both inputs untouched.
 pub(crate) async fn patch_apply(
     req: RunRequest,
@@ -219,6 +274,22 @@ fn ntr_already_done(
         Some(NtrError::AlreadyEncrypted | NtrError::AlreadyDecrypted) => already,
         Some(NtrError::NoSecureArea) => "no secure area",
         Some(NtrError::TooSmall) => "too small for a secure area",
+        _ => return Err(err),
+    };
+    Ok(skipped_already_done(input, operation, reason, &err))
+}
+
+/// A ROM with nothing to trim or restore, or of another kind, is a skip
+/// rather than a failure.
+fn trim_skipped(result: Result<RunResponse>, input: &Path, operation: &str) -> Result<RunResponse> {
+    let Err(err) = result else {
+        return result;
+    };
+    let reason = match err.downcast_ref::<TrimError>() {
+        Some(TrimError::AlreadyTrimmed) => "already trimmed",
+        Some(TrimError::NothingToTrim) => "no padding to trim",
+        Some(TrimError::NotTrimmed) => "already full size",
+        Some(TrimError::UnknownCartridge) => "not a GBA or DS cartridge ROM",
         _ => return Err(err),
     };
     Ok(skipped_already_done(input, operation, reason, &err))
@@ -2383,6 +2454,13 @@ mod tests {
                 &nds,
                 json!({}),
                 dir.path().join("game.decrypted.nds"),
+            ),
+            ("trim", &nds, json!({}), dir.path().join("game.trimmed.nds")),
+            (
+                "untrim",
+                &nds,
+                json!({}),
+                dir.path().join("game.untrimmed.nds"),
             ),
             (
                 "nx.merge",

@@ -114,6 +114,8 @@ const CONSOLES: Record<string, ConsoleRow[]> = {
 		{ id: "hash", name: "Hash", hint: "" },
 		{ id: "merge", name: "Merge multi-bin", hint: "" },
 		{ id: "patch", name: "Apply patch", hint: "IPS/BPS/UPS/xdelta" },
+		{ id: "trim", name: "Trim GBA / DS ROM", hint: "" },
+		{ id: "untrim", name: "Untrim GBA / DS ROM", hint: "" },
 		{ id: "cdn2cia", name: "CDN → CIA", hint: "" },
 		{ id: "cdn2wua", name: "CDN → WUA", hint: "" },
 		{ id: "cdn2wad", name: "CDN → WAD", hint: "" },

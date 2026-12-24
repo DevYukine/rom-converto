@@ -1,8 +1,9 @@
-# Patch, hash, verify and rename ROMs
+# Patch, trim, hash, verify and rename ROMs
 
 These commands work on ROM files without converting them:
 
 - `patch` applies a patch file to a ROM.
+- `trim` removes the padding of a GBA or DS ROM, and `untrim` restores it.
 - `hash` prints checksums.
 - `dat` identifies, verifies and renames ROMs against the Playmatch database.
 - `playlist` writes `.m3u` playlists.
@@ -13,6 +14,7 @@ To sort and convert a whole library in one run, see [Organize a ROM library](org
 | Task | CLI command | In the app |
 |---|---|---|
 | Apply a patch | [`patch`](#patch-command) | Tools > Apply patch |
+| Trim or untrim a GBA or DS ROM | [`trim`, `untrim`](#trim-and-untrim-commands) | Tools > Trim GBA / DS ROM, Untrim GBA / DS ROM |
 | Hash files | [`hash`](#hash-command) | Tools > Hash files |
 | Identify, verify, or rename against a DAT | [`dat`](#dat-command) | DAT > Scan library, Verify library, Rename to canonical (no `identify` or `fixdat`) |
 | Write `.m3u` playlists | [`playlist`](#playlist-command) | Tools > Generate playlists (.m3u) |
@@ -36,6 +38,23 @@ rom-converto patch apply game.sfc hack.bps --dry-run
 ```
 
 See [`patch` command](#patch-command) for the output name and the checks each format runs.
+
+### Trim GBA and DS ROMs
+
+`rom-converto trim` writes a smaller copy of a `.gba`, `.nds` or `.dsi` ROM without the padding at its end. `rom-converto untrim` turns that copy back into the exact original.
+
+```sh
+# Trim a ROM, writing game.trimmed.gba beside it
+rom-converto trim game.gba
+
+# Trim every GBA and DS ROM in a folder
+rom-converto trim -R ./roms --output-dir ./trimmed
+
+# Restore the original ROM
+rom-converto untrim game.trimmed.gba -o restored.gba
+```
+
+A trimmed ROM has other checksums than the original, so it does not match a DAT until you untrim it. Untrim a ROM before you patch it too, because patches are made for the original. See [`trim` and `untrim` commands](#trim-and-untrim-commands) for ROMs trimmed by other tools.
 
 ### Hash files
 
@@ -134,6 +153,10 @@ See [Inspection support](formats.md#inspection-support) for the formats `info` r
 Under Tools, **Apply patch** takes one ROM. Drop the ROM and use the Patch file picker to choose one patch. Archives are not accepted, so extract the ROM first. The patch formats and checks are the same as in the CLI. See [`patch` command](#patch-command).
 
 The Directory and Template rows choose the output location and name. Template tokens describe the ROM, not the patch, so pair a template with a different Directory. The page also has On conflict and Dry run. The CLI equivalent is `rom-converto patch apply`.
+
+### Trim and untrim
+
+Under Tools, **Trim GBA / DS ROM** and **Untrim GBA / DS ROM** take ROMs, folders and archives. They have the output, conflict and dry-run options of the CLI and follow the same rules as [`trim` and `untrim`](#trim-and-untrim-commands).
 
 ### Hash, playlists, DAT and Inspect
 
@@ -272,6 +295,50 @@ rom-converto patch apply <ROM> <PATCH> [OUTPUT]
 - The command reads plain files only. An archive is rejected; extract the ROM first.
 - It never writes over the ROM or the patch.
 - `--dry-run` opens the patch and prints the planned output without writing it. It checks the patch format and, for BPS and UPS, the checksum.
+
+### `trim` and `untrim` commands
+
+```sh
+rom-converto trim <INPUT> [OUTPUT]
+rom-converto untrim <INPUT> [OUTPUT]
+```
+
+Both commands read `.gba`, `.nds` and `.dsi` files and take the same flags. The default output is the input name with `.trimmed` or `.untrimmed` before the extension.
+
+| Flag | Description |
+|---|---|
+| `-o`, `--output <PATH>` | Alias for the positional `OUTPUT` argument |
+| `-R`, `--recursive` | Process every `.gba`, `.nds` and `.dsi` in `INPUT` and its subdirectories |
+| `--output-dir`, `--output-template`, `--max-depth`, `--report`, `--on-conflict`, `-f` | See [Common output and batch flags](cli.md#common-output-and-batch-flags) |
+
+**Trim**
+
+- It removes the run of `0xFF` or `0x00` bytes at the end of the file, up to a 512-byte boundary. It never cuts into the size a DS header gives for its data.
+- It then adds a 12-byte restore footer. Every trim restores to the exact original.
+- It skips a ROM with no more than 12 bytes to remove, a ROM that already has a footer, and a file without the Nintendo logo in its header.
+- `--dry-run` lists the planned outputs without reading each ROM, so a real run can still skip some of them.
+
+**Untrim**
+
+- With a footer, it restores the recorded size and padding.
+- Without one, it warns that the size is a guess and pads with `0xFF`. A GBA ROM grows to the next power of two. A DS ROM grows to the chip size in its header, or to the next power of two when that is larger.
+- Without one, it skips a ROM that is already full size and a file without the Nintendo logo in its header.
+- It refuses a DS ROM without a footer that is shorter than the data size in its header, because part of the game is missing.
+
+Both commands refuse a ROM above 512 MiB, the size of the largest DS cartridge.
+
+**Restore footer**
+
+The footer has the layout [rom-weaver](https://github.com/rom-weaver/rom-weaver) uses, so either tool restores the other's files. Numbers are little-endian.
+
+| Offset | Size | Content |
+|---|---|---|
+| 0 | 2 | `RW` |
+| 2 | 1 | Padding byte |
+| 3 | 5 | Number of padding bytes removed |
+| 8 | 4 | CRC32 of bytes 0 to 7 |
+
+`untrim` also reads rom-weaver's older 14-byte footer, which starts with `RWT` and the byte `0x01`. A footer with a wrong CRC32 is ignored. The footer records one padding byte, so a ROM that another tool cut through mixed bytes does not restore exactly.
 
 ### `hash` command
 

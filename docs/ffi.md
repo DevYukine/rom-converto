@@ -117,6 +117,7 @@ Operations added since the first ABI v1 release:
 - `nx2.pack`, `nx2.unpack`, `nx2.verify`
 - `ctr.bundle`, `ctr.unbundle`
 - `patch.apply`
+- `trim`, `untrim`
 - `ps3.decrypt`
 - `psp.to_iso`, `psp.extract`
 - `psx.to_pbp`

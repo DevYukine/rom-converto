@@ -19,7 +19,7 @@ const DECOMPRESS_MAP: Record<string, string> = {
 // ("10.000 Bullets (Europe)", "Super Mario Bros. U").
 const IMAGE_EXTS = new Set([
   "3ds", "3dsx", "bcia", "bcci", "bcxi", "bin", "cci", "chd", "cia", "cso",
-  "cue", "cxi", "dax", "gcm", "gcz", "gdi", "iso", "m3u", "nds", "nsp", "nsz",
+  "cue", "cxi", "dax", "dsi", "gba", "gcm", "gcz", "gdi", "iso", "m3u", "nds", "nsp", "nsz",
   "pbp", "pkg", "rvz", "wbfs", "wia", "wua", "wud", "wux", "xci", "xcz", "xiso",
   "z3ds", "z3dsx", "zar", "zcia", "zcci", "zcxi", "zso",
 ]);
@@ -113,6 +113,16 @@ export function deriveDecryptedPath(input: string, fallbackExt = "cia"): string 
 export function deriveEncryptedPath(input: string): string {
   input = stripArchiveExt(input);
   return `${stemOf(input)}.encrypted.${knownExt(input) || "cia"}`;
+}
+
+export function deriveTrimmedPath(input: string): string {
+  input = stripArchiveExt(input);
+  return `${stemOf(input)}.trimmed.${knownExt(input) || "gba"}`;
+}
+
+export function deriveUntrimmedPath(input: string): string {
+  input = stripArchiveExt(input);
+  return `${stemOf(input)}.untrimmed.${knownExt(input) || "gba"}`;
 }
 
 const CONVERT_MAP: Record<string, string> = {

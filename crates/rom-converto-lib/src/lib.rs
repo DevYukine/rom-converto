@@ -25,7 +25,8 @@
 //! matches files against Redump and No-Intro DATs, [`crate::runner`]
 //! drives batch runs for the CLI and GUI, [`crate::config`] loads the
 //! config file and presets, [`crate::info`] renders per-format metadata,
-//! [`crate::playlist`] writes multi-disc `.m3u` files, and [`crate::util`]
+//! [`crate::playlist`] writes multi-disc `.m3u` files, [`crate::trim`]
+//! trims and restores GBA and DS ROMs, and [`crate::util`]
 //! holds the shared conflict resolution, hashing, dry-run planning, and
 //! reporting machinery every format uses.
 
@@ -46,5 +47,6 @@ pub mod runner;
 pub mod sega;
 pub mod snk;
 pub mod sony;
+pub mod trim;
 pub mod util;
 pub mod zar;

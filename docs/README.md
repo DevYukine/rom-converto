@@ -25,7 +25,7 @@ Each console page has the same parts: common tasks with commands, the desktop ap
 | Nintendo 3DS and DS | CIA, CCI, Z3DS, bundles, NDS | [Nintendo 3DS and DS](consoles/3ds-ds.md) |
 | Nintendo Switch and Switch 2 | NSP, XCI, NSZ, XCZ, NUP, NX | [Nintendo Switch and Switch 2](consoles/switch.md) |
 | Xbox and Xbox 360 | XISO, ZAR, GoD | [Xbox and Xbox 360](consoles/xbox.md) |
-| Any ROM | IPS, BPS, UPS, xdelta, hashes, DAT, `.m3u` | [Patch, hash, verify and rename ROMs](library-tools.md) |
+| Any ROM | IPS, BPS, UPS, xdelta, GBA and DS trimming, hashes, DAT, `.m3u` | [Patch, trim, hash, verify and rename ROMs](library-tools.md) |
 
 ## Reference
 

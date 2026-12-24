@@ -18,6 +18,7 @@ use crate::commands::ps3::Ps3Commands;
 use crate::commands::psp::PspCommands;
 use crate::commands::psx::PsxCommands;
 use crate::commands::rvl::RvlCommands;
+use crate::commands::trim::{TrimCommand, UntrimCommand};
 use crate::commands::vita::VitaCommands;
 use crate::commands::wup::WupCommands;
 use crate::commands::xbox::XboxCommands;
@@ -74,6 +75,7 @@ pub mod psp;
 pub mod psx;
 pub mod rvl;
 pub mod support;
+pub mod trim;
 pub mod vita;
 pub mod wup;
 pub mod xbox;
@@ -195,6 +197,10 @@ pub enum Commands {
 
     #[command(subcommand)]
     Patch(PatchCommands),
+
+    Trim(TrimCommand),
+
+    Untrim(UntrimCommand),
 
     /// Sort a ROM library into per-console folders and compress every file into its best format
     Organize(Box<OrganizeCommand>),

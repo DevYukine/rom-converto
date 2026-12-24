@@ -22,7 +22,7 @@ else contains conversion logic.
 
 Inside the library:
 
-- One module per platform or format, for example `nintendo/{ctr,dol,rvl,wup,nx,nup,nxar,ntr,disc}`, `sony/`, `microsoft/`, `sega/`, `atari/`, `bandai/`, `snk/`, `disc/{chd,cue,...}`, `cso/`, `zar/`, `dat/`, `patch/`, plus `info/`, `config/`, `keys/`, `playlist/`.
+- One module per platform or format, for example `nintendo/{ctr,dol,rvl,wup,nx,nup,nxar,ntr,disc}`, `sony/`, `microsoft/`, `sega/`, `atari/`, `bandai/`, `snk/`, `disc/{chd,cue,...}`, `cso/`, `zar/`, `dat/`, `patch/`, `trim/`, plus `info/`, `config/`, `keys/`, `playlist/`.
 - A format module has `error.rs` (a `thiserror` enum), `info.rs`, `verify.rs`, and `test_fixtures.rs` where applicable. Follow that layout for new formats.
 - `runner/` is the single operation registry: `ops.rs` (`OpSpec` rows in `OPS`, handlers), `ops_misc.rs`, `ops_ms.rs`, `ops_sony.rs`, `ops_nx_pack.rs`, `models.rs` (`RunRequest`, `RunOptions`, `RunResponse`), `cli_echo.rs` (the tables that map runner options to CLI flags), `organize/`.
 - `util/` holds shared pieces: `ProgressReporter`, `CancelToken`, archive staging, conflict handling, atomic writes, reports, the hash cache, worker pools.
