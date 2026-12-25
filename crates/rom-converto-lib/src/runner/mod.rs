@@ -30,6 +30,7 @@ use defaults::apply_config_defaults;
 pub use models::VERIFIED_VALID;
 use models::{ProgressEvent, RunRequest, RunResponse, RunSchemaManifest, RunStatus};
 use ops::{run_batch_request, run_single_request};
+pub(crate) use organize::{FileIdentity, real_layout};
 
 pub const RUN_SCHEMA: &str = "rom-converto.run.v1";
 

@@ -10,6 +10,7 @@ import type { RunOutcome } from "~/types";
 const FAKE_DIR = "~/roms/switch";
 const FAKE_LIB = "~/roms/library";
 const HEX40 = "3a7bd3e2360a3d29eea436fcfb7e44c735d117c4";
+const HEX64 = "9f2c41d7e8b05a6338c1f4de7702ba59c6e81d3fa4570b92ee16c3d8475fa02b";
 const HEX40B = "9f1c0b7ad5e84462b1c3f0a29d6e5471c8b2a3f0";
 
 type Listener = (event: Event<unknown>) => void;
@@ -62,7 +63,7 @@ function extOf(path: string): string {
 const FILE_EXTS = new Set([
 	"chd", "cso", "zso", "dax", "cia", "3ds", "cci", "cxi", "ncch", "zcia", "zcci", "zcxi", "bcia", "bcci", "bcxi",
 	"z3dsx", "3dsx", "nsp", "nsz", "xci", "xcz", "dnsp", "dxci", "nca", "ncz", "nup", "nx", "wud", "wux", "wua",
-	"gcm", "wbfs", "gcz", "wia", "xiso", "zar", "cue", "bin", "iso", "rvz", "nds", "dsi", "pbp", "vpk", "pkg", "nes",
+	"gcm", "wbfs", "gcz", "wia", "xiso", "zar", "x1z", "cue", "bin", "iso", "rvz", "nds", "dsi", "pbp", "vpk", "pkg", "nes",
 	"sfc", "smc", "z64", "n64", "v64", "gb", "gbc", "gba", "md", "gen", "smd", "32x", "sms", "gg", "vb", "ws", "wsc",
 	"ngp", "ngc", "lnx", "lyx", "a78", "fds", "gdi", "avi", "wad", "m3u", "zip", "7z", "rar", "tar", "tgz", "gz",
 	"wbf1", "wbf2", "wbf3", "wbf4", "wbf5", "wbf6", "wbf7", "wbf8", "wbf9",
@@ -510,6 +511,30 @@ const XENON_INFO = {
 	display: { title: "Gears of War", publisher: null, description: null, icon: XENON_ICON, background: null },
 };
 
+const X1Z_FOLDER_INFO = {
+	kind: "x1z",
+	content: "base",
+	platform: "Xbox One",
+	display_name: "Racer",
+	identity_name: "Racer",
+	publisher: "CN=Sample Studio",
+	version: "1.0.0.20",
+	package_full_name: "Racer_1.0.0.20_x64__zjr0dfhgjwvde",
+	title_id: "4D5308E3",
+	scid: "00000000-0000-0000-0000-00004d5308e3",
+	executable: "Racer.exe",
+	file_count: 1_240,
+	total_file_bytes: 42_000_000_000,
+	icon: XENON_ICON,
+	container: null,
+	display: { title: "Racer", publisher: "CN=Sample Studio", description: null, icon: XENON_ICON, background: null },
+};
+
+const X1Z_INFO = {
+	...X1Z_FOLDER_INFO,
+	container: { format_version: "1.1", compressed_size: 29_000_000_000, block_size: 131_072, content_id: HEX64 },
+};
+
 const XBOX_FOLDER_INFO = {
 	kind: "xbox_folder",
 	platform: "Xbox 360",
@@ -955,6 +980,8 @@ const INFO_SAMPLES: Record<string, unknown> = {
 	cso: CSO_INFO,
 	xbox: XBOX_INFO,
 	xenon: XENON_INFO,
+	x1z: X1Z_INFO,
+	x1z_folder: X1Z_FOLDER_INFO,
 	xbox_folder: XBOX_FOLDER_INFO,
 	god: GOD_INFO,
 	ntr: NTR_INFO,
@@ -985,6 +1012,9 @@ function infoKindFor(path: string): string {
 	if (["cso", "zso", "dax"].includes(e)) return "cso";
 	if (["xiso"].includes(e)) return "xbox";
 	if (["zar"].includes(e)) return "xenon";
+	if (e === "x1z") return "x1z";
+	// A dump folder named by its package full name.
+	if (/_(x64|neutral)__[a-z0-9]{13}$/i.test(baseName(path))) return "x1z_folder";
 	// A GoD title folder, its 00007000 folder and its header are all named by 8 hex digits.
 	if (/^[0-9a-f]{8}$/i.test(baseName(path))) return "god";
 	// What `xenon extract` writes in the docs example.
@@ -1038,6 +1068,10 @@ function verifyResult(console: string): unknown {
 			return pass ? { ok: true, mismatches: 0 } : { ok: false, mismatches: 3 };
 		case "xenon":
 			return { blocks: 28_100, logical_bytes: 7_200_000_000, hash_ok: pass };
+		case "x1z":
+			// The runner fails a damaged file instead of returning a result.
+			if (!pass) throw new Error("mock failure: Racer.exe does not match its stored hash");
+			return { files: 1_240, blocks: 320_000, logical_bytes: 42_000_000_000, content_id: HEX64 };
 		default:
 			return { ok: pass };
 	}

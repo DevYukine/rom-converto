@@ -51,6 +51,7 @@ const CONSOLES: Record<string, ConsoleRow[]> = {
 		{ id: "chd", name: "CD / DVD", hint: "→ CHD" },
 		{ id: "cso", name: "PSP / PS2", hint: "→ CSO/ZSO" },
 		{ id: "xenon", name: "Xbox 360", hint: "→ ZAR" },
+		{ id: "x1z", name: "Xbox One / Series X|S", hint: "→ X1Z" },
 	],
 	extract: [
 		{ id: "ctr", name: "3DS", hint: "Z3DS →" },
@@ -63,6 +64,7 @@ const CONSOLES: Record<string, ConsoleRow[]> = {
 		{ id: "cso", name: "PSP / PS2", hint: "CSO/ZSO →" },
 		{ id: "xbox", name: "Xbox", hint: "XISO →" },
 		{ id: "xenon", name: "Xbox 360", hint: "ZAR →" },
+		{ id: "x1z", name: "Xbox One / Series X|S", hint: "X1Z →" },
 		{ id: "psp", name: "PSP", hint: "PBP →" },
 		{ id: "vita", name: "PS Vita", hint: "PKG →" },
 	],
@@ -76,6 +78,7 @@ const CONSOLES: Record<string, ConsoleRow[]> = {
 		{ id: "chd", name: "CD / DVD (CHD)", hint: "" },
 		{ id: "cso", name: "PSP / PS2", hint: "" },
 		{ id: "xenon", name: "Xbox 360", hint: "" },
+		{ id: "x1z", name: "Xbox One / Series X|S", hint: "" },
 	],
 	decrypt: [
 		{ id: "ctr", name: "3DS", hint: ".3ds .cci .cia" },

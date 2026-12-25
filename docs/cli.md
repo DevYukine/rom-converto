@@ -24,6 +24,7 @@ Find your console or task, then follow the command link to its page. To convert 
 | Switch 2 | [`nx2`](consoles/switch.md#nx2-command) | Pack, unpack, verify, and inspect Switch 2 `.nup` and `.nx` archives |
 | Xbox | [`xbox`](consoles/xbox.md#xbox-command) | Convert, extract, and inspect Original Xbox disc images (XISO) |
 | Xbox 360 | [`xenon`](consoles/xbox.md#xenon-command) | Compress Xbox 360 images to ZAR, convert ISO to GoD, extract, verify, and inspect |
+| Xbox One, Series X\|S | [`x1z`](consoles/xbox.md#x1z-command) | Pack dump folders into X1Z, extract, verify, and inspect |
 | Sort a library | [`organize`](organize.md) | Sort a ROM library into per-console folders and convert each file to its best format |
 | Identify and rename | [`dat`](library-tools.md#dat-command) | Identify, verify, and rename ROMs against the Playmatch database |
 | Patch a ROM | [`patch`](library-tools.md#patch-command) | Apply a ROM patch to a ROM |
@@ -115,6 +116,7 @@ deciding. What it checks depends on the format:
 | `dol convert`, `rvl convert` with RVZ output | Verifies the `.rvz` stored SHA-1 structural hashes without decompressing group data |
 | `dol convert`, `rvl convert` with other output formats | No output integrity check is available, so it falls back to existence-based skip |
 | `nx compress` | Decrypts every NCA section and checks the hash hierarchy; needs `prod.keys`. Falls back to existence-based skip when keys are absent |
+| `x1z compress` | Runs the `x1z verify` check. An update or bundle at the output path cannot be verified, so it is kept |
 | `chd extract`, `cso decompress`, `dol`/`rvl`/`nx decompress` | Raw output has no integrity check, so it falls back to existence-based skip |
 
 ### Dry run
@@ -175,13 +177,13 @@ Every command that takes one input file can read `.zip`, `.7z`, `.rar`, `.tar`, 
 and `.tgz` archives. That covers:
 
 - conversion, extraction, verification, and info under `ctr`, `dol`, `rvl`, `nx`, `nx2`,
-  `chd`, `cso`, `wup`, `ntr`, `cue`, `ps3`, `psp`, `psx`, `vita`, `xbox`, and `xenon`,
+  `chd`, `cso`, `wup`, `ntr`, `cue`, `ps3`, `psp`, `psx`, `vita`, `xbox`, `xenon`, and `x1z`,
   including `nx merge`, `nx split`, `nx extract`, and `xenon convert`
 - `trim`, `untrim`, `hash`, `info`, `dat verify`, and `dat identify`
 
 Not supported as archives:
 
-- Commands that take a directory, such as `wup decrypt`.
+- Commands that take a directory, such as `wup decrypt` and `x1z compress`.
 - `ctr bundle`, `patch apply`, `nx pack`, and `nx2 pack`, which require plain files or folders and do not open archives.
 - `playlist` and `chd migrate --in-place -R`, which never open archives.
 
@@ -245,7 +247,7 @@ places it beside the input when no Directory is chosen.
 | `{title}` | The title from the ROM metadata. Prefers the English entry. See below |
 | `{titleId}` | The title id or game id. See below |
 | `{region}` | The region from the ROM metadata. See below |
-| `{console}` | The console name, for example `3DS`, `GameCube`, `Wii`, `WiiU`, `Switch`, `NDS`, `Xbox`, `Xbox 360`, `PS1`, `PS2`, `PS3`, `PSP`, `Vita`, `CHD`, `CSO`, or a retro system name |
+| `{console}` | The console name, for example `3DS`, `GameCube`, `Wii`, `WiiU`, `Switch`, `NDS`, `Xbox`, `Xbox 360`, `Xbox One / Series X\|S` (`Xbox One _ Series X_S` in a path), `PS1`, `PS2`, `PS3`, `PSP`, `Vita`, `CHD`, `CSO`, or a retro system name |
 | `{serial}` | The serial or product code. See below. Falls back to the basename otherwise |
 | `{ext}` | The output extension for the operation, for example `rvz`, `iso`, `chd`, `nsz` |
 | `{basename}` | The input filename without its extension |
@@ -260,8 +262,8 @@ places it beside the input when no Directory is chosen.
 
 Where each token reads from:
 
-- `{title}`: 3DS SMDH short title, GameCube banner or header name, Wii IMET or header name, Wii U meta.xml long name, Switch NACP title, Switch 1 or 2 NUP package name, Xbox XBE or Xbox 360 XEX title, cartridge and Sega disc header titles, and the PlayStation title inside a CHD or CSO.
-- `{titleId}`: 3DS title id, GameCube/Wii game id, Wii TMD title id (hex), Wii U title id (hex), Switch application id (hex), NUP program id (hex), Xbox XBE or Xbox 360 XEX title id, cartridge game or product codes, Sega disc product numbers, and the PlayStation title id inside a CHD or CSO.
+- `{title}`: 3DS SMDH short title, GameCube banner or header name, Wii IMET or header name, Wii U meta.xml long name, Switch NACP title, Switch 1 or 2 NUP package name, Xbox XBE or Xbox 360 XEX title, cartridge and Sega disc header titles, and the PlayStation title inside a CHD or CSO. For X1Z and Xbox One / Series X|S dump folders it is the manifest title, else the identity name.
+- `{titleId}`: 3DS title id, GameCube/Wii game id, Wii TMD title id (hex), Wii U title id (hex), Switch application id (hex), NUP program id (hex), Xbox XBE or Xbox 360 XEX title id, cartridge game or product codes, Sega disc product numbers, and the PlayStation title id inside a CHD or CSO. X1Z and dump folders give the Xbox title id, also as `{serial}`.
 - `{region}`: 3DS SMDH region, GameCube/Wii region, Wii U region list, Xbox and Xbox 360 region list, cartridge and Sega disc header regions, and the PlayStation region inside a CHD or CSO. Empty for Switch.
 - `{serial}`: 3DS product code, GameCube/Wii game id, Wii U product code, Xbox and Xbox 360 title id, cartridge game or product codes, Sega disc product numbers, and the PlayStation serial inside a CHD or CSO.
 - `{version}`:
@@ -270,7 +272,8 @@ Where each token reads from:
   - the header version of SNES, N64, Game Boy, GBA, Master System, Game Gear, Virtual Boy, WonderSwan, Lynx, Atari 7800, Saturn, and Dreamcast images
   - PS1/PS2 `VER`, PSP `DISC_VERSION`, PS3 and PS4 `APP_VER` (else `VERSION`), Vita `APP_VER`, PS5 content version
   - Xbox XBE version, Xbox and Xbox 360 XEX version
-- `{contentType}`: set for 3DS, Wii U, NUP, PS3, PSP, Vita, PS4, and PS5. Switch also names `Delta` and its system title kinds.
+  - X1Z and Xbox One / Series X\|S dump folder package version
+- `{contentType}`: set for 3DS, Wii U, NUP, PS3, PSP, Vita, PS4, PS5, and X1Z. Switch also names `Delta` and its system title kinds.
 - `{latestVersion}`: the highest update version among the titles a Switch container holds. A container with no update gives the same as `{version}`.
 - `{contentCounts}`: games, updates, and DLC in a Switch container, as `1G`, `1G+1U`, or `1G+1U+8D`. A part with a count of zero is left out. Each title counts once, at its newest version. For [`nx merge`](consoles/switch.md#merge-a-base-game-with-updates-and-dlc), `nx split`, and `nx rebuild`, see [Merge and split rules](consoles/switch.md#merge-and-split-rules). Both tokens also work in [`organize`](organize.md).
 
@@ -301,11 +304,11 @@ Every command that writes output takes `--output-template`, in the app as a Temp
 
 #### Folder outputs
 
-Some commands write a folder: `nx extract`, `nx unpack`, `nx2 unpack`, `xbox extract`, `xenon extract`, `psp extract`, `vita extract`, `ctr unbundle`, `wup decrypt`, `xenon convert`, and `psx to-pbp`. `chd extract` writes files, not a folder.
+Some commands write a folder: `nx extract`, `nx unpack`, `nx2 unpack`, `xbox extract`, `xenon extract`, `x1z extract`, `psp extract`, `vita extract`, `ctr unbundle`, `wup decrypt`, `xenon convert`, and `psx to-pbp`. `chd extract` writes files, not a folder.
 
 - The template names the output folder, and `{ext}` is empty.
 - `--output-dir` becomes the parent folder, not the folder itself.
-- A command that needs an output folder (`xbox extract`, `xenon extract`, `psp extract`, `vita extract`, and `wup decrypt`) does not need it when you give a template. The same goes for `wup compress -o`, which writes a file.
+- A command that needs an output folder (`xbox extract`, `xenon extract`, `x1z extract`, `psp extract`, `vita extract`, and `wup decrypt`) does not need it when you give a template. The same goes for `wup compress -o`, which writes a file.
 - A template that resolves to the input itself is refused.
 
 #### Per-title files
@@ -320,7 +323,7 @@ With a template, a batch cannot predict names in advance. Pick a template with a
 
 - Two inputs of one run that resolve to the same output: under `overwrite` the later one is refused. Under `skip` it is skipped, under `error` it errors, and under `rename` it gets a numbered name.
 - Under `overwrite`, an output that would replace an input of the run is refused.
-- A template that names a folder never replaces an existing file at that path. Under `overwrite` it also refuses an existing folder that is not empty. `skip` and `error` behave as usual. To redo a templated extract or unpack, delete the old folder first or pick another template. This covers `nx unpack`, `nx2 unpack`, `xbox extract`, `xenon extract`, `psp extract`, `vita extract`, `xenon convert`, `ctr unbundle`, and `wup decrypt`.
+- A template that names a folder never replaces an existing file at that path. Under `overwrite` it also refuses an existing folder that is not empty. `skip` and `error` behave as usual. To redo a templated extract or unpack, delete the old folder first or pick another template. This covers `nx unpack`, `nx2 unpack`, `xbox extract`, `xenon extract`, `x1z extract`, `psp extract`, `vita extract`, `xenon convert`, `ctr unbundle`, and `wup decrypt`.
 - An output inside a folder input, such as a CDN title folder or a merge game folder, is always refused.
 - A template whose last part resolves to nothing, for example a title of only dots, is an error. It does not write into the parent folder.
 

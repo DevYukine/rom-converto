@@ -25,6 +25,8 @@ import {
   deriveRvzPath,
   deriveWuaPath,
   deriveWupDiscPath,
+  deriveExtractDir,
+  deriveX1zPath,
   dirName,
   stripArchiveExt,
 } from "./useDerivedPath";
@@ -263,5 +265,21 @@ describe("stripArchiveExt", () => {
     expect(stripArchiveExt("game.zip")).toBe("game");
     expect(stripArchiveExt("game.tar.gz")).toBe("game");
     expect(stripArchiveExt("game.iso")).toBe("game.iso");
+  });
+});
+
+describe("x1z names", () => {
+  const dump = "Racer_1.0.0.20_x64__zjr0dfhgjwvde";
+
+  it.each([
+    [`/dumps/${dump}`, `/dumps/${dump}.x1z`],
+    [`/dumps/${dump}/`, `/dumps/${dump}.x1z`],
+    [`D:\\dumps\\${dump}\\`, `D:\\dumps\\${dump}.x1z`],
+  ])("keeps the whole folder name of %s", (input, expected) => {
+    expect(deriveX1zPath(input)).toBe(expected);
+  });
+
+  it("strips only .x1z from a dotted name when extracting", () => {
+    expect(deriveExtractDir(`/roms/${dump}.x1z`)).toBe(`/roms/${dump}_extracted`);
   });
 });

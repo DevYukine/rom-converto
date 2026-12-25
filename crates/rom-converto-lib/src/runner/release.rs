@@ -54,6 +54,7 @@ pub(crate) const DELETE_SOURCE_OPS: &[&str] = &[
     "wup.to_wux",
     "wup.to_wud",
     "xenon.compress",
+    "x1z.compress",
     "xbox.convert",
     "ps3.decrypt",
 ];
@@ -70,6 +71,7 @@ const CHECKED_OPS: &[&str] = &[
     "rvl.compress",
     "rvz.compress",
     "nx.compress",
+    "x1z.compress",
 ];
 
 const NO_CHECK: &str = "no output check for this format";
@@ -775,7 +777,7 @@ async fn release_sources(
     for (source, how) in sorted {
         let (removed, failures, kept) = match how {
             Source::Kept(note) => (Vec::new(), Vec::new(), vec![note]),
-            Source::Folder => release_folder(source, operation, outputs, req.dry_run).await,
+            Source::Folder => release_folder(source, operation, outputs, req.dry_run, cancel).await,
             Source::Files(unit, own) => {
                 // A sheet naming an earlier child's output must not take it
                 // after that child's own sources already went.
@@ -979,12 +981,14 @@ async fn whole_tracks(sheet: &Path) -> std::result::Result<Vec<PathBuf>, String>
 
 /// Deletes a folder input whole, never one holding an output of this run,
 /// the current folder, or the home folder, and never a filesystem root, nor
-/// a Wii U or Wii title folder that holds an entry its WUA or WAD does not.
+/// a Wii U or Wii title folder or a dump folder that holds an entry its WUA,
+/// WAD or `.x1z` file does not.
 pub(crate) async fn release_folder(
     dir: &Path,
     operation: &str,
     outputs: &[PathBuf],
     dry_run: bool,
+    cancel: &CancelToken,
 ) -> Removal {
     let mut removal = Removal::default();
     let resolved = real_layout(dir);
@@ -1017,11 +1021,28 @@ pub(crate) async fn release_folder(
     let unpacked = match operation {
         "wup.compress" | "wup.cdn_to_wua" => Some(unpacked_wup_entry(dir)),
         "rvl.cdn_to_wad" => Some(unpacked_rvl_entry(dir)),
+        // A dry run has no output to compare with; packing refuses what it
+        // cannot store.
+        "x1z.compress" if !dry_run => match unpacked_x1z_entry(dir, outputs, cancel).await {
+            // The output may not be on disk or not be readable, so the item
+            // must not count as done.
+            Err(err) if !cancel.is_cancelled() => {
+                removal
+                    .1
+                    .push((dir.to_path_buf(), std::io::Error::other(err)));
+                return removal;
+            }
+            unpacked => Some(unpacked),
+        },
         _ => None,
     };
     if let Some(unpacked) = unpacked {
         let reason = match unpacked {
             Ok(None) => None,
+            Ok(Some(name)) if operation == "x1z.compress" => Some(format!(
+                "{} was added or changed after it was packed",
+                name.to_string_lossy()
+            )),
             Ok(Some(name)) => Some(format!(
                 "it holds {}, which the output does not include",
                 name.to_string_lossy()
@@ -1094,6 +1115,30 @@ fn unpacked_rvl_entry(dir: &Path) -> Result<Option<OsString>> {
         .map(OsString::from)
         .collect();
     first_unpacked_entry(dir, &packed, false)
+}
+
+/// The first file or folder of the dump folder `dir` that its `.x1z` file does
+/// not hold as it is on disk now. Packing can take hours, so a file may have
+/// been added or changed since it was read. OS junk files do not count.
+async fn unpacked_x1z_entry(
+    dir: &Path,
+    outputs: &[PathBuf],
+    cancel: &CancelToken,
+) -> Result<Option<OsString>> {
+    let [output] = outputs else {
+        bail!("the run wrote no single .x1z file");
+    };
+    let (dir, output, cancel) = (dir.to_path_buf(), output.clone(), cancel.clone());
+    let entry = tokio::task::spawn_blocking(move || {
+        // Syncing a large file can take minutes, so it must not come between
+        // this comparison and the deletion.
+        sync_outputs(std::slice::from_ref(&output))?;
+        anyhow::Ok(crate::microsoft::x1z::first_unpacked(
+            &dir, &output, &cancel,
+        )?)
+    })
+    .await??;
+    Ok(entry.map(OsString::from))
 }
 
 /// The lowest-named entry of `dir` that is neither OS junk nor in `packed`.
@@ -2618,7 +2663,8 @@ mod tests {
         ];
         guarded.extend(dirs::home_dir().map(|home| (home, "holds the home folder")));
         for (dir, reason) in guarded {
-            let (removed, _, kept) = release_folder(&dir, "xbox.convert", &[], true).await;
+            let (removed, _, kept) =
+                release_folder(&dir, "xbox.convert", &[], true, &CancelToken::new()).await;
             assert!(removed.is_empty(), "{}", dir.display());
             assert!(
                 kept[0].starts_with(&format!("kept folder {}", dir.display()))

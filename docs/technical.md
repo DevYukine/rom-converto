@@ -100,7 +100,7 @@ A source stays when:
 - the file is already in the target format;
 - the source is outside the input folder;
 - the folder is a symlink;
-- a Wii U title folder holds something the WUA does not include, or a Wii CDN folder something the WAD does not include (see below);
+- a Wii U title folder holds something the WUA does not include, a Wii CDN folder something the WAD does not include, or an Xbox One or Series X|S dump folder something the X1Z file does not include (see below);
 - a track is reached through a linked folder, or a folder that could hold another sheet naming it cannot be listed;
 - the folder input is the current folder or one of its parents, your home folder or a folder holding it, or a drive root;
 - another input in the same run already wrote that output and had its source deleted. The item fails, so `--on-conflict overwrite` never replaces the only copy of a game.
@@ -110,13 +110,16 @@ What the output does not include:
 - For a loadiine title, anything beside `meta`, `code` and `content`.
 - For a NUS title, an older `tmd.<N>`, a content file the chosen TMD does not list, or any subfolder.
 - For a Wii CDN folder (`rvl cdn-to-wad`), any file or folder the WAD does not use, such as an older `tmd.<N>` or a `notes.txt`.
+- For an Xbox One or Series X|S dump folder, a file added or changed after `x1z compress` read it. Files are compared by size and modification time. OS junk files do not count.
 
-The run reports `kept <dir>: it holds <name>, which the output does not include`, and `--dry-run` reports the same.
+The run reports `kept <dir>: it holds <name>, which the output does not include`, and `--dry-run` reports the same. `x1z compress` reports `kept <dir>: <name> was added or changed after it was packed`. A dry run of it cannot, since it has no output to compare with.
 
 With `--verify-after`, the source goes only after the output passed its check. Some formats have no output check, so they fail as unverified and keep their source:
 
 - 3DS, Wii U, Xbox, Xbox 360, and PS3
 - decompressed or extracted outputs: `cso`, `dol`/`rvl`, and `nx decompress`
+
+X1Z output has a check: `--verify-after` runs `x1z verify` on it.
 
 A source that cannot be removed fails its row. The output stays.
 
@@ -131,7 +134,7 @@ A source that cannot be removed fails its row. The output stays.
 | `ps3 decrypt` `.iso` | The `.iso` and its key file. See below |
 | `wup compress` | Every input of the bundle and the key file a disc was read with. See below |
 | `wup to-wux`, `wup to-wud` | The image only. Key files stay, because the output is still encrypted |
-| Folder (Wii U title folder, Wii CDN folder, extracted Xbox or Xbox 360 tree) | The whole folder, unless the output was written inside it. A Wii U title folder or Wii CDN folder stays when it holds anything the output does not include (see [When a source is kept](#when-a-source-is-kept)) |
+| Folder (Wii U title folder, Wii CDN folder, extracted Xbox or Xbox 360 tree, Xbox One or Series X\|S dump folder) | The whole folder, unless the output was written inside it. A Wii U title folder, Wii CDN folder or Xbox One or Series X\|S dump folder stays when it holds anything the output does not include (see [When a source is kept](#when-a-source-is-kept)) |
 | Archive | The archive, when the conversion used every entry in it. See below |
 
 Details for the rows above:
@@ -161,7 +164,8 @@ Payload memory does not grow with the size of the input file. Every operation re
 |---|---|
 | Demand decoding | `info` on Z3DS, NCZ, RVZ, WIA, GCZ, CHD, CSO, ZSO, DAX, ZAR, WUA and XEX decodes only the frames, blocks or hunks that hold the requested bytes. |
 | WUX dedup table | `wup to-wux` keeps a dedup entry per unique 32 KiB sector, tens of MiB for a full disc. Its sector hashers share the 512 MiB worker working set (see [Worker memory](#worker-memory)). |
-| Worker memory | Decoders with file-defined unit sizes and the ZAR, Z3DS and NCZ block compressors size their pools against a 512 MiB working set per operation. See [Worker memory](#worker-memory). |
+| X1Z tables | `x1z` commands keep the file and block tables in memory. All sections of a file besides its game data may take at most 256 MiB uncompressed. `compress` refuses a folder that needs more, and `extract` and `verify` report a file with more as not supported. `compress` also keeps a dedup entry per unique 128 KiB block. |
+| Worker memory | Decoders with file-defined unit sizes and the ZAR, X1Z, Z3DS and NCZ block compressors size their pools against a 512 MiB working set per operation. See [Worker memory](#worker-memory). |
 | Size checks | Declared sizes and counts are checked against the file before allocation. See [Size checks](#size-checks). |
 | Sheets | CUE and GDI sheets are parsed line by line. See [Sheets](#sheets). |
 | Organize and patch | Digests, torrentzip, tar, tar.gz and patch application stream in fixed chunks. A 7z output uses about 100 MiB per item. See [Organize and patch](#organize-and-patch). |
@@ -170,7 +174,7 @@ Payload memory does not grow with the size of the input file. Every operation re
 
 ### Worker memory
 
-Decoders whose unit size comes from the file (CHD, CSO, Z3DS, RVZ, NCZ blocks) and the ZAR, Z3DS and NCZ block compressors size their worker pools against a 512 MiB working set per operation. The budget counts codec contexts, queued units and the writer queue.
+Decoders whose unit size comes from the file (CHD, CSO, X1Z, Z3DS, RVZ, NCZ blocks) and the ZAR, X1Z, Z3DS and NCZ block compressors size their worker pools against a 512 MiB working set per operation. The budget counts codec contexts, queued units and the writer queue.
 
 - Default unit sizes keep full parallelism. Only user-chosen unit sizes far above the defaults shrink the pool, for example NCZ blocks of 256 MiB.
 - A unit that does not fit the working set on its own is never rejected. It is decoded on one worker with at most two units live (one decoding, one being written).

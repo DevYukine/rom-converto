@@ -416,7 +416,7 @@ Text output uses `Container`, `ROM`, and `Inner files` sections when relevant. `
 
 **Notes**
 
-- `--save-icon` is supported for `ctr`, `dol`, `rvl`, `nx`, `wup`, `xbox`, `xenon`, `ps3`, PSP images, VPK, and PKG files (PSP, PS3, Vita, PS4, PS5). The generic `info` also supports it for CHD and CSO files that hold a PSP or PS3 disc with an icon. It writes the `display.icon` PNG, named after the title id.
+- `--save-icon` is supported for `ctr`, `dol`, `rvl`, `nx`, `wup`, `xbox`, `xenon`, `x1z`, `ps3`, PSP images, VPK, and PKG files (PSP, PS3, Vita, PS4, PS5). The generic `info` also supports it for CHD and CSO files that hold a PSP or PS3 disc with an icon. It writes the `display.icon` PNG, named after the title id.
 - `chd info` and `cso info` reject `--save-icon`. Use the generic `info` for those files.
 - `--save-icon` is unavailable for PS1, PS2, retro cartridge, and LaserDisc inputs, including a PS1 or PS2 disc inside a CHD or CSO. A supported file that carries no icon prints a warning and writes nothing.
 - `--keys`: a disc key here still works on `info`, `ps3 info`, and `wup info`, but is deprecated. Use `--key`.
@@ -475,6 +475,7 @@ Text is trimmed, and runs of whitespace and line breaks become one space. The la
 | Switch | NACP name and publisher (needs the keys, as for the rest of `nx info`) | None |
 | 3DS | SMDH short title and publisher | None |
 | Xbox, Xbox 360 | XBE title, else XEX title | None |
+| X1Z, Xbox One / Series X\|S dump folders | Manifest title, else the identity name. The publisher is the manifest publisher | None |
 | PlayStation titles | `PARAM.SFO` or `param.json` title | None |
 | CHD and CSO | The nested PSP or PS3 disc | None |
 

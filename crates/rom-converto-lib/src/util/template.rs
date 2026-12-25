@@ -28,7 +28,7 @@
 
 use crate::info::{
     ContentKind, DetectedConsole, InfoResult, NupInfo, NxRawInfo, Ps3Info, PspInfo, PsxInfo,
-    console_label, retro::RetroDetails,
+    X1zContent, console_label, retro::RetroDetails,
 };
 use crate::microsoft::xbox::XbeInfo;
 use crate::microsoft::xex::XexInfo;
@@ -300,6 +300,22 @@ impl TemplateTokens {
                 if let Some(xex) = &z.xex {
                     fill_xex(&mut tokens, xex);
                 }
+            }
+            InfoResult::X1z(x) => {
+                tokens.console = console_label(DetectedConsole::X1z).map(str::to_string);
+                fill_title_meta(
+                    &mut tokens,
+                    x.display_name.clone().and_then(non_empty),
+                    x.title_id.as_deref().unwrap_or_default(),
+                    &[],
+                );
+                tokens.version = non_empty(x.version.clone());
+                tokens.content_type = kind_name(match x.content {
+                    X1zContent::Base => Some(ContentKind::Game),
+                    X1zContent::Update => Some(ContentKind::Update),
+                    X1zContent::Dlc => Some(ContentKind::Dlc),
+                    X1zContent::Bundle => None,
+                });
             }
             InfoResult::Ps3(p) => {
                 fill_ps3(&mut tokens, p);
@@ -2192,6 +2208,36 @@ mod tests {
         });
         assert_eq!(console(&god), "Xbox 360");
         assert_eq!(meta(god), strings(["Halo 3", "4D5307E6", "4D5307E6", ""]));
+    }
+
+    #[test]
+    fn x1z_tokens_name_the_console_title_and_version() {
+        let info = InfoResult::X1z(crate::info::X1zInfo {
+            content: X1zContent::Dlc,
+            platform: "Xbox One".to_string(),
+            display_name: Some("Contoso Racer".to_string()),
+            identity_name: None,
+            publisher: None,
+            version: "1.0.0.20".to_string(),
+            package_full_name: None,
+            title_id: Some("1A2B3C4D".to_string()),
+            scid: None,
+            executable: None,
+            file_count: None,
+            total_file_bytes: None,
+            icon: None,
+            container: None,
+        });
+        let tokens = TemplateTokens::new(Some(&info), Path::new("g.x1z"), "x1z");
+        assert_eq!(
+            apply_template("{console}/{title} [{titleId}] {contentType}.{ext}", &tokens).unwrap(),
+            Path::new("Xbox One _ Series X_S/Contoso Racer [1A2B3C4D] DLC.x1z")
+        );
+        assert_eq!(
+            meta(info.clone()),
+            strings(["Contoso Racer", "1A2B3C4D", "1A2B3C4D", ""])
+        );
+        assert_eq!(resolved(info, "g.x1z")[0], "1.0.0.20");
     }
 
     #[test]

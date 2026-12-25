@@ -356,6 +356,18 @@
       "wup",
       "verify"
     ],
+    "x1z.compress": [
+      "x1z",
+      "compress"
+    ],
+    "x1z.extract": [
+      "x1z",
+      "extract"
+    ],
+    "x1z.verify": [
+      "x1z",
+      "verify"
+    ],
     "xbox.convert": [
       "xbox",
       "convert"
@@ -1854,6 +1866,19 @@
       "max_depth",
       "recursive"
     ],
+    "x1z.compress": [
+      "delete_source",
+      "level",
+      "on_conflict",
+      "output_dir",
+      "output_template",
+      "verify_after"
+    ],
+    "x1z.extract": [
+      "output_dir",
+      "output_template"
+    ],
+    "x1z.verify": [],
     "xbox.convert": [
       "delete_source",
       "output_dir",
@@ -1978,6 +2003,9 @@
     "wup.to_wud": "positional",
     "wup.to_wux": "positional",
     "wup.verify": "none",
+    "x1z.compress": "positional",
+    "x1z.extract": "positional",
+    "x1z.verify": "none",
     "xbox.convert": "positional",
     "xbox.extract": "positional",
     "xenon.compress": "positional",

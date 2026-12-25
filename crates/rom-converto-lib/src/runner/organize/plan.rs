@@ -1200,7 +1200,9 @@ pub(super) fn classify(
         | DetectedConsole::Ps4Pkg
         | DetectedConsole::Ps5Pkg => Ok(Action::Copy),
         DetectedConsole::Playlist => Err("unrecognized"),
-        DetectedConsole::XboxFolder | DetectedConsole::God => Err("unrecognized"),
+        DetectedConsole::XboxFolder | DetectedConsole::God | DetectedConsole::X1z => {
+            Err("unrecognized")
+        }
     }
 }
 
@@ -1598,6 +1600,22 @@ mod tests {
             assert_eq!(
                 classify(
                     DetectedConsole::God,
+                    None,
+                    Path::new(source),
+                    &RunOptions::default()
+                ),
+                Err("unrecognized"),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn classify_leaves_x1z_files_and_dump_folders_unrecognized() {
+        for source in ["/roms/game.x1z", "/roms/Contoso.Racer_1.0.0.20_x64__abc"] {
+            assert_eq!(
+                classify(
+                    DetectedConsole::X1z,
                     None,
                     Path::new(source),
                     &RunOptions::default()

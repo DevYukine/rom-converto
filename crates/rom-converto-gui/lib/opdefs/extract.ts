@@ -24,6 +24,7 @@ import { useChdExtractStore } from "~/stores/chd-extract";
 import { useCsoDecompressStore } from "~/stores/cso-decompress";
 import { useXboxExtractStore } from "~/stores/xbox-extract";
 import { useXenonExtractStore } from "~/stores/xenon-extract";
+import { useX1zExtractStore } from "~/stores/x1z-extract";
 import { usePspExtractStore } from "~/stores/psp-extract";
 import { useVitaExtractStore } from "~/stores/vita-extract";
 import {
@@ -415,6 +416,36 @@ const xenon: OpDef = {
 	chips: () => "",
 };
 
+const x1z: OpDef = {
+	op: "extract",
+	console: "x1z",
+	opLabel: "Extract",
+	storeId: "x1z-extract",
+	useStore: useX1zExtractStore,
+	command: "cmd_run",
+	resultKind: "convert",
+	title: "Extract X1Z",
+	subtitle: "Writes every file of a base game or DLC to a folder.",
+	dropText: "Drop .x1z files or folders",
+	acceptedExts: ["x1z", ...ARCHIVE_EXTS],
+	browseFilters: [{ name: "X1Z", extensions: ["x1z"] }],
+	fields: recursiveFields(),
+	outputRows: directoryOutputRows(EXTRACT_DIR_TOOLTIP),
+	renameDisabled: true,
+	actionNote: "Extraction never overwrites the source file.",
+	deriveOutput: deriveExtractDir,
+	buildArgs: (store, item, taskId) =>
+		withTemplate(store, runArgs(
+			"x1z.extract",
+			item.path,
+			withOutputDir(deriveExtractDir(item.path), store.outputDir || ""),
+			{ on_conflict: directoryConflict(store.onConflict), skip_space_check: store.skipSpaceCheck },
+			false,
+			taskId,
+		)),
+	chips: () => "",
+};
+
 const psp: OpDef = {
 	op: "extract",
 	console: "psp",
@@ -476,4 +507,4 @@ const vita: OpDef = {
 	chips: () => "",
 };
 
-export const extractOps: OpDef[] = [ctr, dol, rvl, nx, nxUnpackDef("nx"), nxUnpackDef("nx2"), chd, cso, xbox, xenon, psp, vita];
+export const extractOps: OpDef[] = [ctr, dol, rvl, nx, nxUnpackDef("nx"), nxUnpackDef("nx2"), chd, cso, xbox, xenon, x1z, psp, vita];

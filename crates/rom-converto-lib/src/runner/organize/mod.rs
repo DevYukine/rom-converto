@@ -2134,7 +2134,7 @@ enum RefusalCause {
 /// file share an identity whatever their spelling, including case variants
 /// on case-insensitive volumes.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(super) enum FileIdentity {
+pub(crate) enum FileIdentity {
     #[cfg(unix)]
     Inode(u64, u64),
     Path(PathBuf),
@@ -2177,7 +2177,7 @@ impl FileIdentity {
     /// Identity of an existing `path`: (dev, ino) on unix; elsewhere its
     /// canonical path, or its absolute path when canonicalize fails with an
     /// error other than `NotFound`. Stat and path errors are returned.
-    pub(super) fn probe(path: &Path) -> std::io::Result<Self> {
+    pub(crate) fn probe(path: &Path) -> std::io::Result<Self> {
         let meta = std::fs::metadata(path)?;
         #[cfg(unix)]
         {
@@ -2422,7 +2422,7 @@ pub(super) fn paths_overlap(a: &Path, b: &Path) -> bool {
 /// prefix really lives. A folded tail can land on an existing symlink
 /// (`missing/../link/out`), so the step repeats on its own result until
 /// the path stops changing (bounded, so a link cycle cannot spin).
-pub(super) fn real_layout(path: &Path) -> PathBuf {
+pub(crate) fn real_layout(path: &Path) -> PathBuf {
     let mut current = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
     for _ in 0..40 {
         let next = resolve_deepest_prefix(&current);

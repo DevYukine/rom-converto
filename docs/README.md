@@ -24,7 +24,7 @@ Each console page has the same parts: common tasks with commands, the desktop ap
 | Wii U | WUA, WUD, WUX, NUS, loadiine | [Wii U](consoles/wii-u.md) |
 | Nintendo 3DS and DS | CIA, CCI, Z3DS, bundles, NDS | [Nintendo 3DS and DS](consoles/3ds-ds.md) |
 | Nintendo Switch and Switch 2 | NSP, XCI, NSZ, XCZ, NUP, NX | [Nintendo Switch and Switch 2](consoles/switch.md) |
-| Xbox and Xbox 360 | XISO, ZAR, GoD | [Xbox and Xbox 360](consoles/xbox.md) |
+| Xbox, Xbox 360, Xbox One, Series X\|S | XISO, ZAR, GoD, X1Z | [Xbox consoles](consoles/xbox.md) |
 | Any ROM | IPS, BPS, UPS, xdelta, GBA and DS trimming, hashes, DAT, `.m3u` | [Patch, trim, hash, verify and rename ROMs](library-tools.md) |
 
 ## Reference

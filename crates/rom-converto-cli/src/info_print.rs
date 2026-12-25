@@ -145,6 +145,7 @@ fn render(result: &InfoResult) -> String {
         InfoResult::Xenon(info) => render_xenon(info),
         InfoResult::XboxFolder(info) => render_xbox_folder(info),
         InfoResult::God(info) => render_god(info),
+        InfoResult::X1z(info) => render_x1z(info),
         InfoResult::Ps3(info) => render_ps3(info),
         InfoResult::Psx(info) => render_psx(info),
         InfoResult::Psp(info) => render_psp(info),
@@ -2026,6 +2027,74 @@ fn render_god(info: &rom_converto_lib::info::GodInfo) -> String {
     out
 }
 
+fn render_x1z(info: &rom_converto_lib::info::X1zInfo) -> String {
+    use rom_converto_lib::info::X1zContent;
+
+    let mut c = KeyValueTable::new();
+    match &info.container {
+        Some(container) => {
+            c.push("Format", format!("X1Z v{}", container.format_version));
+        }
+        None => {
+            c.push("Format", "Xbox One / Series X|S dump folder");
+        }
+    }
+    if let Some(files) = info.file_count {
+        c.push("Files", format!("{files}"));
+    }
+    if let Some(bytes) = info.total_file_bytes {
+        c.push("Total file bytes", format!("{bytes}"));
+    }
+    if let Some(container) = &info.container {
+        c.push("Compressed bytes", format!("{}", container.compressed_size));
+        c.push("Block size", format!("{} bytes", container.block_size));
+        c.push("Content ID", container.content_id.clone());
+    }
+
+    let mut t = KeyValueTable::new();
+    t.push(
+        "Content type",
+        match info.content {
+            X1zContent::Base => "Game",
+            X1zContent::Update => "Update",
+            X1zContent::Dlc => "DLC",
+            X1zContent::Bundle => "Bundle",
+        },
+    );
+    t.push("Version", info.version.clone());
+    t.push("Platform", info.platform.clone());
+    for (key, value) in [
+        ("Title", &info.display_name),
+        ("Title ID", &info.title_id),
+        ("Publisher", &info.publisher),
+        ("Identity name", &info.identity_name),
+        ("Package full name", &info.package_full_name),
+        ("Service config ID", &info.scid),
+        ("Executable", &info.executable),
+    ] {
+        if let Some(value) = value {
+            t.push(key, value.clone());
+        }
+    }
+    if let Some(img) = &info.icon {
+        t.push(
+            "Icon",
+            format!(
+                "{}x{} PNG ({} bytes)",
+                img.width,
+                img.height,
+                img.png_bytes.len()
+            ),
+        );
+    }
+    order_rom(&mut t);
+
+    let mut out = String::new();
+    section(&mut out, "Container", &c);
+    section(&mut out, "ROM", &t);
+    out
+}
+
 fn push_xex_rows(t: &mut KeyValueTable, xex: &XexInfo, include_shared: bool) {
     if let Some(name) = &xex.title_name {
         t.push("Title name", name.clone());
@@ -3523,6 +3592,57 @@ mod tests {
         assert!(has_field(&out, "Title name", "Test GoD Game"));
         assert!(has_field(&out, "Title ID", "4D5307E6"));
         assert!(has_field(&out, "Media ID", "11223344"));
+    }
+
+    #[test]
+    fn render_x1z_shows_the_package_and_its_container() {
+        use rom_converto_lib::info::{X1zContainerInfo, X1zContent, X1zInfo};
+
+        let mut info = X1zInfo {
+            content: X1zContent::Dlc,
+            platform: "Xbox Series X|S".to_string(),
+            display_name: Some("Track Pack".to_string()),
+            identity_name: None,
+            publisher: Some("CN=Publisher".to_string()),
+            version: "1.0.0.20".to_string(),
+            package_full_name: None,
+            title_id: Some("1A2B3C4D".to_string()),
+            scid: None,
+            executable: None,
+            file_count: Some(8),
+            total_file_bytes: Some(1000),
+            icon: None,
+            container: Some(X1zContainerInfo {
+                format_version: "1.1".to_string(),
+                compressed_size: 500,
+                block_size: 131_072,
+                content_id: "ab".repeat(32),
+            }),
+        };
+        let out = render_x1z(&info);
+        assert!(has_field(&out, "Format", "X1Z v1.1"));
+        assert!(has_field(&out, "Files", "8"));
+        assert!(has_field(&out, "Compressed bytes", "500"));
+        assert!(has_field(&out, "Title", "Track Pack"));
+        assert!(has_field(&out, "Title ID", "1A2B3C4D"));
+        assert!(has_field(&out, "Content type", "DLC"));
+        assert!(has_field(&out, "Platform", "Xbox Series X|S"));
+        assert!(!out.contains("Executable:"));
+
+        info.container = None;
+        let out = render_x1z(&info);
+        assert!(has_field(
+            &out,
+            "Format",
+            "Xbox One / Series X|S dump folder"
+        ));
+        assert!(!out.contains("Compressed bytes:"));
+
+        info.content = X1zContent::Update;
+        info.file_count = None;
+        let out = render_x1z(&info);
+        assert!(has_field(&out, "Content type", "Update"));
+        assert!(!out.contains("Files:"));
     }
 
     #[test]

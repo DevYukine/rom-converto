@@ -7,6 +7,7 @@ import { useNx2VerifyStore } from "~/stores/nx2-verify";
 import { useChdVerifyStore } from "~/stores/chd-verify";
 import { useCsoVerifyStore } from "~/stores/cso-verify";
 import { useXenonVerifyStore } from "~/stores/xenon-verify";
+import { useX1zVerifyStore } from "~/stores/x1z-verify";
 import { nxKeysColor, nxKeysDisplay } from "./nx-keys";
 import { NX_KEYS_AUTO, NX_KEYS_TOOLTIP, runArgs, type OpDef } from "./types";
 
@@ -318,6 +319,30 @@ export const verifyOps: OpDef[] = [
 		actionNote: ACTION_NOTE,
 		deriveOutput: undefined,
 		buildArgs: (_store, item, taskId) => runArgs("xenon.verify", item.path, null, {}, false, taskId),
+		chips: () => "",
+	},
+	{
+		op: "verify",
+		console: "x1z",
+		opLabel: "x1z verify",
+		storeId: "x1z-verify",
+		useStore: useX1zVerifyStore,
+		command: "cmd_run",
+		resultKind: "verify",
+		progressKey: "x1z-verify",
+		title: "Verify Xbox One and Series X|S files",
+		subtitle: SUBTITLE,
+		dropText: DROP_TEXT,
+		acceptedExts: ["x1z", "zip", "7z", "rar", "tar", "tgz", "gz"],
+		browseFilters: [{ name: "X1Z", extensions: ["x1z", "zip", "7z", "rar", "tar", "tgz", "gz"] }],
+		fields: [],
+		outputRows: [],
+		showConflict: false,
+		showVerify: false,
+		showDryRun: false,
+		actionNote: ACTION_NOTE,
+		deriveOutput: undefined,
+		buildArgs: (_store, item, taskId) => runArgs("x1z.verify", item.path, null, {}, false, taskId),
 		chips: () => "",
 	},
 ];

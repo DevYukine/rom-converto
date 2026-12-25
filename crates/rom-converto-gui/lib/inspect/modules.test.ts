@@ -12,6 +12,16 @@ function fixture<K extends InfoKind>(info: Partial<InfoOf<K>> & { kind: K }): In
 // payload; retro's discriminated per-system payload is exercised directly in
 // ../inspect-view.test.ts instead.
 const fixtures: Partial<{ [K in InfoKind]: InfoOf<K> }> = {
+	x1z: fixture({
+		kind: "x1z",
+		content: "base",
+		platform: "Xbox One",
+		display_name: null,
+		identity_name: "Racer",
+		version: "1.0.0.20",
+		total_file_bytes: 2048,
+		container: { format_version: "1.1", compressed_size: 1024, block_size: 131072, content_id: "ab" },
+	}),
 	chd: fixture({
 		kind: "chd",
 		version: 5,

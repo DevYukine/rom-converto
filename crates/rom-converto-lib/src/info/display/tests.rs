@@ -551,6 +551,32 @@ fn god_takes_title_and_icon_from_the_header() {
 }
 
 #[test]
+fn x1z_takes_title_publisher_and_icon_from_the_package() {
+    let info = InfoResult::X1z(crate::info::X1zInfo {
+        content: crate::info::X1zContent::Base,
+        platform: "Xbox One".to_string(),
+        display_name: Some(" Contoso  Racer ".to_string()),
+        identity_name: Some("ContosoRacer".to_string()),
+        publisher: Some("CN=Publisher".to_string()),
+        version: "1.0.0.20".to_string(),
+        package_full_name: None,
+        title_id: None,
+        scid: None,
+        executable: None,
+        file_count: None,
+        total_file_bytes: None,
+        icon: Some(image(100, 100)),
+        container: None,
+    });
+
+    let d = info.display();
+
+    assert_eq!(d.title.as_deref(), Some("Contoso Racer"));
+    assert_eq!(d.publisher.as_deref(), Some("CN=Publisher"));
+    assert_eq!(size(&d.icon), Some((100, 100)));
+}
+
+#[test]
 fn nxar_takes_first_app_title_and_top_level_icon() {
     let info = InfoResult::Nxar(NxarInfo {
         apps: vec![NxarAppInfo {

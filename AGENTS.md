@@ -60,7 +60,7 @@ deps: bump rsa v0.11 -> v0.12
   ```
 
 - Use these types: `feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `deps`, `chore`, `ci`.
-- Scope is the console or feature area: `ctr`, `dol`, `rvl`, `wup`, `nx`, `nx2`, `nds`, `ntr`, `chd`, `cso`, `cue`, `psp`, `psx`, `ps3`, `vita`, `xbox`, `xenon`, `dat`, `hash`, `keys`, `organize`, `playlist`, `patch`, `archive`, `info`. Crate scopes are `lib`, `cli`, `gui`, `ffi`, `runner`, `release`. Join several with commas: `fix(dol,rvl): ...`. Cross-cutting commits may omit it.
+- Scope is the console or feature area: `ctr`, `dol`, `rvl`, `wup`, `nx`, `nx2`, `nds`, `ntr`, `chd`, `cso`, `cue`, `psp`, `psx`, `ps3`, `vita`, `xbox`, `xenon`, `x1z`, `dat`, `hash`, `keys`, `organize`, `playlist`, `patch`, `archive`, `info`. Crate scopes are `lib`, `cli`, `gui`, `ffi`, `runner`, `release`. Join several with commas: `fix(dol,rvl): ...`. Cross-cutting commits may omit it.
 - Start with a lowercase verb. Describe the fix or feature itself. Never name another tool as the reference in the subject ("like Dolphin", "match nsz", "per Atmosphere"). The changelog is generated from these lines and must read cleanly on its own.
 - Never edit `CHANGELOG.md` or the workspace version in `Cargo.toml`. Release automation on `main` bumps both and commits `chore(release): vX.Y.Z [skip ci]`.
 
@@ -93,7 +93,7 @@ pnpm typecheck
 
 Test, clippy, and fmt jobs run on Ubuntu only. `cfg(windows)` and `cfg(target_os = "macos")` code is compiled only by the build workflows on the PR, so a mistake there surfaces late. Add matching `#[cfg]` attributes to platform-only helpers and keep those builds warning-free. If you cannot compile for that target locally, say so in the PR.
 
-Optional parity tests run only when their variable points at the reference binary (`ROMCONVERTO_CHDMAN`, `ROMCONVERTO_MAXCSO`, `ROM_CONVERTO_DOLPHIN_TOOL` with its `ROM_CONVERTO_DOLPHIN_PARITY_*` inputs) or enables a live call (`ROM_CONVERTO_PLAYMATCH_LIVE`). Gate new parity tests the same way: return early when the variable is unset.
+Optional parity tests run only when their variable points at the reference binary (`ROMCONVERTO_CHDMAN`, `ROMCONVERTO_MAXCSO`, `ROMCONVERTO_X1Z`, `ROM_CONVERTO_DOLPHIN_TOOL` with its `ROM_CONVERTO_DOLPHIN_PARITY_*` inputs) or enables a live call (`ROM_CONVERTO_PLAYMATCH_LIVE`). Gate new parity tests the same way: return early when the variable is unset.
 
 ## Code rules
 

@@ -1,7 +1,9 @@
-//! Microsoft platforms: Original Xbox ([`xbox`]) and Xbox 360 ([`xenon`]),
-//! plus the shared XDVDFS disc filesystem ([`xdvdfs`]).
+//! Microsoft platforms: Original Xbox ([`xbox`]), Xbox 360 ([`xenon`]), and
+//! Xbox One and Series X|S ([`x1z`]), plus the shared XDVDFS disc filesystem
+//! ([`xdvdfs`]).
 
 pub mod folder;
+pub mod x1z;
 pub mod xbox;
 pub mod xdvdfs;
 pub mod xenon;

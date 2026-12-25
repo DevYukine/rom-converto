@@ -25,6 +25,7 @@ describe("delete-source toggle", () => {
 		["ps3-decrypt", "/roms/game.iso"],
 		["xbox-convert", "/roms/game.iso"],
 		["wup-convert", "/roms/game.wud"],
+		["x1z-compress", "/roms/Game"],
 	];
 
 	it.each(allowed)("%s shows a toggle that sends delete_source", (storeId, path) => {

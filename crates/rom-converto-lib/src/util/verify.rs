@@ -25,6 +25,7 @@ pub enum OutputVerify {
     Chd,
     Cso,
     Rvz,
+    X1z,
     Nx(Box<crate::nintendo::nx::KeySet>),
     Zip {
         format: ZipFormat,
@@ -65,10 +66,13 @@ pub enum VerifyOutcome {
 /// (`NotFound`, `PermissionDenied`, `Interrupted`, `OutOfMemory`,
 /// `TimedOut`) rather than "the data is wrong". Everything else (parse,
 /// decode, truncation, and hash mismatches) is the container itself being
-/// broken and reads as a failed verification.
+/// broken and reads as a failed verification. An `.x1z` update, bundle, or
+/// newer format is intact as far as anyone can tell, so it counts as not
+/// checked too.
 pub(crate) fn unverifiable(err: &(dyn std::error::Error + 'static)) -> bool {
     use crate::cso::error::CsoError;
     use crate::disc::chd::error::ChdError;
+    use crate::microsoft::x1z::X1zError;
     use crate::nintendo::disc::rvz::error::RvzError;
     use crate::nintendo::nx::NxError;
 
@@ -80,6 +84,7 @@ pub(crate) fn unverifiable(err: &(dyn std::error::Error + 'static)) -> bool {
             || matches!(err.downcast_ref::<ChdError>(), Some(ChdError::Cancelled(_)))
             || matches!(err.downcast_ref::<CsoError>(), Some(CsoError::Cancelled(_)))
             || matches!(err.downcast_ref::<RvzError>(), Some(RvzError::Cancelled(_)))
+            || matches!(err.downcast_ref::<X1zError>(), Some(X1zError::Cancelled(_)))
         {
             return true;
         }
@@ -110,6 +115,10 @@ pub(crate) fn unverifiable(err: &(dyn std::error::Error + 'static)) -> bool {
             .or_else(|| match err.downcast_ref::<RvzError>() {
                 Some(RvzError::IoError(io)) => Some(io),
                 Some(RvzError::BinRWError(e)) => binrw_io(e),
+                _ => None,
+            })
+            .or_else(|| match err.downcast_ref::<X1zError>() {
+                Some(X1zError::Io(io)) => Some(io),
                 _ => None,
             });
         if let Some(io) = io
@@ -161,6 +170,17 @@ pub(crate) fn unverifiable(err: &(dyn std::error::Error + 'static)) -> bool {
                     RvzError::JoinError(_)
                         | RvzError::WorkerPoolClosed(_)
                         | RvzError::PartitionChunkTooLarge(_, _)
+                )
+            )
+            || matches!(
+                err.downcast_ref::<X1zError>(),
+                Some(
+                    X1zError::Join(_)
+                        | X1zError::WorkerPool(_)
+                        | X1zError::Update
+                        | X1zError::Bundle
+                        | X1zError::UnsupportedVersion { .. }
+                        | X1zError::UnsupportedFeature(_)
                 )
             )
         {
@@ -288,6 +308,25 @@ pub async fn verify_existing_output(
                         path.display()
                     );
                     VerifyOutcome::Unverified(e.to_string())
+                }
+            }
+        }
+        OutputVerify::X1z => {
+            match crate::microsoft::x1z::verify(path, progress, cancel.clone()).await {
+                Ok(_) => VerifyOutcome::Valid,
+                Err(e) if unverifiable(&e) => {
+                    log::debug!(
+                        "overwrite-invalid: x1z verify could not run for {}, keeping existing output: {e}",
+                        path.display()
+                    );
+                    VerifyOutcome::Unverified(e.to_string())
+                }
+                Err(e) => {
+                    log::debug!(
+                        "overwrite-invalid: x1z verify failed for {}, rewriting output: {e}",
+                        path.display()
+                    );
+                    VerifyOutcome::Invalid
                 }
             }
         }
@@ -502,6 +541,7 @@ fn verify_label(target: &OutputVerify) -> Option<&'static str> {
         // "rvz2" keys verdicts produced by the current RVZ checks; entries
         // under other labels are never read.
         OutputVerify::Rvz => Some("rvz2"),
+        OutputVerify::X1z => Some("x1z"),
         OutputVerify::Nx(keys) if keys.header_key.is_some() => Some("nx"),
         OutputVerify::Nx(_)
         | OutputVerify::Zip { .. }
@@ -550,6 +590,7 @@ mod tests {
         assert_eq!(verify_label(&OutputVerify::Chd), Some("chd"));
         assert_eq!(verify_label(&OutputVerify::Cso), Some("cso"));
         assert_eq!(verify_label(&OutputVerify::Rvz), Some("rvz2"));
+        assert_eq!(verify_label(&OutputVerify::X1z), Some("x1z"));
         assert_eq!(verify_label(&OutputVerify::None), None);
 
         // Zip and Raw pin digests, not a format cache key: never cached.
@@ -683,6 +724,32 @@ mod tests {
                 is_unverifiable(&NxError::from(std::io::Error::from(kind))),
                 "{kind:?} is environment, not container"
             );
+        }
+        // An .x1z file this build cannot check may be intact, damage may not.
+        {
+            use crate::microsoft::x1z::X1zError;
+            let joined = tokio::task::spawn(async {});
+            joined.abort();
+            for err in [
+                X1zError::Join(joined.await.expect_err("aborted task yields a JoinError")),
+                X1zError::WorkerPool(PoolChannelClosed),
+                X1zError::from(Cancelled),
+                X1zError::from(std::io::Error::from(ErrorKind::PermissionDenied)),
+                X1zError::Update,
+                X1zError::Bundle,
+                X1zError::UnsupportedVersion { major: 2, minor: 0 },
+                X1zError::UnsupportedFeature("block codec 9".to_string()),
+            ] {
+                assert!(unverifiable(&err), "{err:?}");
+            }
+            for err in [
+                X1zError::BadMagic,
+                X1zError::BadHeader,
+                X1zError::Corrupt("section".to_string()),
+                X1zError::from(std::io::Error::from(ErrorKind::UnexpectedEof)),
+            ] {
+                assert!(!unverifiable(&err), "{err:?}");
+            }
         }
         // Container trouble and plain data io errors rewrite the output.
         assert!(!is_unverifiable(&NxError::from(std::io::Error::from(

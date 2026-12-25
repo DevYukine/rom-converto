@@ -10,6 +10,7 @@ import StatusTag from "~/components/ui/StatusTag.vue";
 import DetailModal from "~/components/modals/DetailModal.vue";
 import type { OpDef } from "~/lib/opdefs/types";
 import { rvzStructureOk } from "~/lib/fields";
+import { formatBytes } from "~/lib/inspect/shared";
 
 const props = defineProps<{ def: OpDef }>();
 
@@ -103,6 +104,11 @@ function summarize(data: Record<string, any>, console: string): { ok: boolean; d
 			const ok = data.hash_ok !== false;
 			const detail = `${data.blocks} block(s) · ${ok ? "hashes ok" : "hash mismatch"}`;
 			return { ok, detail, lines: [detail] };
+		}
+		// The runner fails the job on the first mismatch, so a result is a pass.
+		case "x1z": {
+			const detail = `${data.files} file(s) · ${formatBytes(data.logical_bytes)} · ${data.blocks} block(s)`;
+			return { ok: true, detail, lines: [detail, `Content ID: ${data.content_id}`] };
 		}
 		default:
 			return { ok: true, detail: "", lines: [] };

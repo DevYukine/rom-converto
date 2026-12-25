@@ -126,7 +126,7 @@ A 16-byte file is matched against every known 16-byte key, so a renamed file sti
   `organize`, every `info`.
 - `--seeddb`: `ctr cdn-to-cia`, `ctr compress` (with `--decrypt`), `ctr decrypt`,
   `ctr encrypt`, `organize`, every `info`.
-- Other commands take none, for example `ctr bundle`, `wup to-wux`, `chd extract`, `xbox extract`, and `xenon extract`. `--help` on a command shows which of the three it accepts.
+- Other commands take none, for example `ctr bundle`, `wup to-wux`, `chd extract`, `xbox extract`, `xenon extract`, `x1z compress`, `x1z extract`, and `x1z verify`. `--help` on a command shows which of the three it accepts.
 - `organize` passes `--key` and `--seeddb` to every conversion it runs.
 - Commands that load `prod.keys` log which file they use.
 

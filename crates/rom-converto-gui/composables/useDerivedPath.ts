@@ -20,7 +20,7 @@ const DECOMPRESS_MAP: Record<string, string> = {
 const IMAGE_EXTS = new Set([
   "3ds", "3dsx", "bcia", "bcci", "bcxi", "bin", "cci", "chd", "cia", "cso",
   "cue", "cxi", "dax", "dsi", "gba", "gcm", "gcz", "gdi", "iso", "m3u", "nds", "nsp", "nsz",
-  "pbp", "pkg", "rvz", "wbfs", "wia", "wua", "wud", "wux", "xci", "xcz", "xiso",
+  "pbp", "pkg", "rvz", "wbfs", "wia", "wua", "wud", "wux", "x1z", "xci", "xcz", "xiso",
   "z3ds", "z3dsx", "zar", "zcia", "zcci", "zcxi", "zso",
 ]);
 
@@ -283,6 +283,11 @@ export function deriveCtrBundlePath(inputs: string[]): string {
 // Mirrors `rom-converto ctr unbundle`'s default output directory.
 export function deriveCtrUnbundleDir(input: string): string {
   return `${stemOf(stripArchiveExt(input))}_unbundled`;
+}
+
+// The input is a dump folder, whose name holds dots that are not an extension.
+export function deriveX1zPath(input: string): string {
+  return `${input.replace(/[\\/]+$/, "")}.x1z`;
 }
 
 // Extract-to-directory ops (xbox, xenon) place output files under a sibling
