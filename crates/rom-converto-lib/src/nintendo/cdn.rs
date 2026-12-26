@@ -136,7 +136,7 @@ pub(crate) fn probe_archive(path: &Path, cancel: &CancelToken) -> Result<Archive
                 let Some(packed) = wad_names(&names, &picked, &tmd) else {
                     continue;
                 };
-                if let Some(ticket) = picked.ticket.and_then(&index_of) {
+                if let Some(ticket) = picked.ticket.and_then(index_of) {
                     check_metadata_size(Path::new(&members[ticket].name), members[ticket].size)?;
                     head.insert(ticket);
                 }
