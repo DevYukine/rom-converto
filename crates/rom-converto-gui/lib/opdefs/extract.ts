@@ -1,3 +1,4 @@
+import type { RunOptions } from "~/types";
 import { nxKeysColor, nxKeysDisplay } from "./nx-keys";
 import { nxUnpackDef } from "./nx-archive";
 import {
@@ -14,12 +15,15 @@ import {
 	templateRow,
 	withTemplate,
 	type OpDef,
+	type OpStore,
 	type OutputRow,
+	type RunPayload,
 } from "./types";
 import { useCtrDecompressStore } from "~/stores/ctr-decompress";
 import { useDolDecompressStore } from "~/stores/dol-decompress";
 import { useRvlDecompressStore } from "~/stores/rvl-decompress";
 import { useNxDecompressStore } from "~/stores/nx-decompress";
+import { useNxExtractStore } from "~/stores/nx-extract";
 import { useChdExtractStore } from "~/stores/chd-extract";
 import { useCsoDecompressStore } from "~/stores/cso-decompress";
 import { useXboxExtractStore } from "~/stores/xbox-extract";
@@ -33,6 +37,7 @@ import {
 	deriveDiscIsoPath,
 	deriveExtractDir,
 	deriveNspPath,
+	deriveNxExtractDir,
 	dirName,
 	hasArchiveExt,
 	withOutputDir,
@@ -260,6 +265,108 @@ const nx: OpDef = {
 	chips: (store) => (store.keys ? "keys" : ""),
 };
 
+// Both toggles on is the runner's default, so it sends neither option.
+function extractParts(store: OpStore): Partial<RunOptions> {
+	if (store.romfs === store.exefs) return {};
+	return store.romfs ? { romfs: true } : { exefs: true };
+}
+
+const NX_EXTRACT_NO_PARTS = "Turn on RomFS or ExeFS to extract.";
+
+function extractBlocked(store: OpStore): string | null {
+	return store.romfs || store.exefs ? null : NX_EXTRACT_NO_PARTS;
+}
+
+const nxExtract: OpDef = {
+	op: "extract",
+	console: "nx-extract",
+	opLabel: "Extract",
+	storeId: "nx-extract",
+	useStore: () => useNxExtractStore(),
+	command: "cmd_run",
+	resultKind: "text",
+
+	title: "Extract Switch RomFS/ExeFS",
+	subtitle: "Extracts RomFS and ExeFS from base games, updates and DLC.",
+	dropText: "Drop NSP, XCI, NSZ or XCZ files to extract",
+	acceptedExts: ["nsp", "xci", "nsz", "xcz", ...ARCHIVE_EXTS],
+	browseFilters: [{ name: "Switch container", extensions: ["nsp", "xci", "nsz", "xcz", ...ARCHIVE_EXTS] }],
+	progressKey: "nx-extract",
+
+	fields: [
+		{
+			kind: "toggle",
+			key: "romfs",
+			label: "RomFS",
+			tooltip: "Extract the RomFS of each title into <TITLE ID>/romfs.",
+		},
+		{
+			kind: "toggle",
+			key: "exefs",
+			label: "ExeFS",
+			tooltip: "Extract the ExeFS of each title into <TITLE ID>/exefs. DLC has no ExeFS.",
+			note: (store) => extractBlocked(store) ?? false,
+		},
+		{
+			kind: "file",
+			key: "keys",
+			label: "prod.keys",
+			tooltip: NX_KEYS_TOOLTIP,
+			filters: [{ name: "Keys", extensions: ["keys", "txt", "dat"] }],
+			display: nxKeysDisplay,
+			placeholder: NX_KEYS_AUTO,
+			color: nxKeysColor,
+		},
+	],
+	note: "Add a base game with its update and DLC to extract them together. A lone update has no RomFS.",
+	outputRows: [
+		{
+			kind: "directory",
+			label: "Output directory",
+			display: (store) => store.outputDir || "",
+			placeholder: "<input>",
+			value: (store) => store.outputDir,
+			set: (store, value) => {
+				store.outputDir = value;
+			},
+			tooltip:
+				"Where the <TITLE ID> folders are written. Leave empty to use a folder named after the first input, next to it. With a template, this is the parent folder the template's folder goes into.",
+		},
+		templateRow(),
+	],
+
+	renameDisabled: true,
+	showConflict: true,
+	showDryRun: true,
+	actionNote: "All staged files extract in one queue job.",
+	runBlocked: extractBlocked,
+
+	deriveOutput: (input, store) => store.outputDir || deriveNxExtractDir(input),
+	buildArgs: (store, item, taskId) => extractArgs(store, [item.path], taskId),
+	buildArgsAll: (store, items, taskId) =>
+		extractArgs(store, items.map((i) => i.path), taskId),
+	chips: () => "",
+};
+
+// Every staged file extracts in one job, so the first input names the job and
+// the rest travel in `options.inputs`.
+function extractArgs(store: OpStore, inputs: string[], taskId: string): RunPayload {
+	return withTemplate(store, runArgs(
+		"nx.extract",
+		inputs[0] ?? null,
+		store.outputDir || (inputs[0] ? deriveNxExtractDir(inputs[0]) : ""),
+		{
+			inputs,
+			...extractParts(store),
+			keys: store.keys || null,
+			on_conflict: directoryConflict(store.onConflict),
+			skip_space_check: store.skipSpaceCheck,
+		},
+		false,
+		taskId,
+	));
+}
+
 const chd: OpDef = {
 	op: "extract",
 	console: "chd",
@@ -476,4 +583,4 @@ const vita: OpDef = {
 	chips: () => "",
 };
 
-export const extractOps: OpDef[] = [ctr, dol, rvl, nx, nxUnpackDef("nx"), nxUnpackDef("nx2"), chd, cso, xbox, xenon, psp, vita];
+export const extractOps: OpDef[] = [ctr, dol, rvl, nx, nxExtract, nxUnpackDef("nx"), nxUnpackDef("nx2"), chd, cso, xbox, xenon, psp, vita];

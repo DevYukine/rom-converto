@@ -29,7 +29,7 @@ const TITLES: Record<string, string> = {
 
 const SUBTITLES: Record<string, string> = {
 	compress: "Console is detected from dropped files, or pick one below.",
-	extract: "Decompress back to the raw format.",
+	extract: "Decompress a game or extract its files.",
 	verify: "Integrity checks. No files are written.",
 	decrypt: "Remove encryption for emulator use.",
 	encrypt: "Re-encrypts decrypted ROMs.",
@@ -57,6 +57,7 @@ const CONSOLES: Record<string, ConsoleRow[]> = {
 		{ id: "dol", name: "GameCube", hint: "RVZ →" },
 		{ id: "rvl", name: "Wii", hint: "RVZ →" },
 		{ id: "nx", name: "Switch", hint: "NSZ/XCZ →" },
+		{ id: "nx-extract", name: "Switch", hint: "→ RomFS/ExeFS" },
 		{ id: "nx-unpack", name: "Switch", hint: "NUP/NX →" },
 		{ id: "nx2", name: "Switch 2", hint: "NUP/NX →" },
 		{ id: "chd", name: "CD / DVD", hint: "CHD →" },
@@ -122,7 +123,6 @@ const CONSOLES: Record<string, ConsoleRow[]> = {
 		{ id: "ticket", name: "Generate ticket", hint: "" },
 		{ id: "nx-merge", name: "Merge Switch NSP/XCI", hint: "→ super NSP/XCI" },
 		{ id: "nx-split", name: "Split Switch NSP/XCI", hint: "per-title" },
-		{ id: "nx-extract", name: "Extract Switch RomFS/ExeFS", hint: "→ folders" },
 		{ id: "nx-rebuild", name: "Rebuild Switch DNSP/DXCI", hint: "NX →" },
 		{ id: "ctr-bundle", name: "Bundle 3DS ROM (Azahar)", hint: "→ .bcci/.bcxi/.bcia" },
 		{ id: "ctr-unbundle", name: "Unbundle 3DS ROM", hint: "→ members" },

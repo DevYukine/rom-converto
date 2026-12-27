@@ -198,7 +198,7 @@ export function nxUnpackDef(family: Family): OpDef {
 		command: "cmd_run",
 		resultKind: "convert",
 		title: "Unpack NUP / NX",
-		subtitle: "Writes the exefs and romfs trees of every title to a folder.",
+		subtitle: "Unpacks NUP and NX archives into a dump folder.",
 		dropText: "Drop NUP or NX files or folders",
 		acceptedExts: exts,
 		browseFilters: [{ name: "NUP / NX", extensions: exts }],

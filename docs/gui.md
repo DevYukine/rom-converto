@@ -44,7 +44,7 @@ The sidebar groups pages by task: Compress, Extract, Verify, Decrypt, Encrypt, C
 | Game Boy Advance, Nintendo DS | Tools: Trim GBA / DS ROM, Untrim GBA / DS ROM | [Library tools](library-tools.md#trim-and-untrim) |
 | GameCube, Wii | Compress, Extract, Verify, Convert; Tools: CDN → WAD | [GameCube and Wii](consoles/gamecube-wii.md#desktop-app) |
 | Wii U | Compress (Bundle to WUA), Verify, Decrypt, Convert (WUD and WUX); Tools: CDN → WUA | [Wii U](consoles/wii-u.md#desktop-app) |
-| Switch | Compress (NSZ/XCZ, NUP/NX), Extract (NSZ/XCZ, NUP/NX), Verify, Decrypt, Decrypt (Switch firmware); Tools: Merge Switch NSP/XCI, Split Switch NSP/XCI, Extract Switch RomFS/ExeFS, Rebuild Switch DNSP/DXCI | [Switch](consoles/switch.md#desktop-app) |
+| Switch | Compress (NSZ/XCZ, NUP/NX), Extract (NSZ/XCZ, RomFS/ExeFS, NUP/NX), Verify, Decrypt, Decrypt (Switch firmware); Tools: Merge Switch NSP/XCI, Split Switch NSP/XCI, Rebuild Switch DNSP/DXCI | [Switch](consoles/switch.md#desktop-app) |
 | Switch 2 | Compress, Extract, Verify | [Switch](consoles/switch.md#desktop-app) |
 | CD and DVD games | Compress and Extract (CD / DVD), Verify (CD / DVD (CHD)), Convert (CD / DVD, CHD (old), CD (CUE/BIN)); Tools: Merge multi-bin | [CD and DVD games](consoles/cd-dvd.md#desktop-app) |
 | PlayStation | Compress, Extract and Verify (PSP / PS2); Convert (PSP / PS2 CSO/ISO → CHD, PSP, PS1); Extract (PSP, PS Vita); Decrypt (PlayStation 3) | [PlayStation](consoles/playstation.md#desktop-app) |

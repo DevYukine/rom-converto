@@ -264,7 +264,7 @@ In Game folders mode:
 
 ### Extract Switch RomFS/ExeFS
 
-Under Tools, **Extract Switch RomFS/ExeFS** writes the RomFS and ExeFS of Switch titles to folders. It takes NSP, XCI, NSZ and XCZ files: base games, updates and DLC in any combination, and merged containers. All staged files extract in one job.
+Under Extract, **Switch** with the hint `→ RomFS/ExeFS` opens **Extract Switch RomFS/ExeFS**. It writes the RomFS and ExeFS of Switch titles to folders. It takes NSP, XCI, NSZ and XCZ files: base games, updates and DLC in any combination, and merged containers. All staged files extract in one job.
 
 - The RomFS and ExeFS toggles are both on by default. Turn one off to extract only the other. With both off the page shows a notice.
 - Output goes to `<output>/<TITLE ID>/romfs` and `<output>/<TITLE ID>/exefs`. The output directory defaults to a folder named after the first input, next to it.
