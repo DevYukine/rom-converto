@@ -25,13 +25,14 @@ import { useCsoToChdStore } from "~/stores/cso-to-chd";
 import { useChdToCsoStore } from "~/stores/chd-to-cso";
 import { useCueConvertStore } from "~/stores/cue-convert";
 import { useXboxConvertStore } from "~/stores/xbox-convert";
+import { usePs4ToZarStore } from "~/stores/ps4-to-zar";
 import { usePspToIsoStore } from "~/stores/psp-to-iso";
 import { usePsxToPbpStore } from "~/stores/psx-to-pbp";
 import { useXenonConvertStore } from "~/stores/xenon-convert";
 import { useWupConvertStore } from "~/stores/wup-convert";
 import { useDolConvertStore } from "~/stores/dol-convert";
 import { useRvlConvertStore } from "~/stores/rvl-convert";
-import { basename, deriveConvertedPath, deriveChdPath, deriveCsoPath, deriveDiscPath, deriveDiscIsoPath, deriveGodDir, derivePbpDir, deriveWupDiscPath, deriveXisoPath, hasArchiveExt, withOutputDir } from "~/composables/useDerivedPath";
+import { basename, deriveConvertedPath, deriveChdPath, deriveCsoPath, deriveDiscPath, deriveDiscIsoPath, deriveGodDir, derivePbpDir, deriveWupDiscPath, deriveXisoPath, deriveZarPath, hasArchiveExt, withOutputDir } from "~/composables/useDerivedPath";
 
 const ARCHIVE_EXTS = ["zip", "7z", "rar", "tar", "tgz", "gz"];
 
@@ -710,6 +711,39 @@ const psp: OpDef = {
 	chips: () => "",
 };
 
+const ps4: OpDef = {
+	op: "convert",
+	console: "ps4",
+	opLabel: "Convert",
+	storeId: "ps4-to-zar",
+	useStore: usePs4ToZarStore,
+	command: "cmd_run",
+	resultKind: "convert",
+	title: "Convert PS4 PKG → ZAR",
+	subtitle: "Decrypts a fake-signed PS4 .pkg and packs its files into one .zar, which an emulator mounts without unpacking.",
+	dropText: "Drop PS4 .pkg files",
+	acceptedExts: ["pkg", ...ARCHIVE_EXTS],
+	browseFilters: [{ name: "PKG", extensions: ["pkg"] }],
+	fields: recursiveFields(),
+	note: "A game, its update and each add-on become separate .zar files. Packages from the PlayStation Store are locked to an account and fail with a clear error.",
+	outputRows: templateOutputRowsWithReport(),
+	showVerify: true,
+	verifyLabel: "Compute output hash",
+	actionNote: "Jobs start automatically. Parameters lock once queued.",
+	deriveOutput: (input) => deriveZarPath(input),
+	buildArgs: (store, item, taskId) =>
+		runArgs(
+			"ps4.to_zar",
+			item.path,
+			templateIsActive(store) ? null : withOutputDir(deriveZarPath(item.path), store.outputDir || ""),
+			commonOptions(store),
+			false,
+			taskId,
+			store.reportFile || null,
+		),
+	chips: () => "",
+};
+
 const IMAGE_FILTERS = [{ name: "PNG or JPEG", extensions: ["png", "jpg", "jpeg"] }];
 
 const psx: OpDef = {
@@ -875,4 +909,4 @@ const xenon: OpDef = {
 	chips: (store) => (store.title ? "custom title" : ""),
 };
 
-export const convertOps: OpDef[] = [ctr, discConvert("dol"), discConvert("rvl"), wup, cso, chd, chdMigrate, cue, xbox, psp, psx, xenon];
+export const convertOps: OpDef[] = [ctr, discConvert("dol"), discConvert("rvl"), wup, cso, chd, chdMigrate, cue, xbox, psp, psx, ps4, xenon];

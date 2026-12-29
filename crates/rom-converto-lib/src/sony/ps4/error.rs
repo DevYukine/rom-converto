@@ -1,0 +1,64 @@
+//! Error type for the PS4 package conversion.
+
+use thiserror::Error;
+
+/// Errors from reading a PS4 `.pkg` and packing it into a ZArchive.
+#[derive(Debug, Error)]
+pub enum Ps4Error {
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+
+    #[error(transparent)]
+    Join(#[from] tokio::task::JoinError),
+
+    #[error(transparent)]
+    Zar(#[from] crate::zar::format::ZarError),
+
+    /// The container header or entry table does not parse.
+    #[error("{0:#}")]
+    Container(anyhow::Error),
+
+    #[error("this is not a PS4 .pkg; PSP, PS3, PS Vita and PS5 packages are not supported here")]
+    NotPs4,
+
+    /// The header states a larger package than the file holds.
+    #[error("the package is incomplete: the header states {expected} bytes, the file has {actual}")]
+    Truncated { expected: u64, actual: u64 },
+
+    #[error("the package has no entry {0:#06x}")]
+    MissingEntry(u32),
+
+    #[error("entry {id:#06x} is {size} bytes, over the {max}-byte limit")]
+    EntryTooLarge { id: u32, size: u64, max: u64 },
+
+    #[error("an encrypted entry of {0} bytes is not a whole number of AES blocks")]
+    EntryLength(usize),
+
+    #[error("the entry keys of the package cannot be read")]
+    EntryKeys,
+
+    #[error(
+        "the package is locked to a PlayStation account; only fake-signed packages (fPKG) can be converted"
+    )]
+    NotFakeSigned,
+
+    /// A PFS structure is malformed or uses a layout the reader does not know.
+    #[error("invalid PFS image: {0}")]
+    Pfs(String),
+
+    /// A PFSC block did not inflate to its stated size.
+    #[error("cannot decompress PFSC block {block}: {reason}")]
+    Inflate { block: u64, reason: String },
+
+    #[error("package path {0:?} is unsafe to pack")]
+    UnsafePath(String),
+
+    #[error(transparent)]
+    NoEmbeddedKeys(#[from] crate::util::embedded_keys::NoEmbeddedKeys),
+
+    #[error("{0}")]
+    Cancelled(#[from] crate::util::Cancelled),
+}
+
+/// Convenience alias for a [`Result`] with [`Ps4Error`].
+pub type Ps4Result<T> = Result<T, Ps4Error>;

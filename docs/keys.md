@@ -1,6 +1,6 @@
 # Key files
 
-Some consoles encrypt their games. To convert, decrypt or inspect those games, rom-converto needs keys. This covers Switch, 3DS, DS, Wii, Wii U, PSP, PS1-on-PSP, Vita, PS3 and Xbox 360. 3DS decryption also needs seeds.
+Some consoles encrypt their games. To convert, decrypt or inspect those games, rom-converto needs keys. This covers Switch, 3DS, DS, Wii, Wii U, PSP, PS1-on-PSP, Vita, PS3, PS4 and Xbox 360. 3DS decryption also needs seeds.
 
 Normal builds embed the console keys and the disc key databases, so most operations work without any file. Three things to know:
 
@@ -19,7 +19,7 @@ To supply a file, put it next to the ROM, in the folder of the program, or in th
 | File | Normal build | Keyless build |
 |---|---|---|
 | `prod.keys` (Switch) | Required | Required |
-| Console key files: `aes_keys.txt` (3DS), `bios7.bin`, `biosnds7.rom` or `nds_blowfish.bin` (DS), `wii.keys` or `common-key.bin` (Wii), `wiiu.keys` or `common.key` (Wii U), `psp.keys`, `vita.keys`, `ps3.keys`, `xbox360.keys` | Not needed | Required |
+| Console key files: `aes_keys.txt` (3DS), `bios7.bin`, `biosnds7.rom` or `nds_blowfish.bin` (DS), `wii.keys` or `common-key.bin` (Wii), `wiiu.keys` or `common.key` (Wii U), `psp.keys`, `vita.keys`, `ps3.keys`, `ps4.keys`, `xbox360.keys` | Not needed | Required |
 | Disc keys: `<disc>.key`, `game.key`, `wiiu_disc.keys` or `keys.txt` (Wii U), `<disc>.dkey`, `<disc>.key` or `ps3_disc.keys` (PS3) | Optional, the embedded database is the fallback | Required |
 | `seeddb.bin` (3DS seeds) | Optional, the CDN is the fallback | Optional, the CDN is the fallback |
 
@@ -67,6 +67,7 @@ Community formats are read as other tools write them. rom-converto formats are d
 | PSP and PS1 on PSP | `psp.keys` | rom-converto key file | `--keys` |
 | PS Vita | `vita.keys` | rom-converto key file | `--keys` |
 | PS3 PKG | `ps3.keys` | rom-converto key file | `--keys` |
+| PS4 PKG | `ps4.keys` | rom-converto key file | `--keys` |
 | PS3 disc keys | `<disc>.dkey`, `<disc>.key`, `ps3_disc.keys` | [Redump](http://redump.org/) `.dkey` and `.key`, disc key list | `--key` |
 | Xbox 360 | `xbox360.keys` | rom-converto key file | `--keys` |
 
@@ -121,7 +122,7 @@ A 16-byte file is matched against every known 16-byte key, so a renamed file sti
 | `--key <FILE>` | A disc key or a disc key list |
 | `--seeddb <FILE>` | A 3DS `seeddb.bin` |
 
-- `--keys`: all `nx` commands except `unpack` and `rebuild`; `ctr` `cdn-to-cia`, `generate-cdn-ticket`, `compress`, `decrypt`, `encrypt`, `verify`, `convert`; `ntr encrypt`, `ntr decrypt`; `dol` and `rvl` `compress`, `convert`, `migrate`, `decompress`, `verify`; `rvl cdn-to-wad`; `wup compress`, `cdn-to-wua`, `decrypt`, `verify`; `psp to-iso`; `psx to-pbp`; `vita extract`; `xenon convert`; every `dat` command; `hash`; `organize`; every `info`.
+- `--keys`: all `nx` commands except `unpack` and `rebuild`; `ctr` `cdn-to-cia`, `generate-cdn-ticket`, `compress`, `decrypt`, `encrypt`, `verify`, `convert`; `ntr encrypt`, `ntr decrypt`; `dol` and `rvl` `compress`, `convert`, `migrate`, `decompress`, `verify`; `rvl cdn-to-wad`; `wup compress`, `cdn-to-wua`, `decrypt`, `verify`; `ps4 to-zar`; `psp to-iso`; `psx to-pbp`; `vita extract`; `xenon convert`; every `dat` command; `hash`; `organize`; every `info`.
 - `--key`: `ps3 decrypt`, `chd compress` (PS3 `--decrypt`), `wup compress`, `wup verify`,
   `organize`, every `info`.
 - `--seeddb`: `ctr cdn-to-cia`, `ctr compress` (with `--decrypt`), `ctr decrypt`,
@@ -179,6 +180,8 @@ On `info`, `organize` and `dat`, `--keys` can be `prod.keys` or any key file:
 | `vita_pkg_key_4` | 16 | Vita |
 | `vita_pfs_hmac_key` | 20 | Vita |
 | `vita_pfs_contract_key` | 16 | Vita |
+| `ps4_pkg_entry_key_3` | 256 | PS4 (RSA primes `p` then `q`) |
+| `ps4_pkg_image_key` | 256 | PS4 (RSA primes `p` then `q`) |
 | `xbox360_xex_retail_key` | 16 | Xbox 360 |
 
 ## Disc key lists
@@ -297,7 +300,7 @@ With `wup compress --delete-source`, a `<name>.key` or `game.key` stays while it
 
 A keyless build has no embedded console keys, disc key databases or PS1 multi-disc table. It reads console keys, disc keys, `prod.keys` and `seeddb.bin` from the files described on this page.
 
-- A 3DS, DS, Wii, Wii U, PSP, Vita or Xbox 360 operation works once its key file sits in the search path or is passed with `--keys`.
+- A 3DS, DS, Wii, Wii U, PSP, Vita, PS4 or Xbox 360 operation works once its key file sits in the search path or is passed with `--keys`.
 - If no file has a console key, the operation fails and says "this build has no embedded console keys".
 - A disc key comes from a file only. A missing PS3 disc key fails with "no PS3 disc key found...".
 - `rom-converto capabilities` reports `"embedded_keys": false` for such a build.
@@ -331,6 +334,8 @@ These operations fail when no key file supplies the key. Everything else works a
 - **PSP, Vita, PSN**
   - `psp to-iso` and `vita extract` fail.
   - `info` leaves out PKG items and Vita artwork.
+- **PS4**
+  - `ps4 to-zar` fails on an encrypted package. `info` works as in the default build.
 - **PS3**
   - Decrypt needs a disc key file (`.dkey`, `.key`, `ps3_disc.keys` or `--key`). The built-in database is empty.
   - Without one, `info` cannot tell whether the disc is encrypted.

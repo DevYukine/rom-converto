@@ -1,4 +1,4 @@
-//! PS1, PS3, PSP and Vita handlers.
+//! PS1, PS3, PS4, PSP and Vita handlers.
 
 use super::invalid_arg;
 use super::models::{RunRequest, RunResponse};
@@ -71,6 +71,32 @@ pub(crate) async fn ps3_decrypt(
         }
         other => other,
     }
+}
+
+pub(crate) async fn ps4_to_zar(
+    req: RunRequest,
+    progress: &dyn ProgressReporter,
+    cancel: CancelToken,
+) -> Result<RunResponse> {
+    let input = required_input(&req)?;
+    convert_op(
+        progress,
+        &req,
+        ConvertTarget {
+            skip_if_already: None,
+            input: &input,
+            derive: &|basis, _| basis.with_extension("zar"),
+            operation: "ps4.to_zar",
+            verify: OutputVerify::None,
+        },
+        cancel,
+        |input, output, cancel| async move {
+            crate::sony::ps4::to_zar(&input, &output, progress, cancel)
+                .await
+                .map_err(anyhow::Error::from)
+        },
+    )
+    .await
 }
 
 pub(crate) async fn psp_to_iso(
@@ -336,6 +362,7 @@ mod tests {
                 None,
                 dir.path().join("game.decrypted.iso"),
             ),
+            ("ps4.to_zar", &pkg, None, dir.path().join("game.zar")),
             ("psp.to_iso", &pbp, None, dir.path().join("EBOOT.iso")),
             ("psp.extract", &pbp, Some(&out_dir), out_dir.clone()),
             ("psx.to_pbp", &cue, None, dir.path().join("game_psp")),

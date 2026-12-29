@@ -76,6 +76,7 @@ fn sample_ext(name: &str) -> &'static str {
         "ctr.unbundle" => "3dsx",
         "nx.extract" => "nsp",
         "psp.extract" | "psp.to_iso" => "cso",
+        "ps4.to_zar" => "pkg",
         "psx.to_pbp" => "cue",
         "vita.extract" => "vpk",
         _ => "iso",

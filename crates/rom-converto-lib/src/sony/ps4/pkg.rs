@@ -1,6 +1,5 @@
 //! PS4 `.pkg` metadata: the `\x7FCNT` container header plus the plaintext
-//! `param.sfo` and artwork entries. Everything reads without a key, which
-//! is why the reader offers no extraction.
+//! `param.sfo` and artwork entries. Everything reads without a key.
 
 use std::path::Path;
 

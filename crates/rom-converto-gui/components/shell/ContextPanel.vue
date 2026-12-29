@@ -102,6 +102,7 @@ const CONSOLES: Record<string, ConsoleRow[]> = {
 		{ id: "xbox", name: "Xbox", hint: "ISO → XISO" },
 		{ id: "psp", name: "PSP", hint: "PBP → ISO" },
 		{ id: "psx", name: "PS1", hint: "CUE/CHD/M3U → EBOOT" },
+		{ id: "ps4", name: "PS4", hint: "PKG → ZAR" },
 		{ id: "xenon", name: "Xbox 360", hint: "ISO → GoD" },
 	],
 	organize: [{ id: "library", name: "Library", hint: "" }],

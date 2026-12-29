@@ -262,6 +262,7 @@ async fn dispatch_command(command: Commands, ctx: DispatchCtx<'_>) -> Result<()>
         Commands::Xbox(inner) => c::xbox::run(inner, ctx).await,
         Commands::Xenon(inner) => c::xenon::run(inner, ctx).await,
         Commands::Ps3(inner) => c::ps3::run(inner, ctx).await,
+        Commands::Ps4(inner) => c::ps4::run(inner, ctx).await,
         Commands::Psp(inner) => c::psp::run(inner, ctx).await,
         Commands::Psx(inner) => c::psx::run(inner, ctx).await,
         Commands::Vita(inner) => c::vita::run(inner, ctx).await,

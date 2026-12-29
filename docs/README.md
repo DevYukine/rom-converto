@@ -19,7 +19,7 @@ Each console page has the same parts: common tasks with commands, the desktop ap
 | Console | Formats | Guide |
 |---|---|---|
 | PS1, PS2, Saturn, Sega CD, Dreamcast, LaserDisc | CHD, BIN/CUE, GDI, ISO | [CD and DVD games to CHD](consoles/cd-dvd.md) |
-| PSP, PS1 on PSP, PS3, PS Vita | CSO, ZSO, EBOOT.PBP, PKG | [PlayStation](consoles/playstation.md) |
+| PSP, PS1 on PSP, PS3, PS4, PS Vita | CSO, ZSO, EBOOT.PBP, PKG, ZAR | [PlayStation](consoles/playstation.md) |
 | GameCube and Wii | RVZ, ISO, WBFS, GCZ, WIA, NKit, WAD | [GameCube and Wii](consoles/gamecube-wii.md) |
 | Wii U | WUA, WUD, WUX, NUS, loadiine | [Wii U](consoles/wii-u.md) |
 | Nintendo 3DS and DS | CIA, CCI, Z3DS, bundles, NDS | [Nintendo 3DS and DS](consoles/3ds-ds.md) |

@@ -37,6 +37,8 @@ pub enum Console {
     Ps3,
     /// PlayStation Vita.
     Vita,
+    /// PlayStation 4.
+    Ps4,
     /// Xbox 360.
     Xbox360,
 }
@@ -52,6 +54,7 @@ impl Console {
             Console::Psp => "PSP",
             Console::Ps3 => "PS3",
             Console::Vita => "Vita",
+            Console::Ps4 => "PS4",
             Console::Xbox360 => "Xbox 360",
         }
     }
@@ -130,6 +133,11 @@ pub enum ConsoleKey {
     VitaPfsHmacKey,
     /// Vita PFS contract key.
     VitaPfsContractKey,
+    /// PS4 PKG RSA key for entry key 3, its two primes `p` and `q`.
+    Ps4PkgEntryKey3,
+    /// PS4 fake-signed PKG RSA key for the PFS image key, its two primes
+    /// `p` and `q`.
+    Ps4PkgImageKey,
     /// Xbox 360 XEX retail key.
     Xbox360XexRetailKey,
 }
@@ -172,6 +180,8 @@ impl ConsoleKey {
         ConsoleKey::VitaPkgKey4,
         ConsoleKey::VitaPfsHmacKey,
         ConsoleKey::VitaPfsContractKey,
+        ConsoleKey::Ps4PkgEntryKey3,
+        ConsoleKey::Ps4PkgImageKey,
         ConsoleKey::Xbox360XexRetailKey,
     ];
 
@@ -422,6 +432,18 @@ impl ConsoleKey {
                 Console::Vita,
                 hex!("852bd6c9636d7bcc28b79822db1dee443be0a457f35558cc032402f31228dd16"),
             ),
+            ConsoleKey::Ps4PkgEntryKey3 => (
+                "ps4_pkg_entry_key_3",
+                256,
+                Console::Ps4,
+                hex!("3e920945a2a3a805787ce21997eacdaf016867d656d2e6a83c6b77b03cc6d67a"),
+            ),
+            ConsoleKey::Ps4PkgImageKey => (
+                "ps4_pkg_image_key",
+                256,
+                Console::Ps4,
+                hex!("052a0e270e9f34c148da6aa822695ada5f6c0c70a6ef24d4ec98e362b06d9039"),
+            ),
             ConsoleKey::Xbox360XexRetailKey => (
                 "xbox360_xex_retail_key",
                 16,
@@ -439,6 +461,7 @@ pub const TEXT_FILES: &[&str] = &[
     "wiiu.keys",
     "psp.keys",
     "vita.keys",
+    "ps4.keys",
     "ps3.keys",
     "xbox360.keys",
 ];
@@ -916,6 +939,8 @@ mod tests {
         ("vita_pkg_key_4", 16),
         ("vita_pfs_hmac_key", 20),
         ("vita_pfs_contract_key", 16),
+        ("ps4_pkg_entry_key_3", 256),
+        ("ps4_pkg_image_key", 256),
         ("xbox360_xex_retail_key", 16),
     ];
 
@@ -1207,7 +1232,7 @@ mod tests {
     fn embedded(key: ConsoleKey) -> Vec<u8> {
         use crate::nintendo::ctr::constants as ctr;
         use crate::nintendo::{ntr, rvl, wup};
-        use crate::sony::{psp, psx, vita};
+        use crate::sony::{ps4, psp, psx, vita};
 
         let common = |i: usize| ctr::CTR_COMMON_KEYS_HEX.unwrap()[i].to_vec();
         match key {
@@ -1257,6 +1282,8 @@ mod tests {
             ConsoleKey::VitaPkgKey4 => vita::pkg::PKG_VITA_4.unwrap().to_vec(),
             ConsoleKey::VitaPfsHmacKey => vita::pfs::HMAC_KEY0.unwrap().to_vec(),
             ConsoleKey::VitaPfsContractKey => vita::pfs::CONTRACT_KEY0.unwrap().to_vec(),
+            ConsoleKey::Ps4PkgEntryKey3 => ps4::crypto::PKG_ENTRY_KEY_3.unwrap().to_vec(),
+            ConsoleKey::Ps4PkgImageKey => ps4::crypto::PKG_IMAGE_KEY.unwrap().to_vec(),
             ConsoleKey::Xbox360XexRetailKey => crate::microsoft::xex::basefile::RETAIL_KEY
                 .unwrap()
                 .to_vec(),
@@ -1328,6 +1355,7 @@ mod tests {
             Console::Psp => "psp.keys",
             Console::Ps3 => "ps3.keys",
             Console::Vita => "vita.keys",
+            Console::Ps4 => "ps4.keys",
             Console::Xbox360 => "xbox360.keys",
             Console::Nds => unreachable!("the DS table comes from bios7.bin"),
         };

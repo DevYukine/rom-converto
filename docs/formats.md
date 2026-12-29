@@ -49,6 +49,7 @@ Each console links to its page.
 | [PSP](consoles/playstation.md) (`psp`) | `EBOOT.PBP` or PSN `.pkg` | extracted files or `.iso` | extract, to-iso |
 | [PS1 to PSP](consoles/playstation.md) (`psx`) | `.cue` with raw 2352-byte sectors, CD-mode `.chd`, or an `.m3u` of either | `EBOOT.PBP` game folders, or one `.pbp` | to-pbp |
 | [PS Vita](consoles/playstation.md) (`vita`) | `.pkg` | extracted files | extract |
+| [PlayStation 4](consoles/playstation.md) (`ps4`) | Fake-signed `.pkg` | `.zar` | to-zar |
 | [GBA and DS trimming](library-tools.md#trim-and-untrim-commands) (`trim`, `untrim`) | `.gba`, `.nds`, `.dsi` | Same extension | trim, untrim |
 | [ROM patches](library-tools.md) (`patch`) | A plain ROM file plus a `.aps`, `.bps`, `.ebp`, `.ips`, `.ips32`, `.ppf`, `.rup`, `.ups`, `.vcdiff`, `.xd3`, `.xdelta`, or `.xdelta3` patch | Patched copy of the ROM | apply; also `organize --patch` |
 
@@ -81,11 +82,13 @@ Notes on the table:
 | Playlists | `.m3u`, read entry by entry |
 | Archives | `.zip`, `.7z`, `.rar`, `.tar`, `.tar.gz`, and `.tgz` holding a file with an extension `rom-converto capabilities` lists for `info`, read through one member (see [Which member is read](technical.md#which-member-is-read)), or holding one 3DS, Wii, or Wii U CDN title. A `.m3u`, a split WBFS part, or a Games on Demand header inside an archive is not read. In a `.rar`, a CDN content over 64 MiB (16 MiB for Wii) is skipped, so that title shows fewer fields |
 
-PS4 and PS5 packages are inspect-only (see [PS4 and PS5 PKG files](#ps4-and-ps5-pkg-files)). Shared extensions (`.iso`, `.rvz`, `.gcz`, `.wia`, `.cue`, `.ngc`, `.pkg`) are told apart by file content. An extension alone is not proof that a file is a valid image. A folder that matches none of these layouts fails, and the error names the layouts `info` reads.
+PS5 packages are inspect-only (see [PS4 and PS5 PKG files](#ps4-and-ps5-pkg-files)). Shared extensions (`.iso`, `.rvz`, `.gcz`, `.wia`, `.cue`, `.ngc`, `.pkg`) are told apart by file content. An extension alone is not proof that a file is a valid image. A folder that matches none of these layouts fails, and the error names the layouts `info` reads.
 
 ### PS4 and PS5 PKG files
 
-PS4 and PS5 `.pkg` files are inspect-only. `info` reads the header, entry table, `param.sfo` or `param.json`, and the icon and background art (`display.icon` and `display.background`, see [JSON output](library-tools.md#json-output)). None of these is encrypted, so no keys are needed. Extraction is not offered, because the file system inside these packages is encrypted with per-package keys the tool does not embed.
+For PS4 and PS5 `.pkg` files, `info` reads the header, entry table, `param.sfo` or `param.json`, and the icon and background art (`display.icon` and `display.background`, see [JSON output](library-tools.md#json-output)). None of these is encrypted, so no keys are needed.
+
+The files inside a package are encrypted. [`ps4 to-zar`](consoles/playstation.md#ps4-command) converts a fake-signed PS4 package. PS5 packages, and PS4 packages from the PlayStation Store, are inspect-only, because their keys are not known to the tool.
 
 ## Large files and memory
 

@@ -823,6 +823,16 @@ const PATH_FLAGS: &[(&str, &[&str])] = &[
             "verify_after",
         ],
     ),
+    (
+        "ps4 to-zar",
+        &[
+            "keys",
+            "on_conflict",
+            "output_dir",
+            "output_template",
+            "report",
+        ],
+    ),
     ("psp extract", &["output_dir", "output_template"]),
     (
         "psp to-iso",

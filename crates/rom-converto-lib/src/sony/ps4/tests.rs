@@ -1,0 +1,345 @@
+//! Conversion tests over synthetic packages.
+
+use std::collections::BTreeMap;
+use std::io::{Cursor, Read, Seek, SeekFrom};
+use std::path::Path;
+
+use super::cnt::test_fixtures::Entry;
+use super::pfs::Pfs;
+use super::pfsc::PfscReader;
+use super::test_fixtures::{BLOCK_SIZE, Layout, build_package, build_pfs, build_pfsc};
+use super::*;
+use crate::util::NoProgress;
+use crate::zar::ZarReader;
+
+fn pattern(len: usize, seed: u32) -> Vec<u8> {
+    (0..len as u32)
+        .map(|i| (i.wrapping_mul(2_654_435_761).wrapping_add(seed) >> 24) as u8)
+        .collect()
+}
+
+fn entry(id: u32, name: &'static str, data: &[u8], encrypted: bool) -> Entry {
+    Entry {
+        id,
+        name: Some(name),
+        data: data.to_vec(),
+        encrypted,
+    }
+}
+
+/// Wraps `inner` as the `pfs_image.dat` of an outer image.
+fn outer_image(inner: &[u8]) -> Vec<u8> {
+    build_pfs(
+        &[("pfs_image.dat", &build_pfsc(inner))],
+        Layout {
+            signed: true,
+            scattered: true,
+            compressed: true,
+        },
+    )
+}
+
+fn read_zar(path: &Path) -> BTreeMap<String, Vec<u8>> {
+    let mut reader = ZarReader::open(std::fs::File::open(path).unwrap()).unwrap();
+    let mut files = BTreeMap::new();
+    for entry in reader.entries().unwrap().into_iter().filter(|e| e.is_file) {
+        let index = reader.lookup(&entry.path).unwrap();
+        let mut data = Vec::new();
+        reader.read_file(index, &mut data).unwrap();
+        files.insert(entry.path, data);
+    }
+    files
+}
+
+async fn convert(package: &[u8]) -> Ps4Result<BTreeMap<String, Vec<u8>>> {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("game.pkg");
+    let output = dir.path().join("game.zar");
+    std::fs::write(&input, package).unwrap();
+    let result = to_zar(&input, &output, &NoProgress, CancelToken::new()).await;
+    assert_eq!(output.exists(), result.is_ok());
+    result.map(|()| read_zar(&output))
+}
+
+fn walk_and_read(image: Vec<u8>) -> Ps4Result<BTreeMap<String, Vec<u8>>> {
+    let len = image.len() as u64;
+    let mut pfs = Pfs::open(Cursor::new(image), len)?;
+    let uroot = pfs.uroot()?;
+    let tree = pfs.walk(uroot, &CancelToken::new())?;
+    let mut files = BTreeMap::new();
+    let mut buf = vec![0; 1000];
+    for file in &tree.files {
+        let mut data = Vec::new();
+        pfs.read_file(file, &mut buf, |chunk| {
+            data.extend_from_slice(chunk);
+            Ok(())
+        })?;
+        files.insert(file.path.clone(), data);
+    }
+    Ok(files)
+}
+
+#[test]
+fn pfs_reads_files_in_every_block_layout() {
+    // Signed pointers fit 113 to a block, so 130 blocks need the double
+    // indirect pointer; plain ones fit 1024, so 1040 do.
+    for (signed, blocks) in [(true, 130), (false, 1040)] {
+        let large = pattern(blocks * BLOCK_SIZE - 5, 1);
+        let middle = pattern(20 * BLOCK_SIZE, 2);
+        let files: [(&str, &[u8]); 4] = [
+            ("eboot.bin", &middle),
+            ("data/deep/large.bin", &large),
+            ("data/small.txt", b"small"),
+            ("empty", b""),
+        ];
+        for scattered in [false, true] {
+            let image = build_pfs(
+                &files,
+                Layout {
+                    signed,
+                    scattered,
+                    compressed: false,
+                },
+            );
+            let got = walk_and_read(image).unwrap();
+            let want: BTreeMap<String, Vec<u8>> = files
+                .iter()
+                .map(|(path, data)| (path.to_string(), data.to_vec()))
+                .collect();
+            assert!(got == want, "signed {signed}, scattered {scattered}");
+        }
+    }
+}
+
+#[test]
+fn pfs_reads_a_directory_longer_than_one_block() {
+    let names: Vec<String> = (0..300).map(|i| format!("file_{i:04}.bin")).collect();
+    let files: Vec<(&str, &[u8])> = names
+        .iter()
+        .map(|name| (name.as_str(), name.as_bytes()))
+        .collect();
+    let got = walk_and_read(build_pfs(&files, Layout::default())).unwrap();
+    assert_eq!(got.len(), 300);
+    assert!(got.iter().all(|(name, data)| name.as_bytes() == data));
+}
+
+#[test]
+fn pfs_rejects_names_that_leave_the_archive() {
+    for name in ["..", "a\\b"] {
+        let result = walk_and_read(build_pfs(&[(name, b"x")], Layout::default()));
+        assert!(matches!(result, Err(Ps4Error::UnsafePath(_))), "{name}");
+    }
+}
+
+#[test]
+fn pfs_rejects_a_folder_that_contains_itself() {
+    let mut image = build_pfs(&[("aa/file", b"x")], Layout::default());
+    // Points the record of `aa` back at uroot, inode 1.
+    let at = image.windows(2).position(|w| w == b"aa").unwrap() - 0x10;
+    image[at..at + 4].copy_from_slice(&1u32.to_le_bytes());
+    assert!(matches!(walk_and_read(image), Err(Ps4Error::Pfs(_))));
+}
+
+#[test]
+fn pfs_rejects_corrupt_headers_and_pointers() {
+    let image = build_pfs(&[("file", &pattern(BLOCK_SIZE, 3))], Layout::default());
+    let patched = |at: usize, bytes: &[u8]| {
+        let mut image = image.clone();
+        image[at..at + bytes.len()].copy_from_slice(bytes);
+        walk_and_read(image)
+    };
+    assert!(patched(0, &[]).is_ok());
+    for (what, at, bytes) in [
+        ("magic", 0x08, [0xFF; 8]),
+        ("64-bit inodes", 0x1C, [2, 0, 0, 0, 0, 0x10, 0, 0]),
+        ("block size", 0x20, [1, 0, 0, 0, 0, 0, 0, 0]),
+        ("inode count", 0x30, [0xFF; 8]),
+        ("inode blocks", 0x40, [0xFF; 8]),
+        ("root", 0x48, [0xFF; 8]),
+        // First block pointer of inode 0.
+        ("block pointer", BLOCK_SIZE + 0x64, [0xFE; 8]),
+        ("inode size", BLOCK_SIZE + 0x08, [0xFF; 8]),
+    ] {
+        assert!(
+            matches!(patched(at, &bytes), Err(Ps4Error::Pfs(_))),
+            "{what}"
+        );
+    }
+}
+
+#[test]
+fn pfsc_reads_every_block_kind_and_seeks() {
+    let mut data = vec![b'a'; 0x10000];
+    data.extend_from_slice(&[0; 0x10000]);
+    // Incompressible, so the block is stored.
+    let mut state = 0x9E37_79B9_7F4A_7C15u64;
+    data.extend(
+        std::iter::repeat_with(|| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state as u8
+        })
+        .take(0x10000),
+    );
+    data.extend_from_slice(&pattern(1234, 9));
+
+    let file = build_pfsc(&data);
+    let len = file.len() as u64;
+    let mut reader = PfscReader::open(Cursor::new(file), len).unwrap();
+    assert_eq!(reader.logical_size(), data.len() as u64);
+    let mut got = Vec::new();
+    reader.read_to_end(&mut got).unwrap();
+    assert!(got == data);
+
+    let mut part = [0; 64];
+    reader.seek(SeekFrom::Start(0x1FFE0)).unwrap();
+    reader.read_exact(&mut part).unwrap();
+    assert_eq!(part, data[0x1FFE0..0x20020]);
+}
+
+#[test]
+fn pfsc_rejects_corrupt_files() {
+    let file = build_pfsc(&pattern(0x18000, 4));
+    let open = |at: usize, bytes: &[u8]| {
+        let mut file = file.clone();
+        file[at..at + bytes.len()].copy_from_slice(bytes);
+        let len = file.len() as u64;
+        PfscReader::open(Cursor::new(file), len)
+    };
+    for (what, at, bytes) in [
+        ("magic", 0x00, vec![0; 4]),
+        ("block size", 0x0C, vec![3, 0, 0, 0]),
+        ("table offset", 0x18, vec![0xFF; 8]),
+        ("logical size", 0x28, vec![0xFF; 8]),
+        ("empty", 0x28, vec![0; 8]),
+        ("block order", 0x400, vec![0xFF; 8]),
+    ] {
+        assert!(matches!(open(at, &bytes), Err(Ps4Error::Pfs(_))), "{what}");
+    }
+
+    // Damage inside a block surfaces on read, not as wrong bytes.
+    let data_start = 0x400 + 3 * 8;
+    let mut reader = open(data_start, &[0xFF; 16]).unwrap();
+    assert!(reader.read_to_end(&mut Vec::new()).is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn packs_a_plaintext_package() {
+    let eboot = pattern(200_000, 5);
+    let inner = build_pfs(
+        &[("eboot.bin", &eboot), ("sce_sys/keystone", b"keystone")],
+        Layout::default(),
+    );
+    let package = build_package(
+        &[
+            entry(0x0400, "license.dat", b"license", false),
+            entry(0x1000, "param.sfo", b"sfo", false),
+            entry(0x1400, "trophy/trophy00.trp", b"trophies", false),
+        ],
+        &outer_image(&inner),
+    );
+    let files = convert(&package).await.unwrap();
+    assert_eq!(
+        files.keys().collect::<Vec<_>>(),
+        [
+            "eboot.bin",
+            "sce_sys/keystone",
+            "sce_sys/license.dat",
+            "sce_sys/param.sfo",
+            "sce_sys/trophy/trophy00.trp"
+        ]
+    );
+    assert!(files["eboot.bin"] == eboot);
+    assert_eq!(files["sce_sys/trophy/trophy00.trp"], b"trophies");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn packs_an_add_on_without_a_file_system() {
+    let package = build_package(
+        &[
+            entry(0x0400, "license.dat", b"license", false),
+            entry(0x1000, "param.sfo", b"sfo", false),
+        ],
+        &[],
+    );
+    let files = convert(&package).await.unwrap();
+    assert_eq!(files.len(), 2);
+    // shadPS4 reads the add-on's entitlement key from the license.
+    assert_eq!(files["sce_sys/license.dat"], b"license");
+    assert_eq!(files["sce_sys/param.sfo"], b"sfo");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn rejects_what_is_not_a_whole_ps4_package() {
+    assert!(matches!(convert(&[0; 0x3000]).await, Err(Ps4Error::NotPs4)));
+
+    let mut package = build_package(
+        &[entry(0x1000, "param.sfo", b"sfo", false)],
+        &outer_image(&build_pfs(&[("eboot.bin", b"x")], Layout::default())),
+    );
+    package.truncate(package.len() - 1);
+    assert!(matches!(
+        convert(&package).await,
+        Err(Ps4Error::Truncated { .. })
+    ));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancelled_conversion_leaves_no_output() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("game.pkg");
+    let output = dir.path().join("game.zar");
+    let inner = build_pfs(&[("eboot.bin", &pattern(9000, 6))], Layout::default());
+    std::fs::write(&input, build_package(&[], &outer_image(&inner))).unwrap();
+    let cancel = CancelToken::new();
+    cancel.cancel();
+    let result = to_zar(&input, &output, &NoProgress, cancel).await;
+    assert!(matches!(result, Err(Ps4Error::Cancelled(_))));
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
+#[cfg(feature = "embedded-keys")]
+mod fake_signed {
+    use super::super::test_fixtures::build_fake_signed;
+    use super::*;
+
+    fn package() -> (Vec<u8>, Vec<u8>) {
+        let eboot = pattern(3_000_000, 7);
+        let inner = build_pfs(
+            &[("eboot.bin", &eboot), ("data/level.bin", b"level")],
+            Layout::default(),
+        );
+        let entries = vec![
+            entry(0x0400, "license.dat", b"license secret", true),
+            entry(0x0402, "nptitle.dat", b"title secret", true),
+            entry(0x1000, "param.sfo", b"sfo", false),
+        ];
+        (build_fake_signed(entries, outer_image(&inner)), eboot)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn packs_an_encrypted_package() {
+        let (package, eboot) = package();
+        let files = convert(&package).await.unwrap();
+        assert_eq!(files.len(), 5);
+        assert!(files["eboot.bin"] == eboot);
+        assert_eq!(files["data/level.bin"], b"level");
+        assert_eq!(files["sce_sys/license.dat"], b"license secret");
+        assert_eq!(files["sce_sys/nptitle.dat"], b"title secret");
+        assert_eq!(files["sce_sys/param.sfo"], b"sfo");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn names_a_package_locked_to_an_account() {
+        let (mut package, _) = package();
+        let table = crate::util::bytes::u32_be(&package, 0x18) as usize;
+        // Record 2, after the name table and the entry keys.
+        let offset = crate::util::bytes::u32_be(&package, table + 2 * 0x20 + 0x10) as usize;
+        package[offset] ^= 1;
+        assert!(matches!(
+            convert(&package).await,
+            Err(Ps4Error::NotFakeSigned)
+        ));
+    }
+}

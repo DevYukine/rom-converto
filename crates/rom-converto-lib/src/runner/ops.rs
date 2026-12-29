@@ -16,7 +16,7 @@ use super::ops_ms::{
     xbox_convert, xbox_extract, xenon_compress, xenon_convert, xenon_extract, xenon_verify,
 };
 use super::ops_nx_pack::{derive_pack_path, derive_unpack_dir, nx_pack, nx_rebuild, nx_unpack};
-use super::ops_sony::{ps3_decrypt, psp_extract, psp_to_iso, psx_to_pbp, vita_extract};
+use super::ops_sony::{ps3_decrypt, ps4_to_zar, psp_extract, psp_to_iso, psx_to_pbp, vita_extract};
 use super::organize::cdn::Platform;
 use super::organize::{
     FileIdentity, entry_location, location_under_root, organize, paths_overlap, real_layout,
@@ -919,6 +919,17 @@ pub(crate) static OPS: &[OpSpec] = &[
         run: |req, progress, cancel| Box::pin(ps3_decrypt(req, progress, cancel)),
     },
     OpSpec {
+        name: "ps4.to_zar",
+        aliases: &["ps4.to-zar"],
+        batch_exts: None,
+        input_exts: Some(&["pkg"]),
+        batch_output_dir: None,
+        writes_output: true,
+        derive_output: None,
+        required_bytes: None,
+        run: |req, progress, cancel| Box::pin(ps4_to_zar(req, progress, cancel)),
+    },
+    OpSpec {
         name: "psp.to_iso",
         aliases: &["psp.to-iso"],
         batch_exts: None,
@@ -1212,6 +1223,7 @@ pub(crate) fn console_of(operation: &str) -> Option<crate::keys::console::Consol
         "ntr" => Some(Console::Nds),
         "rvl" | "rvz" => Some(Console::Wii),
         "wup" => Some(Console::WiiU),
+        "ps4" => Some(Console::Ps4),
         "psp" | "psx" => Some(Console::Psp),
         "xenon" => Some(Console::Xbox360),
         _ => None,
@@ -7197,6 +7209,7 @@ mod tests {
             ("rvl.compress", Some(Console::Wii)),
             ("rvz.decompress", Some(Console::Wii)),
             ("wup.compress", Some(Console::WiiU)),
+            ("ps4.to_zar", Some(Console::Ps4)),
             ("psp.to_iso", Some(Console::Psp)),
             ("psx.to_pbp", Some(Console::Psp)),
             ("xenon.convert", Some(Console::Xbox360)),

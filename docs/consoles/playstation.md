@@ -1,4 +1,4 @@
-# PlayStation: PSP, PS1 on PSP, PS3 and PS Vita (CSO, ZSO, EBOOT.PBP, PKG)
+# PlayStation: PSP, PS1 on PSP, PS3, PS4 and PS Vita (CSO, ZSO, EBOOT.PBP, PKG)
 
 rom-converto handles several PlayStation formats.
 
@@ -6,6 +6,7 @@ rom-converto handles several PlayStation formats.
 - `psx` builds PSP `EBOOT.PBP` files from PS1 games.
 - `psp` and `vita` inspect and extract EBOOT.PBP and PKG files.
 - `ps3` decrypts PS3 disc ISOs. `chd compress` writes them to CHD.
+- `ps4` converts fake-signed PS4 PKG files to ZAR.
 
 For PS1 and PS2 discs as CHD, see [CD and DVD games to CHD](cd-dvd.md).
 
@@ -14,9 +15,9 @@ For PS1 and PS2 discs as CHD, see [CD and DVD games to CHD](cd-dvd.md).
 | | |
 |---|---|
 | Recommended format | CSO for PSP ([PPSSPP](https://www.ppsspp.org/)). CHD for PS1, see [CD and DVD games to CHD](cd-dvd.md). A decrypted ISO for PS3, since no [RPCS3](https://rpcs3.net/) release loads CHD. See [Recommended formats](../formats.md#recommended-formats). |
-| Key files | None in normal builds, which embed the keys. Keyless builds need `psp.keys`, `vita.keys` or a PS3 disc key file. See [Builds without embedded keys](../keys.md#builds-without-embedded-keys). |
-| CLI commands | [`cso`](#cso-command), [`ps3`](#ps3-command), [`psp`](#psp-command), [`psx`](#psx-command), [`vita`](#vita-command) |
-| In the app | Compress, Extract, Verify, Convert > PSP / PS2. Extract, Convert > PSP. Extract > PS Vita. Convert > PS1. Decrypt > PlayStation 3. Compress > CD / DVD (PS3 to CHD) |
+| Key files | None in normal builds, which embed the keys. Keyless builds need `psp.keys`, `vita.keys`, `ps4.keys` or a PS3 disc key file. See [Builds without embedded keys](../keys.md#builds-without-embedded-keys). |
+| CLI commands | [`cso`](#cso-command), [`ps3`](#ps3-command), [`ps4`](#ps4-command), [`psp`](#psp-command), [`psx`](#psx-command), [`vita`](#vita-command) |
+| In the app | Compress, Extract, Verify, Convert > PSP / PS2. Extract, Convert > PSP. Extract > PS Vita. Convert > PS1. Convert > PS4. Decrypt > PlayStation 3. Compress > CD / DVD (PS3 to CHD) |
 
 - [Compress an ISO to CSO or ZSO](#compress-an-iso-to-cso-or-zso)
 - [Restore an ISO from CSO, ZSO or DAX](#restore-an-iso-from-cso-zso-or-dax)
@@ -27,6 +28,7 @@ For PS1 and PS2 discs as CHD, see [CD and DVD games to CHD](cd-dvd.md).
 - [Decrypt a PS3 disc ISO](#decrypt-a-ps3-disc-iso)
 - [Compress a PS3 ISO to CHD](#compress-a-ps3-iso-to-chd)
 - [Extract a PS Vita PKG](#extract-a-ps-vita-pkg)
+- [Convert a PS4 PKG to ZAR](#convert-a-ps4-pkg-to-zar)
 
 ## Common tasks
 
@@ -150,6 +152,20 @@ rom-converto vita extract game.pkg ./out
 ```
 
 A build without embedded keys needs `--keys vita.keys`. See [Builds without embedded keys](../keys.md#builds-without-embedded-keys).
+
+### Convert a PS4 PKG to ZAR
+
+Run `ps4 to-zar` on a fake-signed `.pkg`. It writes one `.zar`, which [shadPS4](https://shadps4.net/) mounts without unpacking. A game, its update and each add-on are separate packages, so convert each one.
+
+```sh
+# Write game.zar
+rom-converto ps4 to-zar game.pkg
+
+# shadPS4 finds an update by the game's archive name plus -UPDATE
+rom-converto ps4 to-zar update.pkg game-UPDATE.zar
+```
+
+A build without embedded keys needs `--keys ps4.keys`. See [Builds without embedded keys](../keys.md#builds-without-embedded-keys).
 
 ## Desktop app
 
@@ -315,6 +331,30 @@ The data key is resolved in order:
 4. The built-in disc key database, looked up by the disc's title ID.
 
 A list file is matched by label first, and the sector probe picks the key. See [PS3 disc keys](../keys.md#ps3-disc-keys).
+
+### `ps4` command
+
+```sh
+rom-converto ps4 info <INPUT> [--json] [--save-icon DIR]
+rom-converto ps4 to-zar <INPUT> [OUTPUT] [--output-template TEMPLATE]
+```
+
+`to-zar` takes `--keys <FILE>` (`ps4.keys` or another console key file). See [Key files](../keys.md).
+
+| Flag | Applies to | Description |
+|---|---|---|
+| `--output-template <TEMPLATE>` | `to-zar` | Build the output path from metadata tokens. See [Output path templates](../cli.md#output-path-templates). Conflicts with `OUTPUT`. |
+| `--output-dir <DIR>` | `to-zar` | Folder the template result goes in. Requires `--output-template`. Conflicts with `OUTPUT`. Defaults to the current directory. |
+| `--on-conflict`, `-f`, `--report` | `to-zar` | See [Conflict policy](../cli.md#conflict-policy) and [Run reports](../cli.md#run-reports). |
+
+**Notes**
+
+- `to-zar` decrypts the package and packs its files into one ZArchive. The game's files sit at the root of the archive, and the package's own files, such as `param.sfo`, icons and trophies, under `sce_sys`. `OUTPUT` defaults to `<INPUT>.zar`.
+- Only fake-signed packages (fPKG) convert. A package from the PlayStation Store is locked to an account and fails with an error that says so.
+- `license.dat` is kept, since shadPS4 reads an add-on's entitlement key from it. `license.info` is left out when it is encrypted with a key no tool has, as it usually is. Any other entry with no name, or encrypted with a key no tool has, is left out with a warning.
+- An add-on that only unlocks content holds no files of its own. Its archive has `sce_sys` alone.
+- The archive cannot be turned back into a `.pkg`.
+- `info` reads the `.pkg`. It does not recognize a `.zar` as a PS4 game.
 
 ### `psp` command
 
