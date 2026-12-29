@@ -24,7 +24,7 @@ use format::{MAX_DISCS, MULTIDISC_TABLE_LEN, pops_multidisc_table};
 use writer::{Assets, Eboot, FAT32_MAX_FILE, SFO_TITLE_SLOT};
 
 use crate::disc::chd::extract_from_chd;
-use crate::util::fs::has_ext;
+use crate::util::fs::{has_ext, same_volume};
 use crate::util::template::truncate_bytes;
 use crate::util::{
     CancelToken, DEFAULT_SPACE_HEADROOM, ProgressReporter, available_space, derive_output_stem,
@@ -303,26 +303,7 @@ fn shares_disk(scratch: &Path, output: &Path) -> bool {
         .ancestors()
         .find(|path| path.exists())
         .unwrap_or(output);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        match (std::fs::metadata(scratch), std::fs::metadata(existing)) {
-            (Ok(a), Ok(b)) => a.dev() == b.dev(),
-            _ => true,
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        let volume = |path: &Path| {
-            std::fs::canonicalize(path)
-                .ok()
-                .and_then(|path| path.components().next().map(|c| c.as_os_str().to_owned()))
-        };
-        match (volume(scratch), volume(existing)) {
-            (Some(a), Some(b)) => a.eq_ignore_ascii_case(&b),
-            _ => true,
-        }
-    }
+    same_volume(scratch, existing).unwrap_or(true)
 }
 
 /// Whether `output` names the one EBOOT to write, rather than a folder of

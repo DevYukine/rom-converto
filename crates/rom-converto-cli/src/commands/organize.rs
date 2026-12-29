@@ -211,7 +211,7 @@ pub struct OrganizeCommand {
     #[arg(long, value_name = "GLOB")]
     pub zip_exclude: Option<String>,
 
-    /// Use a hardlink, symlink, or reflink instead of copying files that are already in their best format. Links are placed for plain, unpatched sources; archive members, patched variants and header-stripped/padded payloads are copied instead (the row detail says so). Symlink cannot be combined with --move (flag or config). Hardlinks and reflinks need the source and the output on the same filesystem, and reflinks also need a filesystem with copy-on-write clones (for example APFS, Btrfs, XFS, ReFS); elsewhere the item fails
+    /// Use a hardlink, symlink, or reflink instead of copying files that are already in their best format. Links are placed for plain, unpatched sources, and for input archives that need no repacking (already in the chosen archive format, with a single member of the planned name; a zip must be a valid TorrentZip or RVZSTD matching --zip-format); other archive members, patched variants and header-stripped/padded payloads are repacked or copied instead (the row detail of a copy says so). Symlink cannot be combined with --move (flag or config). Hardlinks and reflinks need the source and the output on the same filesystem, and reflinks also need a filesystem with copy-on-write clones (for example APFS, Btrfs, XFS, ReFS); elsewhere the item fails. A symlink never replaces an existing file on another filesystem; that item fails too
     #[arg(long, value_parser = ["hardlink", "symlink", "reflink"])]
     pub link_mode: Option<String>,
 

@@ -156,6 +156,26 @@ pub fn space_shortfall(available: u64, required: u64, headroom: u64) -> Option<u
     needed.checked_sub(available).filter(|missing| *missing > 0)
 }
 
+/// Whether both paths, which must exist, are on one volume: the same device
+/// on Unix, the same drive or network share elsewhere. A share reached under
+/// two spellings counts as two.
+///
+/// # Errors
+///
+/// Fails when either path cannot be read.
+pub fn same_volume(a: &Path, b: &Path) -> std::io::Result<bool> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Ok(std::fs::metadata(a)?.dev() == std::fs::metadata(b)?.dev())
+    }
+    #[cfg(not(unix))]
+    {
+        let (a, b) = (std::fs::canonicalize(a)?, std::fs::canonicalize(b)?);
+        Ok(a.components().next() == b.components().next())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -183,6 +203,15 @@ mod tests {
     #[test]
     fn space_shortfall_saturates_without_panicking() {
         assert_eq!(space_shortfall(0, u64::MAX, u64::MAX), Some(u64::MAX));
+    }
+
+    #[test]
+    fn same_volume_compares_existing_paths() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let file = dir.path().join("file");
+        std::fs::write(&file, b"data").unwrap();
+        assert!(same_volume(dir.path(), &file).unwrap());
+        assert!(same_volume(&file, &dir.path().join("missing")).is_err());
     }
 
     #[test]

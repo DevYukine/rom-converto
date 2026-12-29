@@ -386,7 +386,7 @@ const fields: FieldDef[] = [
 		],
 		hint: "Config default follows the config file (plain copy when unset). Link modes replace the copy for files already in their best format.",
 		tooltip:
-			"Instead of copying files that need no conversion, hardlink, symlink, or reflink them. Hardlinks and reflinks need the source and the output on the same filesystem, and reflinks also need a filesystem with copy-on-write clones (for example APFS, Btrfs, XFS, ReFS); elsewhere the item fails. Links are placed for plain, unpatched sources; archive members, patched variants and header-stripped/padded payloads are copied instead (the row detail says so). Symlinks can't be combined with move mode.",
+			"Instead of copying files that need no conversion, hardlink, symlink, or reflink them. Hardlinks and reflinks need the source and the output on the same filesystem, and reflinks also need a filesystem with copy-on-write clones (for example APFS, Btrfs, XFS, ReFS); elsewhere the item fails. A symlink never replaces an existing file on another filesystem; that item fails too. Links are placed for plain, unpatched sources, and for input archives that need no repacking (already in the chosen archive format, with a single member of the planned name; a zip must be a valid TorrentZip or RVZSTD matching the zip format); other archive members, patched variants and header-stripped/padded payloads are repacked or copied instead (the row detail of a copy says so). Symlinks can't be combined with move mode.",
 	},
 	{
 		kind: "toggle",

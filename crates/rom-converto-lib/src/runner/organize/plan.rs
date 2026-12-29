@@ -42,8 +42,9 @@ pub(super) enum Action {
     Zip,
     /// The file is already in its best shape; place a copy.
     Copy,
-    /// Place a filesystem link to the source instead of a copy
-    /// (`link_mode` turned a Copy into a Link at plan time).
+    /// Place a filesystem link to the source instead of a copy. `link_mode`
+    /// turns a Copy into a Link at plan time, and a Zip whose source archive
+    /// needs no repacking at placement.
     Link,
 }
 

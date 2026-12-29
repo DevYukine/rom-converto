@@ -13,6 +13,7 @@ use crate::runner::ops::{conflict_policy, elapsed_ms, preflight_space};
 use crate::runner::{invalid_arg, is_cancelled_error};
 use crate::util::archive::kind_of;
 use crate::util::archive_write::{sole_member, split_name};
+use crate::util::fs::same_volume;
 use crate::util::hash::Reshape;
 use crate::util::{
     ArchiveFormat, CancelToken, Cancelled, ConflictPolicy, FileStatus, OutputExists, OutputVerify,
@@ -24,7 +25,7 @@ use anyhow::{Context, Result};
 use std::path::{Component, Path, PathBuf};
 use std::time::Instant;
 
-/// How `link_mode` places copy-action outputs.
+/// How `link_mode` places outputs whose bytes stay as they are.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum LinkMode {
     Hard,
@@ -283,6 +284,44 @@ pub(super) async fn run_place(
             ));
         }
     };
+    // An archive already in the target form is placed as it is, linked when a
+    // link mode is set. Reading it tells a dry run only whether it links.
+    let writes = match &prepared.line {
+        Some(line) => !matches!(line.decision, PlanDecision::Skip | PlanDecision::KeepValid),
+        None => prepared.output.is_some(),
+    };
+    let passthrough = writes
+        && *action == Action::Zip
+        && (link_mode.is_some() || !dry_run)
+        && archive_passthrough(plan, archive_format, &primary, desired, cancel).await;
+    // A cancelled check reads as no match.
+    if cancel.is_cancelled() {
+        return Err(Cancelled.into());
+    }
+    let (action, action_str) = if passthrough && link_mode.is_some() {
+        (&Action::Link, action_label(&Action::Link))
+    } else {
+        (action, action_str)
+    };
+    // `source` is the extracted member for an archive, which links itself.
+    let link_target: &Path = if passthrough { &primary } else { source };
+    let refusal = match (&prepared.output, link_mode) {
+        (Some(output), Some(LinkMode::Sym { .. })) if writes && *action == Action::Link => {
+            symlink_refusal(link_target, output)
+        }
+        _ => None,
+    };
+    if let Some(detail) = refusal {
+        return Ok(super::failed_row(
+            &primary,
+            console,
+            action_str,
+            detail,
+            input_bytes,
+            unit_started,
+            dry_run,
+        ));
+    }
     if let Some(mut line) = prepared.line {
         // A dry run shows the refusal the real run would make: a write the
         // guards would refuse (a corrupt foreign file under the input, a
@@ -382,28 +421,18 @@ pub(super) async fn run_place(
         }
     }
     let written = match action {
+        Action::Zip if passthrough => copy_passthrough(&primary, &output, cancel).await,
         Action::Zip => {
-            if archive_passthrough(plan, archive_format, &primary, desired, cancel).await {
-                let copied = copy_passthrough(&primary, &output, cancel).await;
-                if copied.is_ok() {
-                    detail = Some(match archive_format {
-                        ArchiveFormat::Zip(_) => "already torrentzip".to_string(),
-                        format => format!("already {}", format.ext()),
-                    });
-                }
-                copied
-            } else {
-                write_zip_output(
-                    plan,
-                    archive_format,
-                    source,
-                    desired,
-                    &output,
-                    file_progress,
-                    cancel,
-                )
-                .await
-            }
+            write_zip_output(
+                plan,
+                archive_format,
+                source,
+                desired,
+                &output,
+                file_progress,
+                cancel,
+            )
+            .await
         }
         Action::Copy => match &set {
             Some(set) => copy_set(set, &output, cancel).await,
@@ -414,7 +443,7 @@ pub(super) async fn run_place(
         },
         Action::Link => {
             let mode = link_mode.expect("Link plans imply a parsed link_mode");
-            link_output(source, &output, mode).await
+            link_output(link_target, &output, mode).await
         }
         Action::Convert { .. } => unreachable!("conversions are dispatched to run_conversion"),
     };
@@ -431,6 +460,12 @@ pub(super) async fn run_place(
             unit_started,
             dry_run,
         ));
+    }
+    if passthrough {
+        detail = Some(match archive_format {
+            ArchiveFormat::Zip(_) => "already torrentzip".to_string(),
+            format => format!("already {}", format.ext()),
+        });
     }
     // `verify_after` re-checks the freshly written output with the same
     // integrity check `overwrite-invalid` uses; a mismatch fails the row.
@@ -849,6 +884,42 @@ async fn link_output(source: &Path, output: &Path, mode: LinkMode) -> Result<()>
     Ok(())
 }
 
+/// Why a symlink to `source` must not replace `output`: a file on another
+/// volume can be `source` itself. One file seen through two mounts, such as a
+/// union folder and the disk behind it or a share under two names, shares no
+/// reliable identity to tell. In a union folder a link that loops can hide
+/// `source`, which the replacement would delete.
+fn symlink_refusal(source: &Path, output: &Path) -> Option<String> {
+    let absent = |err: &std::io::Error| err.kind() == std::io::ErrorKind::NotFound;
+    let shown = output.display();
+    let meta = match std::fs::symlink_metadata(output) {
+        Ok(meta) => meta,
+        Err(err) if absent(&err) => return None,
+        Err(err) => return Some(format!("checking {shown}: {err}")),
+    };
+    if meta.is_symlink() {
+        return match std::fs::metadata(output) {
+            Err(err) if !absent(&err) => Some(format!(
+                "{shown} is a symlink that cannot be resolved and could hide the source in a union folder, so it is not replaced: {err}"
+            )),
+            _ => None,
+        };
+    }
+    if !meta.is_file() {
+        return None;
+    }
+    match same_volume(source, output) {
+        Ok(true) => None,
+        Ok(false) => Some(format!(
+            "{shown} is on another filesystem and could be the source itself, so no symlink replaces it; remove it only if it is a separate copy"
+        )),
+        Err(err) => Some(format!(
+            "comparing {shown} with {}: {err}",
+            source.display()
+        )),
+    }
+}
+
 /// A pathdiff-free relative path from the link's directory to `target`,
 /// built from common-prefix stripping alone. Both paths are absolutized
 /// first (an output dir spelled relatively would otherwise share no prefix
@@ -1012,6 +1083,101 @@ mod tests {
         assert_eq!(row.detail.as_deref(), Some("already torrentzip"));
         let output = row.output.clone().unwrap();
         assert_eq!(std::fs::read(&output).unwrap(), input);
+    }
+
+    /// The free-space check never refuses a linked archive, which writes
+    /// nothing; the same archive placed as a copy is refused.
+    #[tokio::test]
+    async fn a_linked_archive_skips_the_free_space_check() {
+        let lib = TempDir::new().unwrap();
+        let out = TempDir::new().unwrap();
+        let archive = lib.path().join("Test Game.zip");
+        let raw = out.path().join("payload");
+        std::fs::write(&raw, gba_bytes()).unwrap();
+        write_torrentzip(
+            &ZipMember {
+                name: "Test Game.gba".to_string(),
+                path: raw,
+                reshape: Reshape::default(),
+            },
+            &archive,
+            ZipFormat::TorrentZip,
+            &crate::util::NoProgress,
+            &CancelToken::new(),
+        )
+        .unwrap();
+        // Sparse, and larger than any volume the tests run on has free.
+        let member = out.path().join("Test Game.gba");
+        std::fs::File::create(&member)
+            .unwrap()
+            .set_len(8 << 40)
+            .unwrap();
+        let mut plan = place_plan(0);
+        plan.desired = Some(out.path().join("Test Game.zip"));
+        let req = organize_request(lib.path(), Some(out.path()), false);
+        let guards = WriteGuards::never(lib.path().to_path_buf());
+        let progress = RecordingProgress::default();
+        for (link_mode, status) in [
+            (None, FileStatus::Failed),
+            (Some(LinkMode::Hard), FileStatus::Ok),
+        ] {
+            let row = run_place(
+                &req,
+                &plan,
+                &DatUnit::File(archive.clone()),
+                std::slice::from_ref(&archive),
+                &member,
+                false,
+                None,
+                ArchiveFormat::Zip(ZipFormat::TorrentZip),
+                link_mode,
+                &guards,
+                &progress,
+                &progress,
+                &CancelToken::new(),
+            )
+            .await
+            .unwrap();
+            assert_eq!(row.status, status, "{link_mode:?}: {row:?}");
+            let refused = row
+                .detail
+                .as_deref()
+                .is_some_and(|detail| detail.contains("Not enough free space"));
+            assert_eq!(refused, link_mode.is_none(), "{link_mode:?}: {row:?}");
+        }
+    }
+
+    /// A cancel during the archive check cancels the dry run instead of
+    /// planning a repack the check never decided on.
+    #[tokio::test]
+    async fn a_cancelled_archive_check_plans_nothing() {
+        let lib = TempDir::new().unwrap();
+        let out = TempDir::new().unwrap();
+        let archive = lib.path().join("Test Game.tar");
+        write_foreign_archive(&archive, ArchiveFormat::Tar, "Test Game.gba", &gba_bytes());
+        let mut plan = place_plan(0);
+        plan.desired = Some(out.path().join("Test Game.tar"));
+        let progress = RecordingProgress::default();
+        let cancel = CancelToken::new();
+        cancel.cancel();
+        let err = run_place(
+            &organize_request(lib.path(), Some(out.path()), true),
+            &plan,
+            &DatUnit::File(archive.clone()),
+            std::slice::from_ref(&archive),
+            &archive,
+            false,
+            None,
+            ArchiveFormat::Tar,
+            Some(LinkMode::Hard),
+            &WriteGuards::never(lib.path().to_path_buf()),
+            &progress,
+            &progress,
+            &cancel,
+        )
+        .await
+        .unwrap_err();
+        assert!(is_cancelled_error(&err), "{err:#}");
     }
 
     /// Writes a one-member 7z, tar or tar.gz with settings the archive

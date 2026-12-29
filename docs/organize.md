@@ -312,7 +312,7 @@ rom-converto organize <INPUT> --output-dir <DIR> [--dat] [--single] [--prefer-re
 - `--keys` is used as `prod.keys` when it holds a Switch key, else `prod.keys` is searched. A conversion of another console gets the file only when it holds keys for that console.
 - `--key`: each disc takes the key from the file that decrypts it.
 - `--allow-encrypted`: without it, an encrypted `.cia`, `.3ds`, or `.cci` is decrypted first when 3DS keys are available, and refused when they are not.
-- `--verify-after` checks size and CRC32 for archives (zip, 7z, tar, tar.gz) and copies, plus TorrentZip/RVZSTD structure for zips. Conversions run the format's own verify. A failed post-write check fails the row.
+- `--verify-after` checks size and CRC32 for archives (zip, 7z, tar, tar.gz) and copies, plus TorrentZip/RVZSTD structure for zips. Conversions run the format's own verify. A failed post-write check fails the row. Links are not checked, since they write no new data.
 - `--verify-after`: conversions whose format has no output check (3DS, Wii U, Xbox, Xbox 360, and PS3) fail as unverified and keep their source.
 - `--verify-after`: a failed check also drops the output's `--clean` protection, so the same or a later `--clean` run sweeps the invalid output as stale. An output whose check could not run is kept.
 
@@ -460,10 +460,14 @@ When no preference decides, a retail release wins over a demo or beta, then the 
 - `--zip-exclude` matches any extension (for example `**/*.7z`). `*` stops at `/`, so a recursive match needs `**/`.
 - `--zip-exclude`: an empty value (`--zip-exclude=`, or `zip_exclude = ""` in the config) is the explicit no-exclusion override.
 
-Links are placed for plain, unpatched sources. Archive members, patched variants, and header-stripped or padded payloads are copied instead (the row detail says so).
+Links are placed for plain, unpatched sources. An input archive that needs no repacking (see below) is linked as a whole. Other archive members, patched variants, and header-stripped or padded payloads are repacked or copied instead (the row detail of a copy says so).
 
 - Hardlinks and reflinks need the source and the output on the same filesystem. A link across that boundary fails the item.
 - Reflinks also need a filesystem with copy-on-write clones (for example APFS, Btrfs, XFS, ReFS). Elsewhere the item fails.
+- A symlink never replaces an existing file on another filesystem (another drive, share, or mount), because that file can be the source itself under a second path. The item fails. Remove the file only when you are sure it is a separate copy, then run again.
+- An old symlink follows `--on-conflict` like any other output. One whose target is missing counts as no output, so it is always replaced.
+- With `--link-mode symlink`, an old symlink that fails for another reason, such as a loop, is kept and the item fails. In a union folder it can hide the source. Remove it on the disk that holds it, not through the union folder.
+- **Data loss:** some second paths to the source are not detected, such as two folders of one share that show the same file, or a union folder where an old symlink hides the source. The new link can then replace the only copy. This needs `--on-conflict overwrite` or `overwrite-invalid`, or an old symlink whose target is missing. Give INPUT and `--output-dir` the same spelling in every run. See [Toggles and in-place files](#toggles-and-in-place-files).
 
 `--symlink-relative` computes the relative target from the resolved output folder (the folder the link itself is written into) by stripping the common path prefix. On Windows, a link whose target is on another drive, a mapped network drive, or a subst drive stays absolute.
 
@@ -473,7 +477,7 @@ Cartridge ROMs and DS games are zipped as TorrentZip. The same ROM always produc
 - `--archive-format` writes 7z (LZMA2), tar (uncompressed), or tar.gz instead of zip, without timestamps, so the same ROM still gives the same archive.
 - Rar can be read but not written.
 
-An input archive in another format is repacked (`Game.zip` becomes `Game.7z`; `Game.7z` or `Game.rar` becomes `Game.zip` by default). An input already in the chosen format whose single member has the planned name is copied through untouched. For zip, only a valid TorrentZip or RVZSTD input in the requested flavour is copied through. Header removal, trim padding, and patches always rewrite.
+An input archive in another format is repacked (`Game.zip` becomes `Game.7z`; `Game.7z` or `Game.rar` becomes `Game.zip` by default). An input already in the chosen format whose single member has the planned name is copied through untouched, or linked with `--link-mode`. For zip, this needs a valid TorrentZip or RVZSTD input in the requested flavour. Header removal, trim padding, and patches always rewrite.
 
 ### Headers, trimming, and patching
 
@@ -524,6 +528,7 @@ These rules back the [Clean up the output folder](#clean-up-the-output-folder) t
 - Clean only considers the folders that received output this run: the template-level folder of each output, with letter and multi-disc subfolders counting as part of it. A run that wrote nothing cleans nothing.
 - If any item fails to stage, resolve its output path, or match the DAT, clean is skipped for the whole run. A warning and a failed clean row record it.
 - Clean never deletes files under INPUT, even when the input folder is inside the output folder or reached through another spelling of the same path.
+- On macOS and Linux, clean also keeps a hardlink to a file scanned under INPUT, since both names are the same file. After a layout change with `--link-mode hardlink`, remove the old links by hand.
 - Existing files under INPUT are never overwritten either, and a conversion keeps such an output.
 - Union filesystem spellings are not detected. See [Toggles and in-place files](#toggles-and-in-place-files).
 - A dry run reports what would be cleaned without deleting it.

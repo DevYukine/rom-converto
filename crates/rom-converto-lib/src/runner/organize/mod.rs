@@ -10485,6 +10485,7 @@ mod tests {
 
     mod copied_sets;
     mod ctr_bundle;
+    mod linked_archives;
     #[cfg(feature = "embedded-keys")]
     mod rvl_cdn;
     #[cfg(feature = "embedded-keys")]
