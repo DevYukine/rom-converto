@@ -4035,7 +4035,7 @@ dependencies = [
 
 [[package]]
 name = "rom-converto-benchmark"
-version = "0.28.0"
+version = "0.29.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -4047,7 +4047,7 @@ dependencies = [
 
 [[package]]
 name = "rom-converto-cli"
-version = "0.28.0"
+version = "0.29.0"
 dependencies = [
  "anyhow",
  "built 0.9.0",
@@ -4084,7 +4084,7 @@ dependencies = [
 
 [[package]]
 name = "rom-converto-ffi"
-version = "0.28.0"
+version = "0.29.0"
 dependencies = [
  "rom-converto-lib",
  "serde_json",
@@ -4093,7 +4093,7 @@ dependencies = [
 
 [[package]]
 name = "rom-converto-gui"
-version = "0.28.0"
+version = "0.29.0"
 dependencies = [
  "anyhow",
  "log",
@@ -4115,7 +4115,7 @@ dependencies = [
 
 [[package]]
 name = "rom-converto-lib"
-version = "0.28.0"
+version = "0.29.0"
 dependencies = [
  "aes",
  "anyhow",
