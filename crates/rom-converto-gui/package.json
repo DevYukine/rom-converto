@@ -13,22 +13,22 @@
     "tauri": "tauri"
   },
   "dependencies": {
-    "@pinia/nuxt": "^1.0.3",
+    "@pinia/nuxt": "^1.0.4",
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-dialog": "^2.9.0",
     "@tauri-apps/plugin-notification": "^2.8.1",
     "@tauri-apps/plugin-shell": "^2.6.0",
-    "pinia": "^4.1.0",
-    "vue": "^3.5.46"
+    "pinia": "^4.1.1",
+    "vue": "^3.5.48"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.3.5",
-    "@tauri-apps/cli": "^2.13.0",
-    "@types/node": "^26.6.11",
+    "@tauri-apps/cli": "^2.13.1",
+    "@types/node": "^26.6.12",
     "nuxt": "^4.7.1",
     "tailwindcss": "^4.3.5",
     "typescript": "^6.0.3",
     "vitest": "^5.1.2",
-    "vue-tsc": "^3.3.14"
+    "vue-tsc": "^3.4.5"
   }
 }
