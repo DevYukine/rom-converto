@@ -168,6 +168,93 @@ fn pfs_rejects_corrupt_headers_and_pointers() {
     }
 }
 
+/// Offset of the record of inode `index` in an image without signatures.
+fn inode_at(index: usize) -> usize {
+    BLOCK_SIZE + index * (0x64 + 17 * 4)
+}
+
+/// Opens an image that claims to be as long as a compressed one could be.
+fn open_huge(image: Vec<u8>) -> Ps4Result<Pfs<Cursor<Vec<u8>>>> {
+    Pfs::open(Cursor::new(image), 1 << 50)
+}
+
+#[test]
+fn pfs_limits_the_inode_count() {
+    let mut image = build_pfs(&[("file", b"x")], Layout::default());
+    image[0x30..0x38].copy_from_slice(&((1u64 << 20) + 1).to_le_bytes());
+    image[0x40..0x48].copy_from_slice(&(1u64 << 20).to_le_bytes());
+    assert!(matches!(open_huge(image), Err(Ps4Error::Pfs(_))));
+}
+
+#[test]
+fn pfs_rejects_a_folder_that_lists_more_files_than_there_are() {
+    let mut image = build_pfs(&[("file", b"x")], Layout::default());
+    // Fills the block after the record of `file` with copies of it.
+    let at = image.windows(4).position(|w| w == b"file").unwrap() - 0x10;
+    let record = image[at..at + 0x18].to_vec();
+    for copy in 1..20 {
+        let at = at + copy * record.len();
+        image[at..at + record.len()].copy_from_slice(&record);
+    }
+    assert!(matches!(walk_and_read(image), Err(Ps4Error::Pfs(_))));
+}
+
+#[test]
+fn pfs_limits_the_size_of_the_listing() {
+    // 80 KB of folder names in front of 4096 files.
+    let folder = vec!["d".repeat(4000); 20].join("/");
+    let names: Vec<String> = (0..4096).map(|i| format!("{folder}/{i}")).collect();
+    let files: Vec<(&str, &[u8])> = names.iter().map(|name| (name.as_str(), &b""[..])).collect();
+    assert!(matches!(
+        walk_and_read(build_pfs(&files, Layout::default())),
+        Err(Ps4Error::Pfs(_))
+    ));
+}
+
+#[test]
+fn pfs_limits_how_far_a_file_is_scattered() {
+    let mut image = build_pfs(&[("file", b"x")], Layout::default());
+    // Every table of block pointers is the same one, and no two blocks in it
+    // follow each other.
+    let single = (image.len() / BLOCK_SIZE) as u32;
+    for (blocks, repeat) in [([1u32, 3], 512), ([single, single], 512)] {
+        let table = blocks.map(u32::to_le_bytes).concat().repeat(repeat);
+        image.extend_from_slice(&table);
+    }
+    let blocks = 12 + 1024 + 1024 * 1024u32;
+    let at = inode_at(2);
+    image[at + 0x08..at + 0x10]
+        .copy_from_slice(&(u64::from(blocks) * BLOCK_SIZE as u64).to_le_bytes());
+    image[at + 0x60..at + 0x64].copy_from_slice(&blocks.to_le_bytes());
+    let mut pointers = [1u32, 3].repeat(6);
+    pointers.extend([single, single + 1]);
+    for (slot, block) in pointers.iter().enumerate() {
+        let at = at + 0x64 + slot * 4;
+        image[at..at + 4].copy_from_slice(&block.to_le_bytes());
+    }
+
+    let mut pfs = open_huge(image).unwrap();
+    let uroot = pfs.uroot().unwrap();
+    let tree = pfs.walk(uroot, &CancelToken::new()).unwrap();
+    let mut read = 0;
+    let result = pfs.read_file(&tree.files[0], &mut [0; 1], |_| {
+        read += 1;
+        Ok(())
+    });
+    assert!(matches!(result, Err(Ps4Error::Pfs(_))));
+    assert_eq!(read, 0);
+}
+
+#[test]
+fn pfsc_limits_the_block_count() {
+    let mut file = build_pfsc(b"data");
+    file[0x28..0x30].copy_from_slice(&(((1u64 << 23) + 1) * 0x10000).to_le_bytes());
+    assert!(matches!(
+        PfscReader::open(Cursor::new(file), 1 << 50),
+        Err(Ps4Error::Pfs(_))
+    ));
+}
+
 #[test]
 fn pfsc_reads_every_block_kind_and_seeks() {
     let mut data = vec![b'a'; 0x10000];
@@ -269,6 +356,31 @@ async fn packs_an_add_on_without_a_file_system() {
     // shadPS4 reads the add-on's entitlement key from the license.
     assert_eq!(files["sce_sys/license.dat"], b"license");
     assert_eq!(files["sce_sys/param.sfo"], b"sfo");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn rejects_entries_that_share_their_data() {
+    let mut package = build_package(
+        &[
+            entry(0x1000, "param.sfo", &[1; 0x3000], false),
+            entry(0x1200, "icon0.png", b"", false),
+            entry(0x1220, "pic0.png", b"", false),
+        ],
+        &[],
+    );
+    // Records 2 and 3 get the offset and size of record 1. The name table
+    // is record 0.
+    let table = crate::util::bytes::u32_be(&package, 0x18) as usize;
+    let extent = package[table + 0x30..table + 0x38].to_vec();
+    for index in [2, 3] {
+        let at = table + index * 0x20 + 0x10;
+        package[at..at + 8].copy_from_slice(&extent);
+    }
+    assert!(package.len() < 3 * 0x3000);
+    assert!(matches!(
+        convert(&package).await,
+        Err(Ps4Error::EntriesTooLarge { .. })
+    ));
 }
 
 #[tokio::test(flavor = "multi_thread")]

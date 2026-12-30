@@ -59,16 +59,18 @@ impl Seek for InnerImage {
     }
 }
 
-/// An open package: its `sce_sys` entries in memory, its files listed.
+/// An open package with its entries and files listed.
 pub(super) struct Package {
-    /// Archive path and contents of each entry.
-    entries: Vec<(String, Vec<u8>)>,
+    cnt: Cnt,
+    keys: EntryKeys,
+    /// Archive path of each entry to pack, and its index in the table.
+    entries: Vec<(String, usize)>,
     files: Option<(Pfs<InnerImage>, PfsTree)>,
     warnings: Vec<String>,
 }
 
 impl Package {
-    /// Opens the package at `path`, reads its entries and lists its files.
+    /// Opens the package at `path` and lists its entries and files.
     /// `entry_key_primes` is the RSA key that opens an encrypted package.
     ///
     /// # Errors
@@ -98,7 +100,14 @@ impl Package {
             key_3: None,
         };
         let mut warnings = Vec::new();
-        let entries = read_entries(&mut cnt, &mut keys, &mut warnings)?;
+        let entries = list_entries(&cnt, &mut warnings)?;
+        // Fails here, before an output is created, when the key is missing.
+        if entries
+            .iter()
+            .any(|&(_, index)| cnt.entries[index].encrypted)
+        {
+            keys.key_3(&mut cnt)?;
+        }
         let files = if cnt.pfs_image_size == 0 {
             None
         } else {
@@ -108,6 +117,8 @@ impl Package {
             Some((pfs, tree))
         };
         Ok(Self {
+            cnt,
+            keys,
             entries,
             files,
             warnings,
@@ -121,7 +132,11 @@ impl Package {
 
     /// Bytes [`Package::pack`] reads, the progress total.
     pub fn total_bytes(&self) -> u64 {
-        let entries: u64 = self.entries.iter().map(|(_, data)| data.len() as u64).sum();
+        let entries: u64 = self
+            .entries
+            .iter()
+            .map(|&(_, index)| self.cnt.entries[index].size)
+            .sum();
         let files: u64 = self
             .files
             .iter()
@@ -136,12 +151,21 @@ impl Package {
     /// # Errors
     /// Returns an error when a read or write fails, or when two files share
     /// a path.
-    pub fn pack(self, output: File, bytes_done: &AtomicU64, cancel: &CancelToken) -> Ps4Result<()> {
+    pub fn pack(
+        mut self,
+        output: File,
+        bytes_done: &AtomicU64,
+        cancel: &CancelToken,
+    ) -> Ps4Result<()> {
         let writer = BufWriter::with_capacity(4 * 1024 * 1024, output);
         let mut zar = ZarWriter::new(writer, parallelism())?;
-        for (path, data) in &self.entries {
+        for (path, index) in &self.entries {
+            if cancel.is_cancelled() {
+                return Err(Cancelled.into());
+            }
+            let data = self.keys.read(&mut self.cnt, *index)?;
             zar.start_file(path)?;
-            zar.append_data(data)?;
+            zar.append_data(&data)?;
             bytes_done.fetch_add(data.len() as u64, Ordering::Relaxed);
         }
         if let Some((mut pfs, tree)) = self.files {
@@ -217,16 +241,12 @@ fn read_entry(cnt: &mut Cnt, index: usize) -> Ps4Result<Vec<u8>> {
     Ok(cnt.read_stored(index)?)
 }
 
-/// Reads every entry that is a file of the title, as `(archive path, data)`.
+/// Lists every entry that is a file of the title, as `(archive path, index)`.
 /// An entry without a name or a usable key is left out with a warning.
-fn read_entries(
-    cnt: &mut Cnt,
-    keys: &mut EntryKeys,
-    warnings: &mut Vec<String>,
-) -> Ps4Result<Vec<(String, Vec<u8>)>> {
+fn list_entries(cnt: &Cnt, warnings: &mut Vec<String>) -> Ps4Result<Vec<(String, usize)>> {
     let mut entries = Vec::new();
-    for index in 0..cnt.entries.len() {
-        let entry = &cnt.entries[index];
+    let mut size = 0;
+    for (index, entry) in cnt.entries.iter().enumerate() {
         if entry.id < FIRST_FILE_ENTRY {
             continue;
         }
@@ -246,7 +266,15 @@ fn read_entries(
         if !is_safe_relative_path(&name) {
             return Err(Ps4Error::UnsafePath(name));
         }
-        entries.push((format!("sce_sys/{name}"), keys.read(cnt, index)?));
+        size += entry.size;
+        entries.push((format!("sce_sys/{name}"), index));
+    }
+    // Entries that share data could pack far more than the package holds.
+    if size > cnt.file_size {
+        return Err(Ps4Error::EntriesTooLarge {
+            size,
+            file_size: cnt.file_size,
+        });
     }
     Ok(entries)
 }

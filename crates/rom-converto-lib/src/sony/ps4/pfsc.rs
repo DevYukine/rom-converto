@@ -15,6 +15,9 @@ const PFSC_MAGIC: &[u8; 4] = b"PFSC";
 const HEADER_LEN: usize = 0x30;
 /// Cap on the block size, to bound what one corrupt header can allocate.
 const MAX_BLOCK_SIZE: u32 = 16 << 20;
+/// Cap on the block count, 512 GiB in the usual 64 KiB blocks. The block
+/// table takes several times its stored size in memory.
+const MAX_BLOCK_COUNT: u64 = 1 << 23;
 
 enum Block {
     /// Stored bytes, as long as the logical block.
@@ -107,6 +110,9 @@ impl PfscReader {
             .ok_or_else(|| invalid("block table runs past the end of the file"))?;
         if block_count == 0 {
             return Err(invalid("file is empty"));
+        }
+        if block_count > MAX_BLOCK_COUNT {
+            return Err(invalid("file has too many blocks"));
         }
         let mut table = vec![0u8; table_len as usize];
         inner.seek(SeekFrom::Start(table_offset))?;

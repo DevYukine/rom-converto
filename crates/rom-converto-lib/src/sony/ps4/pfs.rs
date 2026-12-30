@@ -32,6 +32,14 @@ const MIN_BLOCK_SIZE: u32 = 0x1000;
 const MAX_BLOCK_SIZE: u32 = 32 << 20;
 /// Cap on one directory's dirent records, to bound a corrupt inode.
 const MAX_DIRECTORY_BYTES: u64 = 256 << 20;
+// A block-compressed image inflates its tables from almost nothing, so the
+// image size bounds none of these.
+/// Cap on the inode count, far above any title's file count.
+const MAX_INODES: u64 = 1 << 20;
+/// Cap on the memory the listing of one image takes.
+const MAX_LISTING_BYTES: usize = 256 << 20;
+/// Cap on the runs of contiguous blocks one file is scattered over.
+const MAX_BLOCK_RUNS: usize = 1 << 20;
 
 const INODE_COMPRESSED: u32 = 0x1;
 const INODE_HEADER_LEN: usize = 0x64;
@@ -281,6 +289,12 @@ impl<R: Read + Seek> Pfs<R> {
         {
             return Err(invalid("the inode table does not fit the image"));
         }
+        if superblock.inode_count > MAX_INODES {
+            return Err(invalid(format!(
+                "{} inodes are over the {MAX_INODES} limit",
+                superblock.inode_count
+            )));
+        }
 
         let mut inodes = Vec::with_capacity(superblock.inode_count as usize);
         let mut block = vec![0u8; block_size as usize];
@@ -342,10 +356,10 @@ impl<R: Read + Seek> Pfs<R> {
             runs: Vec::new(),
             left: count,
         };
-        runs.extend(inode.pointers[..DIRECT_BLOCKS].iter().copied());
+        runs.extend(inode.pointers[..DIRECT_BLOCKS].iter().copied())?;
         if runs.left > 0 {
             let single = self.indirect_block(inode.pointers[DIRECT_BLOCKS])?;
-            runs.extend(single);
+            runs.extend(single)?;
         }
         if runs.left > 0 {
             for pointer in self.indirect_block(inode.pointers[DIRECT_BLOCKS + 1])? {
@@ -353,7 +367,7 @@ impl<R: Read + Seek> Pfs<R> {
                     break;
                 }
                 let block = self.indirect_block(pointer)?;
-                runs.extend(block);
+                runs.extend(block)?;
             }
         }
         if runs.left > 0 {
@@ -386,6 +400,11 @@ impl<R: Read + Seek> Pfs<R> {
                     .ok_or_else(|| invalid("a block number overflows"))?;
                 self.read_block(block, &mut data)?;
                 parse_dirents(&data, &mut entries)?;
+                if entries.len() > self.inodes.len() {
+                    return Err(invalid(format!(
+                        "directory inode {index} lists more files than the image has"
+                    )));
+                }
             }
         }
         Ok(entries)
@@ -413,6 +432,7 @@ impl<R: Read + Seek> Pfs<R> {
         let mut tree = PfsTree::default();
         let mut visited = HashSet::from([dir]);
         let mut pending = vec![(dir, String::new())];
+        let mut listed = 0;
         while let Some((dir, prefix)) = pending.pop() {
             if cancel.is_cancelled() {
                 return Err(Cancelled.into());
@@ -421,6 +441,10 @@ impl<R: Read + Seek> Pfs<R> {
                 let path = format!("{prefix}{}", entry.name);
                 if !is_safe_dirent_name(&entry.name) {
                     return Err(Ps4Error::UnsafePath(path));
+                }
+                listed += size_of::<PfsFile>() + path.len();
+                if listed > MAX_LISTING_BYTES {
+                    return Err(invalid("the file list is too long"));
                 }
                 if entry.is_dir {
                     if !visited.insert(entry.inode) {
@@ -496,14 +520,20 @@ struct BlockRuns {
 }
 
 impl BlockRuns {
-    fn extend(&mut self, blocks: impl IntoIterator<Item = u32>) {
+    fn extend(&mut self, blocks: impl IntoIterator<Item = u32>) -> Ps4Result<()> {
         for block in blocks.into_iter().take(self.left as usize) {
             self.left -= 1;
             match self.runs.last_mut() {
                 Some((first, count)) if first.checked_add(*count) == Some(block) => *count += 1,
-                _ => self.runs.push((block, 1)),
+                _ => {
+                    if self.runs.len() == MAX_BLOCK_RUNS {
+                        return Err(invalid("a file is scattered over too many blocks"));
+                    }
+                    self.runs.push((block, 1));
+                }
             }
         }
+        Ok(())
     }
 }
 

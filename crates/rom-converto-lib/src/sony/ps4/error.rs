@@ -37,6 +37,9 @@ pub enum Ps4Error {
     #[error("entry {id:#06x} is {size} bytes, over the {max}-byte limit")]
     EntryTooLarge { id: u32, size: u64, max: u64 },
 
+    #[error("the entries take {size} bytes, more than the {file_size} of the package")]
+    EntriesTooLarge { size: u64, file_size: u64 },
+
     #[error("an encrypted entry of {0} bytes is not a whole number of AES blocks")]
     EntryLength(usize),
 
