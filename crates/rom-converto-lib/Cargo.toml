@@ -40,6 +40,8 @@ md5 = "^0.8"
 sha256 = "^1.6"
 blake3 = "^1.8"
 hex-literal = "^1.1"
+twox-hash = { version = "^2.1", default-features = false, features = ["std", "xxhash3_64"] }
+quick-xml = "^0.42"
 # Canonical-equivalence-insensitive member-name dedupe for bundle extraction
 unicode-normalization = "^0.1"
 serde.workspace = true

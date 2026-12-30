@@ -317,7 +317,7 @@ export type RunComparisonData = { comparison: ComparisonData, };
  * Operation-specific payload of a [`RunResponse`], one variant per
  * operation family.
  */
-export type RunData = PlanLine | RunPlansData | FileDigests | Array<HashRow> | RunComparisonData | BasicPlanData | CtrVerifyResult | DolVerifyResult | RvlVerifyResult | NxVerifyResult | WupVerifyResult | XenonVerifyData | XenonConvertData | InfoOutput | OrganizeData | PlaylistsData | DatMatchData | DatVerifyData | DatScanData | DatRenameData | FixdatPlanData | FixdatWrittenData;
+export type RunData = PlanLine | RunPlansData | FileDigests | Array<HashRow> | RunComparisonData | BasicPlanData | CtrVerifyResult | DolVerifyResult | RvlVerifyResult | NxVerifyResult | WupVerifyResult | XenonVerifyData | XenonConvertData | X1zVerifyData | InfoOutput | OrganizeData | PlaylistsData | DatMatchData | DatVerifyData | DatScanData | DatRenameData | FixdatPlanData | FixdatWrittenData;
 
 /**
  * Per-operation options accepted in a [`RunRequest`], validated
@@ -532,6 +532,23 @@ export type WupVerifyResult = {
  * Input kind: `"nus"`, `"disc"`, `"wua"`, or `"loadiine"`.
  */
 kind: string, ok: boolean, titles: Array<TitleVerdict>, };
+
+/**
+ * Result of an `x1z.verify` run that found no damage.
+ */
+export type X1zVerifyData = { files: number, 
+/**
+ * Compressed blocks in the container. Repeated data shares a block.
+ */
+blocks: number, 
+/**
+ * The size of all files together.
+ */
+logical_bytes: number, 
+/**
+ * Lowercase hex of the id that equal file trees share.
+ */
+content_id: string, };
 
 /**
  * Result of a `xenon.convert` run: the Games on Demand container written.

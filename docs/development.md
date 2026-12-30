@@ -94,11 +94,12 @@ pnpm typecheck
 
 ## Reference-tool tests and benchmarks
 
-Optional parity tests need the reference program. These are [chdman](https://docs.mamedev.org/tools/chdman.html) from [MAME](https://www.mamedev.org/), [maxcso](https://github.com/unknownbrackets/maxcso), and DolphinTool from [Dolphin](https://dolphin-emu.org/):
+Optional parity tests need the reference program. These are [chdman](https://docs.mamedev.org/tools/chdman.html) from [MAME](https://www.mamedev.org/), [maxcso](https://github.com/unknownbrackets/maxcso), DolphinTool from [Dolphin](https://dolphin-emu.org/), and the `x1z` tool from [mezcal-x1z](https://git.mezcal-emu.org/Mezcal/mezcal-x1z):
 
 ```sh
 ROMCONVERTO_CHDMAN=$(which chdman) cargo test -p rom-converto-lib chdman
 ROMCONVERTO_MAXCSO=$(which maxcso) cargo test -p rom-converto-lib maxcso
+ROMCONVERTO_X1Z=$(which x1z) cargo test -p rom-converto-lib x1z
 ROM_CONVERTO_DOLPHIN_TOOL=$(which DolphinTool) ROM_CONVERTO_DOLPHIN_PARITY_ISO=game.iso cargo test -p rom-converto-lib dolphin_parity
 ```
 

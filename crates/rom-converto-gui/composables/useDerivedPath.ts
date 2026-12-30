@@ -20,7 +20,7 @@ const DECOMPRESS_MAP: Record<string, string> = {
 const IMAGE_EXTS = new Set([
   "3ds", "3dsx", "bcia", "bcci", "bcxi", "bin", "cci", "chd", "cia", "cso",
   "cue", "cxi", "dax", "dsi", "gba", "gcm", "gcz", "gdi", "iso", "m3u", "nds", "nsp", "nsz",
-  "pbp", "pkg", "rvz", "wbfs", "wia", "wua", "wud", "wux", "xci", "xcz", "xiso",
+  "pbp", "pkg", "rvz", "wbfs", "wia", "wua", "wud", "wux", "x1z", "xci", "xcz", "xiso",
   "z3ds", "z3dsx", "zar", "zcia", "zcci", "zcxi", "zso",
 ]);
 
@@ -285,7 +285,12 @@ export function deriveCtrUnbundleDir(input: string): string {
   return `${stemOf(stripArchiveExt(input))}_unbundled`;
 }
 
-// Extract-to-directory ops (xbox, xenon, ps4) place output files under a sibling
+// The input is a dump folder, whose name holds dots that are not an extension.
+export function deriveX1zPath(input: string): string {
+  return `${input.replace(/[\\/]+$/, "")}.x1z`;
+}
+
+// Extract-to-directory ops (xbox, xenon, x1z, ps4) place output files under a sibling
 // directory rather than deriving a single output file.
 export function deriveExtractDir(input: string): string {
   return `${stemOf(stripArchiveExt(input))}_extracted`;

@@ -1,7 +1,7 @@
 //! Reads, converts, compresses, decompresses, encrypts, decrypts, and
 //! verifies ROMs and disc images for the Nintendo 3DS, GameCube, Wii,
-//! Wii U, and Switch, the Xbox and Xbox 360, plus CD and DVD disc images
-//! and PSP/PS2 ISOs.
+//! Wii U, and Switch, the Xbox, Xbox 360, Xbox One, and Xbox Series X|S,
+//! plus CD and DVD disc images and PSP/PS2 ISOs.
 //!
 //! Each Nintendo platform lives under [`crate::nintendo`]
 //! ([`crate::nintendo::ctr`], [`crate::nintendo::dol`],
@@ -9,8 +9,9 @@
 //! [`crate::nintendo::nx`], [`crate::nintendo::ntr`], plus the
 //! cartridge-era header readers next to them); Microsoft platforms under
 //! [`crate::microsoft`]
-//! ([`crate::microsoft::xbox`], [`crate::microsoft::xenon`]), which share
-//! the [`crate::zar`] ZArchive container with the Wii U.
+//! ([`crate::microsoft::xbox`], [`crate::microsoft::xenon`],
+//! [`crate::microsoft::x1z`]), where the Xbox 360 shares the [`crate::zar`]
+//! ZArchive container with the Wii U.
 //!
 //! The rest, one module each: [`crate::disc::cd`] holds the CD sector and
 //! subchannel primitives, [`crate::disc::chd`] and [`crate::disc::cue`] the

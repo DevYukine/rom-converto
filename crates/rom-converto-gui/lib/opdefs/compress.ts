@@ -6,6 +6,7 @@ import {
 	deriveNszPath,
 	deriveRvzPath,
 	deriveWuaPath,
+	deriveX1zPath,
 	deriveZarPath,
 	hasArchiveExt,
 	withOutputDir,
@@ -18,6 +19,7 @@ import { isXciInput, useNxCompressStore } from "~/stores/nx-compress";
 import { useRvlCompressStore } from "~/stores/rvl-compress";
 import { useWupCompressStore } from "~/stores/wup-compress";
 import { useXenonCompressStore } from "~/stores/xenon-compress";
+import { useX1zCompressStore } from "~/stores/x1z-compress";
 import { nxKeysColor, nxKeysDisplay } from "./nx-keys";
 import { nxPackDef } from "./nx-archive";
 import {
@@ -583,6 +585,52 @@ export const compressOps: OpDef[] = [
 				store.reportFile || null,
 			),
 		chips: () => "",
+	},
+
+	{
+		op: "compress",
+		console: "x1z",
+		opLabel: "x1z compress",
+		storeId: "x1z-compress",
+		useStore: useX1zCompressStore,
+		command: "cmd_run",
+		resultKind: "convert",
+		title: "Compress to X1Z",
+		optionsTitle: "Compression",
+		subtitle:
+			"Packs a decrypted dump folder of one base game or DLC into one .x1z file. Mezcal runs it without unpacking.",
+		dropText:
+			"Drop decrypted dump folders, each of one base game or DLC. Mezcal runs the result without unpacking",
+		acceptedExts: [],
+		browseDirectory: true,
+		fields: [
+			{
+				kind: "slider",
+				key: "level",
+				label: "Zstd level",
+				min: 1,
+				max: 22,
+				hint: "Default is 19. Higher levels shrink the output and take longer.",
+				tooltip: "How hard zstd works to shrink each block.",
+			},
+			deleteSourceField(),
+		],
+		outputRows: outputRows({ template: true }),
+		showVerify: true,
+		verifyLabel: "Verify after conversion",
+		actionNote:
+			"Jobs start automatically. Parameters can't be changed after queuing. Remove it and add it again.",
+		deriveOutput: (input) => deriveX1zPath(input),
+		buildArgs: (store, item, taskId) =>
+			runArgs(
+				"x1z.compress",
+				item.path,
+				outPath(store, deriveX1zPath(item.path)),
+				{ level: store.level, ...commonOptions(store) },
+				false,
+				taskId,
+			),
+		chips: (s) => `level ${s.level}`,
 	},
 
 	// Rendered by BundleView (see pages/[op]/[console].vue), not OpPage: Wii U

@@ -36,6 +36,7 @@ const READ_ONLY_OPS: &[&str] = &[
     "wup.verify",
     "nx2.verify",
     "xenon.verify",
+    "x1z.verify",
     "ps4.verify",
     "dat.verify",
     "dat.scan",
@@ -57,6 +58,7 @@ const FOLDER_OUTPUT_OPS: &[&str] = &[
     "vita.extract",
     "xbox.extract",
     "xenon.extract",
+    "x1z.extract",
     "ps4.extract",
 ];
 
@@ -70,6 +72,7 @@ const FOLDER_INPUT_OPS: &[&str] = &[
     "nx.pack",
     "nx2.pack",
     "nx.decrypt_firmware",
+    "x1z.compress",
 ];
 
 /// Input extension for writing ops that have no `batch_exts`.

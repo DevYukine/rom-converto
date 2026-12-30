@@ -13,7 +13,8 @@ use super::ops_misc::{
     nx_decrypt_firmware, nx_extract, nx_merge, nx_split, patch_apply, trim, untrim,
 };
 use super::ops_ms::{
-    xbox_convert, xbox_extract, xenon_compress, xenon_convert, xenon_extract, xenon_verify,
+    x1z_compress, x1z_extract, x1z_verify, xbox_convert, xbox_extract, xenon_compress,
+    xenon_convert, xenon_extract, xenon_verify,
 };
 use super::ops_nx_pack::{derive_pack_path, derive_unpack_dir, nx_pack, nx_rebuild, nx_unpack};
 use super::ops_sony::{
@@ -132,7 +133,7 @@ pub(crate) struct OpSpec {
     derive_output: Option<fn(&RunOptions, &Path) -> PathBuf>,
     /// Bytes the output needs when the source file's own size is the wrong
     /// estimate: a decoded ISO, a source tree.
-    required_bytes: Option<fn(&RunRequest, &Path) -> u64>,
+    required_bytes: Option<fn(&RunRequest, &Path, &CancelToken) -> u64>,
     run: for<'a> fn(RunRequest, &'a dyn ProgressReporter, CancelToken) -> OpFuture<'a>,
 }
 
@@ -177,7 +178,7 @@ pub(crate) static OPS: &[OpSpec] = &[
         input_exts: None,
         batch_output_dir: None,
         writes_output: true,
-        required_bytes: Some(|_, source| {
+        required_bytes: Some(|_, source, _| {
             crate::cso::info::read_info(source)
                 .map(|info| info.uncompressed_size)
                 .unwrap_or_else(|_| file_len(source))
@@ -239,7 +240,7 @@ pub(crate) static OPS: &[OpSpec] = &[
         input_exts: None,
         batch_output_dir: None,
         writes_output: true,
-        required_bytes: Some(|_, source| {
+        required_bytes: Some(|_, source, _| {
             crate::disc::chd::info::read_info(source)
                 .map(|info| info.logical_bytes)
                 .unwrap_or_else(|_| file_len(source))
@@ -265,7 +266,7 @@ pub(crate) static OPS: &[OpSpec] = &[
         input_exts: None,
         batch_output_dir: None,
         writes_output: true,
-        required_bytes: Some(convert_required_bytes),
+        required_bytes: Some(|req, source, _| convert_required_bytes(req, source)),
         derive_output: Some(|o, p| {
             derive_convert_path(
                 p,
@@ -286,7 +287,7 @@ pub(crate) static OPS: &[OpSpec] = &[
         input_exts: None,
         batch_output_dir: None,
         writes_output: true,
-        required_bytes: Some(|_, source| {
+        required_bytes: Some(|_, source, _| {
             crate::nintendo::disc::input::disc_size_of(source).unwrap_or_else(|_| file_len(source))
         }),
         derive_output: Some(|_, p| derive_convert_path(p, DiscFormat::Iso)),
@@ -334,7 +335,7 @@ pub(crate) static OPS: &[OpSpec] = &[
         input_exts: None,
         batch_output_dir: None,
         writes_output: true,
-        required_bytes: Some(convert_required_bytes),
+        required_bytes: Some(|req, source, _| convert_required_bytes(req, source)),
         derive_output: Some(|o, p| {
             derive_convert_path(
                 p,
@@ -355,7 +356,7 @@ pub(crate) static OPS: &[OpSpec] = &[
         input_exts: None,
         batch_output_dir: None,
         writes_output: true,
-        required_bytes: Some(|_, source| {
+        required_bytes: Some(|_, source, _| {
             crate::nintendo::disc::input::disc_size_of(source).unwrap_or_else(|_| file_len(source))
         }),
         derive_output: Some(|_, p| derive_convert_path(p, DiscFormat::Iso)),
@@ -477,7 +478,7 @@ pub(crate) static OPS: &[OpSpec] = &[
         writes_output: true,
         // A decrypt stages the decrypted ROM (about 1x input) beside the
         // compressed scratch.
-        required_bytes: Some(|req, source| {
+        required_bytes: Some(|req, source, _| {
             if req.options.decrypt == Some(true) {
                 2 * file_len(source)
             } else {
@@ -505,7 +506,7 @@ pub(crate) static OPS: &[OpSpec] = &[
         input_exts: None,
         batch_output_dir: None,
         writes_output: true,
-        required_bytes: Some(|req, source| {
+        required_bytes: Some(|req, source, _| {
             crate::nintendo::ctr::convert::converted_size(source, req.options.trim.unwrap_or(false))
                 .unwrap_or_else(|_| file_len(source))
         }),
@@ -531,7 +532,7 @@ pub(crate) static OPS: &[OpSpec] = &[
         batch_output_dir: None,
         writes_output: true,
         derive_output: None,
-        required_bytes: Some(|req, _| inputs_total_len(req)),
+        required_bytes: Some(|req, _, _| inputs_total_len(req)),
         run: |req, progress, cancel| Box::pin(ctr_bundle(req, progress, cancel)),
     },
     OpSpec {
@@ -585,7 +586,7 @@ pub(crate) static OPS: &[OpSpec] = &[
         input_exts: None,
         batch_output_dir: None,
         writes_output: true,
-        required_bytes: Some(|_, source| {
+        required_bytes: Some(|_, source, _| {
             crate::nintendo::nx::firmware::list_firmware(source, &CancelToken::new())
                 .map(|listing| listing.nca_bytes())
                 .unwrap_or_else(|_| file_len(source))
@@ -676,7 +677,7 @@ pub(crate) static OPS: &[OpSpec] = &[
         input_exts: None,
         batch_output_dir: None,
         writes_output: true,
-        required_bytes: Some(|_, source| {
+        required_bytes: Some(|_, source, _| {
             // A continuation part is converted with its game_part1.wud, so
             // it needs no output space of its own.
             if crate::nintendo::wup::disc::is_split_continuation(source) {
@@ -696,7 +697,7 @@ pub(crate) static OPS: &[OpSpec] = &[
         input_exts: None,
         batch_output_dir: None,
         writes_output: true,
-        required_bytes: Some(|_, source| {
+        required_bytes: Some(|_, source, _| {
             crate::nintendo::wup::disc::logical_disc_size(source)
                 .unwrap_or_else(|_| file_len(source))
         }),
@@ -776,7 +777,7 @@ pub(crate) static OPS: &[OpSpec] = &[
         input_exts: None,
         batch_output_dir: None,
         writes_output: true,
-        required_bytes: Some(|_, source| {
+        required_bytes: Some(|_, source, _| {
             // An archive's ROM is not staged yet.
             if crate::util::is_archive_path(source) {
                 return file_len(source);
@@ -838,7 +839,7 @@ pub(crate) static OPS: &[OpSpec] = &[
         batch_output_dir: None,
         writes_output: true,
         derive_output: Some(derive_pack_path),
-        required_bytes: Some(pack_required_bytes),
+        required_bytes: Some(|req, source, _| pack_required_bytes(req, source)),
         run: |req, progress, cancel| {
             Box::pin(nx_pack(
                 req,
@@ -878,7 +879,7 @@ pub(crate) static OPS: &[OpSpec] = &[
         batch_output_dir: None,
         writes_output: true,
         derive_output: Some(derive_pack_path),
-        required_bytes: Some(pack_required_bytes),
+        required_bytes: Some(|req, source, _| pack_required_bytes(req, source)),
         run: |req, progress, cancel| {
             Box::pin(nx_pack(
                 req,
@@ -929,7 +930,7 @@ pub(crate) static OPS: &[OpSpec] = &[
         batch_output_dir: None,
         writes_output: true,
         derive_output: Some(|_, basis| crate::sony::ps4::derive_zar_path(basis)),
-        required_bytes: Some(|_, source| input_size(source)),
+        required_bytes: Some(|_, source, _| input_size(source)),
         run: |req, progress, cancel| Box::pin(ps4_to_zar(req, progress, cancel)),
     },
     OpSpec {
@@ -1006,7 +1007,7 @@ pub(crate) static OPS: &[OpSpec] = &[
         batch_output_dir: None,
         writes_output: true,
         derive_output: None,
-        required_bytes: Some(|_, source| {
+        required_bytes: Some(|_, source, _| {
             if !source.is_dir() {
                 return file_len(source);
             }
@@ -1033,7 +1034,7 @@ pub(crate) static OPS: &[OpSpec] = &[
         batch_output_dir: None,
         writes_output: true,
         derive_output: None,
-        required_bytes: Some(|_, source| {
+        required_bytes: Some(|_, source, _| {
             if !source.is_dir() {
                 return file_len(source);
             }
@@ -1073,6 +1074,42 @@ pub(crate) static OPS: &[OpSpec] = &[
         derive_output: None,
         required_bytes: None,
         run: |req, progress, cancel| Box::pin(xenon_verify(req, progress, cancel)),
+    },
+    OpSpec {
+        name: "x1z.compress",
+        aliases: &[],
+        batch_exts: None,
+        input_exts: None,
+        batch_output_dir: None,
+        writes_output: true,
+        derive_output: None,
+        required_bytes: Some(|_, source, cancel| {
+            crate::microsoft::x1z::total_input_bytes(source, cancel)
+                .unwrap_or_else(|_| file_len(source))
+        }),
+        run: |req, progress, cancel| Box::pin(x1z_compress(req, progress, cancel)),
+    },
+    OpSpec {
+        name: "x1z.extract",
+        aliases: &[],
+        batch_exts: None,
+        input_exts: Some(&["x1z"]),
+        batch_output_dir: None,
+        writes_output: true,
+        derive_output: None,
+        required_bytes: None,
+        run: |req, progress, cancel| Box::pin(x1z_extract(req, progress, cancel)),
+    },
+    OpSpec {
+        name: "x1z.verify",
+        aliases: &[],
+        batch_exts: None,
+        input_exts: Some(&["x1z"]),
+        batch_output_dir: None,
+        writes_output: false,
+        derive_output: None,
+        required_bytes: None,
+        run: |req, progress, cancel| Box::pin(x1z_verify(req, progress, cancel)),
     },
     OpSpec {
         name: "patch.apply",
@@ -1544,7 +1581,7 @@ pub(crate) async fn run_batch_request(
     {
         let mut required = 0;
         for entry in files.iter().filter(|entry| entry.unreadable.is_none()) {
-            required += required_bytes(op, &req, &entry.path).await;
+            required += required_bytes(op, &req, &entry.path, &cancel).await;
         }
         preflight_space(req.options.output_dir.as_deref().unwrap_or(&root), required)?;
     }
@@ -3374,7 +3411,7 @@ where
         (None, Platform::Ctr) => (false, None),
         (None, Platform::Wup | Platform::Rvl) => {
             let (_, failures, kept) =
-                super::release::release_folder(input, operation, &[resolved], false).await;
+                super::release::release_folder(input, operation, &[resolved], false, cancel).await;
             for note in &kept {
                 progress.warn(note);
             }
@@ -4215,7 +4252,7 @@ where
     }
     let source = staged_path(&resolved, input).to_path_buf();
     if !req.options.skip_space_check.unwrap_or(false) {
-        let required = required_bytes(op, req, &source).await;
+        let required = required_bytes(op, req, &source, &cancel).await;
         preflight_space(output.parent().unwrap_or(&output), required)?;
     }
     let output_size = if operation == "chd.extract" {
@@ -4338,11 +4375,11 @@ pub(crate) fn staged_path<'a>(resolved: &'a Option<ResolvedInput>, input: &'a Pa
 /// Bytes a conversion of `source` needs at the output: the operation's own
 /// estimate when it has one, the referenced tracks for a cue or gdi sheet,
 /// else the file.
-async fn required_bytes(op: &OpSpec, req: &RunRequest, source: &Path) -> u64 {
+async fn required_bytes(op: &OpSpec, req: &RunRequest, source: &Path, cancel: &CancelToken) -> u64 {
     if let Some(estimate) = op.required_bytes {
-        let req = req.clone();
+        let (req, cancel) = (req.clone(), cancel.clone());
         let path = source.to_path_buf();
-        return tokio::task::spawn_blocking(move || estimate(&req, &path))
+        return tokio::task::spawn_blocking(move || estimate(&req, &path, &cancel))
             .await
             .unwrap_or_else(|_| file_len(source));
     }
@@ -4487,6 +4524,13 @@ async fn run_comparison_verify(
                 // The blocking task never produced a verdict:
                 // infrastructure, not data, like the Chd/Cso worker pools.
                 Err(e) => could_not(e.to_string()),
+            }
+        }
+        OutputVerify::X1z => {
+            match crate::microsoft::x1z::verify(output, progress, cancel.clone()).await {
+                Ok(_) => report(true, true),
+                Err(e) if unverifiable(&e) => could_not(e.to_string()),
+                Err(_) => report(false, false),
             }
         }
         OutputVerify::Zip { .. }
@@ -5292,7 +5336,14 @@ pub(crate) fn output_or(
     if let Some(template) = template {
         let input = req.input.as_deref().unwrap_or(input);
         let ext = derived.extension().and_then(|s| s.to_str()).unwrap_or("");
-        let tokens = template_tokens(req, input, source, ext);
+        let mut tokens = template_tokens(req, input, source, ext);
+        // The names of dump folders hold dots, so the last part is no
+        // extension.
+        if req.operation == "x1z.compress"
+            && let Some(name) = derived.file_stem().and_then(|name| name.to_str())
+        {
+            tokens.basename = name.to_string();
+        }
         let path = template_base(req, input).join(crate::util::apply_template(template, &tokens)?);
         check_templated_output(req, input, &path)?;
         return Ok(path);
@@ -5917,7 +5968,7 @@ mod tests {
             ctx: crate::runner::models::RunContext::default(),
             dry_run: false,
         };
-        let bytes = required_bytes(op, &req, &gdi).await;
+        let bytes = required_bytes(op, &req, &gdi, &CancelToken::new()).await;
         assert_eq!(bytes, (300 * 2352 + 200 * 2352 + 100 * 2048) as u64);
     }
 
@@ -6092,6 +6143,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn x1z_compress_required_bytes_stops_counting_on_cancel() {
+        let dir = tempfile::tempdir().unwrap();
+        let manifest = r#"<Package><Identity Name="ContosoRacer" Publisher="CN=Publisher"
+            Version="1.0.0.0" ProcessorArchitecture="x64"/></Package>"#;
+        std::fs::write(dir.path().join("AppxManifest.xml"), manifest).unwrap();
+        std::fs::write(dir.path().join("level.bin"), vec![1u8; 1 << 20]).unwrap();
+        let op = find_op("x1z.compress").expect("x1z.compress op");
+        let req: RunRequest = serde_json::from_value(json!({
+            "operation": "x1z.compress",
+            "input": dir.path(),
+        }))
+        .unwrap();
+
+        let cancel = CancelToken::new();
+        assert_eq!(
+            required_bytes(op, &req, dir.path(), &cancel).await,
+            (1 << 20) + manifest.len() as u64
+        );
+        cancel.cancel();
+        assert_eq!(
+            required_bytes(op, &req, dir.path(), &cancel).await,
+            file_len(dir.path())
+        );
+    }
+
+    #[tokio::test]
     async fn ctr_compress_required_bytes_doubles_only_with_decrypt() {
         let dir = tempfile::tempdir().unwrap();
         let input = dir.path().join("game.cia");
@@ -6103,11 +6180,20 @@ mod tests {
         }))
         .unwrap();
 
-        assert_eq!(required_bytes(op, &req, &input).await, file_len(&input));
+        assert_eq!(
+            required_bytes(op, &req, &input, &CancelToken::new()).await,
+            file_len(&input)
+        );
         req.options.decrypt = Some(false);
-        assert_eq!(required_bytes(op, &req, &input).await, file_len(&input));
+        assert_eq!(
+            required_bytes(op, &req, &input, &CancelToken::new()).await,
+            file_len(&input)
+        );
         req.options.decrypt = Some(true);
-        assert_eq!(required_bytes(op, &req, &input).await, 2 * file_len(&input));
+        assert_eq!(
+            required_bytes(op, &req, &input, &CancelToken::new()).await,
+            2 * file_len(&input)
+        );
     }
 
     /// A flipped hunk byte is a verified integrity failure: the CHD's payload
@@ -8069,9 +8155,15 @@ mod tests {
 
         for (rom, required) in [(&trimmed, 8192), (&full, 0), (&incomplete, 0)] {
             std::fs::write(&input, rom).unwrap();
-            assert_eq!(required_bytes(op, &req, &input).await, required);
+            assert_eq!(
+                required_bytes(op, &req, &input, &CancelToken::new()).await,
+                required
+            );
         }
-        assert_eq!(required_bytes(op, &req, &archive).await, file_len(&archive));
+        assert_eq!(
+            required_bytes(op, &req, &archive, &CancelToken::new()).await,
+            file_len(&archive)
+        );
     }
 
     #[tokio::test]
@@ -8088,18 +8180,30 @@ mod tests {
         }))
         .unwrap();
         let op = find_op("dol.convert").unwrap();
-        assert_eq!(required_bytes(op, &req, &input).await, 0);
+        assert_eq!(
+            required_bytes(op, &req, &input, &CancelToken::new()).await,
+            0
+        );
         req.options.block_size = Some(crate::nintendo::disc::gcz::DEFAULT_BLOCK_SIZE);
-        assert_eq!(required_bytes(op, &req, &input).await, file_len(&input));
+        assert_eq!(
+            required_bytes(op, &req, &input, &CancelToken::new()).await,
+            file_len(&input)
+        );
         req.options.block_size = None;
         req.output = Some(dir.path().join("copy.iso"));
-        assert_eq!(required_bytes(op, &req, &input).await, file_len(&input));
+        assert_eq!(
+            required_bytes(op, &req, &input, &CancelToken::new()).await,
+            file_len(&input)
+        );
         // A member of a real archive is never skipped, so it needs space.
         req.output = None;
         let archive = dir.path().join("archive.zip");
         write_zip(&archive, &[("game.iso", &std::fs::read(&input).unwrap())]);
         req.input = Some(archive);
-        assert_eq!(required_bytes(op, &req, &input).await, file_len(&input));
+        assert_eq!(
+            required_bytes(op, &req, &input, &CancelToken::new()).await,
+            file_len(&input)
+        );
     }
 
     #[tokio::test]

@@ -25,7 +25,7 @@ pub(crate) const ALL_IMAGE_EXTS: &[&str] = &[
     "iso", "gcm", "wbfs", "rvz", "gcz", "wia", "nkit", "chd", "cso", "zso", "dax", "cue", "gdi",
     "cia", "3ds", "cci", "cxi", "3dsx", "zcia", "zcci", "zcxi", "z3dsx", "bcia", "bcci", "bcxi",
     "nsp", "xci", "nca", "nsz", "xcz", "ncz", "dnsp", "dxci", "nup", "nx", "wud", "wux", "xiso",
-    "zar",
+    "zar", "x1z",
 ];
 
 pub(crate) fn hash_single(
@@ -530,6 +530,7 @@ fn icon_file_name(info: &InfoResult) -> Option<(String, &'static str)> {
         InfoResult::Xenon(i) => xbox_icon_name(i.xbe.as_ref(), i.xex.as_ref()),
         InfoResult::XboxFolder(i) => xbox_icon_name(i.xbe.as_ref(), i.xex.as_ref()),
         InfoResult::God(i) => (format!("{:08X}", i.title_id), "god-icon"),
+        InfoResult::X1z(i) => (i.title_id.clone().unwrap_or_default(), "x1z-icon"),
         InfoResult::Psp(i) => (i.title_id.clone().unwrap_or_default(), "psp-icon"),
         InfoResult::Ps3(i) => (i.title_id.clone().unwrap_or_default(), "ps3-icon"),
         InfoResult::Ntr(i) => (i.game_code.clone(), "ntr-icon"),
@@ -680,6 +681,29 @@ pub(crate) fn save_pbp_icon(info: &rom_converto_lib::info::PbpInfo, dir: &Path) 
         "pbp-icon",
         dir,
     )
+}
+
+#[cfg(test)]
+mod info_batch_tests {
+    use super::*;
+
+    #[test]
+    fn a_library_of_dump_folders_lists_every_dump_and_other_game() {
+        let library = tempfile::tempdir().unwrap();
+        let mount = library.path().join("A.Game_1.0.0.0_x64__abc").join("Mount");
+        let flat = library.path().join("B.Game_1.0.0.0_x64__abc");
+        for root in [&mount, &flat] {
+            std::fs::create_dir_all(root.join("Data")).unwrap();
+            std::fs::write(root.join("AppxManifest.xml"), b"x").unwrap();
+            std::fs::write(root.join("Data").join("intro.avi"), b"x").unwrap();
+        }
+        let packed = library.path().join("C.Game.x1z");
+        std::fs::write(&packed, b"x").unwrap();
+
+        let found = collect_info_batch_files(library.path(), &CancelToken::new()).unwrap();
+
+        assert_eq!(found, [mount, flat, packed]);
+    }
 }
 
 #[cfg(test)]

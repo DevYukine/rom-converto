@@ -28,6 +28,7 @@ pub use crate::disc::chd::info::ChdInfo;
 pub use crate::disc::info::DiscImageInfo;
 pub use crate::disc::laserdisc::info::LdAviInfo;
 pub use crate::microsoft::folder::XboxFolderInfo;
+pub use crate::microsoft::x1z::{X1zContainerInfo, X1zContent, X1zInfo};
 pub use crate::microsoft::xbox::XisoInfo;
 pub use crate::microsoft::xenon::{GodInfo, ZarInfo};
 pub use crate::nintendo::ctr::info::CtrInfo;
@@ -74,6 +75,7 @@ pub enum InfoResult {
     Xenon(ZarInfo),
     XboxFolder(XboxFolderInfo),
     God(GodInfo),
+    X1z(X1zInfo),
     Ps3(Ps3Info),
     Psx(PsxInfo),
     Psp(PspInfo),
@@ -195,10 +197,10 @@ pub enum LanguageCode {
 pub const SUPPORTED_INFO_EXTENSIONS: &[&str] = &[
     "chd", "cso", "zso", "dax", "cia", "3ds", "cci", "cxi", "ncch", "zcia", "zcci", "zcxi", "bcia",
     "bcci", "bcxi", "z3dsx", "3dsx", "nsp", "nsz", "xci", "xcz", "dnsp", "dxci", "nup", "nx",
-    "wud", "wux", "wua", "gcm", "wbfs", "gcz", "wia", "xiso", "zar", "cue", "iso", "rvz", "nds",
-    "dsi", "pbp", "vpk", "pkg", "nes", "sfc", "smc", "z64", "n64", "v64", "gb", "gbc", "gba", "md",
-    "gen", "smd", "32x", "sms", "gg", "vb", "ws", "wsc", "ngp", "ngc", "lnx", "a78", "fds", "gdi",
-    "avi", "wad", "lyx",
+    "wud", "wux", "wua", "gcm", "wbfs", "gcz", "wia", "xiso", "zar", "x1z", "cue", "iso", "rvz",
+    "nds", "dsi", "pbp", "vpk", "pkg", "nes", "sfc", "smc", "z64", "n64", "v64", "gb", "gbc",
+    "gba", "md", "gen", "smd", "32x", "sms", "gg", "vb", "ws", "wsc", "ngp", "ngc", "lnx", "a78",
+    "fds", "gdi", "avi", "wad", "lyx",
 ];
 
 /// Options for [`read_info`]: an optional keys file and parent image
@@ -461,6 +463,7 @@ fn read_info_cancellable(
         DetectedConsole::God => Ok(InfoResult::God(crate::microsoft::xenon::read_god_info(
             path,
         )?)),
+        DetectedConsole::X1z => Ok(InfoResult::X1z(crate::microsoft::x1z::read_info(path)?)),
         DetectedConsole::Ps3 => {
             let key = crate::sony::ps3::Ps3KeySource::new(basis, path, opts.key.clone());
             Ok(InfoResult::Ps3(
@@ -523,6 +526,7 @@ pub enum DetectedConsole {
     Xenon,
     XboxFolder,
     God,
+    X1z,
     Ps3,
     Psx,
     Psp,
@@ -560,6 +564,7 @@ pub fn console_label(kind: DetectedConsole) -> Option<&'static str> {
         | DetectedConsole::NxRaw => Some("Switch"),
         DetectedConsole::Xbox => Some("Xbox"),
         DetectedConsole::Xenon | DetectedConsole::God => Some("Xbox 360"),
+        DetectedConsole::X1z => Some("Xbox One / Series X|S"),
         DetectedConsole::Ps3 => Some("PS3"),
         DetectedConsole::Psp | DetectedConsole::Pbp => Some("PSP"),
         DetectedConsole::LaserDisc => Some("LaserDisc"),
@@ -613,6 +618,7 @@ pub fn detect_console(path: &Path) -> Result<DetectedConsole> {
         Some("xiso") => return Ok(DetectedConsole::Xbox),
         Some("zar") if crate::sony::ps4::is_title_zar(path) => return Ok(DetectedConsole::Ps4Pkg),
         Some("zar") => return Ok(DetectedConsole::Xenon),
+        Some("x1z") => return Ok(DetectedConsole::X1z),
         Some("cue") => return Ok(sniff_cue(path)),
         Some("avi") => return Ok(DetectedConsole::LaserDisc),
         Some("nds") | Some("dsi") => return Ok(DetectedConsole::Ntr),
@@ -702,6 +708,9 @@ fn detect_listed_dir(path: &Path, listing: &FolderListing) -> Option<DetectedCon
     if crate::nintendo::nx::pack::is_raw_dump(path) {
         return Some(DetectedConsole::NxRaw);
     }
+    if crate::microsoft::x1z::has_manifest(path) {
+        return Some(DetectedConsole::X1z);
+    }
     if listing.has_file("default.xbe") || listing.has_file("default.xex") {
         return Some(DetectedConsole::XboxFolder);
     }
@@ -746,6 +755,10 @@ fn detect_unclaimed_dir(path: &Path, listing: &FolderListing) -> Result<Detected
     if holds_god_title {
         return Ok(DetectedConsole::God);
     }
+    // Dump tools put the package in a subfolder such as `Mount`.
+    if crate::microsoft::x1z::subfolder_has_manifest(path) {
+        return Ok(DetectedConsole::X1z);
+    }
     // A folder of game folders, as `psx to-pbp` writes, reads its first game.
     if listing
         .dirs
@@ -757,8 +770,9 @@ fn detect_unclaimed_dir(path: &Path, listing: &FolderListing) -> Result<Detected
     Err(anyhow!(
         "{} is not a folder layout info reads. It reads Wii U loadiine folders, Wii U, 3DS \
          and Wii NUS or CDN folders, Switch RAW dumps and firmware folders, extracted Xbox \
-         and Xbox 360 games, Games on Demand trees, psx to-pbp and PSP extract folders, Vita \
-         extract folders, and PS4 title folders",
+         and Xbox 360 games, Games on Demand trees, Xbox One and Xbox Series X|S dump \
+         folders, psx to-pbp and PSP extract folders, Vita extract folders, and PS4 title \
+         folders",
         path.display()
     ))
 }
@@ -1134,6 +1148,8 @@ mod tests {
         assert_eq!(r, DetectedConsole::Xbox);
         let r = detect_console(Path::new("/tmp/game.zar")).unwrap();
         assert_eq!(r, DetectedConsole::Xenon);
+        let r = detect_console(Path::new("/tmp/game.X1Z")).unwrap();
+        assert_eq!(r, DetectedConsole::X1z);
     }
 
     /// Builds a full 0x800-byte XDVDFS volume descriptor sector.
@@ -1894,6 +1910,34 @@ mod tests {
         assert_eq!(detect_console(out.path()).unwrap(), DetectedConsole::God);
     }
 
+    #[test]
+    fn detect_claims_a_dump_folder_by_the_manifest_at_its_root() {
+        for name in ["AppxManifest.xml", "MicrosoftGame.Config"] {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(dir.path().join(name), b"x").unwrap();
+            assert_eq!(detect_dir(dir.path()), Some(DetectedConsole::X1z), "{name}");
+            // A back-compat dump keeps the executable of the old console.
+            std::fs::write(dir.path().join("default.xex"), b"x").unwrap();
+            assert_eq!(detect_dir(dir.path()), Some(DetectedConsole::X1z), "{name}");
+        }
+    }
+
+    #[test]
+    fn detect_claims_a_dump_in_a_subfolder_only_for_a_read_of_that_folder() {
+        let library = tempfile::tempdir().unwrap();
+        for game in ["A.Game_1.0.0.0_x64__abc", "B.Game_1.0.0.0_x64__abc"] {
+            let mount = library.path().join(game).join("Mount");
+            std::fs::create_dir_all(&mount).unwrap();
+            std::fs::write(mount.join("AppxManifest.xml"), b"x").unwrap();
+            let dump = library.path().join(game);
+            assert_eq!(detect_dir(&dump), None);
+            assert_eq!(detect_console(&dump).unwrap(), DetectedConsole::X1z);
+            assert_eq!(detect_dir(&mount), Some(DetectedConsole::X1z));
+        }
+        assert_eq!(detect_dir(library.path()), None);
+        assert!(detect_console(library.path()).is_err());
+    }
+
     #[cfg(unix)]
     #[test]
     fn an_unlistable_folder_names_itself_in_the_error() {
@@ -2009,6 +2053,37 @@ mod tests {
                 assert!(z.xex.is_none());
             }
             _ => panic!("expected Xenon variant"),
+        }
+    }
+
+    #[test]
+    fn info_result_x1z_round_trips_via_json() {
+        let r = InfoResult::X1z(X1zInfo {
+            content: X1zContent::Dlc,
+            platform: "Xbox One".to_string(),
+            display_name: Some("Track Pack".to_string()),
+            identity_name: None,
+            publisher: None,
+            version: "1.0.0.0".to_string(),
+            package_full_name: None,
+            title_id: None,
+            scid: None,
+            executable: None,
+            file_count: Some(2),
+            total_file_bytes: Some(100),
+            icon: None,
+            container: None,
+        });
+        let s = serde_json::to_string(&r).unwrap();
+        assert!(s.contains("\"kind\":\"x1z\""));
+
+        let back: InfoResult = serde_json::from_str(&s).unwrap();
+        match back {
+            InfoResult::X1z(x) => {
+                assert_eq!(x.content, X1zContent::Dlc);
+                assert_eq!(x.file_count, Some(2));
+            }
+            _ => panic!("expected X1z variant"),
         }
     }
 

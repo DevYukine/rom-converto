@@ -24,6 +24,7 @@ import { rvl } from "./rvl";
 import { vpk } from "./vpk";
 import { wad } from "./wad";
 import { wup } from "./wup";
+import { x1z } from "./x1z";
 import { xbox } from "./xbox";
 import { xboxFolder } from "./xbox-folder";
 import { xenon } from "./xenon";
@@ -46,6 +47,7 @@ export const kindModules: { [K in InfoKind]: KindModule<K> } = {
 	nx_raw: nxRaw,
 	xbox,
 	xenon,
+	x1z,
 	xbox_folder: xboxFolder,
 	god,
 	ps3,

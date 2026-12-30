@@ -686,6 +686,7 @@ static CONSOLES: &[(&str, [Option<&str>; 15])] = &[
             None,
         ],
     ),
+    ("Xbox One / Series X|S", [None; 15]),
     (
         "WonderSwan",
         [
@@ -1013,6 +1014,7 @@ mod tests {
             DetectedConsole::Nxar,
             DetectedConsole::Xbox,
             DetectedConsole::Xenon,
+            DetectedConsole::X1z,
             DetectedConsole::Ps3,
             DetectedConsole::Psp,
             DetectedConsole::LaserDisc,
