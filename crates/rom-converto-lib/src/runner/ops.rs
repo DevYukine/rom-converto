@@ -929,12 +929,7 @@ pub(crate) static OPS: &[OpSpec] = &[
         batch_output_dir: None,
         writes_output: true,
         derive_output: Some(|_, basis| crate::sony::ps4::derive_zar_path(basis)),
-        required_bytes: Some(|_, source| {
-            if !source.is_dir() {
-                return file_len(source);
-            }
-            crate::zar::dir_bytes(source).unwrap_or_else(|_| file_len(source))
-        }),
+        required_bytes: Some(|_, source| input_size(source)),
         run: |req, progress, cancel| Box::pin(ps4_to_zar(req, progress, cancel)),
     },
     OpSpec {
@@ -4169,6 +4164,14 @@ where
         desired
     };
     refuse_overwriting_input(conflict_policy(req)?, input, &desired)?;
+    // The archive would hold its own unfinished copy.
+    if operation == "ps4.to_zar" && real_layout(&desired).starts_with(real_layout(input)) {
+        return Err(invalid_arg(format!(
+            "{} is inside the game folder {}; write the output outside it",
+            desired.display(),
+            input.display()
+        )));
+    }
     let mut plan = prepare_output(
         progress,
         req,

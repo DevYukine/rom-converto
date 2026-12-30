@@ -7,7 +7,6 @@ use super::ops::{
     planned, preflight_space, required_input, required_output_dir, skipped, skipped_already_done,
     stage_input, staged_path, staged_template_dir, zar_verified,
 };
-use super::organize::real_layout;
 use crate::util::ConflictPolicy;
 use std::path::{Path, PathBuf};
 use std::sync::PoisonError;
@@ -92,14 +91,6 @@ pub(crate) async fn ps4_to_zar(
         },
         cancel,
         |input, output, cancel| async move {
-            // The archive would hold its own unfinished copy.
-            if real_layout(&output).starts_with(real_layout(&input)) {
-                return Err(invalid_arg(format!(
-                    "{} is inside the game folder {}; write the output outside it",
-                    output.display(),
-                    input.display()
-                )));
-            }
             crate::sony::ps4::to_zar(&input, &output, progress, cancel)
                 .await
                 .map_err(anyhow::Error::from)
@@ -396,9 +387,12 @@ mod tests {
         let pbp = dir.path().join("EBOOT.PBP");
         let pkg = dir.path().join("game.pkg");
         let cue = dir.path().join("game.cue");
-        for path in [&iso, &pbp, &pkg, &cue] {
+        let zar = dir.path().join("packed.zar");
+        for path in [&iso, &pbp, &pkg, &cue, &zar] {
             std::fs::write(path, b"x").unwrap();
         }
+        let folder = dir.path().join("Game v1.02");
+        crate::sony::ps4::tests::write_title_folder(&folder, "gd");
         let out_dir = dir.path().join("out");
         let cases = [
             (
@@ -408,6 +402,13 @@ mod tests {
                 dir.path().join("game.decrypted.iso"),
             ),
             ("ps4.to_zar", &pkg, None, dir.path().join("game.zar")),
+            (
+                "ps4.to_zar",
+                &folder,
+                None,
+                dir.path().join("Game v1.02.zar"),
+            ),
+            ("ps4.extract", &zar, Some(&out_dir), out_dir.clone()),
             ("psp.to_iso", &pbp, None, dir.path().join("EBOOT.iso")),
             ("psp.extract", &pbp, Some(&out_dir), out_dir.clone()),
             ("psx.to_pbp", &cue, None, dir.path().join("game_psp")),
@@ -481,22 +482,25 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let game = dir.path().join("Game v1.02");
         crate::sony::ps4::tests::write_title_folder(&game, "gd");
-        let inside = game.join("data/game.zar");
-        let run = async |output: Option<&std::path::Path>| {
+        let inside = game.join("zar/game.zar");
+        let run = async |output: Option<&std::path::Path>, dry_run: bool| {
             let req = json!({
                 "operation": "ps4.to_zar",
                 "input": game,
                 "output": output,
+                "dry_run": dry_run,
                 "options": { "skip_space_check": true }
             });
             run_json(&req.to_string(), CancelToken::new()).await
         };
 
-        let res = run(Some(&inside)).await;
-        assert!(!res.ok && res.message.contains("inside the game folder"));
-        assert!(!inside.exists());
+        for dry_run in [true, false] {
+            let res = run(Some(&inside), dry_run).await;
+            assert!(!res.ok && res.message.contains("inside the game folder"));
+            assert!(!inside.parent().unwrap().exists());
+        }
 
-        let res = run(None).await;
+        let res = run(None, false).await;
         assert!(res.ok, "{res:?}");
         assert!(dir.path().join("Game v1.02.zar").is_file());
         assert!(game.join("eboot.bin").is_file());

@@ -500,6 +500,17 @@ async fn an_archive_verifies_reads_like_its_folder_and_extracts_back() {
     }
 }
 
+#[test]
+fn an_archive_of_the_current_folder_goes_beside_it() {
+    let work = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(work.path().join("Game v1.02/data")).unwrap();
+    let root = work.path().canonicalize().unwrap();
+    assert_eq!(
+        derive_zar_path(&work.path().join("Game v1.02/data/..")),
+        root.join("Game v1.02.zar")
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn rejects_a_folder_that_is_not_a_ps4_title() {
     let work = tempfile::tempdir().unwrap();
