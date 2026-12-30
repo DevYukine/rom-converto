@@ -387,7 +387,7 @@ rom-converto ps4 verify <INPUT>
 - `license.dat` is kept, since shadPS4 reads an add-on's entitlement key from it. `license.info` is left out when it is encrypted with a key no tool has, as it usually is. Any other entry with no name, or encrypted with a key no tool has, is left out with a warning.
 - An add-on that only unlocks content holds no files of its own. Its archive has `sce_sys` alone.
 - `extract` writes every file and folder of a `.zar` into `OUTPUT_DIR`, empty folders included. The archive cannot be turned back into a `.pkg`.
-- `verify` checks every block of a `.zar` against its hashes.
+- `verify` checks a `.zar` against its stored SHA-256 and decodes every block.
 - `info` reads a `.pkg`, a title folder, or a `.zar` of one. The last two have no package header, so the text leaves its rows out, and they are 0 or empty in JSON.
 - `info` without `ps4` reads a folder as PS4 when its title ID starts with `CUSA` or `PLAS`. For a homebrew folder with another title ID, run `ps4 info`.
 

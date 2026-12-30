@@ -155,9 +155,13 @@ impl<'a> ExtractCursor<'a> {
         Ok(written)
     }
 
-    fn finish(mut self) -> ZarResult<()> {
-        if let Some(mut w) = self.writer.take() {
-            w.flush()?;
+    /// Checks that the blocks filled every file.
+    fn finish(self) -> ZarResult<()> {
+        if self.writer.is_some() {
+            return Err(ZarError::CorruptStructure(format!(
+                "the data ends {} bytes before the end of a file",
+                self.remaining
+            )));
         }
         Ok(())
     }
@@ -430,6 +434,29 @@ mod tests {
         extract_blocking(&zar_path, &out_dir, &AtomicU64::new(0), &CancelToken::new()).unwrap();
         assert_eq!(std::fs::read(out_dir.join("d1/a.bin")).unwrap(), b"one");
         assert_eq!(std::fs::read(out_dir.join("d1/b.bin")).unwrap(), b"two");
+    }
+
+    #[test]
+    fn extract_errors_when_the_data_ends_before_the_last_file() {
+        let mut buf = Vec::new();
+        let mut writer = ZarWriter::new(&mut buf, 1).unwrap();
+        writer.start_file("a.bin").unwrap();
+        writer.append_data(b"data").unwrap();
+        writer.finish().unwrap();
+        let size_pos = {
+            let reader = ZarReader::open(std::io::Cursor::new(&buf)).unwrap();
+            let node = reader.lookup("a.bin").unwrap() as usize;
+            reader.footer().file_tree.offset as usize + node * 16 + 8
+        };
+        let claimed = COMPRESSED_BLOCK_SIZE as u32 + 1;
+        buf[size_pos..size_pos + 4].copy_from_slice(&claimed.to_be_bytes());
+
+        let work = tempfile::tempdir().unwrap();
+        let zar_path = work.path().join("archive.zar");
+        std::fs::write(&zar_path, &buf).unwrap();
+        let out = work.path().join("out");
+        let result = extract_blocking(&zar_path, &out, &AtomicU64::new(0), &CancelToken::new());
+        assert!(matches!(result, Err(ZarError::CorruptStructure(_))));
     }
 
     #[test]

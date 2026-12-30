@@ -79,8 +79,8 @@ pub async fn extract_zar(
     await_with_progress_cancel(progress, &bytes_done, handle, &cancel).await
 }
 
-/// Check every block of the ZArchive at `input` against its hashes, with
-/// `label` as the progress message.
+/// Check the ZArchive at `input` against its stored SHA-256 and decode every
+/// block, with `label` as the progress message.
 ///
 /// # Errors
 /// Fails when the archive cannot be read or a block does not decode. A

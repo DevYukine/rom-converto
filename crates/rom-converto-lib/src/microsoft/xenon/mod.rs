@@ -81,7 +81,8 @@ pub async fn extract_zar(
     Ok(())
 }
 
-/// Check every block of the ZArchive at `input` against its hashes.
+/// Check the ZArchive at `input` against its stored SHA-256 and decode every
+/// block.
 pub async fn verify_zar(
     input: &Path,
     progress: &dyn ProgressReporter,

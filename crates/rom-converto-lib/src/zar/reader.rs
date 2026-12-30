@@ -16,6 +16,14 @@ use crate::util::extent_end;
 use sha2::{Digest, Sha256};
 use std::io::{Read, Seek, SeekFrom, Write};
 
+/// Largest offset record, name or file tree section read into memory. A
+/// title with a million files stays well below it.
+const MAX_SECTION_BYTES: u64 = 256 << 20;
+
+/// Most path bytes [`ZarReader::entries`] builds. A few nested directories
+/// that share a long name would otherwise expand without a bound.
+const MAX_LISTING_BYTES: usize = 256 << 20;
+
 /// One node of the file tree paired with its full path from the root.
 #[derive(Debug, Clone)]
 pub struct ZarEntry {
@@ -73,7 +81,7 @@ impl<R: Read + Seek> ZarReader<R> {
             }
         }
 
-        let record_bytes = read_section(&mut inner, footer.offset_records)?;
+        let record_bytes = read_section(&mut inner, "offset records", footer.offset_records)?;
         if !record_bytes.len().is_multiple_of(OFFSET_RECORD_SIZE) {
             return Err(ZarError::BadSectionLength {
                 name: "offset records",
@@ -93,9 +101,9 @@ impl<R: Read + Seek> ZarReader<R> {
             });
         }
 
-        let names = read_section(&mut inner, footer.names)?;
+        let names = read_section(&mut inner, "names", footer.names)?;
 
-        let tree_bytes = read_section(&mut inner, footer.file_tree)?;
+        let tree_bytes = read_section(&mut inner, "file tree", footer.file_tree)?;
         if tree_bytes.is_empty() || !tree_bytes.len().is_multiple_of(FILE_DIRECTORY_ENTRY_SIZE) {
             return Err(ZarError::BadSectionLength {
                 name: "file tree",
@@ -161,6 +169,11 @@ impl<R: Read + Seek> ZarReader<R> {
 
     /// Every entry below the root, breadth-first, with full paths.
     pub fn entries(&self) -> ZarResult<Vec<ZarEntry>> {
+        self.entries_within(MAX_LISTING_BYTES)
+    }
+
+    fn entries_within(&self, max_path_bytes: usize) -> ZarResult<Vec<ZarEntry>> {
+        let mut path_bytes = 0;
         let mut out = Vec::new();
         let mut queue: Vec<(u32, String)> = vec![(self.root(), String::new())];
         let mut cursor = 0usize;
@@ -191,6 +204,12 @@ impl<R: Read + Seek> ZarReader<R> {
                 } else {
                     format!("{prefix}/{name}")
                 };
+                path_bytes += path.len();
+                if path_bytes > max_path_bytes {
+                    return Err(ZarError::CorruptStructure(
+                        "the file tree expands to too many paths".into(),
+                    ));
+                }
                 out.push(ZarEntry {
                     path: path.clone(),
                     index: child,
@@ -401,7 +420,17 @@ fn count_blocks(records: &[CompressionOffsetRecord], section_size: u64) -> u64 {
     count
 }
 
-fn read_section<R: Read + Seek>(inner: &mut R, section: Section) -> ZarResult<Vec<u8>> {
+fn read_section<R: Read + Seek>(
+    inner: &mut R,
+    name: &'static str,
+    section: Section,
+) -> ZarResult<Vec<u8>> {
+    if section.size > MAX_SECTION_BYTES {
+        return Err(ZarError::BadSectionLength {
+            name,
+            len: section.size,
+        });
+    }
     inner.seek(SeekFrom::Start(section.offset))?;
     let mut buf = vec![0u8; section.size as usize];
     inner.read_exact(&mut buf)?;
@@ -459,6 +488,37 @@ mod tests {
         }
         writer.finish().expect("archive finishes");
         (buf, files)
+    }
+
+    /// An archive without data whose name table holds `name` alone.
+    fn bare_archive(tree: &[FileDirectoryEntry], name: &[u8]) -> Vec<u8> {
+        let mut buf = Vec::new();
+        encode_name_len(name.len(), &mut buf);
+        buf.extend_from_slice(name);
+        let names = Section {
+            offset: 0,
+            size: buf.len() as u64,
+        };
+        for entry in tree {
+            buf.extend_from_slice(&entry.to_bytes());
+        }
+        let end = buf.len() as u64;
+        let empty = |offset| Section { offset, size: 0 };
+        let footer = Footer {
+            compressed_data: empty(0),
+            offset_records: empty(0),
+            names,
+            file_tree: Section {
+                offset: names.size,
+                size: end - names.size,
+            },
+            meta_directory: empty(end),
+            meta_data: empty(end),
+            integrity_hash: [0u8; 32],
+            total_size: end + FOOTER_SIZE as u64,
+        };
+        buf.extend_from_slice(&footer.to_bytes());
+        buf
     }
 
     #[test]
@@ -571,49 +631,53 @@ mod tests {
         // index, so a naive BFS would keep re-visiting it forever.
         let root = FileDirectoryEntry::directory(ROOT_NAME_OFFSET_SENTINEL, 1, 1);
         let looped = FileDirectoryEntry::directory(0, 1, 1);
-        let mut tree_bytes = Vec::new();
-        tree_bytes.extend_from_slice(&root.to_bytes());
-        tree_bytes.extend_from_slice(&looped.to_bytes());
-
-        let mut names = Vec::new();
-        encode_name_len(4, &mut names);
-        names.extend_from_slice(b"loop");
-
-        let mut buf = Vec::new();
-        let names_off = buf.len() as u64;
-        buf.extend_from_slice(&names);
-        let tree_off = buf.len() as u64;
-        buf.extend_from_slice(&tree_bytes);
-        let meta_off = buf.len() as u64;
-
-        let footer = Footer {
-            compressed_data: Section { offset: 0, size: 0 },
-            offset_records: Section { offset: 0, size: 0 },
-            names: Section {
-                offset: names_off,
-                size: names.len() as u64,
-            },
-            file_tree: Section {
-                offset: tree_off,
-                size: tree_bytes.len() as u64,
-            },
-            meta_directory: Section {
-                offset: meta_off,
-                size: 0,
-            },
-            meta_data: Section {
-                offset: meta_off,
-                size: 0,
-            },
-            integrity_hash: [0u8; 32],
-            total_size: meta_off + FOOTER_SIZE as u64,
-        };
-        buf.extend_from_slice(&footer.to_bytes());
-
+        let buf = bare_archive(&[root, looped], b"loop");
         let reader = ZarReader::open(Cursor::new(buf)).expect("archive opens");
         assert!(matches!(
             reader.entries(),
             Err(ZarError::CorruptStructure(_))
+        ));
+    }
+
+    #[test]
+    fn entries_bounds_the_paths_of_a_deep_tree() {
+        let mut tree = vec![FileDirectoryEntry::directory(
+            ROOT_NAME_OFFSET_SENTINEL,
+            1,
+            1,
+        )];
+        tree.extend((2..=100).map(|child| FileDirectoryEntry::directory(0, child, 1)));
+        tree.push(FileDirectoryEntry::file(0, 0, 0).expect("offsets fit"));
+        let reader = ZarReader::open(Cursor::new(bare_archive(&tree, b"dir"))).expect("opens");
+
+        // Paths of 3, 7, 11, ... bytes: 100 of them hold 20,100 bytes.
+        assert_eq!(reader.entries_within(20_100).expect("fits").len(), 100);
+        assert!(matches!(
+            reader.entries_within(20_099),
+            Err(ZarError::CorruptStructure(_))
+        ));
+    }
+
+    #[test]
+    fn open_rejects_a_name_table_over_the_limit() {
+        let mut archive = tempfile::tempfile().expect("temp file");
+        let size = MAX_SECTION_BYTES + 1;
+        let empty = Section { offset: 0, size: 0 };
+        let footer = Footer {
+            compressed_data: empty,
+            offset_records: empty,
+            names: Section { offset: 0, size },
+            file_tree: empty,
+            meta_directory: empty,
+            meta_data: empty,
+            integrity_hash: [0u8; 32],
+            total_size: size + FOOTER_SIZE as u64,
+        };
+        archive.seek(SeekFrom::Start(size)).expect("seeks");
+        archive.write_all(&footer.to_bytes()).expect("writes");
+        assert!(matches!(
+            ZarReader::open(archive),
+            Err(ZarError::BadSectionLength { name: "names", .. })
         ));
     }
 
