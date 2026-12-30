@@ -388,8 +388,8 @@ rom-converto ps4 verify <INPUT>
 - An add-on that only unlocks content holds no files of its own. Its archive has `sce_sys` alone.
 - `extract` writes every file and folder of a `.zar` into `OUTPUT_DIR`, empty folders included. The archive cannot be turned back into a `.pkg`.
 - `verify` checks a `.zar` against its stored SHA-256 and decodes every block.
-- `info` reads a `.pkg`, a title folder, or a `.zar` of one. The last two have no package header, so the text leaves its rows out, and they are 0 or empty in JSON.
-- `info` without `ps4` reads a folder as PS4 when its title ID starts with `CUSA` or `PLAS`. For a homebrew folder with another title ID, run `ps4 info`.
+- `info` reads a `.pkg`, a title folder, or a `.zar` of one. The JSON field `source` is `package`, `folder` or `zar`. A folder and a `.zar` have no package header, so the text leaves its rows out. In JSON they are 0 or empty, and `package_size` equals `file_size`, the size on disk.
+- A folder that holds `sce_sys/param.sfo` is read as PS4 when its `CATEGORY` is a PS4 one and nothing in it names the PS Vita. Save data (`sd`) is not a title.
 
 ### `psp` command
 
@@ -475,5 +475,5 @@ rom-converto vita extract <INPUT> [OUTPUT_DIR] [--output-template TEMPLATE]
 - For a PSN `.pkg`, `info` also shows the version, app version and system version from the package's `PARAM.SFO`. The system version is `PS3_SYSTEM_VER` on PS3, `PSP_SYSTEM_VER` on PSP and `PSP2_DISP_VER` on Vita.
 - `extract` decrypts a PKG with its embedded key index. It writes every file item into `OUTPUT_DIR`, keeping the paths from the item table.
 - Vita file items stay PFS-encrypted as stored. The package structure and plaintext items extract as-is.
-- `info` also reads a Vita title folder that holds `sce_sys/param.sfo`, such as the one `extract` writes. It shows the same fields as for a `.vpk` when `param.sfo` and the images are plaintext, as in a decrypted dump. A PS4 app folder (title ID `CUSA` or `PLAS`) is not read as Vita.
+- `info` also reads a Vita title folder that holds `sce_sys/param.sfo`, such as the one `extract` writes. It shows the same fields as for a `.vpk` when `param.sfo` and the images are plaintext, as in a decrypted dump. A [PS4 title folder](#ps4-command) is not read as Vita.
 - On `extract` output, `info` shows only the file count and size. `extract` keeps `param.sfo`, `icon0.png` and `pic0.png` PFS-encrypted and writes no license or package header, so no plaintext title or title ID is left in the folder. Run `info` on the `.pkg` for those.

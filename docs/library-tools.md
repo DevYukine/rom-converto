@@ -489,6 +489,7 @@ Cartridge and disc header names fill `title` when nothing better exists. These c
 | PS3 disc | `PS3_GAME/PIC1.PNG` |
 | Vita VPK and Vita PKG | `sce_sys/pic0.png` |
 | PSP, PS3, and PS4 PKG | `pic1.png`, else `pic0.png` |
+| PS4 title folder and `.zar` | `sce_sys/pic1.png`, else `sce_sys/pic0.png` |
 | PS5 PKG | `pic0.png` |
 | Wii U | `meta/bootTvTex.tga` |
 

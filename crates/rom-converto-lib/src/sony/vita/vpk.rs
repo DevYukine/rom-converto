@@ -9,8 +9,9 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::info::{ContentKind, Image};
+use crate::sony::ps4::is_ps4_sfo;
 use crate::util::CancelToken;
-use crate::util::fs::collect_all_files;
+use crate::util::fs::{collect_all_files, read_capped};
 use crate::util::sfo::Sfo;
 
 const SFO_MEMBER: &str = "sce_sys/param.sfo";
@@ -21,10 +22,6 @@ const BACKGROUND_MEMBER: &str = "sce_sys/pic0.png";
 const MAX_SFO_BYTES: u64 = 1 << 20;
 /// Cap on an `icon0.png` read out of an untrusted archive.
 const MAX_ICON_BYTES: u64 = 4 << 20;
-
-/// PS4 title id prefixes. A PS4 app dump carries a plaintext
-/// `sce_sys/param.sfo` too.
-const PS4_TITLE_ID_PREFIXES: [&str; 2] = ["CUSA", "PLAS"];
 
 /// Metadata read from a `.vpk` package.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -106,18 +103,13 @@ pub fn read_info(path: &Path) -> Result<VpkInfo> {
 }
 
 /// Whether `dir` is a Vita title folder [`read_folder_info`] reads: it
-/// holds a `sce_sys/param.sfo` that does not name a PS4 title. One that
-/// does not parse still counts, since `vita extract` leaves it
-/// PFS-encrypted.
+/// holds a `sce_sys/param.sfo` that is not a PS4 title's. One that does
+/// not parse still counts, since `vita extract` leaves it PFS-encrypted.
 pub fn is_folder(dir: &Path) -> bool {
-    let Ok(Some(bytes)) = read_file(&dir.join(SFO_MEMBER), MAX_SFO_BYTES) else {
+    let Ok(Some(bytes)) = read_capped(&dir.join(SFO_MEMBER), MAX_SFO_BYTES) else {
         return false;
     };
-    let ps4 = Sfo::parse(&bytes).is_ok_and(|sfo| {
-        sfo.get_str("TITLE_ID")
-            .is_some_and(|id| PS4_TITLE_ID_PREFIXES.iter().any(|p| id.starts_with(p)))
-    });
-    !ps4
+    !Sfo::parse(&bytes).is_ok_and(|sfo| is_ps4_sfo(&sfo))
 }
 
 /// Reads a Vita title folder, such as the one `vita extract` writes, the
@@ -134,15 +126,15 @@ pub fn read_folder_info(dir: &Path, cancel: &CancelToken) -> Result<VpkInfo> {
         info.file_count += 1;
         info.total_size += std::fs::metadata(file)?.len();
     }
-    if let Some(sfo) = read_file(&dir.join(SFO_MEMBER), MAX_SFO_BYTES)?
+    if let Some(sfo) = read_capped(&dir.join(SFO_MEMBER), MAX_SFO_BYTES)?
         .as_deref()
         .and_then(|bytes| Sfo::parse(bytes).ok())
     {
         apply_sfo(&mut info, &sfo);
     }
-    info.icon = read_file(&dir.join(ICON_MEMBER), MAX_ICON_BYTES)?.and_then(Image::from_png);
+    info.icon = read_capped(&dir.join(ICON_MEMBER), MAX_ICON_BYTES)?.and_then(Image::from_png);
     info.background =
-        read_file(&dir.join(BACKGROUND_MEMBER), MAX_ICON_BYTES)?.and_then(Image::from_png);
+        read_capped(&dir.join(BACKGROUND_MEMBER), MAX_ICON_BYTES)?.and_then(Image::from_png);
     Ok(info)
 }
 
@@ -157,18 +149,6 @@ fn apply_sfo(info: &mut VpkInfo, sfo: &Sfo) {
         .category
         .as_deref()
         .and_then(content_kind_from_category);
-}
-
-/// Reads the file at `path` whole, or `None` when it is missing, larger
-/// than `max`, or not a regular file. A symlink is not followed and a FIFO
-/// is never opened, so neither can lead out of the folder or block.
-pub(crate) fn read_file(path: &Path, max: u64) -> Result<Option<Vec<u8>>> {
-    if !std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file()) {
-        return Ok(None);
-    }
-    let mut buf = Vec::new();
-    File::open(path)?.take(max + 1).read_to_end(&mut buf)?;
-    Ok((buf.len() as u64 <= max).then_some(buf))
 }
 
 /// Reads member `index` whole, or `None` when it is larger than `max`.
@@ -353,20 +333,32 @@ mod tests {
     }
 
     #[test]
-    fn a_ps4_app_folder_is_not_a_vita_title_folder() {
-        for (title_id, vita) in [
-            ("CUSA00001", false),
-            ("PLAS00001", false),
-            ("PCSE00001", true),
+    fn a_title_folder_is_read_as_either_vita_or_ps4() {
+        const VITA: (bool, bool) = (true, false);
+        const PS4: (bool, bool) = (false, true);
+        const NEITHER: (bool, bool) = (false, false);
+        for (category, title_id, vita_version, want) in [
+            ("gd", "CUSA00001", false, PS4),
+            ("gp", "PLAS00001", false, PS4),
+            ("ac", "HOME00001", false, PS4),
+            ("sd", "CUSA00001", false, NEITHER),
+            ("gd", "PCSE00001", false, VITA),
+            ("gd", "HOME00001", true, VITA),
+            ("??", "HOME00001", false, VITA),
         ] {
             let dir = tempfile::tempdir().unwrap();
             std::fs::create_dir(dir.path().join("sce_sys")).unwrap();
-            let sfo = build_sfo(&[
-                ("CATEGORY", Val::Str("gd")),
-                ("TITLE_ID", Val::Str(title_id)),
-            ]);
-            std::fs::write(dir.path().join("sce_sys/param.sfo"), sfo).unwrap();
-            assert_eq!(is_folder(dir.path()), vita, "{title_id}");
+            let mut entries = vec![("CATEGORY", Val::Str(category))];
+            if vita_version {
+                entries.push(("PSP2_SYSTEM_VER", Val::U32(0x0360_0000)));
+            }
+            entries.push(("TITLE_ID", Val::Str(title_id)));
+            std::fs::write(dir.path().join("sce_sys/param.sfo"), build_sfo(&entries)).unwrap();
+            let read_as = (
+                is_folder(dir.path()),
+                crate::sony::ps4::is_title_folder(dir.path()),
+            );
+            assert_eq!(read_as, want, "{category} {title_id} {vita_version}");
         }
     }
 

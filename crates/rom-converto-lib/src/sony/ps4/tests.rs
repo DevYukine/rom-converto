@@ -479,15 +479,16 @@ async fn an_archive_verifies_reads_like_its_folder_and_extracts_back() {
 
     assert!(is_title_folder(&folder) && is_title_zar(&zar));
     let size: usize = want.values().map(Vec::len).sum();
-    for (path, size) in [
-        (&folder, size as u64),
-        (&zar, std::fs::metadata(&zar).unwrap().len()),
+    let zar_size = std::fs::metadata(&zar).unwrap().len();
+    for (path, source, size) in [
+        (&folder, Ps4Source::Folder, size as u64),
+        (&zar, Ps4Source::Zar, zar_size),
     ] {
         let info = read_folder_info(path).unwrap();
         assert_eq!(info.title.as_deref(), Some("Test Game"));
         assert_eq!(info.title_id.as_deref(), Some("CUSA00001"));
         assert_eq!(info.content_kind, Some(crate::info::ContentKind::Update));
-        assert_eq!((info.file_size, info.entry_count), (size, 0));
+        assert_eq!((info.source, info.file_size), (source, size));
     }
 
     let out = work.path().join("out");

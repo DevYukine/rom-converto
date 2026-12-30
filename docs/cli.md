@@ -257,7 +257,7 @@ places it beside the input when no Directory is chosen.
 | `{contentCounts}` | Switch title counts as `<n>G+<n>U+<n>D` (games, updates, DLC). See below. Empty for other consoles |
 | `{baseTitleId}` | The base game's title id for a Switch, 3DS, or Wii U update or DLC, else the title's own id, written like `{titleId}` |
 | `{disc}` | The disc number counted from 1 for GameCube, Wii, Xbox, and Xbox 360 |
-| `{contentId}` | The content id of a PlayStation `.pkg`, a Vita `.vpk`, and a PS4 or PS5 package |
+| `{contentId}` | The content id of a PlayStation `.pkg` or a Vita `.vpk`, and of a PS4 title folder or `.zar` whose `param.sfo` states one |
 
 Where each token reads from:
 

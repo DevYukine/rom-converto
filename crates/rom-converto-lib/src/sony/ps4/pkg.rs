@@ -12,6 +12,21 @@ use super::cnt::{
 use crate::info::{ContentKind, Image};
 use crate::util::sfo::Sfo;
 
+/// What a [`Ps4PkgInfo`] was read from.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-export", ts(export_to = "info.ts"))]
+pub enum Ps4Source {
+    /// A `.pkg` file.
+    #[default]
+    Package,
+    /// An unpacked title folder.
+    Folder,
+    /// A ZArchive of a title folder.
+    Zar,
+}
+
 /// Metadata read from a PS4 `.pkg` header, entry table and plaintext
 /// `param.sfo`. Nothing here needs a key. A title folder and a `.zar` of one
 /// have no header or entries, so those fields are 0 or empty.
@@ -19,6 +34,8 @@ use crate::util::sfo::Sfo;
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts-export", ts(export_to = "info.ts"))]
 pub struct Ps4PkgInfo {
+    #[serde(default)]
+    pub source: Ps4Source,
     pub content_id: String,
     /// Header flags bit 31: a finalized (retail-style) package.
     pub finalized: bool,
@@ -143,7 +160,7 @@ fn bcd_version(raw: u32) -> String {
 
 /// Human label for a `param.sfo` `CATEGORY` code. Matched case
 /// sensitively: `gdO` (PS2 Classic) differs from `gdo` only by case.
-fn category_label(category: &str) -> Option<String> {
+pub(super) fn category_label(category: &str) -> Option<String> {
     let label = match category {
         "gd" => "Game",
         "gda" => "System application",

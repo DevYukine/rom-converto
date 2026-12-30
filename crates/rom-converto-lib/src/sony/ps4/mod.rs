@@ -18,8 +18,9 @@ pub(crate) mod tests;
 
 pub use cnt::{CntEntry, CntPlatform};
 pub use error::{Ps4Error, Ps4Result};
+pub(crate) use folder::is_ps4_sfo;
 pub use folder::{is_title_folder, is_title_zar, read_folder_info};
-pub use pkg::Ps4PkgInfo;
+pub use pkg::{Ps4PkgInfo, Ps4Source};
 
 use std::fs::File;
 use std::path::{Path, PathBuf};

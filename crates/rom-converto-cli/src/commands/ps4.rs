@@ -7,9 +7,8 @@ use crate::commands::support::{DispatchCtx, require_info_input, require_input, s
 use crate::util::{ensure_input_exists, ok_str, resolve_policy};
 use crate::{batch, info_print};
 use anyhow::Result;
-use rom_converto_lib::info::InfoResult;
 use rom_converto_lib::runner::models::RunOptions;
-use rom_converto_lib::sony::ps4::{is_title_folder, is_title_zar, read_folder_info, verify_zar};
+use rom_converto_lib::sony::ps4::verify_zar;
 use rom_converto_lib::util::ConflictPolicy;
 
 /// Commands for PS4 packages and title folders: conversion to ZArchive and back, and info
@@ -141,19 +140,14 @@ pub async fn run(command: Ps4Commands, ctx: DispatchCtx<'_>) -> Result<()> {
             let input = require_info_input(&cmd.input)?;
             ensure_input_exists(input)?;
             let resolved = rom_converto_lib::util::resolve_input(input, &["pkg", "zar"], &cancel)?;
-            let path = resolved.path();
-            let info = if is_title_folder(path) || is_title_zar(path) {
-                InfoResult::Ps4Pkg(read_folder_info(path)?)
-            } else {
-                rom_converto_lib::info::read_info(
-                    path,
-                    &rom_converto_lib::info::InfoOptions {
-                        keys_path: cmd.keys.clone(),
-                        basis: Some(input.to_path_buf()),
-                        ..Default::default()
-                    },
-                )?
-            };
+            let info = rom_converto_lib::info::read_info(
+                resolved.path(),
+                &rom_converto_lib::info::InfoOptions {
+                    keys_path: cmd.keys.clone(),
+                    basis: Some(input.to_path_buf()),
+                    ..Default::default()
+                },
+            )?;
             if let Some(dir) = &cmd.save_icon {
                 save_info_icon(&info, dir)?;
             }
@@ -342,6 +336,15 @@ mod tests {
         };
         assert_eq!(c.output_dir, Some(PathBuf::from("out")));
         assert!(Harness::try_parse_from(["bin", "extract", "game.zar"]).is_err());
+    }
+
+    #[test]
+    fn parses_verify() {
+        let h = Harness::parse_from(["bin", "verify", "game.zar"]);
+        let Ps4Commands::Verify(c) = h.cmd else {
+            panic!("expected Verify");
+        };
+        assert_eq!(c.input, PathBuf::from("game.zar"));
     }
 
     #[test]

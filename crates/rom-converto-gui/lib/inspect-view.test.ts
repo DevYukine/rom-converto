@@ -695,11 +695,13 @@ function quickActions(info: Partial<InfoOutput> & { kind: InfoResult["kind"] }, 
 
 describe("buildInspectView ps4_pkg", () => {
 	it("leaves the package rows out for a title folder or a .zar of one", () => {
-		const v = view({ kind: "ps4_pkg", title_id: "CUSA00001", file_size: 4096, package_size: 4096, entry_count: 0, entries: [] });
-		for (const label of ["Entries", "DRM type", "Finalized", "PFS image"]) {
-			expect(row(v.rom, label)).toBeUndefined();
+		for (const source of ["folder", "zar"] as const) {
+			const v = view({ kind: "ps4_pkg", source, title_id: "CUSA00001", file_size: 4096, package_size: 4096, entry_count: 0, entries: [] });
+			for (const label of ["Entries", "DRM type", "Finalized", "PFS image"]) {
+				expect(row(v.rom, label)).toBeUndefined();
+			}
+			expect(row(v.rom, "Title ID")).toBe("CUSA00001");
 		}
-		expect(row(v.rom, "Title ID")).toBe("CUSA00001");
 	});
 });
 

@@ -1,6 +1,7 @@
 use anyhow::Result;
 use rom_converto_lib::info::{ArchiveMemberInfo, DiscContent, InfoOutput, InfoResult};
 use rom_converto_lib::microsoft::xex::XexInfo;
+use rom_converto_lib::sony::ps4::Ps4Source;
 use std::fmt::Write;
 
 pub struct KeyValueTable {
@@ -3037,12 +3038,15 @@ fn cnt_entries_inner(entries: &[rom_converto_lib::sony::ps4::cnt::CntEntry]) -> 
 
 fn render_ps4_pkg(info: &rom_converto_lib::info::Ps4PkgInfo) -> String {
     let mut c = KeyValueTable::new();
-    // A title folder and a .zar of one have no package header.
-    if info.entry_count == 0 {
-        c.push("Format", "PS4 title folder");
-        c.push("Size", format!("{} bytes", info.file_size));
-    } else {
-        c.push("Format", "PS4 PKG");
+    c.push(
+        "Format",
+        match info.source {
+            Ps4Source::Package => "PS4 PKG",
+            Ps4Source::Folder => "PS4 title folder",
+            Ps4Source::Zar => "PS4 ZArchive",
+        },
+    );
+    if info.source == Ps4Source::Package {
         c.push("Finalized", if info.finalized { "yes" } else { "no" });
         c.push("DRM type", format!("{}", info.drm_type));
         c.push(
@@ -3065,6 +3069,8 @@ fn render_ps4_pkg(info: &rom_converto_lib::info::Ps4PkgInfo) -> String {
             ),
         );
         c.push("Package size", format!("{} bytes", info.package_size));
+    } else {
+        c.push("Size", format!("{} bytes", info.file_size));
     }
 
     let mut t = KeyValueTable::new();
@@ -5015,16 +5021,22 @@ mod tests {
     }
 
     #[test]
-    fn render_ps4_leaves_the_header_rows_out_for_a_title_folder() {
-        let info = rom_converto_lib::info::Ps4PkgInfo {
-            title: Some("Example Game".to_string()),
-            ..Default::default()
-        };
-        let out = render_ps4_pkg(&info);
-        assert!(has_field(&out, "Format", "PS4 title folder"), "{out}");
-        assert!(has_field(&out, "Title", "Example Game"), "{out}");
-        for row in ["DRM type", "PFS image", "Finalized"] {
-            assert!(!out.contains(row), "{out}");
+    fn render_ps4_leaves_the_header_rows_out_without_a_package() {
+        for (source, format) in [
+            (Ps4Source::Folder, "PS4 title folder"),
+            (Ps4Source::Zar, "PS4 ZArchive"),
+        ] {
+            let info = rom_converto_lib::info::Ps4PkgInfo {
+                source,
+                title: Some("Example Game".to_string()),
+                ..Default::default()
+            };
+            let out = render_ps4_pkg(&info);
+            assert!(has_field(&out, "Format", format), "{out}");
+            assert!(has_field(&out, "Title", "Example Game"), "{out}");
+            for row in ["DRM type", "PFS image", "Finalized"] {
+                assert!(!out.contains(row), "{out}");
+            }
         }
     }
 

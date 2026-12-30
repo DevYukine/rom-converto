@@ -1,6 +1,9 @@
+import type { Ps4Source } from "../../types/generated/info";
 import { contentTypeDisplayName } from "../display";
 import { add, contentFlagsLabel, formatBytes, hex, versionDateLabel } from "./shared";
 import type { InspectBuild, InspectField, KindModule } from "./types";
+
+const FORMATS: Record<Ps4Source, string> = { package: "PKG", folder: "FOLDER", zar: "ZAR" };
 
 export const ps4Pkg: KindModule<"ps4_pkg"> = {
 	build(info): InspectBuild {
@@ -32,7 +35,7 @@ export const ps4Pkg: KindModule<"ps4_pkg"> = {
 		if (info.ps2_classic) add(rom, "PS2 Classic", info.emu_version != null ? `yes (EMU_VERSION ${info.emu_version})` : "yes");
 		add(rom, "Size", formatBytes(info.file_size));
 		// A title folder and a .zar of one have no package header.
-		if (info.entry_count > 0) {
+		if (info.source === "package") {
 			if (info.package_size !== info.file_size) add(rom, "Package size", formatBytes(info.package_size));
 			add(rom, "Entries", info.entry_count);
 			add(rom, "DRM type", info.drm_type);
@@ -53,13 +56,13 @@ export const ps4Pkg: KindModule<"ps4_pkg"> = {
 	title: (info) => info.title || info.title_id || "PS4 title",
 	size: (info) => info.file_size,
 	console: () => "PS4",
-	format: (info) => (info.entry_count > 0 ? "PKG" : "FILES"),
+	format: (info) => FORMATS[info.source],
 	meta: (info) => [
 		info.content_kind ? contentTypeDisplayName(info.content_kind) : (info.category_label ?? info.content_type_label),
 	],
 	stats: (info) => [
 		...(info.title_id ? [{ label: "Title ID", value: info.title_id }] : []),
-		...(info.entry_count > 0 ? [{ label: "Entries", value: String(info.entry_count) }] : []),
+		...(info.source === "package" ? [{ label: "Entries", value: String(info.entry_count) }] : []),
 	],
 	titleId: (info) => info.title_id ?? "",
 };
