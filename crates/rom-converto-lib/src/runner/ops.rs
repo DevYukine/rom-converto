@@ -924,11 +924,11 @@ pub(crate) static OPS: &[OpSpec] = &[
     OpSpec {
         name: "ps4.to_zar",
         aliases: &["ps4.to-zar"],
-        batch_exts: None,
-        input_exts: Some(&["pkg"]),
+        batch_exts: Some(&["pkg"]),
+        input_exts: None,
         batch_output_dir: None,
         writes_output: true,
-        derive_output: None,
+        derive_output: Some(|_, basis| crate::sony::ps4::derive_zar_path(basis)),
         required_bytes: Some(|_, source| {
             if !source.is_dir() {
                 return file_len(source);

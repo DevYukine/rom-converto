@@ -828,9 +828,11 @@ const PATH_FLAGS: &[(&str, &[&str])] = &[
         "ps4 to-zar",
         &[
             "keys",
+            "max_depth",
             "on_conflict",
             "output_dir",
             "output_template",
+            "recursive",
             "report",
         ],
     ),

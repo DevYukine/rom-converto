@@ -312,6 +312,13 @@ fn pfsc_rejects_corrupt_files() {
     assert!(reader.read_to_end(&mut Vec::new()).is_err());
 }
 
+/// A package that converts without a key.
+pub(crate) fn plaintext_package() -> Vec<u8> {
+    let inner = build_pfs(&[("eboot.bin", b"code")], Layout::default());
+    let sfo = entry(0x1000, "param.sfo", b"sfo", false);
+    build_package(&[sfo], &outer_image(&inner))
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn packs_a_plaintext_package() {
     let eboot = pattern(200_000, 5);

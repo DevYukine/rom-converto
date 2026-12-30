@@ -384,6 +384,7 @@ pub(crate) async fn vita_extract(
 
 #[cfg(test)]
 mod tests {
+    use super::super::models::ProgressEvent;
     use super::super::run_json;
     use crate::util::CancelToken;
     use serde_json::json;
@@ -499,6 +500,37 @@ mod tests {
         assert!(res.ok, "{res:?}");
         assert!(dir.path().join("Game v1.02.zar").is_file());
         assert!(game.join("eboot.bin").is_file());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ps4_to_zar_converts_a_tree_of_packages_with_the_keys_at_its_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("packages");
+        for package in ["game/game.pkg", "game/dlc/add-on.pkg"] {
+            let path = root.join(package);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, crate::sony::ps4::tests::plaintext_package()).unwrap();
+        }
+        // A wrong value proves the file was read: it is named in a warning.
+        let keys = format!("ps4_pkg_entry_key_3 = {}", "00".repeat(256));
+        std::fs::write(root.join("ps4.keys"), keys).unwrap();
+        let out = dir.path().join("out");
+
+        let req = json!({
+            "operation": "ps4.to_zar",
+            "input": root,
+            "options": { "recursive": true, "output_dir": out, "skip_space_check": true }
+        });
+        let res = run_json(&req.to_string(), CancelToken::new()).await;
+
+        assert!(res.ok, "{res:?}");
+        assert_eq!(res.records.len(), 2);
+        assert!(out.join("game/game.zar").is_file());
+        assert!(out.join("game/dlc/add-on.zar").is_file());
+        let warned = res.events.iter().filter(|event| {
+            matches!(event, ProgressEvent::Warn { message } if message.contains("ps4_pkg_entry_key_3"))
+        });
+        assert_eq!(warned.count(), 1);
     }
 
     #[tokio::test(flavor = "multi_thread")]

@@ -167,6 +167,9 @@ rom-converto ps4 to-zar ./CUSA00001
 
 # shadPS4 finds an update by the game's archive name plus -UPDATE
 rom-converto ps4 to-zar update.pkg game-UPDATE.zar
+
+# Convert every .pkg under a folder
+rom-converto ps4 to-zar -R ./packages --output-dir ./zar
 ```
 
 An encrypted package needs your own PS4 key. Put a `ps4.keys` file that holds `ps4_pkg_entry_key_3` beside the package or in the config folder, or pass it with `--keys`. See [PS4 ps4.keys](../keys.md#ps4-ps4keys). A game folder needs no key.
@@ -363,7 +366,9 @@ rom-converto ps4 verify <INPUT>
 | Flag | Applies to | Description |
 |---|---|---|
 | `--output-template <TEMPLATE>` | `to-zar` | Build the output path from metadata tokens. See [Output path templates](../cli.md#output-path-templates). Conflicts with `OUTPUT`. |
-| `--output-dir <DIR>` | `to-zar` | Folder the template result goes in. Requires `--output-template`. Conflicts with `OUTPUT`. Defaults to the current directory. |
+| `--output-dir <DIR>` | `to-zar` | Write outputs under this directory instead of beside each input. See [Common output and batch flags](../cli.md#common-output-and-batch-flags). |
+| `-R, --recursive` | `to-zar` | Convert every `.pkg` found in `INPUT` and its subdirectories. See [Batch conversion](../batch-conversion.md). |
+| `--max-depth <N>` | `to-zar` | Maximum directory depth under `--recursive`. 1 = top level only. See [Common output and batch flags](../cli.md#common-output-and-batch-flags). |
 | `--output-template <TEMPLATE>` | `extract` | Name the output folder from metadata tokens, with an empty `{ext}`. `OUTPUT_DIR` is not needed. See [Output path templates](../cli.md#output-path-templates) and [Template conflict rules](../cli.md#template-conflict-rules). |
 | `--output-dir <DIR>` | `extract` | Folder the template result goes in. Requires `--output-template`. Conflicts with the positional `OUTPUT_DIR`. Defaults to the current directory. |
 | `--on-conflict`, `-f`, `--report` | `to-zar` | See [Conflict policy](../cli.md#conflict-policy) and [Run reports](../cli.md#run-reports). |
@@ -373,7 +378,7 @@ rom-converto ps4 verify <INPUT>
 - `to-zar` packs the files of a title into one ZArchive. The game's files sit at the root of the archive. The files a package keeps outside its file system, such as `param.sfo`, icons and trophies, go under `sce_sys`.
 - `OUTPUT` defaults to the package's name with `.zar` in place of `.pkg`. For a folder, `.zar` is appended to the whole name, so `Game v1.02` gives `Game v1.02.zar`.
 - A folder needs `sce_sys/param.sfo` inside. Every file and folder is packed as it is, empty folders included. An output path inside the folder is refused.
-- A folder that holds several titles is refused. Convert each title folder on its own.
+- A folder that holds several titles is refused. Convert each title folder on its own. `-R` picks up `.pkg` files only.
 - An encrypted package needs `ps4_pkg_entry_key_3` in every build. See [PS4 ps4.keys](../keys.md#ps4-ps4keys).
 - Only fake-signed packages (fPKG) convert. A package from the PlayStation Store is locked to an account and fails with an error that says so.
 - `license.dat` is kept, since shadPS4 reads an add-on's entitlement key from it. `license.info` is left out when it is encrypted with a key no tool has, as it usually is. Any other entry with no name, or encrypted with a key no tool has, is left out with a warning.

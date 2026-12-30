@@ -1,9 +1,9 @@
 use crate::commands::info_command::InfoCommand;
-use crate::commands::{ConflictPolicyArg, KeysArgs};
+use crate::commands::{BatchArgs, ConflictArgs, KeysArgs, OutputArgs};
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
-use crate::commands::support::{DispatchCtx, require_info_input, save_info_icon};
+use crate::commands::support::{DispatchCtx, require_info_input, require_input, save_info_icon};
 use crate::util::{ensure_input_exists, ok_str, resolve_policy};
 use crate::{batch, info_print};
 use anyhow::Result;
@@ -34,46 +34,38 @@ package or in the config folder, or in the file given with --keys.\n\n\
 Output defaults to the package's name with .zar in place of .pkg, or to the folder's name with \
 .zar appended.",
     after_long_help = "EXAMPLES:\n  rom-converto ps4 to-zar game.pkg\n  \
-rom-converto ps4 to-zar game.pkg CUSA00001.zar\n  rom-converto ps4 to-zar ./CUSA00001\n"
+rom-converto ps4 to-zar game.pkg CUSA00001.zar\n  rom-converto ps4 to-zar ./CUSA00001\n  \
+rom-converto ps4 to-zar -R ./packages --output-dir ./zar\n"
 )]
 pub struct ToZarCommand {
-    /// Input package (.pkg), or the folder of an unpacked game, update or add-on
+    /// Input package (.pkg), the folder of an unpacked game, update or add-on, or a folder of packages with --recursive
     #[arg(value_name = "INPUT")]
     pub input: PathBuf,
     /// Output archive path, defaults to the input's name with .zar
     #[arg(value_name = "OUTPUT")]
     pub output: Option<PathBuf>,
-    #[arg(
-        long = "output-template", value_name = "TEMPLATE", conflicts_with = "output",
-        help = output_template_help!(joined)
-    )]
-    pub output_template: Option<String>,
 
-    /// Folder the --output-template result goes in. Defaults to the current directory.
+    /// Alias for the positional OUTPUT argument
     #[arg(
-        long = "output-dir",
-        value_name = "DIR",
-        requires = "output_template",
+        short = 'o',
+        long = "output",
+        value_name = "OUTPUT",
         conflicts_with = "output"
     )]
-    pub output_dir: Option<PathBuf>,
+    pub output_flag: Option<PathBuf>,
 
-    /// What to do when an output already exists: error, overwrite, skip, or rename to a numbered sibling
-    #[arg(long = "on-conflict", value_enum, default_value_t = ConflictPolicyArg::Error)]
-    pub on_conflict: ConflictPolicyArg,
+    #[command(flatten)]
+    pub out: OutputArgs,
 
-    /// Alias for --on-conflict overwrite
-    #[arg(
-        long,
-        short = 'f',
-        default_value_t = false,
-        conflicts_with = "on_conflict"
-    )]
-    pub force: bool,
+    #[command(flatten)]
+    pub conflict: ConflictArgs,
 
-    /// Write a run report to FILE. Format inferred from the extension: .csv, .json, .html or .htm. Unknown extensions default to JSON. The file is overwritten directly
-    #[arg(long = "report", value_name = "FILE")]
-    pub report: Option<PathBuf>,
+    /// Convert every .pkg found in the INPUT directory and its subdirectories. Unpacked title folders are not picked up; convert each on its own
+    #[arg(long, short = 'R', default_value_t = false)]
+    pub recursive: bool,
+
+    #[command(flatten)]
+    pub batch: BatchArgs,
 
     #[command(flatten)]
     pub keys: KeysArgs,
@@ -168,18 +160,29 @@ pub async fn run(command: Ps4Commands, ctx: DispatchCtx<'_>) -> Result<()> {
             info_print::print(&info, cmd.json)?;
         }
         Ps4Commands::ToZar(cmd) => {
-            ensure_input_exists(&cmd.input)?;
+            require_input(&cmd.input, cmd.recursive)?;
             let mut options = RunOptions::from(batch::Common {
-                recursive: false,
-                output_dir: cmd.output_dir,
-                output_template: cmd.output_template,
-                max_depth: None,
-                report: cmd.report,
-                policy: resolve_policy(Some(cmd.on_conflict), cmd.force, ConflictPolicy::Error),
+                recursive: cmd.recursive,
+                output_dir: cmd.out.output_dir,
+                output_template: cmd.out.output_template,
+                max_depth: cmd.batch.max_depth,
+                report: cmd.batch.report,
+                policy: resolve_policy(
+                    cmd.conflict.on_conflict,
+                    cmd.conflict.force,
+                    ConflictPolicy::Error,
+                ),
                 skip_space_check,
             });
             options.keys = cmd.keys.keys;
-            batch::run(&run, "ps4.to_zar", cmd.input, cmd.output, options).await?;
+            batch::run(
+                &run,
+                "ps4.to_zar",
+                cmd.input,
+                cmd.output_flag.or(cmd.output),
+                options,
+            )
+            .await?;
         }
         Ps4Commands::Extract(cmd) => {
             ensure_input_exists(&cmd.input)?;
@@ -212,6 +215,7 @@ pub async fn run(command: Ps4Commands, ctx: DispatchCtx<'_>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::ConflictPolicyArg;
 
     #[derive(Parser, Debug)]
     struct Harness {
@@ -236,13 +240,13 @@ mod tests {
     }
 
     #[test]
-    fn to_zar_defaults_on_conflict_to_error() {
+    fn to_zar_leaves_on_conflict_to_the_config() {
         let h = Harness::parse_from(["bin", "to-zar", "game.pkg"]);
         let Ps4Commands::ToZar(c) = h.cmd else {
             panic!("expected ToZar");
         };
-        assert_eq!(c.on_conflict, ConflictPolicyArg::Error);
-        assert!(!c.force);
+        assert!(c.conflict.on_conflict.is_none());
+        assert!(!c.conflict.force);
     }
 
     #[test]
@@ -251,7 +255,7 @@ mod tests {
         let Ps4Commands::ToZar(c) = h.cmd else {
             panic!("expected ToZar");
         };
-        assert_eq!(c.on_conflict, ConflictPolicyArg::Skip);
+        assert_eq!(c.conflict.on_conflict, Some(ConflictPolicyArg::Skip));
     }
 
     #[test]
@@ -260,8 +264,8 @@ mod tests {
         let Ps4Commands::ToZar(c) = h.cmd else {
             panic!("expected ToZar");
         };
-        assert!(c.force);
-        assert_eq!(c.on_conflict, ConflictPolicyArg::Error);
+        assert!(c.conflict.force);
+        assert!(c.conflict.on_conflict.is_none());
     }
 
     #[test]
@@ -283,7 +287,7 @@ mod tests {
         let Ps4Commands::ToZar(c) = h.cmd else {
             panic!("expected ToZar");
         };
-        assert_eq!(c.output_template, Some("{title}.{ext}".to_string()));
+        assert_eq!(c.out.output_template, Some("{title}.{ext}".to_string()));
     }
 
     #[test]
@@ -305,7 +309,29 @@ mod tests {
         let Ps4Commands::ToZar(c) = h.cmd else {
             panic!("expected ToZar");
         };
-        assert_eq!(c.report, Some(PathBuf::from("run.json")));
+        assert_eq!(c.batch.report, Some(PathBuf::from("run.json")));
+    }
+
+    #[test]
+    fn to_zar_parses_a_recursive_run() {
+        let sub = "to-zar";
+        let h = Harness::parse_from([
+            "bin",
+            sub,
+            "roms",
+            "-R",
+            "--max-depth",
+            "2",
+            "--output-dir",
+            "out",
+        ]);
+        let Ps4Commands::ToZar(c) = h.cmd else {
+            panic!("expected ToZar");
+        };
+        assert!(c.recursive);
+        assert_eq!(c.batch.max_depth, Some(2));
+        assert_eq!(c.out.output_dir, Some(PathBuf::from("out")));
+        assert!(Harness::try_parse_from(["bin", sub, "roms", "--max-depth", "2"]).is_err());
     }
 
     #[test]

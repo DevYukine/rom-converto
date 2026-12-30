@@ -1622,16 +1622,20 @@
     ],
     "ps4.to-zar": [
       "keys",
+      "max_depth",
       "on_conflict",
       "output_dir",
       "output_template",
+      "recursive",
       "report"
     ],
     "ps4.to_zar": [
       "keys",
+      "max_depth",
       "on_conflict",
       "output_dir",
       "output_template",
+      "recursive",
       "report"
     ],
     "ps4.verify": [],
