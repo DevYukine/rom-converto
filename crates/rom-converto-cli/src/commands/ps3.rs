@@ -85,8 +85,9 @@ pub struct DecryptPs3Command {
 #[derive(Parser, Debug, Clone, Eq, PartialEq)]
 #[command(
     long_about = "Pack a PS3 disc folder into a ZArchive\n\n\
-Packs the unpacked, decrypted files of a PS3 disc into one .zar that an emulator mounts without \
-unpacking. The folder is packed as it is, and needs PS3_DISC.SFB and PS3_GAME/PARAM.SFO inside. \
+Packs the unpacked, decrypted files of a PS3 disc into one .zar. No RPCS3 release opens a .zar \
+yet, so keep the folder. ps3 extract writes it back. The folder is packed as it is, and needs \
+PS3_DISC.SFB and PS3_GAME/PARAM.SFO inside. \
 A disc image is not taken: chd compress packs an ISO.\n\n\
 Output defaults to the folder's name with .zar appended.",
     after_long_help = "EXAMPLES:\n  rom-converto ps3 compress ./BLES00000\n  \
