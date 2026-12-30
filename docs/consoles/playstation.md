@@ -384,7 +384,7 @@ rom-converto ps4 verify <INPUT>
 
 - `to-zar` packs the files of a title into one ZArchive. The game's files sit at the root of the archive. The files a package keeps outside its file system, such as `param.sfo`, icons and trophies, go under `sce_sys`.
 - `OUTPUT` defaults to the package's name with `.zar` in place of `.pkg`. For a folder, `.zar` is appended to the whole name, so `Game v1.02` gives `Game v1.02.zar`.
-- A folder needs `sce_sys/param.sfo` inside. Every file and folder is packed as it is, empty folders included. An output path inside the folder is refused.
+- A folder needs `sce_sys/param.sfo` inside. Every file and folder is packed as it is, empty folders included. A folder that holds a symbolic link or a special file is refused, and so is an output path inside the folder.
 - A folder that holds several titles is refused. Convert each title folder on its own. `-R` picks up `.pkg` files only.
 - An encrypted package needs `ps4_pkg_entry_key_3` in every build. See [PS4 ps4.keys](../keys.md#ps4-ps4keys).
 - Only fake-signed packages (fPKG) convert. A package from the PlayStation Store is locked to an account and fails with an error that says so.

@@ -540,6 +540,28 @@ async fn rejects_a_folder_that_is_not_a_ps4_title() {
     }
 }
 
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn rejects_a_folder_with_a_link_or_a_pipe() {
+    let work = tempfile::tempdir().unwrap();
+    std::fs::write(work.path().join("private.txt"), b"secret").unwrap();
+    let output = work.path().join("out.zar");
+    for kind in ["link", "pipe"] {
+        let folder = work.path().join(kind);
+        write_title_folder(&folder, "gd");
+        let member = folder.join("data/member");
+        if kind == "link" {
+            std::os::unix::fs::symlink(work.path().join("private.txt"), &member).unwrap();
+        } else {
+            let made = std::process::Command::new("mkfifo").arg(&member).status();
+            assert!(made.unwrap().success());
+        }
+        let result = to_zar(&folder, &output, &NoProgress, CancelToken::new()).await;
+        assert!(result.unwrap_err().to_string().contains("member"), "{kind}");
+        assert!(!output.exists(), "{kind}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_cancelled_folder_leaves_no_output() {
     let work = tempfile::tempdir().unwrap();
