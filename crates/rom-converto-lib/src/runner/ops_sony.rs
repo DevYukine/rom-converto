@@ -499,6 +499,15 @@ mod tests {
             assert!(!res.ok && res.message.contains("inside the game folder"));
             assert!(!inside.parent().unwrap().exists());
         }
+        // The archive would be built beside the link, not where it leads.
+        #[cfg(unix)]
+        {
+            let link = game.join("link.zar");
+            std::os::unix::fs::symlink(dir.path().join("elsewhere.zar"), &link).unwrap();
+            let res = run(Some(&link), true).await;
+            assert!(!res.ok && res.message.contains("inside the game folder"));
+            std::fs::remove_file(link).unwrap();
+        }
 
         let res = run(None, false).await;
         assert!(res.ok, "{res:?}");

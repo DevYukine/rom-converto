@@ -4164,13 +4164,19 @@ where
         desired
     };
     refuse_overwriting_input(conflict_policy(req)?, input, &desired)?;
-    // The archive would hold its own unfinished copy.
-    if operation == "ps4.to_zar" && real_layout(&desired).starts_with(real_layout(input)) {
-        return Err(invalid_arg(format!(
-            "{} is inside the game folder {}; write the output outside it",
-            desired.display(),
-            input.display()
-        )));
+    // The archive would hold its own unfinished copy. The first path catches
+    // a link in the folder that leads out, the second a folder not made yet.
+    if operation == "ps4.to_zar" && input.is_dir() {
+        let folder = real_layout(input);
+        if location_under_root(&desired, &folder)
+            || location_under_root(&real_layout(&desired), &folder)
+        {
+            return Err(invalid_arg(format!(
+                "{} is inside the game folder {}; write the output outside it",
+                desired.display(),
+                input.display()
+            )));
+        }
     }
     let mut plan = prepare_output(
         progress,
