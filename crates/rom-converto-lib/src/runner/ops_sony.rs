@@ -79,6 +79,11 @@ pub(crate) async fn ps3_compress(
     cancel: CancelToken,
 ) -> Result<RunResponse> {
     let input = required_input(&req)?;
+    // Packing refuses any other input too, but a dry run never packs.
+    let folder = input.clone();
+    if !tokio::task::spawn_blocking(move || crate::sony::ps3::is_disc_folder(&folder)).await? {
+        return Err(crate::sony::ps3::Ps3Error::NotDiscFolder(input).into());
+    }
     convert_op(
         progress,
         &req,
@@ -603,6 +608,18 @@ mod tests {
             let res = ps3_compress(&game, Some(&inside), dry_run, json!({})).await;
             assert!(!res.ok && res.message.contains("inside the game folder"));
             assert!(!inside.parent().unwrap().exists());
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ps3_compress_refuses_a_folder_that_is_no_game_in_a_dry_run_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let other = dir.path().join("other");
+        std::fs::create_dir(&other).unwrap();
+        for dry_run in [true, false] {
+            let res = ps3_compress(&other, None, dry_run, json!({})).await;
+            assert!(!res.ok && res.message.contains("is not a PS3 disc folder"));
+            assert!(!dir.path().join("other.zar").exists());
         }
     }
 
