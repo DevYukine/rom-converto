@@ -29,14 +29,20 @@ const MODE_ENCRYPTED: u16 = 0x4;
 
 const MIN_BLOCK_SIZE: u32 = 0x1000;
 const MAX_BLOCK_SIZE: u32 = 32 << 20;
-/// Cap on one directory's dirent records, to bound a corrupt inode.
-const MAX_DIRECTORY_BYTES: u64 = 256 << 20;
 // A block-compressed image inflates its tables from almost nothing, so the
 // image size bounds none of these.
+/// Cap on the block count, 512 GiB in the smallest blocks.
+const MAX_BLOCKS: u64 = 1 << 27;
 /// Cap on the inode count, far above any title's file count.
-const MAX_INODES: u64 = 1 << 20;
+const MAX_INODES: u64 = 1 << 19;
+/// Cap on the bytes read from all directories of an image together.
+/// Directories can share blocks, so their number bounds no time.
+const MAX_DIRECTORY_BYTES: u64 = 4 << 30;
+/// Least a directory block counts for against [`MAX_DIRECTORY_BYTES`], since
+/// reading any part of a compressed block inflates it whole.
+const MIN_DIRECTORY_READ: u64 = 64 << 10;
 /// Cap on the memory the listing of one image takes.
-const MAX_LISTING_BYTES: usize = 256 << 20;
+const MAX_LISTING_BYTES: usize = 64 << 20;
 /// Cap on the runs of contiguous blocks one file is scattered over.
 const MAX_BLOCK_RUNS: usize = 1 << 20;
 
@@ -258,18 +264,31 @@ pub(super) struct Pfs<R> {
     pointer_len: usize,
     inodes: Vec<Inode>,
     root: usize,
+    cancel: CancelToken,
+    /// What is left of [`MAX_DIRECTORY_BYTES`].
+    directory_left: u64,
+    /// What is left of [`MAX_LISTING_BYTES`].
+    pub(super) listing_left: usize,
+    /// One bit per block that [`Pfs::read_file`] gave to a file.
+    taken: Vec<u64>,
 }
 
 impl<R: Read + Seek> Pfs<R> {
     /// Opens the decrypted image `reader`, `len` bytes long, and reads its
-    /// inode table.
+    /// inode table. Every read after that stops once `cancel` fires.
     ///
     /// # Errors
     /// Returns [`Ps4Error::Pfs`] when the superblock or inode table is
     /// invalid.
-    pub fn open(mut reader: R, len: u64) -> Ps4Result<Self> {
+    pub fn open(mut reader: R, len: u64, cancel: &CancelToken) -> Ps4Result<Self> {
         let superblock = Superblock::parse(&read_superblock(&mut reader)?)?;
         let block_size = superblock.block_size;
+        let blocks = len.div_ceil(u64::from(block_size));
+        if blocks > MAX_BLOCKS {
+            return Err(invalid(format!(
+                "{blocks} blocks are over the {MAX_BLOCKS} limit"
+            )));
+        }
         let pointer_len = if superblock.mode & MODE_SIGNED != 0 {
             0x24
         } else {
@@ -317,6 +336,10 @@ impl<R: Read + Seek> Pfs<R> {
             pointer_len,
             inodes,
             root: superblock.root as usize,
+            cancel: cancel.clone(),
+            directory_left: MAX_DIRECTORY_BYTES,
+            listing_left: MAX_LISTING_BYTES,
+            taken: vec![0; blocks.div_ceil(64) as usize],
         })
     }
 
@@ -327,6 +350,9 @@ impl<R: Read + Seek> Pfs<R> {
     }
 
     fn read_block(&mut self, block: u32, buf: &mut [u8]) -> Ps4Result<()> {
+        if self.cancel.is_cancelled() {
+            return Err(Cancelled.into());
+        }
         let offset = u64::from(block) * u64::from(self.block_size);
         if extent_end(offset, buf.len() as u64, self.len).is_none() {
             return Err(invalid(format!("block {block} is past the end")));
@@ -387,10 +413,14 @@ impl<R: Read + Seek> Pfs<R> {
     }
 
     fn read_dir(&mut self, index: usize) -> Ps4Result<Vec<Dirent>> {
-        let size = self.inode(index)?.size;
-        if size > MAX_DIRECTORY_BYTES {
-            return Err(invalid(format!("directory inode {index} is too large")));
-        }
+        let block_size = u64::from(self.block_size);
+        self.directory_left = self
+            .inode(index)?
+            .size
+            .div_ceil(block_size)
+            .checked_mul(block_size.max(MIN_DIRECTORY_READ))
+            .and_then(|size| self.directory_left.checked_sub(size))
+            .ok_or_else(|| invalid("the directories are too large"))?;
         let mut entries = Vec::new();
         let mut data = vec![0u8; self.block_size as usize];
         for (first, count) in self.block_runs(index)? {
@@ -399,7 +429,7 @@ impl<R: Read + Seek> Pfs<R> {
                     .checked_add(offset)
                     .ok_or_else(|| invalid("a block number overflows"))?;
                 self.read_block(block, &mut data)?;
-                parse_dirents(&data, &mut entries)?;
+                parse_dirents(&data, &mut entries, &mut self.listing_left)?;
                 if entries.len() > self.inodes.len() {
                     return Err(invalid(format!(
                         "directory inode {index} lists more files than the image has"
@@ -426,38 +456,43 @@ impl<R: Read + Seek> Pfs<R> {
     ///
     /// # Errors
     /// Returns an error on a malformed directory, a folder that contains
-    /// itself, a name unsafe as a path or a file that is compressed on its
-    /// own.
-    pub fn walk(&mut self, dir: usize, cancel: &CancelToken) -> Ps4Result<PfsTree> {
+    /// itself, a name unsafe as a path, a file that is compressed on its own
+    /// or files larger than the image together.
+    pub fn walk(&mut self, dir: usize) -> Ps4Result<PfsTree> {
         let mut tree = PfsTree::default();
         let mut visited = HashSet::from([dir]);
-        let mut pending = vec![(dir, String::new())];
-        let mut listed = 0;
-        while let Some((dir, prefix)) = pending.pop() {
-            if cancel.is_cancelled() {
-                return Err(Cancelled.into());
-            }
+        // Each folder still to list, with its place in `tree.dirs`.
+        let mut pending = vec![(dir, None)];
+        let mut total = 0u64;
+        while let Some((dir, listed)) = pending.pop() {
+            let prefix = listed.map_or(String::new(), |index: usize| {
+                format!("{}/", tree.dirs[index])
+            });
             for entry in self.read_dir(dir)? {
-                let path = format!("{prefix}{}", entry.name);
+                take_listing(
+                    &mut self.listing_left,
+                    size_of::<PfsFile>() + prefix.len() + entry.name.len(),
+                )?;
+                let path = [prefix.as_str(), &entry.name].concat();
                 if !is_safe_dirent_name(&entry.name) {
                     return Err(Ps4Error::UnsafePath(path));
                 }
-                listed += size_of::<PfsFile>() + path.len();
-                if listed > MAX_LISTING_BYTES {
-                    return Err(invalid("the file list is too long"));
-                }
                 if entry.is_dir {
                     if !visited.insert(entry.inode) {
-                        return Err(invalid(format!("folder {path} is listed twice")));
+                        return Err(invalid(format!("folder {path:?} is listed twice")));
                     }
-                    pending.push((entry.inode, format!("{path}/")));
+                    pending.push((entry.inode, Some(tree.dirs.len())));
                     tree.dirs.push(path);
                     continue;
                 }
                 let inode = self.inode(entry.inode)?;
                 if inode.flags & INODE_COMPRESSED != 0 {
-                    return Err(invalid(format!("{path} is compressed on its own")));
+                    return Err(invalid(format!("{path:?} is compressed on its own")));
                 }
+                total = total
+                    .checked_add(inode.size)
+                    .filter(|&total| total <= self.len)
+                    .ok_or_else(|| invalid("the files take more space than the image holds"))?;
                 tree.files.push(PfsFile {
                     path,
                     size: inode.size,
@@ -471,10 +506,30 @@ impl<R: Read + Seek> Pfs<R> {
         Ok(tree)
     }
 
+    /// Gives the blocks of `runs` to a file. Files that share blocks could
+    /// pack far more data than the image holds.
+    fn take_blocks(&mut self, runs: &[(u32, u32)]) -> Ps4Result<()> {
+        for &(first, count) in runs {
+            for block in u64::from(first)..u64::from(first) + u64::from(count) {
+                let word = self
+                    .taken
+                    .get_mut((block / 64) as usize)
+                    .ok_or_else(|| invalid(format!("block {block} is past the end")))?;
+                let bit = 1 << (block % 64);
+                if *word & bit != 0 {
+                    return Err(invalid(format!("two files share block {block}")));
+                }
+                *word |= bit;
+            }
+        }
+        Ok(())
+    }
+
     /// Streams `file` through `sink`, one chunk of `buf` at a time.
     ///
     /// # Errors
-    /// Returns an error when a read or `sink` fails.
+    /// Returns an error when a read or `sink` fails, or when the file shares
+    /// data with one that was read before.
     pub fn read_file(
         &mut self,
         file: &PfsFile,
@@ -482,6 +537,7 @@ impl<R: Read + Seek> Pfs<R> {
         mut sink: impl FnMut(&[u8]) -> Ps4Result<()>,
     ) -> Ps4Result<()> {
         let runs = self.block_runs(file.inode)?;
+        self.take_blocks(&runs)?;
         let mut reader = ExtentReader::new(&mut self.reader, &runs, self.block_size, file.size);
         let mut left = file.size;
         while left > 0 {
@@ -537,7 +593,19 @@ impl BlockRuns {
     }
 }
 
-fn parse_dirents(mut data: &[u8], entries: &mut Vec<Dirent>) -> Ps4Result<()> {
+/// Takes `bytes` from what is left for the listing.
+fn take_listing(left: &mut usize, bytes: usize) -> Ps4Result<()> {
+    *left = left
+        .checked_sub(bytes)
+        .ok_or_else(|| invalid("the file list is too long"))?;
+    Ok(())
+}
+
+fn parse_dirents(
+    mut data: &[u8],
+    entries: &mut Vec<Dirent>,
+    listing_left: &mut usize,
+) -> Ps4Result<()> {
     // Records never cross a block; the rest of a block is zero.
     while data.len() >= DIRENT_HEADER_LEN {
         let record_len = u32_le(data, 0x0C) as usize;
@@ -556,6 +624,7 @@ fn parse_dirents(mut data: &[u8], entries: &mut Vec<Dirent>) -> Ps4Result<()> {
             kind => return Err(invalid(format!("directory record type {kind} is unknown"))),
         };
         if let Some(is_dir) = is_dir {
+            take_listing(listing_left, size_of::<Dirent>() + name.len())?;
             entries.push(Dirent {
                 name: std::str::from_utf8(name)
                     .map_err(|_| invalid("a file name is not UTF-8"))?

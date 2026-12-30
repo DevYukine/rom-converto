@@ -33,7 +33,7 @@ use crate::zar::ZarVerifyResult;
 
 /// What [`to_zar`] reads a title from.
 enum Title {
-    Package(package::Package),
+    Package(Box<package::Package>),
     Folder(folder::TitleFolder),
 }
 
@@ -43,7 +43,7 @@ impl Title {
             Self::Folder(folder::TitleFolder::open(input)?)
         } else {
             let primes = crypto::entry_key_3_primes();
-            Self::Package(package::Package::open(input, primes, cancel)?)
+            Self::Package(Box::new(package::Package::open(input, primes, cancel)?))
         })
     }
 

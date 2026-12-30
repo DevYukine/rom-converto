@@ -64,9 +64,9 @@ async fn convert(package: &[u8]) -> Ps4Result<BTreeMap<String, Vec<u8>>> {
 
 fn walk_and_read(image: Vec<u8>) -> Ps4Result<BTreeMap<String, Vec<u8>>> {
     let len = image.len() as u64;
-    let mut pfs = Pfs::open(Cursor::new(image), len)?;
+    let mut pfs = Pfs::open(Cursor::new(image), len, &CancelToken::new())?;
     let uroot = pfs.uroot()?;
-    let tree = pfs.walk(uroot, &CancelToken::new())?;
+    let tree = pfs.walk(uroot)?;
     let mut files = BTreeMap::new();
     let mut buf = vec![0; 1000];
     for file in &tree.files {
@@ -173,17 +173,95 @@ fn inode_at(index: usize) -> usize {
     BLOCK_SIZE + index * (0x64 + 17 * 4)
 }
 
-/// Opens an image that claims to be as long as a compressed one could be.
-fn open_huge(image: Vec<u8>) -> Ps4Result<Pfs<Cursor<Vec<u8>>>> {
-    Pfs::open(Cursor::new(image), 1 << 50)
+/// Opens an image that claims to be `len` bytes long, as a compressed one
+/// can.
+fn open_sized(image: Vec<u8>, len: u64) -> Ps4Result<Pfs<Cursor<Vec<u8>>>> {
+    Pfs::open(Cursor::new(image), len, &CancelToken::new())
+}
+
+/// Copies the inode record `from` over the record `to`.
+fn copy_inode(image: &mut [u8], from: usize, to: usize) {
+    image.copy_within(inode_at(from)..inode_at(from + 1), inode_at(to));
+}
+
+#[test]
+fn pfs_limits_the_block_count() {
+    let image = build_pfs(&[("file", b"x")], Layout::default());
+    let limit = (1u64 << 27) * BLOCK_SIZE as u64;
+    assert!(open_sized(image.clone(), limit).is_ok());
+    assert!(matches!(
+        open_sized(image, limit + 1),
+        Err(Ps4Error::Pfs(_))
+    ));
 }
 
 #[test]
 fn pfs_limits_the_inode_count() {
     let mut image = build_pfs(&[("file", b"x")], Layout::default());
-    image[0x30..0x38].copy_from_slice(&((1u64 << 20) + 1).to_le_bytes());
-    image[0x40..0x48].copy_from_slice(&(1u64 << 20).to_le_bytes());
-    assert!(matches!(open_huge(image), Err(Ps4Error::Pfs(_))));
+    image[0x30..0x38].copy_from_slice(&((1u64 << 19) + 1).to_le_bytes());
+    image[0x40..0x48].copy_from_slice(&(1u64 << 19).to_le_bytes());
+    match open_sized(image, 1 << 38) {
+        Err(Ps4Error::Pfs(message)) => assert!(message.contains("inodes"), "{message}"),
+        result => panic!("{:?}", result.err()),
+    }
+}
+
+#[test]
+fn pfs_limits_what_all_directories_take_together() {
+    // Folders of 1 GiB that share their blocks: uroot and three of them fit.
+    let names: Vec<String> = (0..4).map(|i| format!("folder{i}/file")).collect();
+    let files: Vec<(&str, &[u8])> = names.iter().map(|name| (name.as_str(), &b""[..])).collect();
+    let mut image = build_pfs(&files, Layout::default());
+    // Folder i is inode 2 + 2 * i. A folder of no blocks costs nothing.
+    let blocks = (1u64 << 30) / 0x10000;
+    for folder in 0..4 {
+        let at = inode_at(2 + 2 * folder);
+        image[at + 0x08..at + 0x10].copy_from_slice(&(blocks * BLOCK_SIZE as u64).to_le_bytes());
+        image[at + 0x60..at + 0x64].copy_from_slice(&(blocks as u32).to_le_bytes());
+    }
+    image.resize(image.len() + blocks as usize * BLOCK_SIZE, 0);
+    let len = image.len() as u64;
+    let mut pfs = open_sized(image, len).unwrap();
+    let uroot = pfs.uroot().unwrap();
+    match pfs.walk(uroot) {
+        Err(Ps4Error::Pfs(message)) => assert!(message.contains("directories"), "{message}"),
+        result => panic!("{:?}", result.err()),
+    }
+}
+
+#[test]
+fn pfs_rejects_files_that_share_their_data() {
+    let data = pattern(3 * BLOCK_SIZE, 1);
+    let mut image = build_pfs(&[("one", &data), ("two", &data)], Layout::default());
+    assert!(walk_and_read(image.clone()).is_ok());
+    copy_inode(&mut image, 2, 3);
+    assert!(matches!(walk_and_read(image), Err(Ps4Error::Pfs(_))));
+}
+
+#[test]
+fn pfs_rejects_files_larger_than_the_image_together() {
+    let image = build_pfs(&[("one", b"1"), ("two", b"2")], Layout::default());
+    for size in [image.len() as u64, u64::MAX] {
+        let mut image = image.clone();
+        for inode in [2, 3] {
+            let at = inode_at(inode) + 0x08;
+            image[at..at + 8].copy_from_slice(&size.to_le_bytes());
+        }
+        let len = image.len() as u64;
+        let mut pfs = open_sized(image, len).unwrap();
+        let uroot = pfs.uroot().unwrap();
+        assert!(matches!(pfs.walk(uroot), Err(Ps4Error::Pfs(_))), "{size}");
+    }
+}
+
+#[test]
+fn pfs_stops_when_it_is_cancelled() {
+    let image = build_pfs(&[("file", b"x")], Layout::default());
+    let len = image.len() as u64;
+    let cancel = CancelToken::new();
+    let mut pfs = Pfs::open(Cursor::new(image), len, &cancel).unwrap();
+    cancel.cancel();
+    assert!(matches!(pfs.uroot(), Err(Ps4Error::Cancelled(_))));
 }
 
 #[test]
@@ -201,14 +279,18 @@ fn pfs_rejects_a_folder_that_lists_more_files_than_there_are() {
 
 #[test]
 fn pfs_limits_the_size_of_the_listing() {
-    // 80 KB of folder names in front of 4096 files.
-    let folder = vec!["d".repeat(4000); 20].join("/");
-    let names: Vec<String> = (0..4096).map(|i| format!("{folder}/{i}")).collect();
+    let folder = "d".repeat(200);
+    let names: Vec<String> = (0..100).map(|i| format!("{folder}/{i:03}")).collect();
     let files: Vec<(&str, &[u8])> = names.iter().map(|name| (name.as_str(), &b""[..])).collect();
-    assert!(matches!(
-        walk_and_read(build_pfs(&files, Layout::default())),
-        Err(Ps4Error::Pfs(_))
-    ));
+    let image = build_pfs(&files, Layout::default());
+    // The 100 paths alone hold 20,400 bytes.
+    for (left, fits) in [(100_000, true), (20_400, false)] {
+        let len = image.len() as u64;
+        let mut pfs = open_sized(image.clone(), len).unwrap();
+        pfs.listing_left = left;
+        let uroot = pfs.uroot().unwrap();
+        assert_eq!(pfs.walk(uroot).is_ok(), fits, "{left}");
+    }
 }
 
 #[test]
@@ -233,9 +315,9 @@ fn pfs_limits_how_far_a_file_is_scattered() {
         image[at..at + 4].copy_from_slice(&block.to_le_bytes());
     }
 
-    let mut pfs = open_huge(image).unwrap();
+    let mut pfs = open_sized(image, 1 << 38).unwrap();
     let uroot = pfs.uroot().unwrap();
-    let tree = pfs.walk(uroot, &CancelToken::new()).unwrap();
+    let tree = pfs.walk(uroot).unwrap();
     let mut read = 0;
     let result = pfs.read_file(&tree.files[0], &mut [0; 1], |_| {
         read += 1;
@@ -388,6 +470,17 @@ async fn rejects_entries_that_share_their_data() {
         convert(&package).await,
         Err(Ps4Error::EntriesTooLarge { .. })
     ));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn rejects_an_entry_name_that_steps_out_of_its_folder() {
+    for name in ["trophy/../../eboot.bin", "a//b", "a\\b"] {
+        let package = build_package(&[entry(0x1400, name, b"x", false)], &[]);
+        assert!(
+            matches!(convert(&package).await, Err(Ps4Error::UnsafePath(_))),
+            "{name}"
+        );
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

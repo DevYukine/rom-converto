@@ -49,6 +49,8 @@ pub const ENTRY_PARAM_JSON: u32 = 0x2000;
 
 /// Cap on the name table read out of an untrusted package.
 const MAX_NAME_TABLE_BYTES: u64 = 1 << 20;
+/// Longest entry name kept. Entries can share the bytes of one long name.
+const MAX_NAME_LEN: usize = 256;
 /// Cap on a `param.sfo` read out of an untrusted package.
 pub(crate) const MAX_SFO_BYTES: u64 = 1 << 20;
 /// Cap on a `param.json` read out of an untrusted package.
@@ -265,9 +267,10 @@ impl Cnt {
             // Offset 0 is the table's own leading terminator, so it means
             // "this entry has no name".
             entry.name = (offset != 0)
-                .then(|| names.get(offset as usize..).map(cstr_ascii))
+                .then(|| names.get(offset as usize..))
                 .flatten()
-                .filter(|n| !n.is_empty())
+                .map(|rest| cstr_ascii(&rest[..rest.len().min(MAX_NAME_LEN + 1)]))
+                .filter(|n| !n.is_empty() && n.len() <= MAX_NAME_LEN)
                 .or_else(|| name_for_id(entry.id));
         }
     }
@@ -672,6 +675,23 @@ mod tests {
         let other = dir.path().join("legacy.pkg");
         std::fs::write(&other, b"\x7FPKG and then some padding bytes").unwrap();
         assert_eq!(detect(&other).unwrap(), None);
+    }
+
+    #[test]
+    fn an_overlong_name_counts_as_no_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("game.pkg");
+        let names: [&'static str; 2] = ["n".repeat(256).leak(), "n".repeat(257).leak()];
+        let entries = names.map(|name| entry(0x1400, Some(name), vec![0; 8]));
+        std::fs::write(&path, build_cnt(0x1A, 0, &entries)).unwrap();
+        let cnt = Cnt::open(&path).unwrap();
+        let got: Vec<_> = cnt
+            .entries
+            .iter()
+            .filter(|entry| entry.id == 0x1400)
+            .map(|entry| entry.name.as_deref())
+            .collect();
+        assert_eq!(got, [Some(names[0]), None]);
     }
 
     #[test]

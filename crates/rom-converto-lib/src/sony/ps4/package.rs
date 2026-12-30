@@ -17,7 +17,7 @@ use super::pfs::{ExtentReader, Pfs, PfsTree, XtsReader};
 use super::pfsc::PfscReader;
 use crate::util::positional_reader::PositionalReader;
 use crate::util::worker_pool::parallelism;
-use crate::util::{CancelToken, Cancelled, extent_end, is_safe_relative_path};
+use crate::util::{CancelToken, Cancelled, extent_end, is_safe_dirent_name};
 use crate::zar::ZarWriter;
 
 /// First entry id that is a file of the title; the ids below hold the
@@ -113,9 +113,9 @@ impl Package {
         let files = if cnt.pfs_image_size == 0 {
             None
         } else {
-            let mut pfs = open_files(path, &mut cnt, &mut keys)?;
+            let mut pfs = open_files(path, &mut cnt, &mut keys, cancel)?;
             let uroot = pfs.uroot()?;
-            let tree = pfs.walk(uroot, cancel)?;
+            let tree = pfs.walk(uroot)?;
             Some((pfs, tree))
         };
         Ok(Self {
@@ -171,16 +171,19 @@ impl Package {
             bytes_done.fetch_add(data.len() as u64, Ordering::Relaxed);
         }
         if let Some((mut pfs, tree)) = self.files {
-            for dir in &tree.dirs {
-                zar.make_dir(dir, true)?;
+            for dir in tree.dirs {
+                if cancel.is_cancelled() {
+                    return Err(Cancelled.into());
+                }
+                zar.make_dir(&dir, true)?;
             }
             let mut buf = vec![0u8; COPY_BUF_SIZE];
-            for file in &tree.files {
+            for file in tree.files {
                 if cancel.is_cancelled() {
                     return Err(Cancelled.into());
                 }
                 zar.start_file(&file.path)?;
-                pfs.read_file(file, &mut buf, |chunk| {
+                pfs.read_file(&file, &mut buf, |chunk| {
                     if cancel.is_cancelled() {
                         return Err(Cancelled.into());
                     }
@@ -256,20 +259,21 @@ fn list_entries(cnt: &Cnt, warnings: &mut Vec<String>) -> Ps4Result<Vec<(String,
             warnings.push(format!("left out entry {:#06x}: it has no name", entry.id));
             continue;
         };
+        let path = format!("sce_sys/{name}");
         if entry.encrypted && entry.key_index != ENTRY_KEY_INDEX {
             if entry.id != ENTRY_LICENSE_INFO {
                 warnings.push(format!(
-                    "left out sce_sys/{name}: it is encrypted with entry key {}",
+                    "left out {path:?}: it is encrypted with entry key {}",
                     entry.key_index
                 ));
             }
             continue;
         }
-        if !is_safe_relative_path(&name) {
-            return Err(Ps4Error::UnsafePath(name));
+        if !name.split('/').all(is_safe_dirent_name) {
+            return Err(Ps4Error::UnsafePath(path));
         }
         size += entry.size;
-        entries.push((format!("sce_sys/{name}"), index));
+        entries.push((path, index));
     }
     // Entries that share data could pack far more than the package holds.
     if size > cnt.file_size {
@@ -283,7 +287,12 @@ fn list_entries(cnt: &Cnt, warnings: &mut Vec<String>) -> Ps4Result<Vec<(String,
 
 /// Opens the inner file system: the outer image, decrypted, holds it as
 /// `pfs_image.dat`.
-fn open_files(path: &Path, cnt: &mut Cnt, keys: &mut EntryKeys) -> Ps4Result<Pfs<InnerImage>> {
+fn open_files(
+    path: &Path,
+    cnt: &mut Cnt,
+    keys: &mut EntryKeys,
+    cancel: &CancelToken,
+) -> Ps4Result<Pfs<InnerImage>> {
     let (offset, size) = (cnt.pfs_image_offset, cnt.pfs_image_size);
     if extent_end(offset, size, cnt.file_size).is_none() {
         return Err(Ps4Error::Truncated {
@@ -299,7 +308,7 @@ fn open_files(path: &Path, cnt: &mut Cnt, keys: &mut EntryKeys) -> Ps4Result<Pfs
         Ok(crypto::xts_keys(&key, seed, seeded_key))
     })?;
     let outer_len = outer.len();
-    let mut outer = Pfs::open(outer, outer_len)?;
+    let mut outer = Pfs::open(outer, outer_len, cancel)?;
     let uroot = outer.uroot()?;
     let (reader, len, compressed) = outer.into_file(uroot, "pfs_image.dat")?;
     let (inner, len) = if compressed {
@@ -309,5 +318,5 @@ fn open_files(path: &Path, cnt: &mut Cnt, keys: &mut EntryKeys) -> Ps4Result<Pfs
     } else {
         (InnerImage::Stored(Box::new(reader)), len)
     };
-    Pfs::open(inner, len)
+    Pfs::open(inner, len, cancel)
 }
