@@ -32,7 +32,7 @@ hmac = "^0.13"
 sha1 = "^0.11"
 sha2 = "^0.11"
 md_5 = { version = "^0.11", package = "md-5" }
-rsa = { version = "^0.10", features = ["pkcs1v15"] }
+rsa = { version = "^0.10", features = ["hazmat", "pkcs1v15"] }
 
 base64 = "^0.23"
 hex = "^0.4"

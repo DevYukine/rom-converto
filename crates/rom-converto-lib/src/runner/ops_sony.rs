@@ -1,11 +1,11 @@
-//! PS1, PS3, PSP and Vita handlers.
+//! PS1, PS3, PS4, PSP and Vita handlers.
 
 use super::invalid_arg;
 use super::models::{RunRequest, RunResponse};
 use super::ops::{
     ConvertTarget, conflict_policy, convert_op, dir_op, dir_op_record, key_basis, output_exists,
     planned, preflight_space, required_input, required_output_dir, skipped, skipped_already_done,
-    stage_input, staged_path, staged_template_dir,
+    stage_input, staged_path, staged_template_dir, zar_verified,
 };
 use crate::util::ConflictPolicy;
 use std::path::{Path, PathBuf};
@@ -71,6 +71,67 @@ pub(crate) async fn ps3_decrypt(
         }
         other => other,
     }
+}
+
+pub(crate) async fn ps4_to_zar(
+    req: RunRequest,
+    progress: &dyn ProgressReporter,
+    cancel: CancelToken,
+) -> Result<RunResponse> {
+    let input = required_input(&req)?;
+    convert_op(
+        progress,
+        &req,
+        ConvertTarget {
+            skip_if_already: None,
+            input: &input,
+            derive: &|basis, _| crate::sony::ps4::derive_zar_path(basis),
+            operation: "ps4.to_zar",
+            verify: OutputVerify::None,
+        },
+        cancel,
+        |input, output, cancel| async move {
+            crate::sony::ps4::to_zar(&input, &output, progress, cancel)
+                .await
+                .map_err(anyhow::Error::from)
+        },
+    )
+    .await
+}
+
+pub(crate) async fn ps4_extract(
+    req: RunRequest,
+    progress: &dyn ProgressReporter,
+    cancel: CancelToken,
+) -> Result<RunResponse> {
+    let input = required_input(&req)?;
+    dir_op(
+        &req,
+        &input,
+        || required_output_dir(&req),
+        "ps4.extract",
+        |source| crate::zar::logical_size(source).unwrap_or_else(|_| file_len(source)),
+        cancel,
+        |source, output, cancel| async move {
+            crate::sony::ps4::extract_zar(&source, &output, progress, cancel)
+                .await
+                .map(|_| (0, None))
+                .map_err(anyhow::Error::from)
+        },
+    )
+    .await
+}
+
+pub(crate) async fn ps4_verify(
+    req: RunRequest,
+    progress: &dyn ProgressReporter,
+    cancel: CancelToken,
+) -> Result<RunResponse> {
+    let input = required_input(&req)?;
+    let resolved = stage_input(&input, "ps4.verify", &cancel).await?;
+    let source = staged_path(&resolved, &input);
+    let result = crate::sony::ps4::verify_zar(source, progress, cancel).await?;
+    Ok(zar_verified(result))
 }
 
 pub(crate) async fn psp_to_iso(
@@ -314,6 +375,7 @@ pub(crate) async fn vita_extract(
 
 #[cfg(test)]
 mod tests {
+    use super::super::models::ProgressEvent;
     use super::super::run_json;
     use crate::util::CancelToken;
     use serde_json::json;
@@ -325,9 +387,12 @@ mod tests {
         let pbp = dir.path().join("EBOOT.PBP");
         let pkg = dir.path().join("game.pkg");
         let cue = dir.path().join("game.cue");
-        for path in [&iso, &pbp, &pkg, &cue] {
+        let zar = dir.path().join("packed.zar");
+        for path in [&iso, &pbp, &pkg, &cue, &zar] {
             std::fs::write(path, b"x").unwrap();
         }
+        let folder = dir.path().join("Game v1.02");
+        crate::sony::ps4::tests::write_title_folder(&folder, "gd");
         let out_dir = dir.path().join("out");
         let cases = [
             (
@@ -336,6 +401,14 @@ mod tests {
                 None,
                 dir.path().join("game.decrypted.iso"),
             ),
+            ("ps4.to_zar", &pkg, None, dir.path().join("game.zar")),
+            (
+                "ps4.to_zar",
+                &folder,
+                None,
+                dir.path().join("Game v1.02.zar"),
+            ),
+            ("ps4.extract", &zar, Some(&out_dir), out_dir.clone()),
             ("psp.to_iso", &pbp, None, dir.path().join("EBOOT.iso")),
             ("psp.extract", &pbp, Some(&out_dir), out_dir.clone()),
             ("psx.to_pbp", &cue, None, dir.path().join("game_psp")),
@@ -402,6 +475,214 @@ mod tests {
             };
             assert!(!used.exists() && rejected.exists(), "{folder}");
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ps4_to_zar_names_a_folder_whole_and_refuses_to_write_inside_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let game = dir.path().join("Game v1.02");
+        crate::sony::ps4::tests::write_title_folder(&game, "gd");
+        let inside = game.join("zar/game.zar");
+        let run = async |output: Option<&std::path::Path>, dry_run: bool| {
+            let req = json!({
+                "operation": "ps4.to_zar",
+                "input": game,
+                "output": output,
+                "dry_run": dry_run,
+                "options": { "skip_space_check": true }
+            });
+            run_json(&req.to_string(), CancelToken::new()).await
+        };
+
+        for dry_run in [true, false] {
+            let res = run(Some(&inside), dry_run).await;
+            assert!(!res.ok && res.message.contains("inside the game folder"));
+            assert!(!inside.parent().unwrap().exists());
+        }
+        // The archive would be built beside the link, not where it leads.
+        #[cfg(unix)]
+        {
+            let link = game.join("link.zar");
+            std::os::unix::fs::symlink(dir.path().join("elsewhere.zar"), &link).unwrap();
+            let res = run(Some(&link), true).await;
+            assert!(!res.ok && res.message.contains("inside the game folder"));
+            std::fs::remove_file(link).unwrap();
+        }
+
+        let res = run(None, false).await;
+        assert!(res.ok, "{res:?}");
+        assert!(dir.path().join("Game v1.02.zar").is_file());
+        assert!(game.join("eboot.bin").is_file());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ps4_to_zar_converts_a_tree_of_packages_with_the_keys_at_its_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("packages");
+        for package in ["game/game.pkg", "game/dlc/add-on.pkg"] {
+            let path = root.join(package);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, crate::sony::ps4::tests::plaintext_package()).unwrap();
+        }
+        // Wrong values prove the files were read: warnings name them. The
+        // second file is found by one package only.
+        let keys = format!("ps4_pkg_entry_key_3 = {}", "00".repeat(256));
+        std::fs::write(root.join("ps4.keys"), &keys).unwrap();
+        std::fs::write(root.join("game/ps4.keys"), &keys).unwrap();
+        // A key file without a PS4 key does not stop the search.
+        let other = dir.path().join("notes.keys");
+        std::fs::write(&other, "something_else = 00").unwrap();
+
+        for keys in [None, Some(&other)] {
+            let out = tempfile::tempdir().unwrap();
+            let req = json!({
+                "operation": "ps4.to_zar",
+                "input": root,
+                "options": {
+                    "recursive": true,
+                    "output_dir": out.path(),
+                    "keys": keys,
+                    "skip_space_check": true
+                }
+            });
+            let res = run_json(&req.to_string(), CancelToken::new()).await;
+
+            assert!(res.ok, "{res:?}");
+            assert_eq!(res.records.len(), 2);
+            assert!(out.path().join("game/game.zar").is_file());
+            assert!(out.path().join("game/dlc/add-on.zar").is_file());
+            let mut warned: Vec<_> = res
+                .events
+                .iter()
+                .filter_map(|event| match event {
+                    ProgressEvent::Warn { message } => Some(message),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                warned.len(),
+                if keys.is_some() { 3 } else { 2 },
+                "{warned:?}"
+            );
+            warned.dedup();
+            // The line on the given file stands alone, apart from the
+            // problems of the files beside the packages.
+            let given: Vec<_> = warned
+                .iter()
+                .filter(|line| line.contains("notes.keys"))
+                .collect();
+            assert_eq!(given.len(), usize::from(keys.is_some()), "{warned:?}");
+            assert!(
+                given
+                    .iter()
+                    .all(|line| !line.contains(&root.display().to_string()))
+            );
+            let read = |name: &str| {
+                let path = root.join(name).display().to_string();
+                warned.iter().filter(|line| line.contains(&path)).count()
+            };
+            assert_eq!((read("ps4.keys"), read("game/ps4.keys")), (1, 1));
+        }
+    }
+
+    #[tokio::test]
+    async fn ps4_to_zar_keeps_the_whole_folder_name_in_a_template() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("Game v1.02");
+        crate::sony::ps4::tests::write_title_folder(&folder, "gd");
+        for operation in ["ps4.to_zar", "ps4.to-zar"] {
+            let req = json!({
+                "operation": operation,
+                "input": folder,
+                "dry_run": true,
+                "options": { "output_template": "{basename} T.{ext}" }
+            });
+            let res = run_json(&req.to_string(), CancelToken::new()).await;
+            assert!(res.ok, "{res:?}");
+            let data = serde_json::to_value(res.data.unwrap()).unwrap();
+            let want = dir.path().join("Game v1.02 T.zar");
+            assert_eq!(data["output"], want.display().to_string(), "{operation}");
+        }
+    }
+
+    /// The only test that stores the PS4 entry key, which every test shares.
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ps4_to_zar_opens_an_encrypted_package_with_the_ps4_keys_beside_it() {
+        use crate::sony::ps4::test_fixtures::{ImageKey, TEST_ENTRY_KEY_3};
+
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("game.pkg");
+        let (package, eboot) = crate::sony::ps4::tests::fake_signed::package(ImageKey::Plain);
+        std::fs::write(&input, package).unwrap();
+        let keys = format!("ps4_pkg_entry_key_3 = {}", hex::encode(TEST_ENTRY_KEY_3));
+        std::fs::write(dir.path().join("ps4.keys"), keys).unwrap();
+
+        let req = json!({ "operation": "ps4.to_zar", "input": input });
+        let res = run_json(&req.to_string(), CancelToken::new()).await;
+        assert!(res.ok, "{res:?}");
+        let zar = std::fs::File::open(dir.path().join("game.zar")).unwrap();
+        let mut zar = crate::zar::ZarReader::open(zar).unwrap();
+        let index = zar.lookup("eboot.bin").unwrap();
+        let mut packed = Vec::new();
+        zar.read_file(index, &mut packed).unwrap();
+        assert!(packed == eboot);
+    }
+
+    #[tokio::test]
+    async fn psp_to_iso_plans_every_eboot_and_package_of_a_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        for input in ["one/EBOOT.PBP", "two/EBOOT.PBP", "game.pkg"] {
+            let path = dir.path().join(input);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"x").unwrap();
+        }
+        let req = json!({
+            "operation": "psp.to_iso",
+            "input": dir.path(),
+            "dry_run": true,
+            "options": { "recursive": true }
+        });
+        let res = run_json(&req.to_string(), CancelToken::new()).await;
+        assert!(res.ok, "{res:?}");
+        let data = serde_json::to_value(res.data.unwrap()).unwrap();
+        let outputs: Vec<_> = data["plans"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|plan| plan["output"].as_str().unwrap())
+            .collect();
+        let want = ["game.iso", "one/EBOOT.iso", "two/EBOOT.iso"].map(|iso| dir.path().join(iso));
+        assert_eq!(outputs, want.map(|path| path.display().to_string()));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ps4_verify_and_extract_read_the_archive_of_a_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let game = dir.path().join("game");
+        crate::sony::ps4::tests::write_title_folder(&game, "gd");
+        let zar = dir.path().join("game.zar");
+        let out = dir.path().join("out");
+        let run = async |operation: &str, input: &std::path::Path, output: &std::path::Path| {
+            let req = json!({
+                "operation": operation,
+                "input": input,
+                "output": output,
+                "options": { "skip_space_check": true }
+            });
+            run_json(&req.to_string(), CancelToken::new()).await
+        };
+
+        let res = run("ps4.to_zar", &game, &zar).await;
+        assert!(res.ok, "{res:?}");
+        let res = run("ps4.verify", &zar, &out).await;
+        assert!(res.ok, "{res:?}");
+        let data = serde_json::to_value(res.data.unwrap()).unwrap();
+        assert_eq!(data["hash_ok"], true);
+        assert!(!out.exists());
+        let res = run("ps4.extract", &zar, &out).await;
+        assert!(res.ok, "{res:?}");
+        assert!(out.join("save").is_dir() && out.join("data/deep/level.bin").is_file());
     }
 
     #[tokio::test]

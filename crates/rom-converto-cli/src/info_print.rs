@@ -1,6 +1,7 @@
 use anyhow::Result;
 use rom_converto_lib::info::{ArchiveMemberInfo, DiscContent, InfoOutput, InfoResult};
 use rom_converto_lib::microsoft::xex::XexInfo;
+use rom_converto_lib::sony::ps4::Ps4Source;
 use std::fmt::Write;
 
 pub struct KeyValueTable {
@@ -3106,29 +3107,40 @@ fn cnt_entries_inner(entries: &[rom_converto_lib::sony::ps4::cnt::CntEntry]) -> 
 
 fn render_ps4_pkg(info: &rom_converto_lib::info::Ps4PkgInfo) -> String {
     let mut c = KeyValueTable::new();
-    c.push("Format", "PS4 PKG");
-    c.push("Finalized", if info.finalized { "yes" } else { "no" });
-    c.push("DRM type", format!("{}", info.drm_type));
     c.push(
-        "Content type",
-        content_type_row(&info.content_type_label, info.content_type),
+        "Format",
+        match info.source {
+            Ps4Source::Package => "PS4 PKG",
+            Ps4Source::Folder => "PS4 title folder",
+            Ps4Source::Zar => "PS4 ZArchive",
+        },
     );
-    c.push(
-        "Content flags",
-        content_flags_row(info.content_flags, &info.content_flag_labels),
-    );
-    if let Some(date) = format_version_date(info.version_date) {
-        c.push("Version date", date);
+    if info.source == Ps4Source::Package {
+        c.push("Finalized", if info.finalized { "yes" } else { "no" });
+        c.push("DRM type", format!("{}", info.drm_type));
+        c.push(
+            "Content type",
+            content_type_row(&info.content_type_label, info.content_type),
+        );
+        c.push(
+            "Content flags",
+            content_flags_row(info.content_flags, &info.content_flag_labels),
+        );
+        if let Some(date) = format_version_date(info.version_date) {
+            c.push("Version date", date);
+        }
+        c.push("Entries", format!("{}", info.entry_count));
+        c.push(
+            "PFS image",
+            format!(
+                "offset=0x{:X} size={}",
+                info.pfs_image_offset, info.pfs_image_size
+            ),
+        );
+        c.push("Package size", format!("{} bytes", info.package_size));
+    } else {
+        c.push("Size", format!("{} bytes", info.file_size));
     }
-    c.push("Entries", format!("{}", info.entry_count));
-    c.push(
-        "PFS image",
-        format!(
-            "offset=0x{:X} size={}",
-            info.pfs_image_offset, info.pfs_image_size
-        ),
-    );
-    c.push("Package size", format!("{} bytes", info.package_size));
 
     let mut t = KeyValueTable::new();
     if let Some(v) = &info.title {
@@ -3137,7 +3149,9 @@ fn render_ps4_pkg(info: &rom_converto_lib::info::Ps4PkgInfo) -> String {
     if let Some(v) = &info.title_id {
         t.push("Title ID", v.clone());
     }
-    t.push("Content ID", info.content_id.clone());
+    if !info.content_id.is_empty() {
+        t.push("Content ID", info.content_id.clone());
+    }
     if let Some(cat) = &info.category {
         t.push(
             "Category",
@@ -5103,6 +5117,7 @@ mod tests {
             content_type: 0x1A,
             content_type_label: Some("PS4 game data".to_string()),
             title: Some("Example Game".to_string()),
+            entry_count: 1,
             entries: vec![rom_converto_lib::sony::ps4::cnt::CntEntry {
                 id: 0x1000,
                 name: Some("param.sfo".to_string()),
@@ -5123,6 +5138,26 @@ mod tests {
             "UP9000-CUSA00001_00-EXAMPLE0000000000"
         ));
         assert!(out.contains("param.sfo") && out.contains("512 bytes"));
+    }
+
+    #[test]
+    fn render_ps4_leaves_the_header_rows_out_without_a_package() {
+        for (source, format) in [
+            (Ps4Source::Folder, "PS4 title folder"),
+            (Ps4Source::Zar, "PS4 ZArchive"),
+        ] {
+            let info = rom_converto_lib::info::Ps4PkgInfo {
+                source,
+                title: Some("Example Game".to_string()),
+                ..Default::default()
+            };
+            let out = render_ps4_pkg(&info);
+            assert!(has_field(&out, "Format", format), "{out}");
+            assert!(has_field(&out, "Title", "Example Game"), "{out}");
+            for row in ["DRM type", "PFS image", "Finalized"] {
+                assert!(!out.contains(row), "{out}");
+            }
+        }
     }
 
     #[test]

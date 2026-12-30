@@ -693,6 +693,18 @@ function quickActions(info: Partial<InfoOutput> & { kind: InfoResult["kind"] }, 
 	return (["compress", "verify"] as const).filter((op) => quickActionDef(op, info as InfoOutput, path, dir));
 }
 
+describe("buildInspectView ps4_pkg", () => {
+	it("leaves the package rows out for a title folder or a .zar of one", () => {
+		for (const source of ["folder", "zar"] as const) {
+			const v = view({ kind: "ps4_pkg", source, title_id: "CUSA00001", file_size: 4096, package_size: 4096, entry_count: 0, entries: [] });
+			for (const label of ["Entries", "DRM type", "Finalized", "PFS image"]) {
+				expect(row(v.rom, label)).toBeUndefined();
+			}
+			expect(row(v.rom, "Title ID")).toBe("CUSA00001");
+		}
+	});
+});
+
 describe("quickActionDef", () => {
 	it("offers nothing for a 3DS CDN folder", () => {
 		expect(quickActions({ kind: "ctr", bundle_kind: null }, "/roms/0004000000030800", true)).toEqual([]);
@@ -700,6 +712,12 @@ describe("quickActionDef", () => {
 
 	it("offers nothing for a Switch RAW dump folder", () => {
 		expect(quickActions({ kind: "nx_raw" }, "/roms/Game raw", true)).toEqual([]);
+	});
+
+	it("offers verify for a PS4 .zar only", () => {
+		expect(quickActions({ kind: "ps4_pkg" }, "/roms/Game.zar")).toEqual(["verify"]);
+		expect(quickActions({ kind: "ps4_pkg" }, "/roms/Game.pkg")).toEqual([]);
+		expect(quickActions({ kind: "ps4_pkg" }, "/roms/Game", true)).toEqual([]);
 	});
 
 	it("offers nothing for a .wbf1 part", () => {

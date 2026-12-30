@@ -3,7 +3,8 @@
 //! A key read from a file is only accepted when its SHA-256 matches the key
 //! rom-converto expects, so every accepted value equals the embedded one.
 //! Accepted keys go into a process-wide store that the key accessors read
-//! before falling back to the embedded constant.
+//! before falling back to the embedded constant. [`ConsoleKey::Ps4PkgEntryKey3`]
+//! has none: the PS4 is a current console, so its key always comes from a file.
 
 use std::collections::HashSet;
 use std::ops::Range;
@@ -37,6 +38,8 @@ pub enum Console {
     Ps3,
     /// PlayStation Vita.
     Vita,
+    /// PlayStation 4.
+    Ps4,
     /// Xbox 360.
     Xbox360,
 }
@@ -52,6 +55,7 @@ impl Console {
             Console::Psp => "PSP",
             Console::Ps3 => "PS3",
             Console::Vita => "Vita",
+            Console::Ps4 => "PS4",
             Console::Xbox360 => "Xbox 360",
         }
     }
@@ -130,6 +134,12 @@ pub enum ConsoleKey {
     VitaPfsHmacKey,
     /// Vita PFS contract key.
     VitaPfsContractKey,
+    /// PS4 PKG RSA key for entry key 3, its two primes `p` and `q`. No build
+    /// embeds it.
+    Ps4PkgEntryKey3,
+    /// PS4 fake-signed PKG RSA key for the PFS image key, its two primes
+    /// `p` and `q`.
+    Ps4PkgImageKey,
     /// Xbox 360 XEX retail key.
     Xbox360XexRetailKey,
 }
@@ -172,6 +182,8 @@ impl ConsoleKey {
         ConsoleKey::VitaPkgKey4,
         ConsoleKey::VitaPfsHmacKey,
         ConsoleKey::VitaPfsContractKey,
+        ConsoleKey::Ps4PkgEntryKey3,
+        ConsoleKey::Ps4PkgImageKey,
         ConsoleKey::Xbox360XexRetailKey,
     ];
 
@@ -195,6 +207,11 @@ impl ConsoleKey {
     }
 
     fn sha256(self) -> [u8; 32] {
+        // No build holds this key, so the tests stand in a throwaway one.
+        #[cfg(all(test, feature = "embedded-keys"))]
+        if self == ConsoleKey::Ps4PkgEntryKey3 {
+            return Sha256::digest(crate::sony::ps4::test_fixtures::TEST_ENTRY_KEY_3).into();
+        }
         self.spec().3
     }
 
@@ -422,6 +439,18 @@ impl ConsoleKey {
                 Console::Vita,
                 hex!("852bd6c9636d7bcc28b79822db1dee443be0a457f35558cc032402f31228dd16"),
             ),
+            ConsoleKey::Ps4PkgEntryKey3 => (
+                "ps4_pkg_entry_key_3",
+                256,
+                Console::Ps4,
+                hex!("3e920945a2a3a805787ce21997eacdaf016867d656d2e6a83c6b77b03cc6d67a"),
+            ),
+            ConsoleKey::Ps4PkgImageKey => (
+                "ps4_pkg_image_key",
+                256,
+                Console::Ps4,
+                hex!("052a0e270e9f34c148da6aa822695ada5f6c0c70a6ef24d4ec98e362b06d9039"),
+            ),
             ConsoleKey::Xbox360XexRetailKey => (
                 "xbox360_xex_retail_key",
                 16,
@@ -432,6 +461,9 @@ impl ConsoleKey {
     }
 }
 
+/// The key file with the PS4's own package key, which no build embeds.
+const PS4_KEYS: &str = "ps4.keys";
+
 /// Key files in the `name = hex` format that a search reads.
 pub const TEXT_FILES: &[&str] = &[
     "aes_keys.txt",
@@ -439,6 +471,7 @@ pub const TEXT_FILES: &[&str] = &[
     "wiiu.keys",
     "psp.keys",
     "vita.keys",
+    PS4_KEYS,
     "ps3.keys",
     "xbox360.keys",
 ];
@@ -483,9 +516,9 @@ pub fn load_key_file(path: &Path) -> Result<Vec<(ConsoleKey, Vec<u8>)>, KeysErro
 /// Stores the console keys of `explicit`, or in a build without embedded
 /// keys, of every key file found in the search folders for `input`.
 ///
-/// Problems with found files are logged and skipped. In a build with
-/// embedded keys the search is skipped, since every accepted value equals
-/// the embedded one.
+/// Problems with found files are skipped with a warning. A build with
+/// embedded keys searches only for the `ps4.keys` of a PS4 operation, since
+/// every other accepted value equals the embedded one.
 ///
 /// # Errors
 ///
@@ -495,14 +528,14 @@ pub fn load_key_file(path: &Path) -> Result<Vec<(ConsoleKey, Vec<u8>)>, KeysErro
 /// [`KeysError::SwitchOnly`]) is ignored with a warning instead, and the
 /// search runs as if no file was given.
 ///
-/// The warning is logged once while the program runs, so a batch does not
+/// A warning is logged once while the program runs, so a batch does not
 /// repeat it. See [`prepare_noted`] to get its text instead.
 pub fn prepare(
     explicit: Option<&Path>,
     input: Option<&Path>,
     console: Option<Console>,
 ) -> Result<(), KeysError> {
-    log_note(prepare_keys(explicit, input, console, false)?);
+    log_notes(prepare_keys(explicit, input, console, false)?);
     Ok(())
 }
 
@@ -514,34 +547,34 @@ pub fn prepare(
 ///
 /// As [`prepare`].
 pub fn prepare_any(explicit: Option<&Path>, input: Option<&Path>) -> Result<(), KeysError> {
-    log_note(prepare_keys(explicit, input, None, true)?);
+    log_notes(prepare_keys(explicit, input, None, true)?);
     Ok(())
 }
 
-fn log_note(note: Option<String>) {
-    if let Some(note) = note
-        && first_time(&note)
-    {
-        log::warn!("{note}");
+fn log_notes(notes: Vec<String>) {
+    for note in notes {
+        if first_time(&note) {
+            log::warn!("{note}");
+        }
     }
 }
 
-/// As [`prepare`], returning the text of the warning instead of logging it
-/// when the explicit file was ignored. The caller shows it, so [`prepare`]
-/// does not log it again later.
+/// As [`prepare`], returning the warnings instead of logging them: one when
+/// the explicit file was ignored and one per problem in a found one. The
+/// caller shows them, so [`prepare`] does not log them again later.
 pub fn prepare_noted(
     explicit: Option<&Path>,
     input: Option<&Path>,
     console: Option<Console>,
-) -> Result<Option<String>, KeysError> {
+) -> Result<Vec<String>, KeysError> {
     prepare_keys(explicit, input, console, false).map(shown)
 }
 
-/// As [`prepare_any`], returning the warning text like [`prepare_noted`].
+/// As [`prepare_any`], returning the warnings like [`prepare_noted`].
 pub fn prepare_any_noted(
     explicit: Option<&Path>,
     input: Option<&Path>,
-) -> Result<Option<String>, KeysError> {
+) -> Result<Vec<String>, KeysError> {
     prepare_keys(explicit, input, None, true).map(shown)
 }
 
@@ -556,11 +589,11 @@ fn first_time(note: &str) -> bool {
         .insert(note.to_owned())
 }
 
-fn shown(note: Option<String>) -> Option<String> {
-    if let Some(note) = &note {
+fn shown(notes: Vec<String>) -> Vec<String> {
+    for note in &notes {
         first_time(note);
     }
-    note
+    notes
 }
 
 /// Moves `keys` into `key` when it holds only disc keys and `key` is unset,
@@ -616,43 +649,48 @@ fn prepare_keys(
     input: Option<&Path>,
     console: Option<Console>,
     switch_ok: bool,
-) -> Result<Option<String>, KeysError> {
-    let mut note = None;
+) -> Result<Vec<String>, KeysError> {
+    let mut notes = Vec::new();
     if let Some(path) = explicit {
         match store_explicit(path, console, switch_ok) {
-            Ok(true) => return Ok(None),
+            Ok(true) => return Ok(notes),
             Ok(false) => {}
             Err(
                 err @ (KeysError::NoKeys(_)
                 | KeysError::NoKeysFor { .. }
                 | KeysError::SwitchOnly(_)),
             ) => {
-                let text = format!("{err}; ignoring {} and searching for keys", path.display());
-                note = Some(text);
+                notes.push(format!(
+                    "{err}; ignoring {} and searching for keys",
+                    path.display()
+                ));
             }
             Err(err) => return Err(err),
         }
     }
-    if embedded_keys::ENABLED {
-        return Ok(note);
-    }
-    let names: Vec<&str> = TEXT_FILES.iter().chain(BINARY_FILES).copied().collect();
+    let names: Vec<&str> = if !embedded_keys::ENABLED {
+        TEXT_FILES.iter().chain(BINARY_FILES).copied().collect()
+    } else if console == Some(Console::Ps4) {
+        vec![PS4_KEYS]
+    } else {
+        Vec::new()
+    };
     for path in find_files(&search_dirs(input), &names) {
         let found = match read_capped(&path).and_then(|bytes| entries(&path, &bytes)) {
             Ok(found) => found,
             Err(err) => {
-                log::warn!("skipping key file: {err}");
+                notes.push(format!("skipping key file: {err}"));
                 continue;
             }
         };
         for entry in found {
             match entry {
                 Ok(key) => store(key),
-                Err(err) => log::warn!("skipping key: {err}"),
+                Err(err) => notes.push(format!("skipping key: {err}")),
             }
         }
     }
-    Ok(note)
+    Ok(notes)
 }
 
 /// Returns `keys` when it can serve an operation on `console`: the file
@@ -916,6 +954,8 @@ mod tests {
         ("vita_pkg_key_4", 16),
         ("vita_pfs_hmac_key", 20),
         ("vita_pfs_contract_key", 16),
+        ("ps4_pkg_entry_key_3", 256),
+        ("ps4_pkg_image_key", 256),
         ("xbox360_xex_retail_key", 16),
     ];
 
@@ -1111,15 +1151,12 @@ mod tests {
         let dir = tempdir().unwrap();
         let path = write(dir.path(), "notes.keys", b"something_else = 00\n");
 
-        let note = prepare_noted(Some(&path), None, None).unwrap().unwrap();
+        let notes = prepare_noted(Some(&path), None, None).unwrap();
 
-        assert!(note.contains("notes.keys"), "{note}");
+        assert!(notes[0].contains("notes.keys"), "{notes:?}");
         // Every caller gets it, and the logging prepare stays quiet after.
-        assert_eq!(
-            prepare_noted(Some(&path), None, None).unwrap(),
-            Some(note.clone())
-        );
-        assert!(!first_time(&note));
+        assert_eq!(prepare_noted(Some(&path), None, None).unwrap(), notes);
+        assert!(!first_time(&notes[0]));
     }
 
     #[test]
@@ -1128,10 +1165,10 @@ mod tests {
         let text = format!("header_key = {ZEROS_32}{ZEROS_32}\nmaster_key_00 = {ZEROS_32}\n");
         let path = write(dir.path(), "prod.keys", text.as_bytes());
 
-        assert_eq!(prepare_any_noted(Some(&path), None).unwrap(), None);
+        assert!(prepare_any_noted(Some(&path), None).unwrap().is_empty());
         for console in [None, Some(Console::N3ds)] {
-            let note = prepare_noted(Some(&path), None, console).unwrap().unwrap();
-            assert!(note.contains("prod.keys"), "{note}");
+            let notes = prepare_noted(Some(&path), None, console).unwrap();
+            assert!(notes[0].contains("prod.keys"), "{notes:?}");
         }
     }
 
@@ -1144,7 +1181,7 @@ mod tests {
         let list = write(dir.path(), "ps3_disc.keys", list.as_bytes());
 
         for path in [dkey, raw, list] {
-            assert!(prepare_noted(Some(&path), None, None).unwrap().is_some());
+            assert!(!prepare_noted(Some(&path), None, None).unwrap().is_empty());
         }
         // A key file with a broken line still names the line.
         let text = format!("slot0x3DKeyX = {ZEROS_32}\nbroken\n");
@@ -1202,12 +1239,52 @@ mod tests {
         assert!(matches!(err, KeysError::Needs { .. }));
     }
 
+    /// The PS4's own package key comes from the user in every build, so a
+    /// PS4 operation searches for it, and a bad one is not passed over in
+    /// silence.
+    #[test]
+    fn a_ps4_operation_searches_for_ps4_keys_in_every_build() {
+        let dir = tempdir().unwrap();
+        let input = dir.path().join("game.pkg");
+        let text = format!("ps4_pkg_entry_key_3 = {}\n", "00".repeat(256));
+        write(dir.path(), "ps4.keys", text.as_bytes());
+
+        let notes = prepare_noted(None, Some(&input), Some(Console::Ps4)).unwrap();
+
+        assert!(notes[0].contains("ps4_pkg_entry_key_3"), "{notes:?}");
+        assert_ne!(get(ConsoleKey::Ps4PkgEntryKey3), Some([0; 256].as_slice()));
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[test]
+    fn an_operation_with_embedded_keys_searches_for_no_key_file() {
+        let dir = tempdir().unwrap();
+        let input = dir.path().join("game.iso");
+        for name in ["ps4.keys", "wii.keys"] {
+            write(dir.path(), name, b"broken\n");
+        }
+
+        for console in [None, Some(Console::Wii)] {
+            let notes = prepare_noted(None, Some(&input), console).unwrap();
+            assert!(notes.is_empty(), "{notes:?}");
+        }
+    }
+
+    /// Every console key a build with embedded keys carries.
+    #[cfg(feature = "embedded-keys")]
+    fn embedded_keys() -> impl Iterator<Item = ConsoleKey> {
+        ConsoleKey::ALL
+            .iter()
+            .copied()
+            .filter(|&key| key != ConsoleKey::Ps4PkgEntryKey3)
+    }
+
     /// The embedded constant each console key is checked against.
     #[cfg(feature = "embedded-keys")]
     fn embedded(key: ConsoleKey) -> Vec<u8> {
         use crate::nintendo::ctr::constants as ctr;
         use crate::nintendo::{ntr, rvl, wup};
-        use crate::sony::{psp, psx, vita};
+        use crate::sony::{ps4, psp, psx, vita};
 
         let common = |i: usize| ctr::CTR_COMMON_KEYS_HEX.unwrap()[i].to_vec();
         match key {
@@ -1257,6 +1334,8 @@ mod tests {
             ConsoleKey::VitaPkgKey4 => vita::pkg::PKG_VITA_4.unwrap().to_vec(),
             ConsoleKey::VitaPfsHmacKey => vita::pfs::HMAC_KEY0.unwrap().to_vec(),
             ConsoleKey::VitaPfsContractKey => vita::pfs::CONTRACT_KEY0.unwrap().to_vec(),
+            ConsoleKey::Ps4PkgEntryKey3 => unreachable!("no build embeds it"),
+            ConsoleKey::Ps4PkgImageKey => ps4::crypto::PKG_IMAGE_KEY.unwrap().to_vec(),
             ConsoleKey::Xbox360XexRetailKey => crate::microsoft::xex::basefile::RETAIL_KEY
                 .unwrap()
                 .to_vec(),
@@ -1305,7 +1384,7 @@ mod tests {
     #[cfg(feature = "embedded-keys")]
     #[test]
     fn every_hash_matches_its_embedded_constant() {
-        for &key in ConsoleKey::ALL {
+        for key in embedded_keys() {
             let value = embedded(key);
             assert_eq!(value.len(), key.len(), "{}", key.name());
             assert!(
@@ -1328,6 +1407,7 @@ mod tests {
             Console::Psp => "psp.keys",
             Console::Ps3 => "ps3.keys",
             Console::Vita => "vita.keys",
+            Console::Ps4 => "ps4.keys",
             Console::Xbox360 => "xbox360.keys",
             Console::Nds => unreachable!("the DS table comes from bios7.bin"),
         };
@@ -1335,7 +1415,7 @@ mod tests {
             "aes_keys.txt",
             format!(":AES\nslot0x3DKeyX = {SYNTHETIC_KEY_X:032X}\n"),
         )]);
-        for &key in ConsoleKey::ALL {
+        for key in embedded_keys() {
             if key == ConsoleKey::NdsBlowfishTable {
                 continue;
             }
@@ -1360,8 +1440,8 @@ mod tests {
         }
         loaded.extend(load_key_file(&write(dir.path(), "bios7.bin", &bios)).unwrap());
 
-        assert_eq!(loaded.len(), ConsoleKey::ALL.len());
-        for &key in ConsoleKey::ALL {
+        assert_eq!(loaded.len(), embedded_keys().count());
+        for key in embedded_keys() {
             let value = loaded.iter().find(|(k, _)| *k == key).map(|(_, v)| v);
             assert_eq!(value, Some(&embedded(key)), "{}", key.name());
         }
@@ -1437,10 +1517,8 @@ mod tests {
         );
         let path = write(dir.path(), "wii.keys", text.as_bytes());
 
-        let note = prepare_noted(Some(&path), None, Some(Console::Psp))
-            .unwrap()
-            .unwrap();
+        let notes = prepare_noted(Some(&path), None, Some(Console::Psp)).unwrap();
 
-        assert!(note.contains("PSP"), "{note}");
+        assert!(notes[0].contains("PSP"), "{notes:?}");
     }
 }

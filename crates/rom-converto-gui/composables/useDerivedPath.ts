@@ -290,7 +290,7 @@ export function deriveX1zPath(input: string): string {
   return `${input.replace(/[\\/]+$/, "")}.x1z`;
 }
 
-// Extract-to-directory ops (xbox, xenon) place output files under a sibling
+// Extract-to-directory ops (xbox, xenon, x1z, ps4) place output files under a sibling
 // directory rather than deriving a single output file.
 export function deriveExtractDir(input: string): string {
   return `${stemOf(stripArchiveExt(input))}_extracted`;

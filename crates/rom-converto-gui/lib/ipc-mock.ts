@@ -683,6 +683,7 @@ const PKG_INFO = {
 
 const PS4_PKG_INFO = {
 	kind: "ps4_pkg",
+	source: "package",
 	content_id: "UP9000-CUSA00001_00-SAMPLEPS4GAME000",
 	finalized: true,
 	drm_type: 0xf,
@@ -716,6 +717,22 @@ const PS4_PKG_INFO = {
 	package_size: 6_800_100_000,
 	file_size: 6_800_100_000,
 	display: { title: "Sample PS4 Title", publisher: null, description: null, icon: null, background: null },
+};
+
+// A title folder and a .zar of one have no package header.
+const PS4_FILES_INFO = {
+	...PS4_PKG_INFO,
+	finalized: false,
+	drm_type: 0,
+	content_type: 0,
+	content_type_label: null,
+	version_date: 0,
+	entry_count: 0,
+	entries: [],
+	pfs_image_offset: 0,
+	pfs_image_size: 0,
+	package_size: 7_400_000_000,
+	file_size: 7_400_000_000,
 };
 
 const PS5_PKG_INFO = {
@@ -990,15 +1007,21 @@ const INFO_SAMPLES: Record<string, unknown> = {
 	vpk: VPK_INFO,
 	pkg: PKG_INFO,
 	ps4_pkg: PS4_PKG_INFO,
+	ps4_folder: { ...PS4_FILES_INFO, source: "folder" },
+	ps4_zar: { ...PS4_FILES_INFO, source: "zar" },
 	ps5_pkg: PS5_PKG_INFO,
 	disc: DISC_INFO,
 	playlist: PLAYLIST_INFO,
 };
 
+const PS4_TITLE = /^CUSA\d{5}/i;
+
 function infoKindFor(path: string): string {
 	if (baseName(path).toLowerCase().includes("firmware")) return "nx_firmware";
 	if (/\braw\b/i.test(baseName(path))) return "nx_raw";
 	const e = extOf(path);
+	// A PS4 title is named after its title ID in the docs examples.
+	if (PS4_TITLE.test(baseName(path))) return e === "zar" ? "ps4_zar" : e === "pkg" ? "ps4_pkg" : "ps4_folder";
 	if (["nsp", "xci", "nsz", "xcz"].includes(e)) return "nx";
 	if (e === "nup") return "nup";
 	if (e === "nx") return "nxar";
@@ -1066,6 +1089,7 @@ function verifyResult(console: string): unknown {
 				: { ok: false, kind: "Nup", ncas: [{ ok: false, name: "base/romfs/data.bin: hash mismatch", partition: "package 0", mismatched_sections: 1 }] };
 		case "cso":
 			return pass ? { ok: true, mismatches: 0 } : { ok: false, mismatches: 3 };
+		case "ps4":
 		case "xenon":
 			return { blocks: 28_100, logical_bytes: 7_200_000_000, hash_ok: pass };
 		case "x1z":
@@ -1335,7 +1359,11 @@ export const handlers: Record<string, Handler> = {
 	cmd_delete_preset: async () => null,
 	cmd_save_icon: async () => null,
 	cmd_write_report: async () => null,
-	cmd_file_size: async () => 12_400_000_000,
+	cmd_file_size: async (a) => {
+		// Only a PS4 title folder holds the file the PS4 page looks for.
+		const folder = String(a.path ?? "").split("/sce_sys/param.sfo");
+		return folder.length > 1 && !PS4_TITLE.test(baseName(folder[0]!)) ? 0 : 12_400_000_000;
+	},
 	cmd_scan_dir: async (a) => {
 		const dir = typeof a.dir === "string" ? a.dir : FAKE_DIR;
 		// A file, which the Tauri command rejects. A folder name may hold a dot ("Game v1.0").

@@ -202,6 +202,18 @@ Sizes and counts declared inside a file are checked against the file before anyt
 - stored packed groups whose size differs from their declared record stream
 - ISO sizes above 64 GiB
 
+For PS4 packages, the checks reject:
+
+- more than 524,288 inodes, or a file system of more than 134,217,728 blocks
+- a file list that takes more than 64 MiB of memory
+- more than 4 GiB of directory blocks, where a block counts as at least 64 KiB (about 65,000 folders)
+- compressed blocks above 64 KiB, the size packages use
+- files that share data, and files or entries that are larger together than what holds them
+
+An entry name over 256 bytes counts as no name.
+
+For ZAR, the checks reject an offset, name or file table above 64 MiB, a file list that takes more than 64 MiB of memory, and files that are larger together than the data blocks.
+
 `info` and conversion refuse a partitioned RVZ whose chunk size exceeds 2 MiB, and `verify` reports it as unverifiable. `info` retains only the entries it reports (for example PKG artwork and SFO items, CHD metadata tags without their payloads).
 
 ### Sheets

@@ -37,6 +37,7 @@ const READ_ONLY_OPS: &[&str] = &[
     "nx2.verify",
     "xenon.verify",
     "x1z.verify",
+    "ps4.verify",
     "dat.verify",
     "dat.scan",
     "dat.identify",
@@ -58,6 +59,7 @@ const FOLDER_OUTPUT_OPS: &[&str] = &[
     "xbox.extract",
     "xenon.extract",
     "x1z.extract",
+    "ps4.extract",
 ];
 
 /// Ops whose input is a title folder, not a file.
@@ -79,6 +81,7 @@ fn sample_ext(name: &str) -> &'static str {
         "ctr.unbundle" => "3dsx",
         "nx.extract" => "nsp",
         "psp.extract" | "psp.to_iso" => "cso",
+        "ps4.to_zar" => "pkg",
         "psx.to_pbp" => "cue",
         "vita.extract" => "vpk",
         _ => "iso",

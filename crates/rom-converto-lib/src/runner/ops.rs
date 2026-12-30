@@ -17,7 +17,10 @@ use super::ops_ms::{
     xenon_convert, xenon_extract, xenon_verify,
 };
 use super::ops_nx_pack::{derive_pack_path, derive_unpack_dir, nx_pack, nx_rebuild, nx_unpack};
-use super::ops_sony::{ps3_decrypt, psp_extract, psp_to_iso, psx_to_pbp, vita_extract};
+use super::ops_sony::{
+    ps3_decrypt, ps4_extract, ps4_to_zar, ps4_verify, psp_extract, psp_to_iso, psx_to_pbp,
+    vita_extract,
+};
 use super::organize::cdn::Platform;
 use super::organize::{
     FileIdentity, entry_location, location_under_root, organize, paths_overlap, real_layout,
@@ -920,13 +923,46 @@ pub(crate) static OPS: &[OpSpec] = &[
         run: |req, progress, cancel| Box::pin(ps3_decrypt(req, progress, cancel)),
     },
     OpSpec {
-        name: "psp.to_iso",
-        aliases: &["psp.to-iso"],
+        name: "ps4.to_zar",
+        aliases: &["ps4.to-zar"],
+        batch_exts: Some(&["pkg"]),
+        input_exts: None,
+        batch_output_dir: None,
+        writes_output: true,
+        derive_output: Some(|_, basis| crate::sony::ps4::derive_zar_path(basis)),
+        required_bytes: Some(|_, source, _| input_size(source)),
+        run: |req, progress, cancel| Box::pin(ps4_to_zar(req, progress, cancel)),
+    },
+    OpSpec {
+        name: "ps4.extract",
+        aliases: &[],
         batch_exts: None,
-        input_exts: Some(&["pbp", "pkg"]),
+        input_exts: Some(&["zar"]),
         batch_output_dir: None,
         writes_output: true,
         derive_output: None,
+        required_bytes: None,
+        run: |req, progress, cancel| Box::pin(ps4_extract(req, progress, cancel)),
+    },
+    OpSpec {
+        name: "ps4.verify",
+        aliases: &[],
+        batch_exts: None,
+        input_exts: Some(&["zar"]),
+        batch_output_dir: None,
+        writes_output: false,
+        derive_output: None,
+        required_bytes: None,
+        run: |req, progress, cancel| Box::pin(ps4_verify(req, progress, cancel)),
+    },
+    OpSpec {
+        name: "psp.to_iso",
+        aliases: &["psp.to-iso"],
+        batch_exts: Some(&["pbp", "pkg"]),
+        input_exts: None,
+        batch_output_dir: None,
+        writes_output: true,
+        derive_output: Some(|_, basis| basis.with_extension("iso")),
         required_bytes: None,
         run: |req, progress, cancel| Box::pin(psp_to_iso(req, progress, cancel)),
     },
@@ -1249,10 +1285,60 @@ pub(crate) fn console_of(operation: &str) -> Option<crate::keys::console::Consol
         "ntr" => Some(Console::Nds),
         "rvl" | "rvz" => Some(Console::Wii),
         "wup" => Some(Console::WiiU),
+        "ps4" => Some(Console::Ps4),
         "psp" | "psx" => Some(Console::Psp),
         "xenon" => Some(Console::Xbox360),
         _ => None,
     }
+}
+
+/// Loads the console keys `op` uses from `options.keys` or a search beside
+/// the input. Each note about a file it skipped is shown once per run.
+async fn prepare_console_keys(
+    req: &RunRequest,
+    op: &'static OpSpec,
+    progress: &dyn ProgressReporter,
+) -> Result<()> {
+    // nx and nx2 operations use only the Switch keyset: their own loader
+    // finds it, and a dry run plans past a missing one.
+    if op.name.starts_with("nx.") || op.name.starts_with("nx2.") {
+        return Ok(());
+    }
+    let keys = req.options.keys.clone();
+    let basis = req
+        .ctx
+        .key_basis
+        .clone()
+        .or_else(|| req.input.clone())
+        .or_else(|| first_wup_input(req));
+    // These read whatever the input turns out to be, Switch titles too.
+    let takes_prod_keys = matches!(
+        op.name
+            .split_once('.')
+            .map_or(op.name, |(family, _)| family),
+        "organize" | "info" | "dat"
+    );
+    let notes = tokio::task::spawn_blocking(move || {
+        use crate::keys::console::{prepare_any_noted, prepare_noted};
+        if takes_prod_keys {
+            prepare_any_noted(keys.as_deref(), basis.as_deref())
+        } else {
+            prepare_noted(keys.as_deref(), basis.as_deref(), console_of(op.name))
+        }
+    })
+    .await??;
+    for note in notes {
+        let first = req
+            .ctx
+            .key_notes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(note.clone());
+        if first {
+            progress.warn(&note);
+        }
+    }
+    Ok(())
 }
 
 pub(crate) async fn run_single_request(
@@ -1270,43 +1356,7 @@ pub(crate) async fn run_single_request(
     {
         progress.warn(&note);
     }
-    // nx and nx2 operations use only the Switch keyset: their own loader
-    // finds it, and a dry run plans past a missing one.
-    if !op.name.starts_with("nx.") && !op.name.starts_with("nx2.") {
-        let keys = req.options.keys.clone();
-        let basis = req
-            .ctx
-            .key_basis
-            .clone()
-            .or_else(|| req.input.clone())
-            .or_else(|| first_wup_input(&req));
-        // These read whatever the input turns out to be, Switch titles too.
-        let takes_prod_keys = matches!(
-            op.name
-                .split_once('.')
-                .map_or(op.name, |(family, _)| family),
-            "organize" | "info" | "dat"
-        );
-        let ignored = tokio::task::spawn_blocking(move || {
-            use crate::keys::console::{prepare_any_noted, prepare_noted};
-            if takes_prod_keys {
-                prepare_any_noted(keys.as_deref(), basis.as_deref())
-            } else {
-                prepare_noted(keys.as_deref(), basis.as_deref(), console_of(op.name))
-            }
-        })
-        .await??;
-        if let Some(note) = ignored
-            && req
-                .ctx
-                .key_notes
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .insert(note.clone())
-        {
-            progress.warn(&note);
-        }
-    }
+    prepare_console_keys(&req, op, progress).await?;
     if req.options.delete_source != Some(true) {
         return (op.run)(req, progress, cancel).await;
     }
@@ -1361,6 +1411,9 @@ pub(crate) async fn run_batch_request(
         }
         return run_single_request(req, progress, cancel).await;
     }
+    // Each file searches only its own folder, so a key file at the root of
+    // the scan is loaded here.
+    prepare_console_keys(&req, op, progress).await?;
     // A CDN dump is a tree of title directories, not of files, so its batch
     // form enumerates the subdirectories instead of scanning for extensions,
     // plus the archives beside them that each hold a title.
@@ -4057,6 +4110,18 @@ fn refuse_overwriting_input(policy: ConflictPolicy, input: &Path, output: &Path)
     Ok(())
 }
 
+/// The response of an operation that verified a `.zar`.
+pub(crate) fn zar_verified(result: crate::zar::ZarVerifyResult) -> RunResponse {
+    RunResponse::ok(
+        "ZAR verification complete.",
+        Some(RunData::XenonVerify(super::models::XenonVerifyData {
+            blocks: result.blocks,
+            logical_bytes: result.logical_bytes,
+            hash_ok: result.hash_ok,
+        })),
+    )
+}
+
 pub(crate) async fn convert_op<F, Fut>(
     progress: &dyn ProgressReporter,
     req: &RunRequest,
@@ -4135,6 +4200,20 @@ where
         desired
     };
     refuse_overwriting_input(conflict_policy(req)?, input, &desired)?;
+    // The archive would hold its own unfinished copy. The first path catches
+    // a link in the folder that leads out, the second a folder not made yet.
+    if operation == "ps4.to_zar" && input.is_dir() {
+        let folder = real_layout(input);
+        if location_under_root(&desired, &folder)
+            || location_under_root(&real_layout(&desired), &folder)
+        {
+            return Err(invalid_arg(format!(
+                "{} is inside the game folder {}; write the output outside it",
+                desired.display(),
+                input.display()
+            )));
+        }
+    }
     let mut plan = prepare_output(
         progress,
         req,
@@ -5258,9 +5337,13 @@ pub(crate) fn output_or(
         let input = req.input.as_deref().unwrap_or(input);
         let ext = derived.extension().and_then(|s| s.to_str()).unwrap_or("");
         let mut tokens = template_tokens(req, input, source, ext);
-        // The names of dump folders hold dots, so the last part is no
-        // extension.
-        if req.operation == "x1z.compress"
+        // The names of dump and title folders hold dots, so the last part is
+        // no extension.
+        if source.is_dir()
+            && matches!(
+                req.operation.as_str(),
+                "x1z.compress" | "ps4.to_zar" | "ps4.to-zar"
+            )
             && let Some(name) = derived.file_stem().and_then(|name| name.to_str())
         {
             tokens.basename = name.to_string();
@@ -7283,6 +7366,7 @@ mod tests {
             ("rvl.compress", Some(Console::Wii)),
             ("rvz.decompress", Some(Console::Wii)),
             ("wup.compress", Some(Console::WiiU)),
+            ("ps4.to_zar", Some(Console::Ps4)),
             ("psp.to_iso", Some(Console::Psp)),
             ("psx.to_pbp", Some(Console::Psp)),
             ("xenon.convert", Some(Console::Xbox360)),

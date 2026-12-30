@@ -128,6 +128,8 @@ pub struct ZarWriter<'p, W: Write> {
     names: Vec<u8>,
     interned: HashMap<Vec<u8>, u32>,
     nodes: Vec<Node>,
+    /// Every node by its parent and its name in ASCII lower case.
+    by_name: HashMap<(usize, Vec<u8>), usize>,
     active_file: Option<usize>,
     progress: Option<&'p dyn ProgressReporter>,
     progress_batch: u64,
@@ -215,6 +217,7 @@ impl<'p, W: Write> ZarWriter<'p, W> {
                     children: Vec::new(),
                 },
             }],
+            by_name: HashMap::new(),
             active_file: None,
             progress,
             progress_batch: 0,
@@ -494,10 +497,10 @@ impl<'p, W: Write> ZarWriter<'p, W> {
             NodeKind::File { .. } => Err(ZarError::PathThroughFile(
                 String::from_utf8_lossy(&self.nodes[parent].name).into_owned(),
             )),
-            NodeKind::Dir { children } => Ok(children
-                .iter()
-                .copied()
-                .find(|&index| self.nodes[index].name.eq_ignore_ascii_case(name))),
+            NodeKind::Dir { .. } => Ok(self
+                .by_name
+                .get(&(parent, name.to_ascii_lowercase()))
+                .copied()),
         }
     }
 
@@ -519,6 +522,8 @@ impl<'p, W: Write> ZarWriter<'p, W> {
             unreachable!("callers resolve the parent as a directory first")
         };
         children.push(index);
+        let name = self.nodes[index].name.to_ascii_lowercase();
+        self.by_name.insert((parent, name), index);
     }
 
     /// Intern `name` in the name table, returning its byte offset.

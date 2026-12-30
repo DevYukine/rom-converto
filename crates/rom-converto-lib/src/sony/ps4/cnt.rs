@@ -32,6 +32,10 @@ const MAX_ENTRY_COUNT: u32 = 0x10000;
 
 /// Entry id of the name table.
 const ENTRY_NAME_TABLE: u32 = 0x0200;
+/// Entry id of the wrapped entry keys.
+pub(super) const ENTRY_KEYS: u32 = 0x0010;
+/// Entry id of the wrapped PFS image key.
+pub(super) const ENTRY_IMAGE_KEY: u32 = 0x0020;
 /// Entry id of the PS4 `param.sfo`.
 pub const ENTRY_PARAM_SFO: u32 = 0x1000;
 /// Entry id of `pic1.png`.
@@ -45,12 +49,14 @@ pub const ENTRY_PARAM_JSON: u32 = 0x2000;
 
 /// Cap on the name table read out of an untrusted package.
 const MAX_NAME_TABLE_BYTES: u64 = 1 << 20;
+/// Longest entry name kept. Entries can share the bytes of one long name.
+const MAX_NAME_LEN: usize = 256;
 /// Cap on a `param.sfo` read out of an untrusted package.
 pub(crate) const MAX_SFO_BYTES: u64 = 1 << 20;
 /// Cap on a `param.json` read out of an untrusted package.
 pub(crate) const MAX_JSON_BYTES: u64 = 4 << 20;
 /// Cap on an artwork entry read out of an untrusted package.
-const MAX_IMAGE_BYTES: u64 = 4 << 20;
+pub(crate) const MAX_IMAGE_BYTES: u64 = 4 << 20;
 
 const FLAG_FIRST_PATCH: u32 = 0x0010_0000;
 const FLAG_SUBSEQUENT_PATCH: u32 = 0x4000_0000;
@@ -124,9 +130,13 @@ pub(crate) struct Cnt {
     /// a record points past the end of the file.
     pub entry_count: u32,
     pub entries: Vec<CntEntry>,
+    /// Raw table record of each of `entries`, which its key is derived from.
+    pub records: Vec<[u8; ENTRY_LEN]>,
     /// Whether the raw table names a `param.json` record, even one that
     /// was dropped for pointing past the end of a truncated file.
     pub has_param_json: bool,
+    /// Options of the PFS image, from the container header.
+    pub pfs_flags: u64,
     /// From the outer image header when there is one, else from the
     /// container header.
     pub pfs_image_offset: u64,
@@ -186,6 +196,7 @@ impl Cnt {
         // Names are resolved once the name table entry itself can be read,
         // so each surviving record's name offset is kept alongside.
         let mut name_offsets = Vec::with_capacity(entry_count as usize);
+        let mut records = Vec::with_capacity(entry_count as usize);
         let mut has_param_json = false;
         for record in table.as_chunks::<ENTRY_LEN>().0 {
             let id = u32_be(record, 0);
@@ -207,6 +218,7 @@ impl Cnt {
                 key_index: ((flags2 & 0xF000) >> 12) as u8,
             });
             name_offsets.push(u32_be(record, 4));
+            records.push(*record);
         }
 
         let (pfs_image_offset, pfs_image_size) = loc
@@ -228,7 +240,9 @@ impl Cnt {
             version_date: u32_be(&head, 0x80),
             entry_count,
             entries,
+            records,
             has_param_json,
+            pfs_flags: u64_be(&head, 0x408),
             pfs_image_offset,
             pfs_image_size,
             package_size,
@@ -253,11 +267,27 @@ impl Cnt {
             // Offset 0 is the table's own leading terminator, so it means
             // "this entry has no name".
             entry.name = (offset != 0)
-                .then(|| names.get(offset as usize..).map(cstr_ascii))
+                .then(|| names.get(offset as usize..))
                 .flatten()
-                .filter(|n| !n.is_empty())
+                .map(|rest| cstr_ascii(&rest[..rest.len().min(MAX_NAME_LEN + 1)]))
+                .filter(|n| !n.is_empty() && n.len() <= MAX_NAME_LEN)
                 .or_else(|| name_for_id(entry.id));
         }
+    }
+
+    /// Reads the payload of the entry at `index` as stored. An encrypted
+    /// payload comes with its padding, up to a whole AES block.
+    pub(super) fn read_stored(&mut self, index: usize) -> std::io::Result<Vec<u8>> {
+        let entry = &self.entries[index];
+        let size = if entry.encrypted {
+            entry.size.next_multiple_of(16)
+        } else {
+            entry.size
+        };
+        let mut data = vec![0u8; size as usize];
+        self.file.seek(SeekFrom::Start(entry.offset))?;
+        self.file.read_exact(&mut data)?;
+        Ok(data)
     }
 
     /// Reads one entry's payload, or `None` when it is encrypted or larger
@@ -358,9 +388,14 @@ pub fn detect(path: &Path) -> Result<Option<CntPlatform>> {
     }
 
     let cnt = Cnt::open(path)?;
-    // A bare container is PS4 unless it carries the PS5 `param.json` or
-    // the PS5 content type; the FIH and LIH images only wrap PS5 packages.
-    let ps5 = cnt.image != CntImage::Cnt || cnt.has_param_json || cnt.content_type == 0x20;
+    // A bare container is PS4 unless it carries the PS5 content type or the
+    // PS5 `param.json` alone: a PS4 package of a game that is also out on PS5
+    // can hold one beside its `param.sfo`. The FIH and LIH images only wrap
+    // PS5 packages.
+    let has_param_sfo = cnt.entries.iter().any(|e| e.id == ENTRY_PARAM_SFO);
+    let ps5 = cnt.image != CntImage::Cnt
+        || cnt.content_type == 0x20
+        || (cnt.has_param_json && !has_param_sfo);
     Ok(Some(if ps5 {
         CntPlatform::Ps5
     } else {
@@ -595,6 +630,20 @@ mod tests {
     }
 
     #[test]
+    fn detects_a_ps4_package_that_also_holds_a_param_json() {
+        let entries = [
+            entry(ENTRY_PARAM_SFO, Some("param.sfo"), vec![0; 8]),
+            entry(ENTRY_PARAM_JSON, Some("param.json"), b"{}".to_vec()),
+        ];
+        for (content_type, platform) in [(0x1A, CntPlatform::Ps4), (0x20, CntPlatform::Ps5)] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("game.pkg");
+            std::fs::write(&path, build_cnt(content_type, 0, &entries)).unwrap();
+            assert_eq!(detect(&path).unwrap(), Some(platform));
+        }
+    }
+
+    #[test]
     fn detects_ps4_ps5_and_foreign_magics() {
         let dir = tempfile::tempdir().unwrap();
 
@@ -626,6 +675,23 @@ mod tests {
         let other = dir.path().join("legacy.pkg");
         std::fs::write(&other, b"\x7FPKG and then some padding bytes").unwrap();
         assert_eq!(detect(&other).unwrap(), None);
+    }
+
+    #[test]
+    fn an_overlong_name_counts_as_no_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("game.pkg");
+        let names: [&'static str; 2] = ["n".repeat(256).leak(), "n".repeat(257).leak()];
+        let entries = names.map(|name| entry(0x1400, Some(name), vec![0; 8]));
+        std::fs::write(&path, build_cnt(0x1A, 0, &entries)).unwrap();
+        let cnt = Cnt::open(&path).unwrap();
+        let got: Vec<_> = cnt
+            .entries
+            .iter()
+            .filter(|entry| entry.id == 0x1400)
+            .map(|entry| entry.name.as_deref())
+            .collect();
+        assert_eq!(got, [Some(names[0]), None]);
     }
 
     #[test]

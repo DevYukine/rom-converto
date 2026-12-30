@@ -1,6 +1,7 @@
 //! Filesystem helpers: extension matching, OS junk file detection, and
 //! free-space checks used by the disk-space preflight.
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use super::{CancelToken, Cancelled};
@@ -29,6 +30,20 @@ pub fn has_ext(path: &Path, ext: &str) -> bool {
 /// Size of `path` in bytes, or 0 when it cannot be stat'd.
 pub fn file_len(path: &Path) -> u64 {
     std::fs::metadata(path).map(|m| m.len()).unwrap_or(0)
+}
+
+/// Reads the file at `path` whole, or `None` when it is missing, larger
+/// than `max`, or not a regular file. A symlink at `path` itself is not
+/// followed and a FIFO is never opened. Symlinks above it are followed.
+pub(crate) fn read_capped(path: &Path, max: u64) -> std::io::Result<Option<Vec<u8>>> {
+    if !std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file()) {
+        return Ok(None);
+    }
+    let mut buf = Vec::new();
+    std::fs::File::open(path)?
+        .take(max + 1)
+        .read_to_end(&mut buf)?;
+    Ok((buf.len() as u64 <= max).then_some(buf))
 }
 
 /// True for OS-generated junk file names: `._*`, `.DS_Store`, `Thumbs.db`,

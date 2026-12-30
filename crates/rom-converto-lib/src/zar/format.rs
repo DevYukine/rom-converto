@@ -126,6 +126,17 @@ pub enum ZarError {
     #[error("corrupt archive structure: {0}")]
     CorruptStructure(String),
 
+    #[error("archive entry path {path:?} is unsafe to extract")]
+    UnsafePath { path: String },
+
+    #[error(
+        "archive entry at recorded offset {actual} does not match the expected stream position {expected}"
+    )]
+    OffsetMismatch { expected: u64, actual: u64 },
+
+    #[error(transparent)]
+    Join(#[from] tokio::task::JoinError),
+
     #[error("{0}")]
     Cancelled(#[from] crate::util::Cancelled),
 }

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import { registeredCommands, runOptionKeys } from "../source-parsers";
 import { buildCliCommand, setWindowsQuoting } from "~/composables/useCliEcho";
+import { acceptsInput } from "~/lib/staging";
 import { allOpDefs, opCommand } from "./index";
 import { unpackDir } from "./nx-archive";
 import { pageEchoArgs, type OpStore, type RunPayload, type StagedItem } from "./types";
@@ -54,6 +55,30 @@ describe("op registry", () => {
 		expect(def.deriveOutput?.(item.path, store)).toBe("/Volumes/PSP/PSP/GAME/");
 	});
 
+	// Mirrors the CLI: a dot in the folder's name cuts nothing off.
+	it("takes a PS4 game folder and keeps its whole name", () => {
+		const def = defs.find((def) => def.storeId === "ps4-to-zar")!;
+		const store = def.useStore();
+		const output = (path: string, dir: boolean) =>
+			def.buildArgs(store, { ...ITEM, path, dir }, "task-1").request.output;
+		expect(acceptsInput(def, "/roms/Game v1.02", true)).toBe(true);
+		for (const name of ["Game v1.02", "Game.pkg", "Game.zip"]) {
+			expect(output(`/roms/${name}`, true)).toBe(`/roms/${name}.zar`);
+			expect(def.deriveOutput!(`/roms/${name}/`, store, true)).toBe(`/roms/${name}.zar`);
+		}
+		expect(output("/roms/game.pkg", false)).toBe("/roms/game.zar");
+	});
+
+	it("sends the picked ps4.keys and echoes it as --keys", () => {
+		const def = defs.find((def) => def.storeId === "ps4-to-zar")!;
+		const store = def.useStore();
+		const args = () => def.buildArgs(store, { ...ITEM, path: "/roms/game.pkg" }, "task-1");
+		expect(args().request.options.keys).toBeNull();
+		store.keys = "/keys/ps4.keys";
+		expect(args().request.options.keys).toBe("/keys/ps4.keys");
+		expect(buildCliCommand(args())).toContain("--keys /keys/ps4.keys");
+	});
+
 	// A dropped folder holds the playlist and its own cues, which would build each disc twice.
 	it("stops the PS1 page from scanning dropped folders", () => {
 		const def = defs.find((def) => def.storeId === "psx-to-pbp")!;
@@ -70,6 +95,7 @@ describe("op registry", () => {
 			"xbox-extract",
 			"xenon-extract",
 			"x1z-extract",
+			"ps4-extract",
 			"psp-extract",
 			"vita-extract",
 		]) {

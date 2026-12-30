@@ -47,7 +47,7 @@ The sidebar groups pages by task: Compress, Extract, Verify, Decrypt, Encrypt, C
 | Switch | Compress (NSZ/XCZ, NUP/NX), Extract (NSZ/XCZ, RomFS/ExeFS, NUP/NX), Verify, Decrypt, Decrypt (Switch firmware); Tools: Merge Switch NSP/XCI, Split Switch NSP/XCI, Rebuild Switch DNSP/DXCI | [Switch](consoles/switch.md#desktop-app) |
 | Switch 2 | Compress, Extract, Verify | [Switch](consoles/switch.md#desktop-app) |
 | CD and DVD games | Compress and Extract (CD / DVD), Verify (CD / DVD (CHD)), Convert (CD / DVD, CHD (old), CD (CUE/BIN)); Tools: Merge multi-bin | [CD and DVD games](consoles/cd-dvd.md#desktop-app) |
-| PlayStation | Compress, Extract and Verify (PSP / PS2); Convert (PSP / PS2 CSO/ISO → CHD, PSP, PS1); Extract (PSP, PS Vita); Decrypt (PlayStation 3) | [PlayStation](consoles/playstation.md#desktop-app) |
+| PlayStation | Compress, Extract and Verify (PSP / PS2); Convert (PSP / PS2 CSO/ISO → CHD, PSP, PS1, PS4); Extract (PSP, PS4, PS Vita); Verify (PS4); Decrypt (PlayStation 3) | [PlayStation](consoles/playstation.md#desktop-app) |
 | Xbox | Extract and Convert (Xbox ISO → XISO) | [Xbox](consoles/xbox.md#desktop-app) |
 | Xbox 360 | Compress, Extract, Verify, Convert (ISO → GoD) | [Xbox](consoles/xbox.md#desktop-app) |
 | Xbox One, Series X\|S | Compress, Extract, Verify | [Xbox](consoles/xbox.md#desktop-app) |

@@ -4,7 +4,7 @@
 //! expects to mount.
 
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -13,13 +13,10 @@ use crate::microsoft::xdvdfs::{
 };
 use crate::util::CancelToken;
 use crate::util::worker_pool::parallelism;
-use crate::zar::{ZarSummary, ZarWriter};
+use crate::zar::{COPY_BUF_SIZE, ZarSummary, ZarWriter, dir_bytes, pack_dir};
 
 use super::error::XenonResult;
 use crate::util::Cancelled;
-
-/// Read buffer used while streaming file payloads into the writer.
-const COPY_BUF_SIZE: usize = 1 << 20;
 
 /// Outcome of a pack run: the writer's own summary plus whether the tree
 /// contains a root-level `default.xex`.
@@ -46,13 +43,7 @@ fn archive_path(parent: &[String], name: &str) -> String {
 /// Dispatches on whether `input` is a directory or an ISO file.
 pub fn total_input_bytes(input: &Path) -> XenonResult<u64> {
     if input.is_dir() {
-        let mut total = 0u64;
-        for (_, path, is_dir) in walk_fs_dir(input)? {
-            if !is_dir {
-                total += std::fs::metadata(&path)?.len();
-            }
-        }
-        Ok(total)
+        Ok(dir_bytes(input)?)
     } else {
         let mut file = std::fs::File::open(input)?;
         let volume = XdvdfsVolume::probe(&mut file, &X360_PROBE_BASES)?;
@@ -76,7 +67,7 @@ pub fn pack_blocking(
 ) -> XenonResult<XenonPackSummary> {
     let writer = std::io::BufWriter::with_capacity(4 * 1024 * 1024, output);
     if input.is_dir() {
-        pack_dir(input, writer, &bytes_done, cancel)
+        pack_game_dir(input, writer, &bytes_done, cancel)
     } else {
         pack_iso(std::fs::File::open(input)?, writer, &bytes_done, cancel)
     }
@@ -137,84 +128,23 @@ fn pack_iso<R: Read + Seek, W: Write>(
     })
 }
 
-/// Pack the directory tree rooted at `root` into `writer`. Archive paths
-/// are forward-slash, relative to `root`, so the tree lands at the
-/// archive root exactly as it sits on disk.
-fn pack_dir<W: Write>(
+/// Pack the extracted game directory at `root` into `writer`.
+fn pack_game_dir<W: Write>(
     root: &Path,
     writer: W,
     bytes_done: &AtomicU64,
     cancel: &CancelToken,
 ) -> XenonResult<XenonPackSummary> {
-    let listing = walk_fs_dir(root)?;
-
-    let has_default_xex = listing
-        .iter()
-        .any(|(rel, _, is_dir)| !is_dir && !rel.contains('/') && is_default_xex(rel));
-
-    let mut zar = ZarWriter::new(writer, parallelism())?;
-    let mut buf = vec![0u8; COPY_BUF_SIZE];
-    for (rel, path, is_dir) in &listing {
-        if cancel.is_cancelled() {
-            return Err(Cancelled.into());
-        }
-        if *is_dir {
-            zar.make_dir(rel, true)?;
-            continue;
-        }
-        zar.start_file(rel)?;
-        let mut file = std::fs::File::open(path)?;
-        loop {
-            if cancel.is_cancelled() {
-                return Err(Cancelled.into());
-            }
-            let n = file.read(&mut buf)?;
-            if n == 0 {
-                break;
-            }
-            zar.append_data(&buf[..n])?;
-            bytes_done.fetch_add(n as u64, Ordering::Relaxed);
-        }
+    let mut has_default_xex = false;
+    for entry in std::fs::read_dir(root)? {
+        let entry = entry?;
+        has_default_xex |=
+            !entry.file_type()?.is_dir() && is_default_xex(&entry.file_name().to_string_lossy());
     }
-
-    let summary = zar.finish()?;
     Ok(XenonPackSummary {
-        zar: summary,
+        zar: pack_dir(root, writer, bytes_done, cancel)?,
         has_default_xex,
     })
-}
-
-/// Recursively lists `root`, returning `(archive-relative forward-slash
-/// path, absolute path, is_dir)` for every entry. Each directory is
-/// listed before its children, so callers get parents-before-children
-/// order for free.
-fn walk_fs_dir(root: &Path) -> std::io::Result<Vec<(String, PathBuf, bool)>> {
-    let mut out = Vec::new();
-    walk_fs_dir_into(root, root, &mut out)?;
-    Ok(out)
-}
-
-fn walk_fs_dir_into(
-    root: &Path,
-    dir: &Path,
-    out: &mut Vec<(String, PathBuf, bool)>,
-) -> std::io::Result<()> {
-    let mut entries: Vec<_> = std::fs::read_dir(dir)?.collect::<Result<_, _>>()?;
-    entries.sort_by_key(|e| e.file_name());
-    for entry in entries {
-        let path = entry.path();
-        let rel = path
-            .strip_prefix(root)
-            .expect("entry is always under root")
-            .to_string_lossy()
-            .replace('\\', "/");
-        let is_dir = entry.file_type()?.is_dir();
-        out.push((rel, path.clone(), is_dir));
-        if is_dir {
-            walk_fs_dir_into(root, &path, out)?;
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -254,7 +184,8 @@ mod tests {
         let mut buf = Vec::new();
         let bytes_done = AtomicU64::new(0);
         let cancel = CancelToken::new();
-        let summary = pack_dir(dir.path(), Cursor::new(&mut buf), &bytes_done, &cancel).unwrap();
+        let summary =
+            pack_game_dir(dir.path(), Cursor::new(&mut buf), &bytes_done, &cancel).unwrap();
         assert!(summary.has_default_xex);
 
         let reader = ZarReader::open(Cursor::new(buf)).unwrap();
@@ -269,6 +200,29 @@ mod tests {
         assert!(root_entries.contains(&"data".to_string()));
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn dir_pack_refuses_a_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let game = dir.path().join("game");
+        std::fs::create_dir(&game).unwrap();
+        std::fs::write(game.join("default.xex"), b"xex-bytes").unwrap();
+        std::fs::write(dir.path().join("private.txt"), b"secret").unwrap();
+        std::os::unix::fs::symlink(dir.path().join("private.txt"), game.join("linked")).unwrap();
+
+        let mut buf = Vec::new();
+        let err = pack_game_dir(
+            &game,
+            Cursor::new(&mut buf),
+            &AtomicU64::new(0),
+            &CancelToken::new(),
+        )
+        .err()
+        .unwrap();
+        assert!(err.to_string().contains("linked"), "{err}");
+        assert!(buf.is_empty());
+    }
+
     #[test]
     fn missing_default_xex_is_reported_but_not_an_error() {
         let dir = tempfile::tempdir().unwrap();
@@ -277,7 +231,8 @@ mod tests {
         let mut buf = Vec::new();
         let bytes_done = AtomicU64::new(0);
         let cancel = CancelToken::new();
-        let summary = pack_dir(dir.path(), Cursor::new(&mut buf), &bytes_done, &cancel).unwrap();
+        let summary =
+            pack_game_dir(dir.path(), Cursor::new(&mut buf), &bytes_done, &cancel).unwrap();
         assert!(!summary.has_default_xex);
     }
 }

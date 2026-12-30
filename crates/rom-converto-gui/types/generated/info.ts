@@ -1189,9 +1189,10 @@ export type Ps3RootEntry = { name: string, size: number, is_dir: boolean, };
 
 /**
  * Metadata read from a PS4 `.pkg` header, entry table and plaintext
- * `param.sfo`. Nothing here needs a key.
+ * `param.sfo`. Nothing here needs a key. A title folder and a `.zar` of one
+ * have no header or entries, so those fields are 0 or empty.
  */
-export type Ps4PkgInfo = { content_id: string, 
+export type Ps4PkgInfo = { source: Ps4Source, content_id: string, 
 /**
  * Header flags bit 31: a finalized (retail-style) package.
  */
@@ -1237,9 +1238,18 @@ icon: Image | null,
  */
 background: Image | null, entry_count: number, entries: Array<CntEntry>, pfs_image_offset: number, pfs_image_size: number, 
 /**
- * Header `package_size`; the file length when the header stores 0.
+ * Header `package_size`; [`Ps4PkgInfo::file_size`] when there is none.
  */
-package_size: number, file_size: number, };
+package_size: number, 
+/**
+ * Length of the file, or of every file in a title folder.
+ */
+file_size: number, };
+
+/**
+ * What a [`Ps4PkgInfo`] was read from.
+ */
+export type Ps4Source = "package" | "folder" | "zar";
 
 /**
  * Outer image kind of a PS5 package file.

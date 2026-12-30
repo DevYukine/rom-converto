@@ -133,7 +133,7 @@ async function dryRun() {
 		if (!cmd) cmd = buildCliCommand(args);
 		let note = "ok";
 		let conflict = false;
-		let output = props.def.deriveOutput?.(item.path, props.store) ?? requestPath(args, "output");
+		let output = props.def.deriveOutput?.(item.path, props.store, item.dir) ?? requestPath(args, "output");
 		let plan: DryRunLine[] = [];
 		try {
 			const res = await invoke<RunOutcome>(command, dryRunArgs(args));

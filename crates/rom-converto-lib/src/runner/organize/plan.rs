@@ -497,16 +497,17 @@ async fn plan_unit(
         .map_or(primary.as_path(), ResolvedInput::path);
     let source_ext = ext_of(source).to_ascii_lowercase();
 
-    let kind = crate::info::detect_console(source).ok();
-    // Info parsing (banner decode, PNG render for Wii discs) is
-    // disk-heavy: it belongs on the blocking pool like every other read.
+    // Detection opens a .zar, and info parsing (banner decode, PNG render
+    // for Wii discs) is disk-heavy: both belong on the blocking pool like
+    // every other read.
     let info_source = source.to_path_buf();
     let info_keys = req.options.keys.clone();
     let info_key = req.options.key.clone();
     let info_seeddb = req.options.seeddb.clone();
     let info_basis = primary.clone();
-    let info = tokio::task::spawn_blocking(move || {
-        crate::info::read_info(
+    let (kind, info) = tokio::task::spawn_blocking(move || {
+        let kind = crate::info::detect_console(&info_source).ok();
+        let info = crate::info::read_info(
             &info_source,
             &InfoOptions {
                 keys_path: info_keys,
@@ -515,11 +516,11 @@ async fn plan_unit(
                 basis: Some(info_basis),
                 seeddb: info_seeddb,
             },
-        )
+        );
+        (kind, info.ok())
     })
     .await
-    .ok()
-    .and_then(|info| info.ok());
+    .unwrap_or_default();
     let Some(kind) = kind else {
         return Ok((
             skip_plan(index, unit, root, &primary, "unrecognized".to_string()),

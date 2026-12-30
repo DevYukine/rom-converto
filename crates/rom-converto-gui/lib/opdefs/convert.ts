@@ -25,13 +25,14 @@ import { useCsoToChdStore } from "~/stores/cso-to-chd";
 import { useChdToCsoStore } from "~/stores/chd-to-cso";
 import { useCueConvertStore } from "~/stores/cue-convert";
 import { useXboxConvertStore } from "~/stores/xbox-convert";
+import { usePs4ToZarStore } from "~/stores/ps4-to-zar";
 import { usePspToIsoStore } from "~/stores/psp-to-iso";
 import { usePsxToPbpStore } from "~/stores/psx-to-pbp";
 import { useXenonConvertStore } from "~/stores/xenon-convert";
 import { useWupConvertStore } from "~/stores/wup-convert";
 import { useDolConvertStore } from "~/stores/dol-convert";
 import { useRvlConvertStore } from "~/stores/rvl-convert";
-import { basename, deriveConvertedPath, deriveChdPath, deriveCsoPath, deriveDiscPath, deriveDiscIsoPath, deriveGodDir, derivePbpDir, deriveWupDiscPath, deriveXisoPath, hasArchiveExt, withOutputDir } from "~/composables/useDerivedPath";
+import { basename, deriveConvertedPath, deriveChdPath, deriveCsoPath, deriveDiscPath, deriveDiscIsoPath, deriveGodDir, derivePbpDir, deriveWupDiscPath, deriveXisoPath, deriveZarPath, hasArchiveExt, withOutputDir } from "~/composables/useDerivedPath";
 
 const ARCHIVE_EXTS = ["zip", "7z", "rar", "tar", "tgz", "gz"];
 
@@ -710,6 +711,57 @@ const psp: OpDef = {
 	chips: () => "",
 };
 
+// Mirrors `rom-converto ps4 to-zar`: a folder keeps its whole name.
+function ps4ZarPath(input: string, dir?: boolean): string {
+	return dir ? `${input.replace(/[\\/]+$/, "")}.zar` : deriveZarPath(input);
+}
+
+const ps4: OpDef = {
+	op: "convert",
+	console: "ps4",
+	opLabel: "Convert",
+	storeId: "ps4-to-zar",
+	useStore: usePs4ToZarStore,
+	command: "cmd_run",
+	resultKind: "convert",
+	title: "Convert PS4 PKG or folder → ZAR",
+	subtitle: "Packs a fake-signed PS4 .pkg, or the folder of an unpacked game, into one .zar, which an emulator mounts without unpacking.",
+	dropText: "Drop PS4 .pkg files or game folders",
+	acceptedExts: ["pkg", ...ARCHIVE_EXTS],
+	browseFilters: [{ name: "PKG", extensions: ["pkg"] }],
+	browseAlsoDirectory: true,
+	folderMarker: "sce_sys/param.sfo",
+	fields: [
+		{
+			kind: "file",
+			key: "keys",
+			label: "ps4.keys",
+			filters: [{ name: "Keys", extensions: ["keys", "txt"] }],
+			display: (s) => (s.keys ? `${basename(s.keys)} ✓` : ""),
+			placeholder: "Automatic (beside the package or in the config folder)",
+			tooltip: "The key file that holds ps4_pkg_entry_key_3. An encrypted package needs it. A game folder does not. When left empty, ps4.keys is searched for beside the package, then in the config folder.",
+		},
+		...recursiveFields(),
+	],
+	note: "An encrypted package needs your own PS4 key in a ps4.keys file. A game, its update and each add-on become separate .zar files. Drop the game folder itself, the one that holds sce_sys. Packages from the PlayStation Store are locked to an account and fail with a clear error.",
+	outputRows: templateOutputRowsWithReport(),
+	showVerify: true,
+	verifyLabel: "Compute output hash",
+	actionNote: "Jobs start automatically. Parameters lock once queued.",
+	deriveOutput: (input, _store, dir) => ps4ZarPath(input, dir),
+	buildArgs: (store, item, taskId) =>
+		runArgs(
+			"ps4.to_zar",
+			item.path,
+			templateIsActive(store) ? null : withOutputDir(ps4ZarPath(item.path, item.dir), store.outputDir || ""),
+			{ ...commonOptions(store), keys: store.keys || null },
+			false,
+			taskId,
+			store.reportFile || null,
+		),
+	chips: () => "",
+};
+
 const IMAGE_FILTERS = [{ name: "PNG or JPEG", extensions: ["png", "jpg", "jpeg"] }];
 
 const psx: OpDef = {
@@ -875,4 +927,4 @@ const xenon: OpDef = {
 	chips: (store) => (store.title ? "custom title" : ""),
 };
 
-export const convertOps: OpDef[] = [ctr, discConvert("dol"), discConvert("rvl"), wup, cso, chd, chdMigrate, cue, xbox, psp, psx, xenon];
+export const convertOps: OpDef[] = [ctr, discConvert("dol"), discConvert("rvl"), wup, cso, chd, chdMigrate, cue, xbox, psp, psx, ps4, xenon];

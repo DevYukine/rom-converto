@@ -1,4 +1,4 @@
-# PlayStation: PSP, PS1 on PSP, PS3 and PS Vita (CSO, ZSO, EBOOT.PBP, PKG)
+# PlayStation: PSP, PS1 on PSP, PS3, PS4 and PS Vita (CSO, ZSO, EBOOT.PBP, PKG, ZAR)
 
 rom-converto handles several PlayStation formats.
 
@@ -6,6 +6,7 @@ rom-converto handles several PlayStation formats.
 - `psx` builds PSP `EBOOT.PBP` files from PS1 games.
 - `psp` and `vita` inspect and extract EBOOT.PBP and PKG files.
 - `ps3` decrypts PS3 disc ISOs. `chd compress` writes them to CHD.
+- `ps4` converts fake-signed PS4 PKG files and unpacked game folders to ZAR, and a ZAR back to a folder.
 
 For PS1 and PS2 discs as CHD, see [CD and DVD games to CHD](cd-dvd.md).
 
@@ -14,9 +15,9 @@ For PS1 and PS2 discs as CHD, see [CD and DVD games to CHD](cd-dvd.md).
 | | |
 |---|---|
 | Recommended format | CSO for PSP ([PPSSPP](https://www.ppsspp.org/)). CHD for PS1, see [CD and DVD games to CHD](cd-dvd.md). A decrypted ISO for PS3, since no [RPCS3](https://rpcs3.net/) release loads CHD. See [Recommended formats](../formats.md#recommended-formats). |
-| Key files | None in normal builds, which embed the keys. Keyless builds need `psp.keys`, `vita.keys` or a PS3 disc key file. See [Builds without embedded keys](../keys.md#builds-without-embedded-keys). |
-| CLI commands | [`cso`](#cso-command), [`ps3`](#ps3-command), [`psp`](#psp-command), [`psx`](#psx-command), [`vita`](#vita-command) |
-| In the app | Compress, Extract, Verify, Convert > PSP / PS2. Extract, Convert > PSP. Extract > PS Vita. Convert > PS1. Decrypt > PlayStation 3. Compress > CD / DVD (PS3 to CHD) |
+| Key files | An encrypted PS4 PKG needs your [`ps4.keys`](../keys.md#ps4-ps4keys). Normal builds embed every other key. Keyless builds also need `psp.keys`, `vita.keys` or a PS3 disc key file. See [Builds without embedded keys](../keys.md#builds-without-embedded-keys). |
+| CLI commands | [`cso`](#cso-command), [`ps3`](#ps3-command), [`ps4`](#ps4-command), [`psp`](#psp-command), [`psx`](#psx-command), [`vita`](#vita-command) |
+| In the app | Compress, Extract, Verify, Convert > PSP / PS2. Extract, Convert > PSP. Extract > PS Vita. Convert > PS1. Convert, Extract, Verify > PS4. Decrypt > PlayStation 3. Compress > CD / DVD (PS3 to CHD) |
 
 - [Compress an ISO to CSO or ZSO](#compress-an-iso-to-cso-or-zso)
 - [Restore an ISO from CSO, ZSO or DAX](#restore-an-iso-from-cso-zso-or-dax)
@@ -27,6 +28,8 @@ For PS1 and PS2 discs as CHD, see [CD and DVD games to CHD](cd-dvd.md).
 - [Decrypt a PS3 disc ISO](#decrypt-a-ps3-disc-iso)
 - [Compress a PS3 ISO to CHD](#compress-a-ps3-iso-to-chd)
 - [Extract a PS Vita PKG](#extract-a-ps-vita-pkg)
+- [Convert a PS4 PKG or folder to ZAR](#convert-a-ps4-pkg-or-folder-to-zar)
+- [Extract a PS4 ZAR to a folder](#extract-a-ps4-zar-to-a-folder)
 
 ## Common tasks
 
@@ -107,6 +110,9 @@ rom-converto psp extract EBOOT.PBP ./out
 
 # Decrypt an NPUMDIMG EBOOT to an ISO
 rom-converto psp to-iso EBOOT.PBP game.iso
+
+# Decrypt every EBOOT and package under a folder
+rom-converto psp to-iso -R ./packages --output-dir ./iso
 ```
 
 A build without embedded keys needs `--keys psp.keys`. See [Builds without embedded keys](../keys.md#builds-without-embedded-keys).
@@ -151,6 +157,35 @@ rom-converto vita extract game.pkg ./out
 
 A build without embedded keys needs `--keys vita.keys`. See [Builds without embedded keys](../keys.md#builds-without-embedded-keys).
 
+### Convert a PS4 PKG or folder to ZAR
+
+Run `ps4 to-zar` on a fake-signed `.pkg`, or on the folder of an unpacked game. It writes one `.zar`, which [shadPS4](https://shadps4.net/) mounts without unpacking. A game, its update and each add-on are separate, so convert each one.
+
+```sh
+# Write game.zar
+rom-converto ps4 to-zar game.pkg
+
+# Write CUSA00001.zar beside the folder
+rom-converto ps4 to-zar ./CUSA00001
+
+# shadPS4 finds an update by the game's archive name plus -UPDATE
+rom-converto ps4 to-zar update.pkg game-UPDATE.zar
+
+# Convert every .pkg under a folder
+rom-converto ps4 to-zar -R ./packages --output-dir ./zar
+```
+
+An encrypted package needs your own PS4 key. Put a `ps4.keys` file that holds `ps4_pkg_entry_key_3` beside the package or in the config folder, or pass it with `--keys`. See [PS4 ps4.keys](../keys.md#ps4-ps4keys). A game folder needs no key.
+
+### Extract a PS4 ZAR to a folder
+
+Run `ps4 extract` to get the game folder back from a `.zar`, for example to add a mod. Run `ps4 verify` to check an archive for damage.
+
+```sh
+rom-converto ps4 verify game.zar
+rom-converto ps4 extract game.zar ./game
+```
+
 ## Desktop app
 
 ### PSP and PS2 files in the app
@@ -168,6 +203,14 @@ It needs a disc key from the built-in database, or a `.dkey`, `.key` or `ps3_dis
 ### PS3 decrypt in the app
 
 **Skip verification probe** cannot be combined with **Delete originals after success**. It also cannot be combined with Recursive and a key file. The job fails with an error.
+
+### PS4 packages and folders in the app
+
+**PS4** under Convert takes `.pkg` files and unpacked game folders. **PS4** under Extract and Verify takes the `.zar` files.
+
+- **ps4.keys** is the `--keys` file. Leave it empty to use the `ps4.keys` beside the package or in the config folder.
+- Drop the game folder itself, the one that holds `sce_sys`. A folder that holds `sce_sys/param.sfo` is one job, even when it also holds `.pkg` files.
+- Any other folder is scanned, and each `.pkg` in it becomes its own job.
 
 ### PS1 EBOOT conversion
 
@@ -316,12 +359,48 @@ The data key is resolved in order:
 
 A list file is matched by label first, and the sector probe picks the key. See [PS3 disc keys](../keys.md#ps3-disc-keys).
 
+### `ps4` command
+
+```sh
+rom-converto ps4 info <INPUT> [--json] [--save-icon DIR]
+rom-converto ps4 to-zar <INPUT> [OUTPUT] [-R] [--output-dir DIR] [--output-template TEMPLATE]
+rom-converto ps4 extract <INPUT> [OUTPUT_DIR] [--output-template TEMPLATE]
+rom-converto ps4 verify <INPUT>
+```
+
+`to-zar` takes `--keys <FILE>` (`ps4.keys` or another console key file). Without it, `ps4.keys` is searched for beside the input, then in the other [search folders](../keys.md#search-order).
+
+| Flag | Applies to | Description |
+|---|---|---|
+| `--output-template <TEMPLATE>` | `to-zar` | Build the output path from metadata tokens. See [Output path templates](../cli.md#output-path-templates). Conflicts with `OUTPUT`. |
+| `--output-dir <DIR>` | `to-zar` | Write outputs under this directory instead of beside each input. See [Common output and batch flags](../cli.md#common-output-and-batch-flags). |
+| `-R, --recursive` | `to-zar` | Convert every `.pkg` found in `INPUT` and its subdirectories. See [Batch conversion](../batch-conversion.md). |
+| `--max-depth <N>` | `to-zar` | Maximum directory depth under `--recursive`. 1 = top level only. See [Common output and batch flags](../cli.md#common-output-and-batch-flags). |
+| `--output-template <TEMPLATE>` | `extract` | Name the output folder from metadata tokens, with an empty `{ext}`. `OUTPUT_DIR` is not needed. See [Output path templates](../cli.md#output-path-templates) and [Template conflict rules](../cli.md#template-conflict-rules). |
+| `--output-dir <DIR>` | `extract` | Folder the template result goes in. Requires `--output-template`. Conflicts with the positional `OUTPUT_DIR`. Defaults to the current directory. |
+| `--on-conflict`, `-f`, `--report` | `to-zar` | See [Conflict policy](../cli.md#conflict-policy) and [Run reports](../cli.md#run-reports). |
+
+**Notes**
+
+- `to-zar` packs the files of a title into one ZArchive. The game's files sit at the root of the archive. The files a package keeps outside its file system, such as `param.sfo`, icons and trophies, go under `sce_sys`.
+- `OUTPUT` defaults to the package's name with `.zar` in place of `.pkg`. For a folder, `.zar` is appended to the whole name, so `Game v1.02` gives `Game v1.02.zar`.
+- A folder needs `sce_sys/param.sfo` inside. Every file and folder is packed as it is, empty folders included. A folder that holds a symbolic link or a special file is refused, and so is an output path inside the folder.
+- A folder that holds several titles is refused. Convert each title folder on its own. `-R` picks up `.pkg` files only.
+- An encrypted package needs `ps4_pkg_entry_key_3` in every build. See [PS4 ps4.keys](../keys.md#ps4-ps4keys).
+- Only fake-signed packages (fPKG) convert. A package from the PlayStation Store is locked to an account and fails with an error that says so.
+- `license.dat` is kept, since shadPS4 reads an add-on's entitlement key from it. `license.info` is left out when it is encrypted with a key no tool has, as it usually is. Any other entry with no name, or encrypted with a key no tool has, is left out with a warning.
+- An add-on that only unlocks content holds no files of its own. Its archive has `sce_sys` alone.
+- `extract` writes every file and folder of a `.zar` into `OUTPUT_DIR`, empty folders included. The archive cannot be turned back into a `.pkg`.
+- `verify` checks a `.zar` against its stored SHA-256 and decodes every block.
+- `info` reads a `.pkg`, a title folder, or a `.zar` of one. The JSON field `source` is `package`, `folder` or `zar`. A folder and a `.zar` have no package header, so the text leaves its rows out. In JSON they are 0 or empty, and `package_size` equals `file_size`, the size on disk.
+- A folder that holds `sce_sys/param.sfo` is read as PS4 when its `CATEGORY` is a PS4 one and nothing in it names the PS Vita. Save data (`sd`) is not a title.
+
 ### `psp` command
 
 ```sh
 rom-converto psp info <INPUT> [--json] [--save-icon DIR]
 rom-converto psp extract <INPUT> [OUTPUT_DIR] [--output-template TEMPLATE]
-rom-converto psp to-iso <INPUT> [OUTPUT] [--output-template TEMPLATE]
+rom-converto psp to-iso <INPUT> [OUTPUT] [-R] [--output-dir DIR] [--output-template TEMPLATE]
 ```
 
 `psp to-iso` takes `--keys <FILE>` (`psp.keys` or another console key file). See [Key files](../keys.md).
@@ -329,7 +408,11 @@ rom-converto psp to-iso <INPUT> [OUTPUT] [--output-template TEMPLATE]
 | Flag | Applies to | Description |
 |---|---|---|
 | `--output-template <TEMPLATE>` | `extract`, `to-iso` | Build the output path from metadata tokens. See [Output path templates](../cli.md#output-path-templates). Conflicts with an explicit output. On `extract` the template names the folder, so `OUTPUT_DIR` is not needed. |
-| `--output-dir <DIR>` | `extract`, `to-iso` | Folder the template result goes in. Requires `--output-template`. Conflicts with the positional `OUTPUT_DIR` or `OUTPUT`. Defaults to the current directory. |
+| `--output-dir <DIR>` | `extract` | Folder the template result goes in. Requires `--output-template`. Conflicts with the positional `OUTPUT_DIR`. Defaults to the current directory. |
+| `--output-dir <DIR>` | `to-iso` | Write outputs under this directory instead of beside each input. See [Common output and batch flags](../cli.md#common-output-and-batch-flags). |
+| `-R, --recursive` | `to-iso` | Convert every `.pbp` and `.pkg` found in `INPUT` and its subdirectories. See [Batch conversion](../batch-conversion.md). |
+| `--max-depth <N>` | `to-iso` | Maximum directory depth under `--recursive`. 1 = top level only. See [Common output and batch flags](../cli.md#common-output-and-batch-flags). |
+| `--on-conflict`, `-f`, `--report` | `to-iso` | See [Conflict policy](../cli.md#conflict-policy) and [Run reports](../cli.md#run-reports). |
 
 **Notes**
 
@@ -337,7 +420,7 @@ rom-converto psp to-iso <INPUT> [OUTPUT] [--output-template TEMPLATE]
 - For a PS1 EBOOT, `info` also lists every disc with its own serial, title, offset and size, read from each disc's header. `PARAM.SFO` names only disc 1.
 - `extract` writes each present segment (`PARAM.SFO`, `ICON0.PNG`, ..., `DATA.PSAR`) into `OUTPUT_DIR` under its standard name. `DATA.PSAR` is written as stored, so it stays encrypted for an `NPUMDIMG` image.
 - `rom-converto info` also reads a folder. A game folder that holds an `EBOOT.PBP` reads as that EBOOT. A folder of game folders, the way `psx to-pbp` writes them, reads as the first game by name. `info --batch` reads each of its games instead. A folder of the segments `psp extract` writes reads the same fields as the EBOOT, but the PBP version and segment offsets are unknown.
-- `to-iso` decrypts an `NPUMDIMG` EBOOT into a plain ISO, and also accepts a PSN `.pkg` directly, reading the EBOOT out of the decrypted package. `OUTPUT` defaults to `<INPUT>.iso`.
+- `to-iso` decrypts an `NPUMDIMG` EBOOT into a plain ISO, and also accepts a PSN `.pkg` directly, reading the EBOOT out of the decrypted package. `OUTPUT` defaults to `<INPUT>.iso`. With `-R`, a PS1 Classic, or a `.pkg` of another console, fails and the run goes on with the next file.
 
 ### `psx` command
 
@@ -396,5 +479,5 @@ rom-converto vita extract <INPUT> [OUTPUT_DIR] [--output-template TEMPLATE]
 - For a PSN `.pkg`, `info` also shows the version, app version and system version from the package's `PARAM.SFO`. The system version is `PS3_SYSTEM_VER` on PS3, `PSP_SYSTEM_VER` on PSP and `PSP2_DISP_VER` on Vita.
 - `extract` decrypts a PKG with its embedded key index. It writes every file item into `OUTPUT_DIR`, keeping the paths from the item table.
 - Vita file items stay PFS-encrypted as stored. The package structure and plaintext items extract as-is.
-- `info` also reads a Vita title folder that holds `sce_sys/param.sfo`, such as the one `extract` writes. It shows the same fields as for a `.vpk` when `param.sfo` and the images are plaintext, as in a decrypted dump. A PS4 app folder (title ID `CUSA` or `PLAS`) is not read as Vita.
+- `info` also reads a Vita title folder that holds `sce_sys/param.sfo`, such as the one `extract` writes. It shows the same fields as for a `.vpk` when `param.sfo` and the images are plaintext, as in a decrypted dump. A [PS4 title folder](#ps4-command) is not read as Vita.
 - On `extract` output, `info` shows only the file count and size. `extract` keeps `param.sfo`, `icon0.png` and `pic0.png` PFS-encrypted and writes no license or package header, so no plaintext title or title ID is left in the folder. Run `info` on the `.pkg` for those.
