@@ -926,7 +926,12 @@ pub(crate) static OPS: &[OpSpec] = &[
         batch_output_dir: None,
         writes_output: true,
         derive_output: None,
-        required_bytes: None,
+        required_bytes: Some(|_, source| {
+            if !source.is_dir() {
+                return file_len(source);
+            }
+            crate::zar::dir_bytes(source).unwrap_or_else(|_| file_len(source))
+        }),
         run: |req, progress, cancel| Box::pin(ps4_to_zar(req, progress, cancel)),
     },
     OpSpec {

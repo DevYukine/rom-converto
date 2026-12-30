@@ -1,8 +1,8 @@
-//! Error type for the PS4 package conversion.
+//! Error type for the PS4 conversion.
 
 use thiserror::Error;
 
-/// Errors from reading a PS4 `.pkg` and packing it into a ZArchive.
+/// Errors from packing a PS4 `.pkg` or title folder into a ZArchive.
 #[derive(Debug, Error)]
 pub enum Ps4Error {
     #[error(transparent)]
@@ -20,6 +20,11 @@ pub enum Ps4Error {
 
     #[error("this is not a PS4 .pkg; PSP, PS3, PS Vita and PS5 packages are not supported here")]
     NotPs4,
+
+    #[error(
+        "{} is not a PS4 title folder: it needs sce_sys/param.sfo of a PS4 game, update or add-on inside", .0.display()
+    )]
+    NotTitleFolder(std::path::PathBuf),
 
     /// The header states a larger package than the file holds.
     #[error("the package is incomplete: the header states {expected} bytes, the file has {actual}")]

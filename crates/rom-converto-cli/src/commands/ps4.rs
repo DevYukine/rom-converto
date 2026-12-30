@@ -10,29 +10,31 @@ use anyhow::Result;
 use rom_converto_lib::runner::models::RunOptions;
 use rom_converto_lib::util::ConflictPolicy;
 
-/// Commands for PS4 packages: PKG info and conversion to ZArchive
+/// Commands for PS4 packages and title folders: PKG info and conversion to ZArchive
 #[derive(Subcommand, Debug, Eq, PartialEq)]
 pub enum Ps4Commands {
     Info(InfoCommand),
     ToZar(ToZarCommand),
 }
 
-/// Convert a fake-signed PS4 .pkg to a ZArchive
+/// Convert a fake-signed PS4 .pkg or an unpacked title folder to a ZArchive
 #[derive(Parser, Debug, Clone, Eq, PartialEq)]
 #[command(
-    long_about = "Convert a fake-signed PS4 .pkg to a ZArchive\n\n\
-Decrypts the package and packs its files into one .zar that an emulator mounts without unpacking. \
-A game, its update and each add-on are separate packages and become separate archives. Packages \
-from the PlayStation Store are locked to an account and are not converted. Defaults to \
-<INPUT>.zar next to the input.",
+    long_about = "Convert a fake-signed PS4 .pkg or an unpacked title folder to a ZArchive\n\n\
+Packs the files of the title into one .zar that an emulator mounts without unpacking. A package is \
+decrypted on the way. A folder is packed as it is, and needs sce_sys/param.sfo inside. A game, its \
+update and each add-on are separate and become separate archives. Packages from the PlayStation \
+Store are locked to an account and are not converted.\n\n\
+Output defaults to the package's name with .zar in place of .pkg, or to the folder's name with \
+.zar appended.",
     after_long_help = "EXAMPLES:\n  rom-converto ps4 to-zar game.pkg\n  \
-rom-converto ps4 to-zar game.pkg CUSA00001.zar\n"
+rom-converto ps4 to-zar game.pkg CUSA00001.zar\n  rom-converto ps4 to-zar ./CUSA00001\n"
 )]
 pub struct ToZarCommand {
-    /// Input package path (.pkg)
+    /// Input package (.pkg), or the folder of an unpacked game, update or add-on
     #[arg(value_name = "INPUT")]
     pub input: PathBuf,
-    /// Output archive path, defaults to <INPUT>.zar
+    /// Output archive path, defaults to the input's name with .zar
     #[arg(value_name = "OUTPUT")]
     pub output: Option<PathBuf>,
     #[arg(

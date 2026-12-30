@@ -7,6 +7,7 @@ use super::ops::{
     planned, preflight_space, required_input, required_output_dir, skipped, skipped_already_done,
     stage_input, staged_path, staged_template_dir,
 };
+use super::organize::real_layout;
 use crate::util::ConflictPolicy;
 use std::path::{Path, PathBuf};
 use std::sync::PoisonError;
@@ -85,12 +86,20 @@ pub(crate) async fn ps4_to_zar(
         ConvertTarget {
             skip_if_already: None,
             input: &input,
-            derive: &|basis, _| basis.with_extension("zar"),
+            derive: &|basis, _| crate::sony::ps4::derive_zar_path(basis),
             operation: "ps4.to_zar",
             verify: OutputVerify::None,
         },
         cancel,
         |input, output, cancel| async move {
+            // The archive would hold its own unfinished copy.
+            if real_layout(&output).starts_with(real_layout(&input)) {
+                return Err(invalid_arg(format!(
+                    "{} is inside the game folder {}; write the output outside it",
+                    output.display(),
+                    input.display()
+                )));
+            }
             crate::sony::ps4::to_zar(&input, &output, progress, cancel)
                 .await
                 .map_err(anyhow::Error::from)
@@ -429,6 +438,32 @@ mod tests {
             };
             assert!(!used.exists() && rejected.exists(), "{folder}");
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ps4_to_zar_names_a_folder_whole_and_refuses_to_write_inside_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let game = dir.path().join("Game v1.02");
+        crate::sony::ps4::tests::write_title_folder(&game, "gd");
+        let inside = game.join("data/game.zar");
+        let run = async |output: Option<&std::path::Path>| {
+            let req = json!({
+                "operation": "ps4.to_zar",
+                "input": game,
+                "output": output,
+                "options": { "skip_space_check": true }
+            });
+            run_json(&req.to_string(), CancelToken::new()).await
+        };
+
+        let res = run(Some(&inside)).await;
+        assert!(!res.ok && res.message.contains("inside the game folder"));
+        assert!(!inside.exists());
+
+        let res = run(None).await;
+        assert!(res.ok, "{res:?}");
+        assert!(dir.path().join("Game v1.02.zar").is_file());
+        assert!(game.join("eboot.bin").is_file());
     }
 
     #[tokio::test]

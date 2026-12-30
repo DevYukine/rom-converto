@@ -1,10 +1,11 @@
 //! PS4 `.pkg` packages: the `\x7FCNT` container shared with the PS5, the
-//! PS4 metadata reader built on it, and [`to_zar`], which packs a package
-//! into the ZArchive an emulator mounts.
+//! PS4 metadata reader built on it, and [`to_zar`], which packs a package or
+//! an unpacked title folder into the ZArchive an emulator mounts.
 
 pub mod cnt;
 pub(crate) mod crypto;
 mod error;
+mod folder;
 mod package;
 mod pfs;
 mod pfsc;
@@ -12,47 +13,92 @@ pub mod pkg;
 #[cfg(test)]
 mod test_fixtures;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub use cnt::{CntEntry, CntPlatform};
 pub use error::{Ps4Error, Ps4Result};
 pub use pkg::Ps4PkgInfo;
 
-use std::path::Path;
+use std::fs::File;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicU64;
 
 use tokio::task;
 
 use crate::util::{CancelToken, ProgressReporter, run_scratch_write};
 
-/// Packs the PS4 package at `input` into a ZArchive at `output`: the game's
-/// files at the archive root, the package's own entries under `sce_sys`. On
-/// cancel the partial archive is removed.
+/// What [`to_zar`] reads a title from.
+enum Title {
+    Package(package::Package),
+    Folder(folder::TitleFolder),
+}
+
+impl Title {
+    fn open(input: &Path, cancel: &CancelToken) -> Ps4Result<Self> {
+        Ok(if input.is_dir() {
+            Self::Folder(folder::TitleFolder::open(input)?)
+        } else {
+            Self::Package(package::Package::open(input, cancel)?)
+        })
+    }
+
+    fn total_bytes(&self) -> u64 {
+        match self {
+            Self::Package(package) => package.total_bytes(),
+            Self::Folder(folder) => folder.total_bytes(),
+        }
+    }
+
+    fn pack(self, output: File, bytes_done: &AtomicU64, cancel: &CancelToken) -> Ps4Result<()> {
+        match self {
+            Self::Package(package) => package.pack(output, bytes_done, cancel),
+            Self::Folder(folder) => folder.pack(output, bytes_done, cancel),
+        }
+    }
+}
+
+/// Default output path: a package's extension becomes `.zar`. A folder gets
+/// `.zar` appended, so a dot in its name (`Game v1.02`) cuts nothing off.
+pub fn derive_zar_path(input: &Path) -> PathBuf {
+    if !input.is_dir() {
+        return input.with_extension("zar");
+    }
+    let mut name = input.file_name().unwrap_or_default().to_os_string();
+    name.push(".zar");
+    input.with_file_name(name)
+}
+
+/// Packs the PS4 package or title folder at `input` into a ZArchive at
+/// `output`: the title's files at the archive root, a package's own entries
+/// under `sce_sys`. On cancel the partial archive is removed.
 ///
 /// # Errors
-/// Returns an error if `input` is not a whole, fake-signed PS4 package, if a
-/// key is missing, or if a read or write fails.
+/// Returns an error if `input` is neither a whole, fake-signed PS4 package
+/// nor a title folder, if a key is missing, or if a read or write fails.
 pub async fn to_zar(
     input: &Path,
     output: &Path,
     progress: &dyn ProgressReporter,
     cancel: CancelToken,
 ) -> Ps4Result<()> {
-    let package = {
+    let title = {
         let input = input.to_path_buf();
         let cancel = cancel.clone();
-        task::spawn_blocking(move || package::Package::open(&input, &cancel)).await??
+        task::spawn_blocking(move || Title::open(&input, &cancel)).await??
     };
-    for warning in package.warnings() {
-        progress.warn(warning);
+    if let Title::Package(package) = &title {
+        for warning in package.warnings() {
+            progress.warn(warning);
+        }
     }
-    progress.start(package.total_bytes(), "Packing PS4 ZArchive");
+    progress.start(title.total_bytes(), "Packing PS4 ZArchive");
 
     run_scratch_write(
         output,
         true,
         progress,
         &cancel,
-        move |file, bytes_done, cancel| package.pack(file, &bytes_done, &cancel),
+        move |file, bytes_done, cancel| title.pack(file, &bytes_done, &cancel),
     )
     .await
 }

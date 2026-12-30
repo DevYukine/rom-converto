@@ -14,7 +14,7 @@ Find your console or task, then follow the command link to its page. To convert 
 | PS1 to PSP | [`psx`](consoles/playstation.md#psx-command) | Convert PS1 disc images to PSP `EBOOT.PBP` files |
 | PSP EBOOT | [`psp`](consoles/playstation.md#psp-command) | Inspect and extract PSP `EBOOT.PBP` containers |
 | PS3 | [`ps3`](consoles/playstation.md#ps3-command) | Decrypt and inspect PlayStation 3 disc images |
-| PS4 | [`ps4`](consoles/playstation.md#ps4-command) | Inspect PS4 packages and convert a fake-signed PKG to ZAR |
+| PS4 | [`ps4`](consoles/playstation.md#ps4-command) | Inspect PS4 packages and convert a fake-signed PKG or a game folder to ZAR |
 | PS Vita | [`vita`](consoles/playstation.md#vita-command) | Inspect PS Vita VPK/PKG packages and extract a PKG |
 | GameCube | [`dol`](consoles/gamecube-wii.md#dol-command) | Convert, compress, decompress, migrate, and verify GameCube disc images (ISO/GCZ/RVZ) |
 | Wii | [`rvl`](consoles/gamecube-wii.md#rvl-command) | Convert, compress, decompress, migrate, and verify Wii disc images (ISO/WBFS/GCZ/WIA/RVZ) |

@@ -6,7 +6,7 @@ rom-converto handles several PlayStation formats.
 - `psx` builds PSP `EBOOT.PBP` files from PS1 games.
 - `psp` and `vita` inspect and extract EBOOT.PBP and PKG files.
 - `ps3` decrypts PS3 disc ISOs. `chd compress` writes them to CHD.
-- `ps4` converts fake-signed PS4 PKG files to ZAR.
+- `ps4` converts fake-signed PS4 PKG files and unpacked game folders to ZAR.
 
 For PS1 and PS2 discs as CHD, see [CD and DVD games to CHD](cd-dvd.md).
 
@@ -28,7 +28,7 @@ For PS1 and PS2 discs as CHD, see [CD and DVD games to CHD](cd-dvd.md).
 - [Decrypt a PS3 disc ISO](#decrypt-a-ps3-disc-iso)
 - [Compress a PS3 ISO to CHD](#compress-a-ps3-iso-to-chd)
 - [Extract a PS Vita PKG](#extract-a-ps-vita-pkg)
-- [Convert a PS4 PKG to ZAR](#convert-a-ps4-pkg-to-zar)
+- [Convert a PS4 PKG or folder to ZAR](#convert-a-ps4-pkg-or-folder-to-zar)
 
 ## Common tasks
 
@@ -153,13 +153,16 @@ rom-converto vita extract game.pkg ./out
 
 A build without embedded keys needs `--keys vita.keys`. See [Builds without embedded keys](../keys.md#builds-without-embedded-keys).
 
-### Convert a PS4 PKG to ZAR
+### Convert a PS4 PKG or folder to ZAR
 
-Run `ps4 to-zar` on a fake-signed `.pkg`. It writes one `.zar`, which [shadPS4](https://shadps4.net/) mounts without unpacking. A game, its update and each add-on are separate packages, so convert each one.
+Run `ps4 to-zar` on a fake-signed `.pkg`, or on the folder of an unpacked game. It writes one `.zar`, which [shadPS4](https://shadps4.net/) mounts without unpacking. A game, its update and each add-on are separate, so convert each one.
 
 ```sh
 # Write game.zar
 rom-converto ps4 to-zar game.pkg
+
+# Write CUSA00001.zar beside the folder
+rom-converto ps4 to-zar ./CUSA00001
 
 # shadPS4 finds an update by the game's archive name plus -UPDATE
 rom-converto ps4 to-zar update.pkg game-UPDATE.zar
@@ -184,6 +187,10 @@ It needs a disc key from the built-in database, or a `.dkey`, `.key` or `ps3_dis
 ### PS3 decrypt in the app
 
 **Skip verification probe** cannot be combined with **Delete originals after success**. It also cannot be combined with Recursive and a key file. The job fails with an error.
+
+### PS4 packages and folders in the app
+
+**PS4** under Convert takes `.pkg` files and unpacked game folders. Drop the game folder itself, the one that holds `sce_sys`. A dropped folder that holds `.pkg` files is scanned, and each package becomes its own job.
 
 ### PS1 EBOOT conversion
 
@@ -349,12 +356,16 @@ rom-converto ps4 to-zar <INPUT> [OUTPUT] [--output-template TEMPLATE]
 
 **Notes**
 
-- `to-zar` decrypts the package and packs its files into one ZArchive. The game's files sit at the root of the archive, and the package's own files, such as `param.sfo`, icons and trophies, under `sce_sys`. `OUTPUT` defaults to `<INPUT>.zar`.
+- `to-zar` packs the files of a title into one ZArchive. The game's files sit at the root of the archive. The files a package keeps outside its file system, such as `param.sfo`, icons and trophies, go under `sce_sys`.
+- `OUTPUT` defaults to the package's name with `.zar` in place of `.pkg`. For a folder, `.zar` is appended to the whole name, so `Game v1.02` gives `Game v1.02.zar`.
+- A folder needs `sce_sys/param.sfo` inside. Every file and folder is packed as it is, empty folders included. An output path inside the folder is refused.
+- A folder that holds several titles is refused. Convert each title folder on its own.
+- An output template takes no metadata from a folder, so `{title}` gives the folder's name, up to its last dot.
 - Only fake-signed packages (fPKG) convert. A package from the PlayStation Store is locked to an account and fails with an error that says so.
 - `license.dat` is kept, since shadPS4 reads an add-on's entitlement key from it. `license.info` is left out when it is encrypted with a key no tool has, as it usually is. Any other entry with no name, or encrypted with a key no tool has, is left out with a warning.
 - An add-on that only unlocks content holds no files of its own. Its archive has `sce_sys` alone.
 - The archive cannot be turned back into a `.pkg`.
-- `info` reads the `.pkg`. It does not recognize a `.zar` as a PS4 game.
+- `info` reads the `.pkg`. It does not recognize a folder or a `.zar` as a PS4 game.
 
 ### `psp` command
 

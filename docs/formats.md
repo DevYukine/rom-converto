@@ -49,7 +49,7 @@ Each console links to its page.
 | [PSP](consoles/playstation.md) (`psp`) | `EBOOT.PBP` or PSN `.pkg` | extracted files or `.iso` | extract, to-iso |
 | [PS1 to PSP](consoles/playstation.md) (`psx`) | `.cue` with raw 2352-byte sectors, CD-mode `.chd`, or an `.m3u` of either | `EBOOT.PBP` game folders, or one `.pbp` | to-pbp |
 | [PS Vita](consoles/playstation.md) (`vita`) | `.pkg` | extracted files | extract |
-| [PlayStation 4](consoles/playstation.md) (`ps4`) | Fake-signed `.pkg` | `.zar` | to-zar |
+| [PlayStation 4](consoles/playstation.md) (`ps4`) | Fake-signed `.pkg` or unpacked title folder | `.zar` | to-zar |
 | [GBA and DS trimming](library-tools.md#trim-and-untrim-commands) (`trim`, `untrim`) | `.gba`, `.nds`, `.dsi` | Same extension | trim, untrim |
 | [ROM patches](library-tools.md) (`patch`) | A plain ROM file plus a `.aps`, `.bps`, `.ebp`, `.ips`, `.ips32`, `.ppf`, `.rup`, `.ups`, `.vcdiff`, `.xd3`, `.xdelta`, or `.xdelta3` patch | Patched copy of the ROM | apply; also `organize --patch` |
 

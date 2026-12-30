@@ -1,4 +1,4 @@
-//! Conversion tests over synthetic packages.
+//! Conversion tests over synthetic packages and title folders.
 
 use std::collections::BTreeMap;
 use std::io::{Cursor, Read, Seek, SeekFrom};
@@ -10,6 +10,7 @@ use super::pfsc::PfscReader;
 use super::test_fixtures::{BLOCK_SIZE, Layout, build_package, build_pfs, build_pfsc};
 use super::*;
 use crate::util::NoProgress;
+use crate::util::sfo::test_fixtures::{Val, build_sfo};
 use crate::zar::ZarReader;
 
 fn pattern(len: usize, seed: u32) -> Vec<u8> {
@@ -297,6 +298,89 @@ async fn a_cancelled_conversion_leaves_no_output() {
     let result = to_zar(&input, &output, &NoProgress, cancel).await;
     assert!(matches!(result, Err(Ps4Error::Cancelled(_))));
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
+/// Writes a title folder with an empty folder, returning what it holds.
+pub(crate) fn write_title_folder(dir: &Path, category: &'static str) -> BTreeMap<String, Vec<u8>> {
+    let files = BTreeMap::from([
+        ("eboot.bin".to_string(), pattern(200_000, 8)),
+        ("data/empty.bin".to_string(), Vec::new()),
+        ("data/deep/level.bin".to_string(), b"level".to_vec()),
+        ("sce_sys/license.dat".to_string(), b"license".to_vec()),
+        (
+            "sce_sys/param.sfo".to_string(),
+            build_sfo(&[
+                ("CATEGORY", Val::Str(category)),
+                ("TITLE_ID", Val::Str("CUSA00001")),
+            ]),
+        ),
+    ]);
+    std::fs::create_dir_all(dir.join("save")).unwrap();
+    for (path, data) in &files {
+        let path = dir.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, data).unwrap();
+    }
+    files
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn packs_the_folder_of_a_game_an_update_and_an_add_on() {
+    for category in ["gd", "gp", "ac"] {
+        let work = tempfile::tempdir().unwrap();
+        let folder = work.path().join("title");
+        let want = write_title_folder(&folder, category);
+        let output = work.path().join("title.zar");
+        to_zar(&folder, &output, &NoProgress, CancelToken::new())
+            .await
+            .unwrap();
+        assert!(read_zar(&output) == want, "{category}");
+        let reader = ZarReader::open(std::fs::File::open(&output).unwrap()).unwrap();
+        let empty = reader.lookup("save").unwrap();
+        assert!(!reader.entry(empty).unwrap().is_file(), "{category}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn rejects_a_folder_that_is_not_a_ps4_title() {
+    let work = tempfile::tempdir().unwrap();
+    let title = work.path().join("title");
+    write_title_folder(&title, "gd");
+    let vita = work.path().join("vita");
+    write_title_folder(&vita, "gd");
+    let sfo = build_sfo(&[
+        ("CATEGORY", Val::Str("gd")),
+        ("PSP2_DISP_VER", Val::Str("03.600")),
+    ]);
+    std::fs::write(vita.join("sce_sys/param.sfo"), sfo).unwrap();
+    let corrupt = work.path().join("corrupt");
+    write_title_folder(&corrupt, "gd");
+    std::fs::write(corrupt.join("sce_sys/param.sfo"), b"not an sfo").unwrap();
+
+    let output = work.path().join("out.zar");
+    // The first two are the parent of several titles and a title's subfolder.
+    for input in [work.path(), &title.join("data"), &vita, &corrupt] {
+        let result = to_zar(input, &output, &NoProgress, CancelToken::new()).await;
+        assert!(
+            matches!(result, Err(Ps4Error::NotTitleFolder(_))),
+            "{input:?}"
+        );
+        assert!(!output.exists(), "{input:?}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancelled_folder_leaves_no_output() {
+    let work = tempfile::tempdir().unwrap();
+    let folder = work.path().join("title");
+    write_title_folder(&folder, "gd");
+    let cancel = CancelToken::new();
+    cancel.cancel();
+    let result = to_zar(&folder, &work.path().join("title.zar"), &NoProgress, cancel).await;
+    assert!(crate::util::Cancelled::in_chain(
+        &result.unwrap_err().into()
+    ));
+    assert_eq!(std::fs::read_dir(work.path()).unwrap().count(), 1);
 }
 
 #[cfg(feature = "embedded-keys")]

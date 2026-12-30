@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import { registeredCommands, runOptionKeys } from "../source-parsers";
 import { buildCliCommand, setWindowsQuoting } from "~/composables/useCliEcho";
+import { acceptsInput } from "~/lib/staging";
 import { allOpDefs, opCommand } from "./index";
 import { unpackDir } from "./nx-archive";
 import { pageEchoArgs, type OpStore, type RunPayload, type StagedItem } from "./types";
@@ -52,6 +53,16 @@ describe("op registry", () => {
 		store.outputDir = "/Volumes/PSP/PSP/GAME/";
 		expect(def.buildArgs(store, item, "task-1").request.output).toBe("/Volumes/PSP/PSP/GAME/");
 		expect(def.deriveOutput?.(item.path, store)).toBe("/Volumes/PSP/PSP/GAME/");
+	});
+
+	// Mirrors the CLI: a dot in the folder's name cuts nothing off.
+	it("takes a PS4 game folder and keeps its whole name", () => {
+		const def = defs.find((def) => def.storeId === "ps4-to-zar")!;
+		const store = def.useStore();
+		const output = (path: string) => def.buildArgs(store, { ...ITEM, path }, "task-1").request.output;
+		expect(acceptsInput(def, "/roms/Game v1.02", true)).toBe(true);
+		expect(output("/roms/Game v1.02")).toBe("/roms/Game v1.02.zar");
+		expect(output("/roms/game.pkg")).toBe("/roms/game.zar");
 	});
 
 	// A dropped folder holds the playlist and its own cues, which would build each disc twice.
