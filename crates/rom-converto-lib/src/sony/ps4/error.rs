@@ -43,6 +43,13 @@ pub enum Ps4Error {
     #[error("the entry keys of the package cannot be read")]
     EntryKeys,
 
+    /// No key file supplied the console's own package key, which no build
+    /// embeds.
+    #[error(
+        "this package is encrypted and needs your PS4 key: add ps4_pkg_entry_key_3 to ps4.keys, or pass a key file with --keys; see docs/keys.md"
+    )]
+    NoEntryKey,
+
     #[error(
         "the package is locked to a PlayStation account; only fake-signed packages (fPKG) can be converted"
     )]

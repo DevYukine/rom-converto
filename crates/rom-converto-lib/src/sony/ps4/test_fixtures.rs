@@ -246,6 +246,20 @@ pub fn build_package(entries: &[Entry], pfs: &[u8]) -> Vec<u8> {
     out
 }
 
+/// Primes `p` and `q` of a throwaway RSA key that takes the place of
+/// `ps4_pkg_entry_key_3`.
+#[cfg(feature = "embedded-keys")]
+pub const TEST_ENTRY_KEY_3: [u8; 256] = hex_literal::hex!(
+    "f525f348d845cae7788c98053532189e68705fcdc2af94981cf57f1750cfbe7f"
+    "d22b606f65daa4c4496060ea5b7e6c32e55d8d0e91af8c3d51c6eb93b95ce531"
+    "65d0f18ca1d7ca24dd3c8a982506330fff5ad7ee0bb2259a920710b9ab421bd5"
+    "51dc852051fd82ade9d95c165334d389dd2cc3e9ea2cad3762498fb52b0f48a3"
+    "f3e3f3d854aab0e96dcdff2c37f729f5cc78aec8d6c738ee32f0e5f47515983f"
+    "e91adba09d764822d1fe432e820374d4dd855bfe30a1af5cb82d31db9e16cf25"
+    "8f8a23b06e480a5560a5a8d7da9632749b04333a0e2726ae1ac908c1e7865458"
+    "f1d6d286525deefde6c567becbbf5f7d2f87acfc9cd1d94175ae54af1bc15f23"
+);
+
 /// Padding bytes that are the same on every run.
 #[cfg(feature = "embedded-keys")]
 struct FixedRng;
@@ -272,7 +286,8 @@ impl rsa::rand_core::TryRng for FixedRng {
 impl rsa::rand_core::TryCryptoRng for FixedRng {}
 
 /// A fake-signed package: the outer image and the entries flagged encrypted
-/// are locked with keys wrapped the way a packaging tool wraps them.
+/// are locked with keys wrapped the way a packaging tool wraps them, entry
+/// key 3 with [`TEST_ENTRY_KEY_3`].
 #[cfg(feature = "embedded-keys")]
 pub fn build_fake_signed(mut entries: Vec<Entry>, mut outer: Vec<u8>) -> Vec<u8> {
     use aes::Aes128;
@@ -281,7 +296,7 @@ pub fn build_fake_signed(mut entries: Vec<Entry>, mut outer: Vec<u8>) -> Vec<u8>
     use sha2::{Digest, Sha256};
     use xts_mode::{Xts128, get_tweak_default};
 
-    use super::crypto::{PKG_ENTRY_KEY_3, PKG_IMAGE_KEY, xts_keys};
+    use super::crypto::{PKG_IMAGE_KEY, xts_keys};
     use crate::util::aes::aes128_cbc_encrypt_nopad;
     use crate::util::bytes::u32_be;
 
@@ -313,7 +328,7 @@ pub fn build_fake_signed(mut entries: Vec<Entry>, mut outer: Vec<u8>) -> Vec<u8>
     );
 
     let mut entry_keys = vec![0u8; 0x20 + 7 * 0x20 + 7 * 256];
-    entry_keys[0x400..0x500].copy_from_slice(&wrap(PKG_ENTRY_KEY_3.unwrap(), &ENTRY_KEY));
+    entry_keys[0x400..0x500].copy_from_slice(&wrap(TEST_ENTRY_KEY_3, &ENTRY_KEY));
     entries.insert(
         0,
         Entry {

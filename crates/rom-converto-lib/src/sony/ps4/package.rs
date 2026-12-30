@@ -11,7 +11,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::cnt::{self, Cnt, CntPlatform, ENTRY_IMAGE_KEY, ENTRY_KEYS};
-use super::crypto;
+use super::crypto::{self, RSA_LEN};
 use super::error::{Ps4Error, Ps4Result};
 use super::pfs::{ExtentReader, Pfs, PfsTree, XtsReader};
 use super::pfsc::PfscReader;
@@ -69,11 +69,16 @@ pub(super) struct Package {
 
 impl Package {
     /// Opens the package at `path`, reads its entries and lists its files.
+    /// `entry_key_primes` is the RSA key that opens an encrypted package.
     ///
     /// # Errors
     /// Returns an error if the file is not a whole, fake-signed PS4 package
     /// or a key is missing.
-    pub fn open(path: &Path, cancel: &CancelToken) -> Ps4Result<Self> {
+    pub fn open(
+        path: &Path,
+        entry_key_primes: Option<[u8; RSA_LEN]>,
+        cancel: &CancelToken,
+    ) -> Ps4Result<Self> {
         match cnt::detect(path).map_err(Ps4Error::Container)? {
             Some(CntPlatform::Ps4) => {}
             Some(CntPlatform::Ps5) | None => return Err(Ps4Error::NotPs4),
@@ -88,7 +93,10 @@ impl Package {
             });
         }
 
-        let mut keys = EntryKeys::default();
+        let mut keys = EntryKeys {
+            primes: entry_key_primes,
+            key_3: None,
+        };
         let mut warnings = Vec::new();
         let entries = read_entries(&mut cnt, &mut keys, &mut warnings)?;
         let files = if cnt.pfs_image_size == 0 {
@@ -162,16 +170,18 @@ impl Package {
 }
 
 /// Entry key 3, unwrapped when the first encrypted entry needs it.
-#[derive(Default)]
 struct EntryKeys {
+    /// The RSA key that unwraps it.
+    primes: Option<[u8; RSA_LEN]>,
     key_3: Option<Vec<u8>>,
 }
 
 impl EntryKeys {
     fn key_3(&mut self, cnt: &mut Cnt) -> Ps4Result<&[u8]> {
         if self.key_3.is_none() {
+            let primes = self.primes.as_ref().ok_or(Ps4Error::NoEntryKey)?;
             let index = find_entry(cnt, ENTRY_KEYS)?;
-            self.key_3 = Some(crypto::entry_key_3(&read_entry(cnt, index)?)?);
+            self.key_3 = Some(crypto::entry_key_3(primes, &read_entry(cnt, index)?)?);
         }
         Ok(self.key_3.as_deref().expect("filled above"))
     }

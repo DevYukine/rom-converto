@@ -54,7 +54,7 @@ Development builds show `dev-<git short hash>` as the version in the CLI and the
 
 ### Builds without embedded keys
 
-The `embedded-keys` feature is on by default. It compiles in the console keys, the Wii U and PS3 disc-key databases, and the PS1 multi-disc table. Distributors who cannot ship key material can build without it:
+The `embedded-keys` feature is on by default. It compiles in the console keys except the [PS4 key the user supplies](keys.md#ps4-ps4keys), the Wii U and PS3 disc-key databases, and the PS1 multi-disc table. Distributors who cannot ship key material can build without it:
 
 ```sh
 cargo build --release -p rom-converto-cli --no-default-features

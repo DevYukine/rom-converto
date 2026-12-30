@@ -15,7 +15,7 @@ For PS1 and PS2 discs as CHD, see [CD and DVD games to CHD](cd-dvd.md).
 | | |
 |---|---|
 | Recommended format | CSO for PSP ([PPSSPP](https://www.ppsspp.org/)). CHD for PS1, see [CD and DVD games to CHD](cd-dvd.md). A decrypted ISO for PS3, since no [RPCS3](https://rpcs3.net/) release loads CHD. See [Recommended formats](../formats.md#recommended-formats). |
-| Key files | None in normal builds, which embed the keys. Keyless builds need `psp.keys`, `vita.keys`, `ps4.keys` or a PS3 disc key file. See [Builds without embedded keys](../keys.md#builds-without-embedded-keys). |
+| Key files | An encrypted PS4 PKG needs your [`ps4.keys`](../keys.md#ps4-ps4keys). Normal builds embed every other key. Keyless builds also need `psp.keys`, `vita.keys` or a PS3 disc key file. See [Builds without embedded keys](../keys.md#builds-without-embedded-keys). |
 | CLI commands | [`cso`](#cso-command), [`ps3`](#ps3-command), [`ps4`](#ps4-command), [`psp`](#psp-command), [`psx`](#psx-command), [`vita`](#vita-command) |
 | In the app | Compress, Extract, Verify, Convert > PSP / PS2. Extract, Convert > PSP. Extract > PS Vita. Convert > PS1. Convert, Extract, Verify > PS4. Decrypt > PlayStation 3. Compress > CD / DVD (PS3 to CHD) |
 
@@ -169,7 +169,7 @@ rom-converto ps4 to-zar ./CUSA00001
 rom-converto ps4 to-zar update.pkg game-UPDATE.zar
 ```
 
-A build without embedded keys needs `--keys ps4.keys`. See [Builds without embedded keys](../keys.md#builds-without-embedded-keys).
+An encrypted package needs your own PS4 key. Put a `ps4.keys` file that holds `ps4_pkg_entry_key_3` beside the package or in the config folder, or pass it with `--keys`. See [PS4 ps4.keys](../keys.md#ps4-ps4keys). A game folder needs no key.
 
 ### Extract a PS4 ZAR to a folder
 
@@ -358,7 +358,7 @@ rom-converto ps4 extract <INPUT> [OUTPUT_DIR] [--output-template TEMPLATE]
 rom-converto ps4 verify <INPUT>
 ```
 
-`to-zar` takes `--keys <FILE>` (`ps4.keys` or another console key file). See [Key files](../keys.md).
+`to-zar` takes `--keys <FILE>` (`ps4.keys` or another console key file). Without it, `ps4.keys` is searched for beside the input, then in the other [search folders](../keys.md#search-order).
 
 | Flag | Applies to | Description |
 |---|---|---|
@@ -374,6 +374,7 @@ rom-converto ps4 verify <INPUT>
 - `OUTPUT` defaults to the package's name with `.zar` in place of `.pkg`. For a folder, `.zar` is appended to the whole name, so `Game v1.02` gives `Game v1.02.zar`.
 - A folder needs `sce_sys/param.sfo` inside. Every file and folder is packed as it is, empty folders included. An output path inside the folder is refused.
 - A folder that holds several titles is refused. Convert each title folder on its own.
+- An encrypted package needs `ps4_pkg_entry_key_3` in every build. See [PS4 ps4.keys](../keys.md#ps4-ps4keys).
 - Only fake-signed packages (fPKG) convert. A package from the PlayStation Store is locked to an account and fails with an error that says so.
 - `license.dat` is kept, since shadPS4 reads an add-on's entitlement key from it. `license.info` is left out when it is encrypted with a key no tool has, as it usually is. Any other entry with no name, or encrypted with a key no tool has, is left out with a warning.
 - An add-on that only unlocks content holds no files of its own. Its archive has `sce_sys` alone.

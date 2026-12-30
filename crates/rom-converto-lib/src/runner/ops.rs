@@ -1260,6 +1260,54 @@ pub(crate) fn console_of(operation: &str) -> Option<crate::keys::console::Consol
     }
 }
 
+/// Loads the console keys `op` uses from `options.keys` or a search beside
+/// the input. The note about a file it skipped is shown once per run.
+async fn prepare_console_keys(
+    req: &RunRequest,
+    op: &'static OpSpec,
+    progress: &dyn ProgressReporter,
+) -> Result<()> {
+    // nx and nx2 operations use only the Switch keyset: their own loader
+    // finds it, and a dry run plans past a missing one.
+    if op.name.starts_with("nx.") || op.name.starts_with("nx2.") {
+        return Ok(());
+    }
+    let keys = req.options.keys.clone();
+    let basis = req
+        .ctx
+        .key_basis
+        .clone()
+        .or_else(|| req.input.clone())
+        .or_else(|| first_wup_input(req));
+    // These read whatever the input turns out to be, Switch titles too.
+    let takes_prod_keys = matches!(
+        op.name
+            .split_once('.')
+            .map_or(op.name, |(family, _)| family),
+        "organize" | "info" | "dat"
+    );
+    let note = tokio::task::spawn_blocking(move || {
+        use crate::keys::console::{prepare_any_noted, prepare_noted};
+        if takes_prod_keys {
+            prepare_any_noted(keys.as_deref(), basis.as_deref())
+        } else {
+            prepare_noted(keys.as_deref(), basis.as_deref(), console_of(op.name))
+        }
+    })
+    .await??;
+    if let Some(note) = note
+        && req
+            .ctx
+            .key_notes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(note.clone())
+    {
+        progress.warn(&note);
+    }
+    Ok(())
+}
+
 pub(crate) async fn run_single_request(
     mut req: RunRequest,
     progress: &dyn ProgressReporter,
@@ -1275,43 +1323,7 @@ pub(crate) async fn run_single_request(
     {
         progress.warn(&note);
     }
-    // nx and nx2 operations use only the Switch keyset: their own loader
-    // finds it, and a dry run plans past a missing one.
-    if !op.name.starts_with("nx.") && !op.name.starts_with("nx2.") {
-        let keys = req.options.keys.clone();
-        let basis = req
-            .ctx
-            .key_basis
-            .clone()
-            .or_else(|| req.input.clone())
-            .or_else(|| first_wup_input(&req));
-        // These read whatever the input turns out to be, Switch titles too.
-        let takes_prod_keys = matches!(
-            op.name
-                .split_once('.')
-                .map_or(op.name, |(family, _)| family),
-            "organize" | "info" | "dat"
-        );
-        let ignored = tokio::task::spawn_blocking(move || {
-            use crate::keys::console::{prepare_any_noted, prepare_noted};
-            if takes_prod_keys {
-                prepare_any_noted(keys.as_deref(), basis.as_deref())
-            } else {
-                prepare_noted(keys.as_deref(), basis.as_deref(), console_of(op.name))
-            }
-        })
-        .await??;
-        if let Some(note) = ignored
-            && req
-                .ctx
-                .key_notes
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .insert(note.clone())
-        {
-            progress.warn(&note);
-        }
-    }
+    prepare_console_keys(&req, op, progress).await?;
     if req.options.delete_source != Some(true) {
         return (op.run)(req, progress, cancel).await;
     }
@@ -1365,6 +1377,11 @@ pub(crate) async fn run_batch_request(
             ));
         }
         return run_single_request(req, progress, cancel).await;
+    }
+    // Each file searches only its own folder, so a key file at the root of
+    // the scan is loaded here.
+    if req.options.keys.is_none() {
+        prepare_console_keys(&req, op, progress).await?;
     }
     // A CDN dump is a tree of title directories, not of files, so its batch
     // form enumerates the subdirectories instead of scanning for extensions,

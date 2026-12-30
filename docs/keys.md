@@ -2,9 +2,10 @@
 
 Some consoles encrypt their games. To convert, decrypt or inspect those games, rom-converto needs keys. This covers Switch, 3DS, DS, Wii, Wii U, PSP, PS1-on-PSP, Vita, PS3, PS4 and Xbox 360. 3DS decryption also needs seeds.
 
-Normal builds embed the console keys and the disc key databases, so most operations work without any file. Three things to know:
+Normal builds embed the console keys and the disc key databases, so most operations work without any file. Four things to know:
 
 - Switch `prod.keys` always comes from a file.
+- The PS4 key `ps4_pkg_entry_key_3` always comes from a file, usually `ps4.keys`. See [PS4 ps4.keys](#ps4-ps4keys).
 - 3DS seeds come from `seeddb.bin` files first, then the CDN when decrypting (never with `--seeddb`).
 - Keyless builds embed nothing. They read every key from files, and disc keys from files only.
 
@@ -12,14 +13,15 @@ Every operation that uses a key or seed takes a flag that names the file: `--key
 
 ## What you need
 
-Only `prod.keys` (Switch) must always come from a file. Console keys are embedded in normal builds. Disc keys and 3DS seeds have fallbacks. A [keyless build](#builds-without-embedded-keys) needs every console key file and the disc key files.
+Only `prod.keys` (Switch) and `ps4.keys` (PS4) must always come from a file, because no build ships the keys of a console its maker still supports. The other console keys are embedded in normal builds. Disc keys and 3DS seeds have fallbacks. A [keyless build](#builds-without-embedded-keys) needs every console key file and the disc key files.
 
 To supply a file, put it next to the ROM, in the folder of the program, or in the config folder (see [Search order](#search-order)). You can also pass it with its flag. See [Files by console](#files-by-console) for names, formats and flags.
 
 | File | Normal build | Keyless build |
 |---|---|---|
 | `prod.keys` (Switch) | Required | Required |
-| Console key files: `aes_keys.txt` (3DS), `bios7.bin`, `biosnds7.rom` or `nds_blowfish.bin` (DS), `wii.keys` or `common-key.bin` (Wii), `wiiu.keys` or `common.key` (Wii U), `psp.keys`, `vita.keys`, `ps3.keys`, `ps4.keys`, `xbox360.keys` | Not needed | Required |
+| `ps4.keys` (PS4) | Required for an encrypted package | Required for an encrypted package |
+| Console key files: `aes_keys.txt` (3DS), `bios7.bin`, `biosnds7.rom` or `nds_blowfish.bin` (DS), `wii.keys` or `common-key.bin` (Wii), `wiiu.keys` or `common.key` (Wii U), `psp.keys`, `vita.keys`, `ps3.keys`, `xbox360.keys` | Not needed | Required |
 | Disc keys: `<disc>.key`, `game.key`, `wiiu_disc.keys` or `keys.txt` (Wii U), `<disc>.dkey`, `<disc>.key` or `ps3_disc.keys` (PS3) | Optional, the embedded database is the fallback | Required |
 | `seeddb.bin` (3DS seeds) | Optional, the CDN is the fallback | Optional, the CDN is the fallback |
 
@@ -46,7 +48,9 @@ A repeated folder is searched once. A file over 16 MiB is skipped with a warning
 What the search finds depends on the kind of key:
 
 - **`prod.keys`:** `nx` and `nx2` commands use only `prod.keys`, never the console key files.
-- **Console key files:** a normal build without `--keys` uses its embedded keys and does not search, since a key file must hold the same values anyway. A keyless build searches the folders above. It skips, with a warning, a file it cannot read and any single key whose value is wrong. The file's other keys still load. An operation fails when no file holds a key it needs.
+- **`ps4.keys`:** a `ps4` command without `--keys` searches the folders above in every build. With `-R`, it searches the scanned folder too.
+- **Other console key files:** a normal build without `--keys` uses its embedded keys and does not search, since a key file must hold the same values anyway. A keyless build searches the folders above.
+- **Problems in a console key file:** the search skips, with a warning, a file it cannot read and any single key whose value is wrong. The file's other keys still load. An operation fails when no file holds a key it needs.
 - **Disc keys and seeds:** found files come first. The embedded database is the fallback (the CDN for seeds).
 
 In the desktop app, put key files beside the input or in the config folder. The app's own folder and its working directory are not useful on macOS.
@@ -104,6 +108,26 @@ Every key is checked against the retail value, and a key with another value is r
 - If `generator` is missing from the file, the stored or embedded one is used.
 - A `commonN` line without `slot0x3DKeyX` is an error.
 
+### PS4 ps4.keys
+
+An encrypted PS4 package opens with two RSA keys:
+
+| Name | What it opens | Normal build |
+|---|---|---|
+| `ps4_pkg_entry_key_3` | The entry table of the package, which holds the locked file system key. This is the console's own key | You supply it |
+| `ps4_pkg_image_key` | The file system key of a fake-signed package. Homebrew tools made this key, not Sony | Embedded |
+
+A package from the PlayStation Store does not convert, even with both keys. Its file system key is locked to a PlayStation account.
+
+Write the key on one line as 512 hex digits: the prime `p` (128 bytes), then the prime `q` (128 bytes), both big-endian.
+
+```
+# ps4.keys
+ps4_pkg_entry_key_3 = <512 hex digits>
+```
+
+Without the key, `ps4 to-zar` fails on an encrypted package and names the missing key. A plaintext package or a game folder needs no key.
+
 ### Binary dumps
 
 | File | Content |
@@ -135,7 +159,7 @@ A 16-byte file is matched against every known 16-byte key, so a renamed file sti
 
 - A missing file is an error. So is an unreadable, too large or malformed file.
 - A wrong value is an error that names the file and the key.
-- A key the file does not hold comes from the embedded keys in a normal build. A keyless build fails and says no key file supplied it.
+- A key the file does not hold comes from the embedded keys in a normal build, except `ps4_pkg_entry_key_3`. A keyless build fails and says no key file supplied it.
 - A file counts as a Switch key file when it holds a Switch key name (`header_key`, `master_key_*`, `titlekek_*`, `key_area_key_*`).
 - Outside `nx` and `nx2`, a readable file that holds no keys for the command's console is ignored with a warning. The search goes on as if no file was given. A run warns once, however many files it reads.
 - On `info`, `ps3 info`, and `wup info`, a disc key given with `--keys` still works but is deprecated. It prints `--keys with a disc key is deprecated; use --key`. Use `--key`.
@@ -180,7 +204,7 @@ On `info`, `organize` and `dat`, `--keys` can be `prod.keys` or any key file:
 | `vita_pkg_key_4` | 16 | Vita |
 | `vita_pfs_hmac_key` | 20 | Vita |
 | `vita_pfs_contract_key` | 16 | Vita |
-| `ps4_pkg_entry_key_3` | 256 | PS4 (RSA primes `p` then `q`) |
+| `ps4_pkg_entry_key_3` | 256 | PS4 (RSA primes `p` then `q`, never embedded) |
 | `ps4_pkg_image_key` | 256 | PS4 (RSA primes `p` then `q`) |
 | `xbox360_xex_retail_key` | 16 | Xbox 360 |
 
@@ -335,7 +359,7 @@ These operations fail when no key file supplies the key. Everything else works a
   - `psp to-iso` and `vita extract` fail.
   - `info` leaves out PKG items and Vita artwork.
 - **PS4**
-  - `ps4 to-zar` fails on an encrypted package. `info` works as in the default build.
+  - `ps4 to-zar` needs both `ps4_pkg_entry_key_3` and `ps4_pkg_image_key` in `ps4.keys` for an encrypted package. The default build needs only the first. `info` works as in the default build.
 - **PS3**
   - Decrypt needs a disc key file (`.dkey`, `.key`, `ps3_disc.keys` or `--key`). The built-in database is empty.
   - Without one, `info` cannot tell whether the disc is encrypted.

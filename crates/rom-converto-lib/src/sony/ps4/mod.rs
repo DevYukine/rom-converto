@@ -41,7 +41,8 @@ impl Title {
         Ok(if input.is_dir() {
             Self::Folder(folder::TitleFolder::open(input)?)
         } else {
-            Self::Package(package::Package::open(input, cancel)?)
+            let primes = crypto::entry_key_3_primes();
+            Self::Package(package::Package::open(input, primes, cancel)?)
         })
     }
 

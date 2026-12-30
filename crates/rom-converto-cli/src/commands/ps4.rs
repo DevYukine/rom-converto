@@ -29,6 +29,8 @@ Packs the files of the title into one .zar that an emulator mounts without unpac
 decrypted on the way. A folder is packed as it is, and needs sce_sys/param.sfo inside. A game, its \
 update and each add-on are separate and become separate archives. Packages from the PlayStation \
 Store are locked to an account and are not converted.\n\n\
+An encrypted package needs your own PS4 key: ps4_pkg_entry_key_3 in a ps4.keys file beside the \
+package or in the config folder, or in the file given with --keys.\n\n\
 Output defaults to the package's name with .zar in place of .pkg, or to the folder's name with \
 .zar appended.",
     after_long_help = "EXAMPLES:\n  rom-converto ps4 to-zar game.pkg\n  \

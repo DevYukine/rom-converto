@@ -88,7 +88,7 @@ PS5 packages are inspect-only (see [PS4 and PS5 PKG files](#ps4-and-ps5-pkg-file
 
 For PS4 and PS5 `.pkg` files, `info` reads the header, entry table, `param.sfo` or `param.json`, and the icon and background art (`display.icon` and `display.background`, see [JSON output](library-tools.md#json-output)). None of these is encrypted, so no keys are needed.
 
-The files inside a package are encrypted. [`ps4 to-zar`](consoles/playstation.md#ps4-command) converts a fake-signed PS4 package. PS5 packages, and PS4 packages from the PlayStation Store, are inspect-only, because their keys are not known to the tool.
+The files inside a package are encrypted. [`ps4 to-zar`](consoles/playstation.md#ps4-command) converts a fake-signed PS4 package with your own [`ps4.keys`](keys.md#ps4-ps4keys). PS5 packages, and PS4 packages from the PlayStation Store, are inspect-only, because their keys are not known to the tool.
 
 ## Large files and memory
 

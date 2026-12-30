@@ -425,8 +425,26 @@ async fn a_cancelled_folder_leaves_no_output() {
 
 #[cfg(feature = "embedded-keys")]
 mod fake_signed {
-    use super::super::test_fixtures::build_fake_signed;
+    use std::sync::atomic::AtomicU64;
+
+    use super::super::package::Package;
+    use super::super::test_fixtures::{TEST_ENTRY_KEY_3, build_fake_signed};
     use super::*;
+
+    /// Converts `package` with the key it is locked with.
+    fn unlock(package: &[u8]) -> Ps4Result<BTreeMap<String, Vec<u8>>> {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("game.pkg");
+        let output = dir.path().join("game.zar");
+        std::fs::write(&input, package).unwrap();
+        let cancel = CancelToken::new();
+        Package::open(&input, Some(TEST_ENTRY_KEY_3), &cancel)?.pack(
+            std::fs::File::create(&output).unwrap(),
+            &AtomicU64::new(0),
+            &cancel,
+        )?;
+        Ok(read_zar(&output))
+    }
 
     fn package() -> (Vec<u8>, Vec<u8>) {
         let eboot = pattern(3_000_000, 7);
@@ -442,10 +460,10 @@ mod fake_signed {
         (build_fake_signed(entries, outer_image(&inner)), eboot)
     }
 
-    #[tokio::test(flavor = "multi_thread")]
-    async fn packs_an_encrypted_package() {
+    #[test]
+    fn packs_an_encrypted_package() {
         let (package, eboot) = package();
-        let files = convert(&package).await.unwrap();
+        let files = unlock(&package).unwrap();
         assert_eq!(files.len(), 5);
         assert!(files["eboot.bin"] == eboot);
         assert_eq!(files["data/level.bin"], b"level");
@@ -455,15 +473,18 @@ mod fake_signed {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn names_a_package_locked_to_an_account() {
+    async fn an_encrypted_package_needs_the_users_key() {
+        let (package, _) = package();
+        assert!(matches!(convert(&package).await, Err(Ps4Error::NoEntryKey)));
+    }
+
+    #[test]
+    fn names_a_package_locked_to_an_account() {
         let (mut package, _) = package();
         let table = crate::util::bytes::u32_be(&package, 0x18) as usize;
         // Record 2, after the name table and the entry keys.
         let offset = crate::util::bytes::u32_be(&package, table + 2 * 0x20 + 0x10) as usize;
         package[offset] ^= 1;
-        assert!(matches!(
-            convert(&package).await,
-            Err(Ps4Error::NotFakeSigned)
-        ));
+        assert!(matches!(unlock(&package), Err(Ps4Error::NotFakeSigned)));
     }
 }

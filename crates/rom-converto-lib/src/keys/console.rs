@@ -3,7 +3,8 @@
 //! A key read from a file is only accepted when its SHA-256 matches the key
 //! rom-converto expects, so every accepted value equals the embedded one.
 //! Accepted keys go into a process-wide store that the key accessors read
-//! before falling back to the embedded constant.
+//! before falling back to the embedded constant. [`ConsoleKey::Ps4PkgEntryKey3`]
+//! has none: the PS4 is a current console, so its key always comes from a file.
 
 use std::collections::HashSet;
 use std::ops::Range;
@@ -133,7 +134,8 @@ pub enum ConsoleKey {
     VitaPfsHmacKey,
     /// Vita PFS contract key.
     VitaPfsContractKey,
-    /// PS4 PKG RSA key for entry key 3, its two primes `p` and `q`.
+    /// PS4 PKG RSA key for entry key 3, its two primes `p` and `q`. No build
+    /// embeds it.
     Ps4PkgEntryKey3,
     /// PS4 fake-signed PKG RSA key for the PFS image key, its two primes
     /// `p` and `q`.
@@ -454,6 +456,9 @@ impl ConsoleKey {
     }
 }
 
+/// The key file with the PS4's own package key, which no build embeds.
+const PS4_KEYS: &str = "ps4.keys";
+
 /// Key files in the `name = hex` format that a search reads.
 pub const TEXT_FILES: &[&str] = &[
     "aes_keys.txt",
@@ -461,7 +466,7 @@ pub const TEXT_FILES: &[&str] = &[
     "wiiu.keys",
     "psp.keys",
     "vita.keys",
-    "ps4.keys",
+    PS4_KEYS,
     "ps3.keys",
     "xbox360.keys",
 ];
@@ -506,9 +511,9 @@ pub fn load_key_file(path: &Path) -> Result<Vec<(ConsoleKey, Vec<u8>)>, KeysErro
 /// Stores the console keys of `explicit`, or in a build without embedded
 /// keys, of every key file found in the search folders for `input`.
 ///
-/// Problems with found files are logged and skipped. In a build with
-/// embedded keys the search is skipped, since every accepted value equals
-/// the embedded one.
+/// Problems with found files are skipped with a warning. A build with
+/// embedded keys searches only for the `ps4.keys` of a PS4 operation, since
+/// every other accepted value equals the embedded one.
 ///
 /// # Errors
 ///
@@ -518,7 +523,7 @@ pub fn load_key_file(path: &Path) -> Result<Vec<(ConsoleKey, Vec<u8>)>, KeysErro
 /// [`KeysError::SwitchOnly`]) is ignored with a warning instead, and the
 /// search runs as if no file was given.
 ///
-/// The warning is logged once while the program runs, so a batch does not
+/// A warning is logged once while the program runs, so a batch does not
 /// repeat it. See [`prepare_noted`] to get its text instead.
 pub fn prepare(
     explicit: Option<&Path>,
@@ -550,8 +555,8 @@ fn log_note(note: Option<String>) {
 }
 
 /// As [`prepare`], returning the text of the warning instead of logging it
-/// when the explicit file was ignored. The caller shows it, so [`prepare`]
-/// does not log it again later.
+/// when the explicit file was ignored or a found one has a problem. The
+/// caller shows it, so [`prepare`] does not log it again later.
 pub fn prepare_noted(
     explicit: Option<&Path>,
     input: Option<&Path>,
@@ -640,7 +645,7 @@ fn prepare_keys(
     console: Option<Console>,
     switch_ok: bool,
 ) -> Result<Option<String>, KeysError> {
-    let mut note = None;
+    let mut notes = Vec::new();
     if let Some(path) = explicit {
         match store_explicit(path, console, switch_ok) {
             Ok(true) => return Ok(None),
@@ -650,32 +655,37 @@ fn prepare_keys(
                 | KeysError::NoKeysFor { .. }
                 | KeysError::SwitchOnly(_)),
             ) => {
-                let text = format!("{err}; ignoring {} and searching for keys", path.display());
-                note = Some(text);
+                notes.push(format!(
+                    "{err}; ignoring {} and searching for keys",
+                    path.display()
+                ));
             }
             Err(err) => return Err(err),
         }
     }
-    if embedded_keys::ENABLED {
-        return Ok(note);
-    }
-    let names: Vec<&str> = TEXT_FILES.iter().chain(BINARY_FILES).copied().collect();
+    let names: Vec<&str> = if !embedded_keys::ENABLED {
+        TEXT_FILES.iter().chain(BINARY_FILES).copied().collect()
+    } else if console == Some(Console::Ps4) {
+        vec![PS4_KEYS]
+    } else {
+        Vec::new()
+    };
     for path in find_files(&search_dirs(input), &names) {
         let found = match read_capped(&path).and_then(|bytes| entries(&path, &bytes)) {
             Ok(found) => found,
             Err(err) => {
-                log::warn!("skipping key file: {err}");
+                notes.push(format!("skipping key file: {err}"));
                 continue;
             }
         };
         for entry in found {
             match entry {
                 Ok(key) => store(key),
-                Err(err) => log::warn!("skipping key: {err}"),
+                Err(err) => notes.push(format!("skipping key: {err}")),
             }
         }
     }
-    Ok(note)
+    Ok((!notes.is_empty()).then(|| notes.join("; ")))
 }
 
 /// Returns `keys` when it can serve an operation on `console`: the file
@@ -1227,6 +1237,47 @@ mod tests {
         assert!(matches!(err, KeysError::Needs { .. }));
     }
 
+    /// The PS4's own package key comes from the user in every build, so a
+    /// PS4 operation searches for it, and a bad one is not passed over in
+    /// silence.
+    #[test]
+    fn a_ps4_operation_searches_for_ps4_keys_in_every_build() {
+        let dir = tempdir().unwrap();
+        let input = dir.path().join("game.pkg");
+        let text = format!("ps4_pkg_entry_key_3 = {}\n", "00".repeat(256));
+        write(dir.path(), "ps4.keys", text.as_bytes());
+
+        let note = prepare_noted(None, Some(&input), Some(Console::Ps4))
+            .unwrap()
+            .unwrap();
+
+        assert!(note.contains("ps4_pkg_entry_key_3"), "{note}");
+        assert!(get(ConsoleKey::Ps4PkgEntryKey3).is_none());
+    }
+
+    #[cfg(feature = "embedded-keys")]
+    #[test]
+    fn an_operation_with_embedded_keys_searches_for_no_key_file() {
+        let dir = tempdir().unwrap();
+        let input = dir.path().join("game.iso");
+        for name in ["ps4.keys", "wii.keys"] {
+            write(dir.path(), name, b"broken\n");
+        }
+
+        for console in [None, Some(Console::Wii)] {
+            assert_eq!(prepare_noted(None, Some(&input), console).unwrap(), None);
+        }
+    }
+
+    /// Every console key a build with embedded keys carries.
+    #[cfg(feature = "embedded-keys")]
+    fn embedded_keys() -> impl Iterator<Item = ConsoleKey> {
+        ConsoleKey::ALL
+            .iter()
+            .copied()
+            .filter(|&key| key != ConsoleKey::Ps4PkgEntryKey3)
+    }
+
     /// The embedded constant each console key is checked against.
     #[cfg(feature = "embedded-keys")]
     fn embedded(key: ConsoleKey) -> Vec<u8> {
@@ -1282,7 +1333,7 @@ mod tests {
             ConsoleKey::VitaPkgKey4 => vita::pkg::PKG_VITA_4.unwrap().to_vec(),
             ConsoleKey::VitaPfsHmacKey => vita::pfs::HMAC_KEY0.unwrap().to_vec(),
             ConsoleKey::VitaPfsContractKey => vita::pfs::CONTRACT_KEY0.unwrap().to_vec(),
-            ConsoleKey::Ps4PkgEntryKey3 => ps4::crypto::PKG_ENTRY_KEY_3.unwrap().to_vec(),
+            ConsoleKey::Ps4PkgEntryKey3 => unreachable!("no build embeds it"),
             ConsoleKey::Ps4PkgImageKey => ps4::crypto::PKG_IMAGE_KEY.unwrap().to_vec(),
             ConsoleKey::Xbox360XexRetailKey => crate::microsoft::xex::basefile::RETAIL_KEY
                 .unwrap()
@@ -1332,7 +1383,7 @@ mod tests {
     #[cfg(feature = "embedded-keys")]
     #[test]
     fn every_hash_matches_its_embedded_constant() {
-        for &key in ConsoleKey::ALL {
+        for key in embedded_keys() {
             let value = embedded(key);
             assert_eq!(value.len(), key.len(), "{}", key.name());
             assert!(
@@ -1363,7 +1414,7 @@ mod tests {
             "aes_keys.txt",
             format!(":AES\nslot0x3DKeyX = {SYNTHETIC_KEY_X:032X}\n"),
         )]);
-        for &key in ConsoleKey::ALL {
+        for key in embedded_keys() {
             if key == ConsoleKey::NdsBlowfishTable {
                 continue;
             }
@@ -1388,8 +1439,8 @@ mod tests {
         }
         loaded.extend(load_key_file(&write(dir.path(), "bios7.bin", &bios)).unwrap());
 
-        assert_eq!(loaded.len(), ConsoleKey::ALL.len());
-        for &key in ConsoleKey::ALL {
+        assert_eq!(loaded.len(), embedded_keys().count());
+        for key in embedded_keys() {
             let value = loaded.iter().find(|(k, _)| *k == key).map(|(_, v)| v);
             assert_eq!(value, Some(&embedded(key)), "{}", key.name());
         }
