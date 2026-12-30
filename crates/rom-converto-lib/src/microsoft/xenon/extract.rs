@@ -211,8 +211,9 @@ pub fn extract_blocking(
         }
     }
     // Files have no gaps between them in the logical stream, so sorted
-    // by offset they exactly partition it.
-    files.sort_by_key(|e| e.offset);
+    // by offset they exactly partition it. An empty file shares its offset
+    // with the file that follows it and has to come first.
+    files.sort_by_key(|e| (e.offset, e.size));
     let logical_bytes = files.iter().map(|e| e.size).sum();
 
     let block_count = reader.block_count();
@@ -318,6 +319,25 @@ mod tests {
 
         assert_eq!(std::fs::read(out_dir.join("head.bin")).unwrap(), head);
         assert_eq!(std::fs::read(out_dir.join("big.bin")).unwrap(), big);
+    }
+
+    #[test]
+    fn extract_places_an_empty_file_that_shares_its_offset() {
+        let mut buf = Vec::new();
+        let mut writer = ZarWriter::new(&mut buf, 1).unwrap();
+        writer.make_dir("data", false).unwrap();
+        writer.start_file("data/empty.bin").unwrap();
+        writer.start_file("game.bin").unwrap();
+        writer.append_data(b"game").unwrap();
+        writer.finish().unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let zar_path = work.path().join("game.zar");
+        std::fs::write(&zar_path, &buf).unwrap();
+
+        let out = work.path().join("out");
+        extract_blocking(&zar_path, &out, &AtomicU64::new(0), &CancelToken::new()).unwrap();
+        assert_eq!(std::fs::read(out.join("data/empty.bin")).unwrap(), b"");
+        assert_eq!(std::fs::read(out.join("game.bin")).unwrap(), b"game");
     }
 
     #[test]
