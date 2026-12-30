@@ -565,6 +565,18 @@ mod tests {
                 "{warned:?}"
             );
             warned.dedup();
+            // The line on the given file stands alone, apart from the
+            // problems of the files beside the packages.
+            let given: Vec<_> = warned
+                .iter()
+                .filter(|line| line.contains("notes.keys"))
+                .collect();
+            assert_eq!(given.len(), usize::from(keys.is_some()), "{warned:?}");
+            assert!(
+                given
+                    .iter()
+                    .all(|line| !line.contains(&root.display().to_string()))
+            );
             let read = |name: &str| {
                 let path = root.join(name).display().to_string();
                 warned.iter().filter(|line| line.contains(&path)).count()

@@ -1252,6 +1252,7 @@ mod tests {
         let notes = prepare_noted(None, Some(&input), Some(Console::Ps4)).unwrap();
 
         assert!(notes[0].contains("ps4_pkg_entry_key_3"), "{notes:?}");
+        assert_ne!(get(ConsoleKey::Ps4PkgEntryKey3), Some([0; 256].as_slice()));
     }
 
     #[cfg(feature = "embedded-keys")]
