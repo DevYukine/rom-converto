@@ -26,7 +26,7 @@ rom-converto's compression and disc-conversion targets. Every row and link was c
 | Xbox One / Series X\|S | X1Z | [Mezcal](https://mezcal-emu.org) runs X1Z without unpacking it. Base games and DLC from decrypted dumps only. |
 | LaserDisc | CHD | [MAME](https://docs.mamedev.org/tools/chdman.html) loads LaserDisc CHDs made from a supported AVI. |
 
-PS3 ISOs compress to CHD and PS3 game folders to ZAR, but no [RPCS3](https://rpcs3.net/) release loads CHD ([PR 19459](https://github.com/RPCS3/rpcs3/pull/19459)) or ZAR ([PR 19437](https://github.com/RPCS3/rpcs3/pull/19437)) yet. So `organize` and the app's best-format conversion keep PS3 games as decrypted ISOs. DS and Vita operations do not produce compressed formats.
+PS3 ISOs compress to CHD, which [RPCS3](https://rpcs3.net/) 0.0.44-20801 and newer loads. PS3 game folders compress to ZAR, but no RPCS3 release loads ZAR yet ([PR 19437](https://github.com/RPCS3/rpcs3/pull/19437)). `organize` and the app's best-format conversion keep PS3 games as decrypted ISOs. DS and Vita operations do not produce compressed formats.
 
 ## Conversion formats
 

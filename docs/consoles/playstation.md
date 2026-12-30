@@ -14,7 +14,7 @@ For PS1 and PS2 discs as CHD, see [CD and DVD games to CHD](cd-dvd.md).
 
 | | |
 |---|---|
-| Recommended format | CSO for PSP ([PPSSPP](https://www.ppsspp.org/)). CHD for PS1, see [CD and DVD games to CHD](cd-dvd.md). A decrypted ISO for PS3, since no [RPCS3](https://rpcs3.net/) release loads CHD or ZAR. See [Recommended formats](../formats.md#recommended-formats). |
+| Recommended format | CSO for PSP ([PPSSPP](https://www.ppsspp.org/)). CHD for PS1, see [CD and DVD games to CHD](cd-dvd.md). A decrypted ISO for PS3, or a CHD with [RPCS3](https://rpcs3.net/) 0.0.44-20801 or newer. No RPCS3 release loads ZAR. See [Recommended formats](../formats.md#recommended-formats). |
 | Key files | An encrypted PS4 PKG needs your [`ps4.keys`](../keys.md#ps4-ps4keys). Normal builds embed every other key. Keyless builds also need `psp.keys`, `vita.keys` or a PS3 disc key file. See [Builds without embedded keys](../keys.md#builds-without-embedded-keys). |
 | CLI commands | [`cso`](#cso-command), [`ps3`](#ps3-command), [`ps4`](#ps4-command), [`psp`](#psp-command), [`psx`](#psx-command), [`vita`](#vita-command) |
 | In the app | Compress, Extract, Verify, Convert > PSP / PS2. Extract, Convert > PSP. Extract > PS Vita. Convert > PS1. Convert, Extract, Verify > PS4. Decrypt, Compress, Extract, Verify > PlayStation 3. Compress > CD / DVD (PS3 to CHD) |
@@ -296,7 +296,7 @@ The [POPS and EBOOT reference](https://github.com/chiva/skiff/blob/main/docs/dev
 These rules apply when `chd compress` (or the app's Compress to CHD page) reads a PS3 ISO.
 
 - A decrypted PS3 `.iso` (`PS3_DISC.SFB` in the root) is written as a DVD-mode CHD with 2048-byte units. The default is a 4096-byte hunk and the lzma, zlib, huff, flac codecs.
-- RPCS3 opens that CHD only in builds with CHD support (RPCS3 PR 19459, not in a release yet).
+- RPCS3 opens that CHD in version 0.0.44-20801 or newer.
 - An encrypted PS3 ISO is refused unless `--decrypt` is given. `--decrypt` needs a disc key (`--key`, a `.dkey` or `.key` beside the ISO, `ps3_disc.keys`, or the embedded database). See [Key files](../keys.md).
 - `--decrypt` is ignored for other consoles. `--cd` on a PS3 ISO is refused.
 - With `--decrypt` and a disc key, an ISO found to be partly decrypted is refused.
