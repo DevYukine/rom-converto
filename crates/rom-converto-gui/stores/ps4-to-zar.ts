@@ -5,6 +5,7 @@ export const usePs4ToZarStore = makeOpStore("ps4-to-zar", () => ({
   input: "",
   output: "",
   onConflict: useUiStore().defaultOnConflict,
+  keys: "",
   skipSpaceCheck: false,
   outputTemplate: "",
   reportFile: "",

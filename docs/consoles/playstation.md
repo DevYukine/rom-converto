@@ -208,6 +208,8 @@ It needs a disc key from the built-in database, or a `.dkey`, `.key` or `ps3_dis
 
 **PS4** under Convert takes `.pkg` files and unpacked game folders. Drop the game folder itself, the one that holds `sce_sys`. A dropped folder that holds `.pkg` files is scanned, and each package becomes its own job. **PS4** under Extract and Verify takes the `.zar` files.
 
+**ps4.keys** is the `--keys` file. Leave it empty to use the `ps4.keys` beside the package or in the config folder.
+
 ### PS1 EBOOT conversion
 
 **PS1** under Convert takes a `.cue` or a CD-mode `.chd`, plain or inside an archive. It also takes a plain `.m3u` playlist. A playlist inside an archive is refused. Drop the playlist instead of a folder: the page has no recursive folder scan, because a folder that holds a playlist and its cue sheets would build each disc twice.

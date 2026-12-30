@@ -65,6 +65,16 @@ describe("op registry", () => {
 		expect(output("/roms/game.pkg")).toBe("/roms/game.zar");
 	});
 
+	it("sends the picked ps4.keys and echoes it as --keys", () => {
+		const def = defs.find((def) => def.storeId === "ps4-to-zar")!;
+		const store = def.useStore();
+		const args = () => def.buildArgs(store, { ...ITEM, path: "/roms/game.pkg" }, "task-1");
+		expect(args().request.options.keys).toBeNull();
+		store.keys = "/keys/ps4.keys";
+		expect(args().request.options.keys).toBe("/keys/ps4.keys");
+		expect(buildCliCommand(args())).toContain("--keys /keys/ps4.keys");
+	});
+
 	// A dropped folder holds the playlist and its own cues, which would build each disc twice.
 	it("stops the PS1 page from scanning dropped folders", () => {
 		const def = defs.find((def) => def.storeId === "psx-to-pbp")!;
