@@ -60,7 +60,7 @@ const DIRENT_SELF: u32 = 4;
 const DIRENT_PARENT: u32 = 5;
 
 const XTS_SECTOR: usize = 0x1000;
-/// Decrypted bytes kept at a time: consecutive reads mostly stay inside it.
+/// Most decrypted bytes kept at a time.
 const XTS_WINDOW: usize = 1 << 20;
 
 fn invalid(what: impl Into<String>) -> Ps4Error {
@@ -75,6 +75,8 @@ pub(super) struct XtsReader<R> {
     encrypted_from: u64,
     window: Vec<u8>,
     window_start: u64,
+    /// Bytes read from the window so far.
+    served: usize,
     position: u64,
 }
 
@@ -109,6 +111,7 @@ impl<R: Read + Seek> XtsReader<R> {
             encrypted_from: u64::from(superblock.block_size),
             window: Vec::new(),
             window_start: 0,
+            served: 0,
             position: 0,
         })
     }
@@ -117,9 +120,17 @@ impl<R: Read + Seek> XtsReader<R> {
         self.len
     }
 
-    fn fill_window(&mut self) -> io::Result<()> {
-        let start = self.position - self.position % XTS_WINDOW as u64;
-        let size = (self.len - start).min(XTS_WINDOW as u64) as usize;
+    /// Decrypts the sectors that hold the next `wanted` bytes. A read that
+    /// goes on where the window ends takes up to twice what was read from it,
+    /// so the work stays in proportion to the bytes read in any order.
+    fn fill_window(&mut self, wanted: usize) -> io::Result<()> {
+        let skip = (self.position % XTS_SECTOR as u64) as usize;
+        let start = self.position - skip as u64;
+        let mut size = (skip + wanted.min(XTS_WINDOW)).next_multiple_of(XTS_SECTOR);
+        if start == self.window_start + self.window.len() as u64 {
+            size = size.max((2 * self.served).next_multiple_of(XTS_SECTOR));
+        }
+        let size = (self.len - start).min(size.min(XTS_WINDOW) as u64) as usize;
         // Emptied first, so a failed read leaves no stale window behind.
         self.window.clear();
         let mut window = std::mem::take(&mut self.window);
@@ -138,6 +149,7 @@ impl<R: Read + Seek> XtsReader<R> {
         }
         self.window = window;
         self.window_start = start;
+        self.served = 0;
         Ok(())
     }
 }
@@ -149,11 +161,12 @@ impl<R: Read + Seek> Read for XtsReader<R> {
         }
         let in_window = self.window_start..self.window_start + self.window.len() as u64;
         if !in_window.contains(&self.position) {
-            self.fill_window()?;
+            self.fill_window(buf.len())?;
         }
         let available = &self.window[(self.position - self.window_start) as usize..];
         let take = available.len().min(buf.len());
         buf[..take].copy_from_slice(&available[..take]);
+        self.served += take;
         self.position += take as u64;
         Ok(take)
     }

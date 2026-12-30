@@ -202,9 +202,9 @@ For PS4 packages, the checks reject:
 
 - more than 524,288 inodes, or a file system of more than 134,217,728 blocks
 - a file list that takes more than 64 MiB of memory
-- more than 4 GiB of directory blocks, where a block counts as at least 64 KiB
-- compressed blocks above 1 MiB (packages use 64 KiB)
-- files or entries that share data, or that are larger together than what holds them
+- more than 4 GiB of directory blocks, where a block counts as at least 64 KiB (about 65,000 folders)
+- compressed blocks above 64 KiB, the size packages use
+- files that share data, and files or entries that are larger together than what holds them
 
 An entry name over 256 bytes counts as no name.
 

@@ -3,9 +3,11 @@
 use std::collections::BTreeMap;
 use std::io::{Cursor, Read, Seek, SeekFrom};
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::cnt::test_fixtures::Entry;
-use super::pfs::Pfs;
+use super::pfs::{Pfs, XtsReader};
 use super::pfsc::PfscReader;
 use super::test_fixtures::{BLOCK_SIZE, Layout, build_package, build_pfs, build_pfsc};
 use super::*;
@@ -327,6 +329,55 @@ fn pfs_limits_how_far_a_file_is_scattered() {
     assert_eq!(read, 0);
 }
 
+/// Counts the bytes read from the source.
+struct Counted(Cursor<Vec<u8>>, Arc<AtomicU64>);
+
+impl Read for Counted {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let read = self.0.read(buf)?;
+        self.1.fetch_add(read as u64, Ordering::Relaxed);
+        Ok(read)
+    }
+}
+
+impl Seek for Counted {
+    fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
+        self.0.seek(pos)
+    }
+}
+
+#[test]
+fn image_reads_cost_little_more_than_their_bytes_in_any_order() {
+    let image = build_pfs(&[("file", &pattern(16 << 20, 6))], Layout::default());
+    // Pairs of blocks from one half of the image and then the other.
+    let halves = (0..256).flat_map(|pair| {
+        let start = (pair % 2) * (8 << 20) + pair * 2 * BLOCK_SIZE;
+        [start, start + BLOCK_SIZE]
+    });
+    // One block at the end of each window that doubles from one to the next.
+    let ends = (0..8)
+        .map(|power| ((1 << power) - 1) * BLOCK_SIZE)
+        .chain((1..15).map(|window| (window << 20) - BLOCK_SIZE));
+    for (what, starts) in [
+        ("halves", halves.collect::<Vec<_>>()),
+        ("window ends", ends.collect()),
+    ] {
+        let count = Arc::new(AtomicU64::new(0));
+        let source = Counted(Cursor::new(image.clone()), count.clone());
+        let len = image.len() as u64;
+        let mut reader =
+            XtsReader::open(source, len, |_| unreachable!("a plaintext image")).unwrap();
+        let mut buf = [0; BLOCK_SIZE];
+        for &start in &starts {
+            reader.seek(SeekFrom::Start(start as u64)).unwrap();
+            reader.read_exact(&mut buf).unwrap();
+            assert!(buf == image[start..start + BLOCK_SIZE], "{what} {start:#x}");
+        }
+        let (count, read) = (count.load(Ordering::Relaxed), starts.len() * BLOCK_SIZE);
+        assert!(count < 3 * read as u64, "{what}: {count} bytes for {read}");
+    }
+}
+
 #[test]
 fn pfsc_limits_the_block_count() {
     let mut file = build_pfsc(b"data");
@@ -380,6 +431,8 @@ fn pfsc_rejects_corrupt_files() {
     for (what, at, bytes) in [
         ("magic", 0x00, vec![0; 4]),
         ("block size", 0x0C, vec![3, 0, 0, 0]),
+        // Both size fields say 128 KiB.
+        ("large blocks", 0x0C, [0, 0, 2, 0].repeat(2)),
         ("table offset", 0x18, vec![0xFF; 8]),
         ("logical size", 0x28, vec![0xFF; 8]),
         ("empty", 0x28, vec![0; 8]),
@@ -673,8 +726,6 @@ async fn a_cancelled_folder_leaves_no_output() {
 
 #[cfg(feature = "embedded-keys")]
 pub(crate) mod fake_signed {
-    use std::sync::atomic::AtomicU64;
-
     use super::super::package::Package;
     use super::super::test_fixtures::{ImageKey, TEST_ENTRY_KEY_3, build_fake_signed};
     use super::*;

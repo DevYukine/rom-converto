@@ -13,9 +13,9 @@ use crate::util::worker_pool::{Worker, parallelism};
 
 const PFSC_MAGIC: &[u8; 4] = b"PFSC";
 const HEADER_LEN: usize = 0x30;
-/// Cap on the block size, far above the 64 KiB in use. It bounds what one
-/// corrupt header can allocate, and what a read out of order inflates.
-const MAX_BLOCK_SIZE: u32 = 1 << 20;
+/// Cap on the block size, the 64 KiB in use. It bounds what a read out of
+/// order inflates.
+const MAX_BLOCK_SIZE: u32 = 64 << 10;
 /// Cap on the block count, 512 GiB in the usual 64 KiB blocks. The block
 /// table takes several times its stored size in memory.
 const MAX_BLOCK_COUNT: u64 = 1 << 23;
