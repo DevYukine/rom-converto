@@ -642,6 +642,7 @@ async fn rejects_a_folder_with_a_link_or_a_pipe() {
     for kind in ["link", "pipe"] {
         let folder = work.path().join(kind);
         write_title_folder(&folder, "gd");
+        let size = read_folder_info(&folder).unwrap().file_size;
         let member = folder.join("data/member");
         if kind == "link" {
             std::os::unix::fs::symlink(work.path().join("private.txt"), &member).unwrap();
@@ -652,6 +653,7 @@ async fn rejects_a_folder_with_a_link_or_a_pipe() {
         let result = to_zar(&folder, &output, &NoProgress, CancelToken::new()).await;
         assert!(result.unwrap_err().to_string().contains("member"), "{kind}");
         assert!(!output.exists(), "{kind}");
+        assert_eq!(read_folder_info(&folder).unwrap().file_size, size);
     }
 }
 

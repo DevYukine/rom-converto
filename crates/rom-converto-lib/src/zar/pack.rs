@@ -1,6 +1,7 @@
 //! Pack a directory tree into a ZArchive (`.zar`). The tree lands at the
 //! archive root exactly as it sits on disk, empty directories included.
 
+use std::fs::FileType;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -13,13 +14,14 @@ use crate::zar::{ZarResult, ZarSummary, ZarWriter};
 pub(crate) const COPY_BUF_SIZE: usize = 1 << 20;
 
 /// Sum of every file's byte size under `root`, used as the progress total.
+/// Links and special files count for nothing.
 ///
 /// # Errors
-/// Fails when the tree cannot be listed or holds a link or a special file.
+/// Fails when the tree cannot be listed.
 pub fn dir_bytes(root: &Path) -> std::io::Result<u64> {
     let mut total = 0u64;
-    for (_, path, is_dir) in walk_fs_dir(root)? {
-        if !is_dir {
+    for (_, path, file_type) in walk_fs_dir(root)? {
+        if file_type.is_file() {
             total += std::fs::metadata(&path)?.len();
         }
     }
@@ -38,13 +40,30 @@ pub fn pack_dir<W: Write>(
     bytes_done: &AtomicU64,
     cancel: &CancelToken,
 ) -> ZarResult<ZarSummary> {
+    let entries = walk_fs_dir(root)?;
+    // A link could pull in a file from outside the folder, and a pipe or
+    // device never ends.
+    if let Some((_, path, _)) = entries
+        .iter()
+        .find(|(_, _, file_type)| !file_type.is_dir() && !file_type.is_file())
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!(
+                "{} is a link or a special file; only files and folders can be packed",
+                path.display()
+            ),
+        )
+        .into());
+    }
+
     let mut zar = ZarWriter::new(writer, parallelism())?;
     let mut buf = vec![0u8; COPY_BUF_SIZE];
-    for (rel, path, is_dir) in &walk_fs_dir(root)? {
+    for (rel, path, file_type) in &entries {
         if cancel.is_cancelled() {
             return Err(Cancelled.into());
         }
-        if *is_dir {
+        if file_type.is_dir() {
             zar.make_dir(rel, true)?;
             continue;
         }
@@ -66,10 +85,10 @@ pub fn pack_dir<W: Write>(
 }
 
 /// Recursively lists `root`, returning `(archive-relative forward-slash
-/// path, absolute path, is_dir)` for every entry. Each directory is
+/// path, absolute path, type)` for every entry. Each directory is
 /// listed before its children, so callers get parents-before-children
 /// order for free.
-fn walk_fs_dir(root: &Path) -> std::io::Result<Vec<(String, PathBuf, bool)>> {
+fn walk_fs_dir(root: &Path) -> std::io::Result<Vec<(String, PathBuf, FileType)>> {
     let mut out = Vec::new();
     walk_fs_dir_into(root, root, &mut out)?;
     Ok(out)
@@ -78,7 +97,7 @@ fn walk_fs_dir(root: &Path) -> std::io::Result<Vec<(String, PathBuf, bool)>> {
 fn walk_fs_dir_into(
     root: &Path,
     dir: &Path,
-    out: &mut Vec<(String, PathBuf, bool)>,
+    out: &mut Vec<(String, PathBuf, FileType)>,
 ) -> std::io::Result<()> {
     let mut entries: Vec<_> = std::fs::read_dir(dir)?.collect::<Result<_, _>>()?;
     entries.sort_by_key(|e| e.file_name());
@@ -90,20 +109,8 @@ fn walk_fs_dir_into(
             .to_string_lossy()
             .replace('\\', "/");
         let file_type = entry.file_type()?;
-        let is_dir = file_type.is_dir();
-        // A link could pull in a file from outside the folder, and a pipe or
-        // device never ends.
-        if !is_dir && !file_type.is_file() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                format!(
-                    "{} is a link or a special file; only files and folders can be packed",
-                    path.display()
-                ),
-            ));
-        }
-        out.push((rel, path.clone(), is_dir));
-        if is_dir {
+        out.push((rel, path.clone(), file_type));
+        if file_type.is_dir() {
             walk_fs_dir_into(root, &path, out)?;
         }
     }

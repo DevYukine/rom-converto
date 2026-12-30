@@ -200,6 +200,29 @@ mod tests {
         assert!(root_entries.contains(&"data".to_string()));
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn dir_pack_refuses_a_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let game = dir.path().join("game");
+        std::fs::create_dir(&game).unwrap();
+        std::fs::write(game.join("default.xex"), b"xex-bytes").unwrap();
+        std::fs::write(dir.path().join("private.txt"), b"secret").unwrap();
+        std::os::unix::fs::symlink(dir.path().join("private.txt"), game.join("linked")).unwrap();
+
+        let mut buf = Vec::new();
+        let err = pack_game_dir(
+            &game,
+            Cursor::new(&mut buf),
+            &AtomicU64::new(0),
+            &CancelToken::new(),
+        )
+        .err()
+        .unwrap();
+        assert!(err.to_string().contains("linked"), "{err}");
+        assert!(buf.is_empty());
+    }
+
     #[test]
     fn missing_default_xex_is_reported_but_not_an_error() {
         let dir = tempfile::tempdir().unwrap();
