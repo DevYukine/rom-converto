@@ -69,6 +69,7 @@ describe("op registry", () => {
 			"xenon-convert",
 			"xbox-extract",
 			"xenon-extract",
+			"x1z-extract",
 			"psp-extract",
 			"vita-extract",
 		]) {

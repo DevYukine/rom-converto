@@ -19,7 +19,7 @@ const ITEM: StagedItem = {
 const TEMPLATE_EXEMPT = new Set([
 	// Verify pages check an input and write no file.
 	"ctr-verify", "dol-verify", "rvl-verify", "wup-verify", "nx-verify",
-	"nx2-verify", "chd-verify", "cso-verify", "xenon-verify",
+	"nx2-verify", "chd-verify", "cso-verify", "xenon-verify", "x1z-verify",
 	// DAT pages match against the DAT database and do not name output from a template.
 	"dat-scan", "dat-verify", "dat-rename",
 	// Hash prints checksums and writes no output file.

@@ -712,6 +712,13 @@ describe("quickActionDef", () => {
 		expect(quickActions({ kind: "wup" }, "/roms/Game.wua")).toEqual(["verify"]);
 	});
 
+	it("offers no x1z verify for an update or a bundle", () => {
+		expect(quickActions({ kind: "x1z", content: "dlc" }, "/roms/Game.x1z")).toEqual(["verify"]);
+		expect(quickActions({ kind: "x1z", content: "base" }, "/roms/Game_1.0.0.0_x64__abc", true)).toEqual(["compress"]);
+		expect(quickActions({ kind: "x1z", content: "update" }, "/roms/Game.x1z")).toEqual([]);
+		expect(quickActions({ kind: "x1z", content: "bundle" }, "/roms/Game.x1z")).toEqual([]);
+	});
+
 	it("offers only the op that takes the file's extension", () => {
 		expect(quickActions({ kind: "chd" }, "/roms/Game.chd")).toEqual(["verify"]);
 		expect(quickActions({ kind: "nx" }, "/roms/Game.nsz")).toEqual(["verify"]);

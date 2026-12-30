@@ -1,13 +1,13 @@
-# Xbox and Xbox 360: XISO, ZAR and GoD
+# Xbox consoles: XISO, ZAR, GoD and X1Z
 
-The `xbox` command trims original Xbox disc images to XISO and extracts them. The `xenon` command works on Xbox 360 discs. It packs them into ZAR, converts them to Games on Demand (GoD), and extracts and verifies ZAR archives. Both commands can also inspect a disc.
+The `xbox` command trims original Xbox disc images to XISO and extracts them. The `xenon` command works on Xbox 360 discs. It packs them into ZAR, converts them to Games on Demand (GoD), and extracts and verifies ZAR archives. Both commands can also inspect a disc. The `x1z` command packs Xbox One and Xbox Series X|S dump folders into X1Z, the container of the [Mezcal](https://mezcal-emu.org) emulator. It also extracts, verifies, and inspects X1Z files.
 
 | | |
 |---|---|
-| Recommended format | XISO (`.iso`) for [xemu](https://xemu.app/), ZAR for [Xenia Canary](https://github.com/xenia-canary/xenia-canary). See [Recommended formats](../formats.md#recommended-formats). |
-| Key files | None for XISO or ZAR. Normal builds embed the Xbox 360 key. Keyless builds read `xbox360.keys`. See [Files by console](../keys.md#files-by-console). |
-| CLI commands | [`xbox`](#xbox-command), [`xenon`](#xenon-command) |
-| In the app | Convert: ISO to XISO, ISO to GoD. Compress: Xbox 360 to ZAR. Extract: Xbox (XISO) and Xbox 360 (ZAR). Verify: Xbox 360. |
+| Recommended format | XISO (`.iso`) for [xemu](https://xemu.app/), ZAR for [Xenia Canary](https://github.com/xenia-canary/xenia-canary), X1Z for Mezcal. See [Recommended formats](../formats.md#recommended-formats). |
+| Key files | None for XISO, ZAR, or X1Z. Normal builds embed the Xbox 360 key. Keyless builds read `xbox360.keys`. See [Files by console](../keys.md#files-by-console). |
+| CLI commands | [`xbox`](#xbox-command), [`xenon`](#xenon-command), [`x1z`](#x1z-command) |
+| In the app | Convert: ISO to XISO, ISO to GoD. Compress: Xbox 360 to ZAR. Extract: Xbox (XISO) and Xbox 360 (ZAR). Verify: Xbox 360. Compress, Extract, Verify: Xbox One / Series X\|S. |
 
 In a keyless build, `xenon info` and `xenon convert` return no title or icon for a retail XEX without `xbox360.keys`.
 
@@ -103,6 +103,44 @@ rom-converto info ./game_files
 rom-converto info ./game_god/4D5307E6
 ```
 
+### Pack an Xbox One or Series X|S dump folder into X1Z
+
+`x1z compress` packs the decrypted dump folder of one base game or one DLC into one `.x1z` file. Mezcal runs that file without unpacking it. The default output is the folder name with `.x1z` appended, beside the folder.
+
+The dump needs `AppxManifest.xml` or `MicrosoftGame.Config` in the folder itself, in `Mount`, or in the package subfolder. rom-converto does not decrypt packages from a console or the Store (XVD, XVC, MSIXVC), so it cannot make such a dump.
+
+```sh
+# Pack at the default zstd level, 19 (slow, small)
+rom-converto x1z compress ./Game_1.0.0.0_x64__8wekyb3d8bbwe
+
+# Pack much faster into a larger file
+rom-converto x1z compress ./gamedump game.x1z --level 3
+```
+
+Updates and bundles are not supported. Do not pack a `-deltapatch` folder: it holds only changes to a game, and `compress` does not detect it.
+
+### Extract an X1Z file
+
+`x1z extract` writes the files of a base game or DLC back into a folder. It checks each file before the file gets its name.
+
+```sh
+# Extract into a new folder
+rom-converto x1z extract game.x1z ./game_files
+```
+
+### Verify and inspect X1Z files
+
+`x1z verify` checks every block, every file, and the path index. `x1z info` shows the title, version, content type, platform, and sizes. `rom-converto info` also reads a dump folder.
+
+```sh
+# Verify an X1Z file
+rom-converto x1z verify game.x1z
+
+# Inspect an X1Z file or a dump folder
+rom-converto x1z info game.x1z
+rom-converto info ./gamedump
+```
+
 ## Desktop app
 
 ### Xbox 360 GoD conversion
@@ -112,7 +150,15 @@ rom-converto info ./game_god/4D5307E6
 - The page has no key, report, or verification setting. It has a Template row, which names the output folder. See [Output-path templates](../cli.md#output-path-templates).
 - Folder scanning creates separate queue jobs. It is not a recursive `xenon convert` run. The title applies to every job, while the CLI rejects `--title` with `-R`.
 
-Pages that write a folder do not offer Rename. These are Convert ISO to GoD, Convert PS1 disc to EBOOT.PBP, and the Xbox, Xbox 360, PSP, and PS Vita extract pages. On every one of them, **Overwrite if invalid** keeps existing output, since a folder has no integrity probe.
+Pages that write a folder do not offer Rename. These are Convert ISO to GoD, Convert PS1 disc to EBOOT.PBP, and the Xbox, Xbox 360, Xbox One / Series X|S, PSP, and PS Vita extract pages. On every one of them, **Overwrite if invalid** keeps existing output, since a folder has no integrity probe.
+
+### Xbox One and Series X|S pages
+
+Compress, Extract, and Verify each have an **Xbox One / Series X|S** page. The options match the [`x1z` command](#x1z-command).
+
+- Compress takes dump folders, one job per folder. It has a **Zstd level** slider and writes `<folder name>.x1z` beside the folder by default.
+- Extract takes `.x1z` files, plain or inside an archive. It writes `<name>_extracted` beside the input by default.
+- Verify takes `.x1z` files, plain or inside an archive.
 
 ## Format notes
 
@@ -126,6 +172,32 @@ XISO contains an original Xbox XDVDFS game partition. Converting a full disc ima
 - It trims unused disc data and adds hashes. It does not compress the data.
 - The container is unsigned and meant for modified consoles.
 - The input must be a disc image with a root `default.xex`, plain or inside an archive. An extracted game folder does not work.
+
+### X1Z
+
+rom-converto writes X1Z format version 1.1 and reads 1.0 and 1.1. The format is described in [FORMAT.md](https://git.mezcal-emu.org/Mezcal/mezcal-x1z/src/branch/main/docs/FORMAT.md) of the [mezcal-x1z](https://git.mezcal-emu.org/Mezcal/mezcal-x1z) project.
+
+What goes into the file:
+
+- Every file and folder of the input folder. OS junk files (`.DS_Store`, `Thumbs.db`, `desktop.ini`, `._*`, `.localized`) are left out.
+- Repeated data and runs of zeros are stored once.
+- The same folder packs to the same bytes with the same rom-converto version and level.
+
+`compress` refuses:
+
+- symbolic links and special files;
+- names the format does not allow, such as a `\` in a name, and names that are not valid Unicode;
+- two files whose names differ only in case;
+- an output inside the input folder;
+- a folder that holds several packages.
+
+Limits:
+
+- Updates (update `.x1z` files) and bundles are not supported. `extract` and `verify` refuse them and say which one it is. `info` still shows them.
+- A DLC file records which game it belongs to only if its manifest does. rom-converto does not write that link. The `x1z link` command of Mezcal's `x1z` tool adds it.
+- `extract` restores contents, names, and the modification time of files. It does not restore the read-only flag or the time of folders.
+- `extract` stops at a name your system does not allow. Files extracted before a failure or a cancel stay.
+- [`organize`](../organize.md) leaves X1Z files and dump folders alone.
 
 ## Command reference
 
@@ -205,3 +277,36 @@ rom-converto xenon <SUBCOMMAND> <INPUT>
 - An existing non-empty directory fails by default. `skip` and `overwrite-invalid` skip existing directories because GoD has no integrity probe. CLI `rename` is unsupported.
 - Overwrite replaces the matching title and media files and keeps other titles in the tree.
 - The run refuses to write when the `<TITLEID>` or `00007000` folder in the output tree is a symlink.
+
+### `x1z` command
+
+```sh
+rom-converto x1z <SUBCOMMAND> <INPUT>
+```
+
+| Subcommand | Description |
+|---|---|
+| `compress <INPUT> [OUTPUT]` | Pack a dump folder into `.x1z` |
+| `extract <INPUT> [OUTPUT_DIR]` | Extract an `.x1z` file into a folder |
+| `verify <INPUT>` | Verify an `.x1z` file |
+| `info <INPUT>` | Inspect an `.x1z` file or a dump folder. See [`info`](../library-tools.md#info-command) |
+
+| Flag | Applies to | Description |
+|---|---|---|
+| `-o, --output <OUTPUT>` | `compress` | Output file path. Conflicts with the positional `OUTPUT` |
+| `-l, --level <LEVEL>` | `compress` | Zstd level from 1 to 22. Defaults to 19. Lower levels are much faster and give larger files. 22 gives the smallest file and needs the most memory |
+| `--output-dir <DIR>` | `compress` | Write the output under this directory instead of beside the input. Conflicts with an explicit output |
+| `--output-dir <DIR>` | `extract` | Folder the template result goes in. Requires `--output-template`. Conflicts with the positional `OUTPUT_DIR`. Defaults to the current directory |
+| `--output-template <TEMPLATE>` | `compress`, `extract` | Build the output path from metadata tokens. See [Output-path templates](../cli.md#output-path-templates). Conflicts with an explicit output. On `extract` it names the folder, and `OUTPUT_DIR` is not needed |
+| `--on-conflict <POLICY>` | `compress` | Choose how to handle an existing output. See [Conflict policy](../cli.md#conflict-policy) |
+| `-f, --force` | `compress` | Overwrite. Conflicts with `--on-conflict` |
+| `--delete-source` | `compress` | Delete the dump folder after its output was written. See [Delete sources after conversion](../batch-conversion.md#delete-sources-after-conversion) |
+| `--verify-after` | `compress` | Delete the source only after the output passed its check. Needs `--delete-source` |
+| `--json` | `info` | Print JSON |
+| `--save-icon <DIR>` | `info` | Save the package logo as a PNG |
+
+**Notes**
+
+- `compress` takes one dump folder. It has no `-R`.
+- `extract` has no `--on-conflict`. It refuses an existing folder that is not empty.
+- `extract`, `verify`, and `info` also read an `.x1z` file inside an [archive](../cli.md#archive-input).

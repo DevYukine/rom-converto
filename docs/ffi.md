@@ -126,6 +126,7 @@ Operations added since the first ABI v1 release:
 - `wup.to_wux`, `wup.to_wud`, `wup.cdn_to_wua`
 - `rvl.cdn_to_wad`
 - `xenon.compress`, `xenon.convert`, `xenon.extract`, `xenon.verify`
+- `x1z.compress`, `x1z.extract`, `x1z.verify`
 
 #### `dol.convert` and `rvl.convert`
 
@@ -180,6 +181,12 @@ Operations added since the first ABI v1 release:
 - `nx.rebuild` writes the `<name>.dnsp` or `<name>.dxci` files of a `.nx` into `output` or `options.output_dir`. The default is the input's folder.
 - `nx.verify` also takes `.nup` and `.nx`. `nx2.verify` takes only those.
 
+#### `x1z` operations
+
+- `x1z.compress` takes a dump folder in `input`. `options.level` is the zstd level 1 to 22 (default 19). `output` defaults to the folder name with `.x1z` appended. It also takes `options.output_dir`, `output_template`, `on_conflict`, `delete_source`, `verify_after`, and `skip_space_check`.
+- `x1z.extract` takes an `.x1z` file or an archive holding one. It needs `output`, `options.output_dir`, or `options.output_template`.
+- `x1z.verify` returns `files`, `blocks`, `logical_bytes`, and `content_id` in `data`. Damage fails the request.
+
 #### `ctr.bundle` and `ctr.unbundle`
 
 - `ctr.bundle` takes its member ROM paths in `options.inputs`. The first names the record. An explicit `output` must end in the bundle extension the member set produces (`.bcci`, `.bcxi`, or `.bcia`).
@@ -187,7 +194,7 @@ Operations added since the first ABI v1 release:
 
 #### Directory-output operations
 
-- Covers `nx.split`, `nx.extract`, `nx.unpack`, `nx2.unpack`, `nx.rebuild`, `ctr.unbundle`, `psp.extract`, `vita.extract`, `xbox.extract`, `xenon.extract`, `xenon.convert`, and `wup.decrypt`.
+- Covers `nx.split`, `nx.extract`, `nx.unpack`, `nx2.unpack`, `nx.rebuild`, `ctr.unbundle`, `psp.extract`, `vita.extract`, `xbox.extract`, `xenon.extract`, `x1z.extract`, `xenon.convert`, and `wup.decrypt`.
 - They accept `on_conflict` `error`, `overwrite`, and `skip`. `rename` is refused when the output directory already holds files.
 - `overwrite` replaces an existing file at the path and writes into a non-empty directory as it is. It refuses an output path that is the input itself, or an existing file inside a directory input, with `invalid_argument`.
 - `overwrite_invalid` acts as `skip`.

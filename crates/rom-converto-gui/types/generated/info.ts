@@ -599,13 +599,13 @@ export type InfoOutput = { display: InfoDisplay,
 /**
  * The archive member read, when the input was an archive.
  */
-archive_member?: ArchiveMemberInfo, } & ({ "kind": "chd" } & ChdInfo | { "kind": "cso" } & CsoInfo | { "kind": "ctr" } & CtrInfo | { "kind": "dol" } & DolInfo | { "kind": "rvl" } & RvlInfo | { "kind": "wad" } & WadInfo | { "kind": "wup" } & WupInfo | { "kind": "nx" } & NxInfo | { "kind": "nx_firmware" } & NxFirmwareInfo | { "kind": "nup" } & NupInfo | { "kind": "nxar" } & NxarInfo | { "kind": "nx_raw" } & NxRawInfo | { "kind": "xbox" } & XisoInfo | { "kind": "xenon" } & ZarInfo | { "kind": "xbox_folder" } & XboxFolderInfo | { "kind": "god" } & GodInfo | { "kind": "ps3" } & Ps3Info | { "kind": "psx" } & PsxInfo | { "kind": "psp" } & PspInfo | { "kind": "laser_disc" } & LdAviInfo | { "kind": "ntr" } & NtrInfo | { "kind": "retro" } & RetroInfo | { "kind": "pbp" } & PbpInfo | { "kind": "vpk" } & VpkInfo | { "kind": "pkg" } & PkgInfo | { "kind": "ps4_pkg" } & Ps4PkgInfo | { "kind": "ps5_pkg" } & Ps5PkgInfo | { "kind": "disc" } & DiscImageInfo | { "kind": "playlist" } & PlaylistInfo);
+archive_member?: ArchiveMemberInfo, } & ({ "kind": "chd" } & ChdInfo | { "kind": "cso" } & CsoInfo | { "kind": "ctr" } & CtrInfo | { "kind": "dol" } & DolInfo | { "kind": "rvl" } & RvlInfo | { "kind": "wad" } & WadInfo | { "kind": "wup" } & WupInfo | { "kind": "nx" } & NxInfo | { "kind": "nx_firmware" } & NxFirmwareInfo | { "kind": "nup" } & NupInfo | { "kind": "nxar" } & NxarInfo | { "kind": "nx_raw" } & NxRawInfo | { "kind": "xbox" } & XisoInfo | { "kind": "xenon" } & ZarInfo | { "kind": "xbox_folder" } & XboxFolderInfo | { "kind": "god" } & GodInfo | { "kind": "x1z" } & X1zInfo | { "kind": "ps3" } & Ps3Info | { "kind": "psx" } & PsxInfo | { "kind": "psp" } & PspInfo | { "kind": "laser_disc" } & LdAviInfo | { "kind": "ntr" } & NtrInfo | { "kind": "retro" } & RetroInfo | { "kind": "pbp" } & PbpInfo | { "kind": "vpk" } & VpkInfo | { "kind": "pkg" } & PkgInfo | { "kind": "ps4_pkg" } & Ps4PkgInfo | { "kind": "ps5_pkg" } & Ps5PkgInfo | { "kind": "disc" } & DiscImageInfo | { "kind": "playlist" } & PlaylistInfo);
 
 /**
  * Per-console metadata read by [`read_info`], tagged with a `kind`
  * field on the wire.
  */
-export type InfoResult = { "kind": "chd" } & ChdInfo | { "kind": "cso" } & CsoInfo | { "kind": "ctr" } & CtrInfo | { "kind": "dol" } & DolInfo | { "kind": "rvl" } & RvlInfo | { "kind": "wad" } & WadInfo | { "kind": "wup" } & WupInfo | { "kind": "nx" } & NxInfo | { "kind": "nx_firmware" } & NxFirmwareInfo | { "kind": "nup" } & NupInfo | { "kind": "nxar" } & NxarInfo | { "kind": "nx_raw" } & NxRawInfo | { "kind": "xbox" } & XisoInfo | { "kind": "xenon" } & ZarInfo | { "kind": "xbox_folder" } & XboxFolderInfo | { "kind": "god" } & GodInfo | { "kind": "ps3" } & Ps3Info | { "kind": "psx" } & PsxInfo | { "kind": "psp" } & PspInfo | { "kind": "laser_disc" } & LdAviInfo | { "kind": "ntr" } & NtrInfo | { "kind": "retro" } & RetroInfo | { "kind": "pbp" } & PbpInfo | { "kind": "vpk" } & VpkInfo | { "kind": "pkg" } & PkgInfo | { "kind": "ps4_pkg" } & Ps4PkgInfo | { "kind": "ps5_pkg" } & Ps5PkgInfo | { "kind": "disc" } & DiscImageInfo | { "kind": "playlist" } & PlaylistInfo;
+export type InfoResult = { "kind": "chd" } & ChdInfo | { "kind": "cso" } & CsoInfo | { "kind": "ctr" } & CtrInfo | { "kind": "dol" } & DolInfo | { "kind": "rvl" } & RvlInfo | { "kind": "wad" } & WadInfo | { "kind": "wup" } & WupInfo | { "kind": "nx" } & NxInfo | { "kind": "nx_firmware" } & NxFirmwareInfo | { "kind": "nup" } & NupInfo | { "kind": "nxar" } & NxarInfo | { "kind": "nx_raw" } & NxRawInfo | { "kind": "xbox" } & XisoInfo | { "kind": "xenon" } & ZarInfo | { "kind": "xbox_folder" } & XboxFolderInfo | { "kind": "god" } & GodInfo | { "kind": "x1z" } & X1zInfo | { "kind": "ps3" } & Ps3Info | { "kind": "psx" } & PsxInfo | { "kind": "psp" } & PspInfo | { "kind": "laser_disc" } & LdAviInfo | { "kind": "ntr" } & NtrInfo | { "kind": "retro" } & RetroInfo | { "kind": "pbp" } & PbpInfo | { "kind": "vpk" } & VpkInfo | { "kind": "pkg" } & PkgInfo | { "kind": "ps4_pkg" } & Ps4PkgInfo | { "kind": "ps5_pkg" } & Ps5PkgInfo | { "kind": "disc" } & DiscImageInfo | { "kind": "playlist" } & PlaylistInfo;
 
 /**
  * The identification fields of an ISO9660 primary volume descriptor.
@@ -1578,6 +1578,57 @@ logical_size: number,
  * Size of the `.wux` file, in bytes.
  */
 stored_size: number, };
+
+/**
+ * The container properties of an `.x1z` file.
+ */
+export type X1zContainerInfo = { 
+/**
+ * `major.minor` of the format.
+ */
+format_version: string, compressed_size: number, block_size: number, 
+/**
+ * Hash of every file name and content, as 64 hex digits.
+ */
+content_id: string, };
+
+/**
+ * What an `.x1z` file or a dump folder holds.
+ */
+export type X1zContent = "base" | "update" | "dlc" | "bundle";
+
+/**
+ * Title metadata of an `.x1z` file or an Xbox One / Series X|S dump folder.
+ */
+export type X1zInfo = { content: X1zContent, 
+/**
+ * The consoles the package is for, such as `Xbox One`.
+ */
+platform: string, display_name: string | null, identity_name: string | null, publisher: string | null, version: string, package_full_name: string | null, 
+/**
+ * Xbox Live title id as 8 hex digits.
+ */
+title_id: string | null, 
+/**
+ * Xbox Live service config id.
+ */
+scid: string | null, 
+/**
+ * Path of the main executable of a base game.
+ */
+executable: string | null, 
+/**
+ * Files in the package, `None` for an update or a bundle.
+ */
+file_count: number | null, 
+/**
+ * Bytes of every file in the package, `None` for an update or a bundle.
+ */
+total_file_bytes: number | null, icon: Image | null, 
+/**
+ * `None` for a dump folder.
+ */
+container: X1zContainerInfo | null, };
 
 /**
  * Title metadata parsed from a `default.xbe`'s certificate.

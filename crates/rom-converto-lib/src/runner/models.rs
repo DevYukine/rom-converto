@@ -302,6 +302,7 @@ pub enum RunData {
     WupVerify(crate::nintendo::wup::WupVerifyResult),
     XenonVerify(XenonVerifyData),
     XenonConvert(XenonConvertData),
+    X1zVerify(X1zVerifyData),
     Info(crate::info::InfoOutput),
     Organize(OrganizeData),
     Playlists(PlaylistsData),
@@ -421,6 +422,20 @@ pub struct XenonConvertData {
     pub media_id: u32,
     pub part_count: u64,
     pub total_bytes: u64,
+}
+
+/// Result of an `x1z.verify` run that found no damage.
+#[derive(Debug, Serialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-export", ts(export_to = "runner.ts"))]
+pub struct X1zVerifyData {
+    pub files: u64,
+    /// Compressed blocks in the container. Repeated data shares a block.
+    pub blocks: u64,
+    /// The size of all files together.
+    pub logical_bytes: u64,
+    /// Lowercase hex of the id that equal file trees share.
+    pub content_id: String,
 }
 
 /// Result of a `playlist.write` run: the playlists that were (or would be)

@@ -50,6 +50,7 @@ The sidebar groups pages by task: Compress, Extract, Verify, Decrypt, Encrypt, C
 | PlayStation | Compress, Extract and Verify (PSP / PS2); Convert (PSP / PS2 CSO/ISO → CHD, PSP, PS1); Extract (PSP, PS Vita); Decrypt (PlayStation 3) | [PlayStation](consoles/playstation.md#desktop-app) |
 | Xbox | Extract and Convert (Xbox ISO → XISO) | [Xbox](consoles/xbox.md#desktop-app) |
 | Xbox 360 | Compress, Extract, Verify, Convert (ISO → GoD) | [Xbox](consoles/xbox.md#desktop-app) |
+| Xbox One, Series X\|S | Compress, Extract, Verify | [Xbox](consoles/xbox.md#desktop-app) |
 | Library | Organize | [Organize](organize.md) |
 | DAT, patches, hashes, playlists | DAT (Scan, Verify, Rename); Tools: Hash, Playlist (.m3u), Apply patch | [Library tools](library-tools.md) |
 

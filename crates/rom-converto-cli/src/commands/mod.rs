@@ -21,6 +21,7 @@ use crate::commands::rvl::RvlCommands;
 use crate::commands::trim::{TrimCommand, UntrimCommand};
 use crate::commands::vita::VitaCommands;
 use crate::commands::wup::WupCommands;
+use crate::commands::x1z::X1zCommands;
 use crate::commands::xbox::XboxCommands;
 use crate::commands::xenon::XenonCommands;
 use clap::{Args, Parser, Subcommand};
@@ -78,6 +79,7 @@ pub mod support;
 pub mod trim;
 pub mod vita;
 pub mod wup;
+pub mod x1z;
 pub mod xbox;
 pub mod xenon;
 
@@ -88,7 +90,7 @@ pub mod xenon;
 	author,                   // pulls env!("CARGO_PKG_AUTHORS")
 	version = env!("ROM_CONVERTO_DISPLAY_VERSION"),
 	about,                    // doc-comment or Cargo.toml description
-	long_about = "Encrypt, decrypt, compress, convert, and verify ROMs and disc images\n\nEach top-level command is a console/format family (ctr, dol, rvl, wup, nx, nx2, chd, cso, cue, ps3, psp, psx, vita, ntr, xbox, xenon, patch); each has operations like compress, decompress, verify and info. Output is auto-derived from the input unless you pass an explicit OUTPUT, -o/--output, or --output-dir. Pass -R/--recursive to process every matching file in a directory.",
+	long_about = "Encrypt, decrypt, compress, convert, and verify ROMs and disc images\n\nEach top-level command is a console/format family (ctr, dol, rvl, wup, nx, nx2, chd, cso, cue, ps3, psp, psx, vita, ntr, xbox, xenon, x1z, patch); each has operations like compress, decompress, verify and info. Output is auto-derived from the input unless you pass an explicit OUTPUT, -o/--output, or --output-dir. Pass -R/--recursive to process every matching file in a directory.",
 	help_template = "\
 {before-help}{name} {version}\n\
 {about-with-newline}\n\
@@ -167,6 +169,9 @@ pub enum Commands {
 
     #[command(subcommand)]
     Xenon(XenonCommands),
+
+    #[command(subcommand)]
+    X1z(X1zCommands),
 
     #[command(subcommand)]
     Ps3(Ps3Commands),
@@ -386,6 +391,7 @@ mod tests {
         ("vita extract", &[&["out"], &[]]),
         ("xbox extract", &[&["out"], &[]]),
         ("xenon extract", &[&["out"], &[]]),
+        ("x1z extract", &[&["out"], &[]]),
         ("nx pack", &[&["--format", "nup"]]),
         ("nx2 pack", &[&["--format", "nup"]]),
         ("wup compress", &[&["--output", "out"], &[]]),

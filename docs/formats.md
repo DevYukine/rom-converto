@@ -7,7 +7,7 @@ Each console page lists the commands, tasks and format details for its console. 
 ## Recommended formats
 
 Choose a format for the emulator or loader you use. These recommendations cover
-rom-converto's compression and disc-conversion targets. Every row and link was checked again on December 7, 2026.
+rom-converto's compression and disc-conversion targets. Every row and link was checked again on December 7, 2026. The X1Z row was added and checked on December 25, 2026.
 
 | Console / media | Recommended format | Target and limits |
 |---|---|---|
@@ -23,6 +23,7 @@ rom-converto's compression and disc-conversion targets. Every row and link was c
 | Dreamcast | CHD | [Flycast](https://github.com/flyinghead/flycast/blob/master/core/imgread/chd.cpp) loads GD-ROM CHDs. Convert from the `.gdi` set or the [Redump](http://redump.org/) `.cue` and keep it; extracting gives back a new CUE sheet, not the original set. |
 | Xbox | XISO (`.iso`) | [xemu](https://github.com/xemu-project/xemu-website/blob/master/docs/docs/disc-images.md) needs the game partition, not a full [Redump](http://redump.org/) ISO. XISO trims the image but does not compress it. |
 | Xbox 360 | ZAR | [Xenia Canary](https://github.com/xenia-canary/xenia-canary/blob/canary_experimental/src/xenia/emulator.cc) loads ZAR; upstream Xenia does not. |
+| Xbox One / Series X\|S | X1Z | [Mezcal](https://mezcal-emu.org) runs X1Z without unpacking it. Base games and DLC from decrypted dumps only. |
 | LaserDisc | CHD | [MAME](https://docs.mamedev.org/tools/chdman.html) loads LaserDisc CHDs made from a supported AVI. |
 
 PS3 ISOs compress to CHD, but no [RPCS3](https://rpcs3.net/) release loads CHD yet ([PR 19459](https://github.com/RPCS3/rpcs3/pull/19459)). So `organize` and the app's best-format conversion keep PS3 games as decrypted ISOs. DS and Vita operations do not produce compressed formats.
@@ -44,6 +45,7 @@ Each console links to its page.
 | [CUE](consoles/cd-dvd.md) (`cue`) | Multi-file `.cue`/`.bin` | single `.cue`/`.bin`, `.iso`, CSO/ZSO | merge, to-iso, to-cso |
 | [Original Xbox](consoles/xbox.md) (`xbox`) | Full XDVDFS `.iso` or extracted game directory | `.xiso` | convert, extract |
 | [Xbox 360](consoles/xbox.md) (`xenon`) | XDVDFS `.iso`; extracted game directories for ZAR only | `.zar` or GoD install tree | compress, extract, convert |
+| [Xbox One / Series X\|S](consoles/xbox.md) (`x1z`) | Decrypted dump folder of one base game or DLC | `.x1z` | compress, extract, verify, info |
 | [PlayStation 3](consoles/playstation.md) (`ps3`) | Encrypted disc `.iso`; decrypted disc `.iso` for CHD | Plain `.iso`; DVD-mode `.chd` | decrypt; `chd compress` |
 | [Nintendo DS](consoles/3ds-ds.md) (`ntr`) | `.nds`, `.dsi` | Same extension | encrypt or decrypt the secure area |
 | [PSP](consoles/playstation.md) (`psp`) | `EBOOT.PBP` or PSN `.pkg` | extracted files or `.iso` | extract, to-iso |
@@ -76,6 +78,7 @@ Notes on the table:
 | CD discs | `.cue` sheets and `.iso` images of any CD system, with the ISO9660 volume fields when the data track has them; Saturn, Sega CD, and Dreamcast `.cue` and `.iso`; Dreamcast `.gdi` sets |
 | PlayStation | PS1, PS2, PSP, and PS3 `.iso`; PS1 and PS2 `.cue`; `EBOOT.PBP` and `.pbp`; PKG for PSP, PS3, PS Vita, PS4, and PS5; Vita `.vpk`; a game folder holding an `EBOOT.PBP`, a folder of such game folders as `psx to-pbp` writes them, read as its first game, a `psp extract` folder, and a Vita title folder holding `sce_sys/param.sfo` |
 | Xbox and Xbox 360 | XDVDFS `.iso` and `.xiso`; `.zar` of Xbox 360 and original Xbox games; a folder written by `xbox extract` or `xenon extract`; a Games on Demand install: the folder `xenon convert` writes, the title folder in it, its `00007000` folder, or the header file |
+| Xbox One and Series X\|S | `.x1z`, including updates and bundles; dump folders |
 | LaserDisc | `.avi` |
 | Cartridges | NES `.nes` (also headerless), FDS `.fds`, SNES `.sfc` and `.smc`, Nintendo 64 `.z64`, `.n64` and `.v64`, Game Boy `.gb`, Game Boy Color `.gbc`, Game Boy Advance `.gba`, Virtual Boy `.vb`, Mega Drive/Genesis `.md`, `.gen` and `.smd`, 32X `.32x`, Master System `.sms`, Game Gear `.gg`, WonderSwan `.ws` and `.wsc`, Neo Geo Pocket `.ngp` and `.ngc`, Lynx `.lnx` and headerless `.lyx`, Atari 7800 `.a78` (also headerless) |
 | Playlists | `.m3u`, read entry by entry |
@@ -104,6 +107,6 @@ Format-specific notes live on the console pages, under "Format notes".
 | WUA and WUX | [Wii U](consoles/wii-u.md#format-notes) |
 | Z3DS and bundle ROMs | [Nintendo 3DS and DS](consoles/3ds-ds.md#format-notes) |
 | NSZ, XCZ, NUP and NX | [Switch](consoles/switch.md#format-notes) |
-| XISO, ZAR, GoD | [Xbox](consoles/xbox.md#format-notes) |
+| XISO, ZAR, GoD, X1Z | [Xbox](consoles/xbox.md#format-notes) |
 
 The `organize` command picks the recommended formats for you. See [organize](organize.md).

@@ -79,6 +79,10 @@ impl InfoResult {
             InfoResult::Xenon(info) => xbox(info.xbe.as_ref(), info.xex.as_ref()),
             InfoResult::XboxFolder(info) => xbox(info.xbe.as_ref(), info.xex.as_ref()),
             InfoResult::God(info) => title_and_art(&info.title_name, &info.icon, &None),
+            InfoResult::X1z(info) => InfoDisplay {
+                publisher: clean_opt(&info.publisher),
+                ..title_and_art(&info.display_name, &info.icon, &None)
+            },
             InfoResult::Psp(info) => title_and_art(&info.title, &info.icon, &info.background),
             InfoResult::Pbp(info) => title_and_art(&info.title, &info.icon, &info.background),
             InfoResult::Ps3(info) => title_and_art(&info.title, &info.icon, &info.background),

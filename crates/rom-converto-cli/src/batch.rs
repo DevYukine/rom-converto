@@ -249,12 +249,12 @@ pub(crate) fn direction(operation: &str) -> TallyDirection {
     match operation {
         "cso.compress" | "chd.compress" | "dol.compress" | "rvl.compress" | "rvz.compress"
         | "ctr.compress" | "nx.compress" | "wup.compress" | "wup.to_wux" | "xenon.compress"
-        | "cso.to_chd" | "chd.to_cso" | "cue.to_cso" => TallyDirection::Compress,
+        | "x1z.compress" | "cso.to_chd" | "chd.to_cso" | "cue.to_cso" => TallyDirection::Compress,
         "cso.decompress" | "ctr.decompress" | "dol.decompress" | "rvl.decompress"
         | "rvz.decompress" | "nx.decompress" | "wup.to_wud" => TallyDirection::Decompress,
         "chd.extract" | "psp.extract" | "vita.extract" | "xbox.extract" | "xenon.extract"
-        | "xenon.convert" | "nx.split" | "nx.extract" | "nx.unpack" | "nx.rebuild"
-        | "nx2.unpack" | "ctr.unbundle" | "wup.decrypt" | "playlist.write" => {
+        | "x1z.extract" | "xenon.convert" | "nx.split" | "nx.extract" | "nx.unpack"
+        | "nx.rebuild" | "nx2.unpack" | "ctr.unbundle" | "wup.decrypt" | "playlist.write" => {
             TallyDirection::CountOnly
         }
         _ => TallyDirection::Convert,

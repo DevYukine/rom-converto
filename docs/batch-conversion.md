@@ -74,6 +74,7 @@ These commands accept both flags:
 - `nx compress` and `decompress`
 - `wup compress`, `to-wux`, and `to-wud`
 - `xenon compress`
+- `x1z compress`
 - `xbox convert`
 - `ps3 decrypt`
 
@@ -91,6 +92,7 @@ What stays on disk:
   - the file failed or was skipped
   - the output already existed and was kept, which includes `--on-conflict skip` and `overwrite-invalid` with a valid output (`overwrite`, `-f`, and `rename` replace or avoid the existing file, so the source goes)
   - a Wii U title folder or a Wii CDN folder holds files the WUA or WAD does not include
+  - an Xbox One or Series X|S dump folder changed while it was being packed
   - another sheet still uses its tracks
 - `--verify-after` keeps the source of a format that has no output check.
 - Each deletion prints `Deleted source: <path>`. A dry run prints `Would delete <path>` for each file and deletes nothing. A kept source prints a warning with the reason.

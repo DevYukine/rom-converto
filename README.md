@@ -90,9 +90,10 @@ rom-converto chd verify -R ./chd
 | [Pack a Wii U game and its update into WUA](docs/consoles/wii-u.md#pack-a-game-with-its-update-and-dlc-into-wua) | `rom-converto wup compress ./game ./update -o game.wua` |
 | [Compress a PSP ISO to CSO](docs/consoles/playstation.md#compress-an-iso-to-cso-or-zso) | `rom-converto cso compress game.iso` |
 | [Pack an Xbox 360 ISO into ZAR](docs/consoles/xbox.md#convert-an-xbox-360-iso-or-folder-to-zar) | `rom-converto xenon compress game.iso` |
+| [Pack an Xbox One or Series X\|S dump into X1Z](docs/consoles/xbox.md#pack-an-xbox-one-or-series-xs-dump-folder-into-x1z) | `rom-converto x1z compress ./gamedump` |
 | [Apply an IPS, BPS, or xdelta patch](docs/library-tools.md#apply-an-ips-bps-ups-or-xdelta-patch) | `rom-converto patch apply game.sfc hack.bps` |
 
-Not sure which format to pick? [Recommended formats](docs/formats.md#recommended-formats) names the best one per console for [DuckStation](https://www.duckstation.org/), [PCSX2](https://pcsx2.net/), [Dolphin](https://dolphin-emu.org/), [Cemu](https://cemu.info/), [Azahar](https://azahar-emu.org/), [PPSSPP](https://www.ppsspp.org/), [Flycast](https://github.com/flyinghead/flycast), [xemu](https://xemu.app/), and [Xenia Canary](https://github.com/xenia-canary/xenia-canary).
+Not sure which format to pick? [Recommended formats](docs/formats.md#recommended-formats) names the best one per console for [DuckStation](https://www.duckstation.org/), [PCSX2](https://pcsx2.net/), [Dolphin](https://dolphin-emu.org/), [Cemu](https://cemu.info/), [Azahar](https://azahar-emu.org/), [PPSSPP](https://www.ppsspp.org/), [Flycast](https://github.com/flyinghead/flycast), [xemu](https://xemu.app/), [Xenia Canary](https://github.com/xenia-canary/xenia-canary), and [Mezcal](https://mezcal-emu.org).
 
 ## Supported consoles and formats
 
@@ -105,7 +106,7 @@ Not sure which format to pick? [Recommended formats](docs/formats.md#recommended
 | [Nintendo Switch](docs/consoles/switch.md) | NSP and XCI to NSZ and XCZ and back; merge, split, and decrypt; NUP and NX |
 | [Nintendo Switch 2](docs/consoles/switch.md#pack-a-switch-2-raw-dump-to-nup-or-nx-switch-2) | RAW dumps to NUP and NX, and back |
 | [PSP, PS1 on PSP, PS3, PS Vita](docs/consoles/playstation.md) | ISO to CSO and ZSO; PS1 games to EBOOT.PBP; decrypt PS3 ISOs and compress them to CHD; extract PKG |
-| [Xbox and Xbox 360](docs/consoles/xbox.md) | Disc images to XISO; Xbox 360 ZAR and GoD |
+| [Xbox, Xbox 360, Xbox One, Series X\|S](docs/consoles/xbox.md) | Disc images to XISO; Xbox 360 ZAR and GoD; Xbox One and Series X\|S dumps to X1Z |
 | LaserDisc | AVI to CHD |
 | [Any ROM](docs/library-tools.md) | IPS, BPS, UPS, and xdelta patches; trim and untrim GBA and DS ROMs; hashes; identify and rename against a DAT |
 

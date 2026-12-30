@@ -1041,6 +1041,19 @@ const PATH_FLAGS: &[(&str, &[&str])] = &[
     ),
     ("xenon extract", &["output_dir", "output_template"]),
     ("xenon verify", &[]),
+    (
+        "x1z compress",
+        &[
+            "delete_source",
+            "level",
+            "on_conflict",
+            "output_dir",
+            "output_template",
+            "verify_after",
+        ],
+    ),
+    ("x1z extract", &["output_dir", "output_template"]),
+    ("x1z verify", &[]),
 ];
 
 /// Subcommands that do not take a positional output, keyed by the joined
@@ -1076,6 +1089,7 @@ const PATH_OUTPUT: &[(&str, OutputKind)] = &[
     ("wup decrypt", OutputKind::OutputFlag),
     ("wup verify", OutputKind::None),
     ("xenon verify", OutputKind::None),
+    ("x1z verify", OutputKind::None),
 ];
 
 fn find_override(key: &str) -> Option<&'static Override> {
