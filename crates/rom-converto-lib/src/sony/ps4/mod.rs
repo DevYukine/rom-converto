@@ -12,7 +12,7 @@ mod pfs;
 mod pfsc;
 pub mod pkg;
 #[cfg(test)]
-mod test_fixtures;
+pub(crate) mod test_fixtures;
 #[cfg(test)]
 pub(crate) mod tests;
 

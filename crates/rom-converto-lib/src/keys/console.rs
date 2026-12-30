@@ -207,6 +207,11 @@ impl ConsoleKey {
     }
 
     fn sha256(self) -> [u8; 32] {
+        // No build holds this key, so the tests stand in a throwaway one.
+        #[cfg(all(test, feature = "embedded-keys"))]
+        if self == ConsoleKey::Ps4PkgEntryKey3 {
+            return Sha256::digest(crate::sony::ps4::test_fixtures::TEST_ENTRY_KEY_3).into();
+        }
         self.spec().3
     }
 

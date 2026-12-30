@@ -670,7 +670,7 @@ async fn a_cancelled_folder_leaves_no_output() {
 }
 
 #[cfg(feature = "embedded-keys")]
-mod fake_signed {
+pub(crate) mod fake_signed {
     use std::sync::atomic::AtomicU64;
 
     use super::super::package::Package;
@@ -692,7 +692,8 @@ mod fake_signed {
         Ok(read_zar(&output))
     }
 
-    fn package(image_key: ImageKey) -> (Vec<u8>, Vec<u8>) {
+    /// A package that needs [`TEST_ENTRY_KEY_3`], and its `eboot.bin`.
+    pub(crate) fn package(image_key: ImageKey) -> (Vec<u8>, Vec<u8>) {
         let eboot = pattern(3_000_000, 7);
         let inner = build_pfs(
             &[("eboot.bin", &eboot), ("data/level.bin", b"level")],
@@ -721,10 +722,18 @@ mod fake_signed {
         }
     }
 
-    #[tokio::test(flavor = "multi_thread")]
-    async fn an_encrypted_package_needs_the_users_key() {
-        let (package, _) = package(ImageKey::Plain);
-        assert!(matches!(convert(&package).await, Err(Ps4Error::NoEntryKey)));
+    #[test]
+    fn an_encrypted_package_needs_the_users_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("game.pkg");
+        std::fs::write(&input, package(ImageKey::Plain).0).unwrap();
+        let error = Package::open(&input, None, &CancelToken::new())
+            .err()
+            .unwrap();
+        assert!(matches!(error, Ps4Error::NoEntryKey));
+        for part in ["ps4_pkg_entry_key_3", "ps4.keys", "docs/keys.md"] {
+            assert!(error.to_string().contains(part), "{error}");
+        }
     }
 
     #[test]

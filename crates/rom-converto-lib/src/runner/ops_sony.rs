@@ -573,6 +573,30 @@ mod tests {
         }
     }
 
+    /// The only test that stores the PS4 entry key, which every test shares.
+    #[cfg(feature = "embedded-keys")]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ps4_to_zar_opens_an_encrypted_package_with_the_ps4_keys_beside_it() {
+        use crate::sony::ps4::test_fixtures::{ImageKey, TEST_ENTRY_KEY_3};
+
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("game.pkg");
+        let (package, eboot) = crate::sony::ps4::tests::fake_signed::package(ImageKey::Plain);
+        std::fs::write(&input, package).unwrap();
+        let keys = format!("ps4_pkg_entry_key_3 = {}", hex::encode(TEST_ENTRY_KEY_3));
+        std::fs::write(dir.path().join("ps4.keys"), keys).unwrap();
+
+        let req = json!({ "operation": "ps4.to_zar", "input": input });
+        let res = run_json(&req.to_string(), CancelToken::new()).await;
+        assert!(res.ok, "{res:?}");
+        let zar = std::fs::File::open(dir.path().join("game.zar")).unwrap();
+        let mut zar = crate::zar::ZarReader::open(zar).unwrap();
+        let index = zar.lookup("eboot.bin").unwrap();
+        let mut packed = Vec::new();
+        zar.read_file(index, &mut packed).unwrap();
+        assert!(packed == eboot);
+    }
+
     #[tokio::test]
     async fn psp_to_iso_plans_every_eboot_and_package_of_a_tree() {
         let dir = tempfile::tempdir().unwrap();
