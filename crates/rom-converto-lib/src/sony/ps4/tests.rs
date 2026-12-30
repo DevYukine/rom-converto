@@ -540,7 +540,7 @@ mod fake_signed {
     use std::sync::atomic::AtomicU64;
 
     use super::super::package::Package;
-    use super::super::test_fixtures::{TEST_ENTRY_KEY_3, build_fake_signed};
+    use super::super::test_fixtures::{ImageKey, TEST_ENTRY_KEY_3, build_fake_signed};
     use super::*;
 
     /// Converts `package` with the key it is locked with.
@@ -558,7 +558,7 @@ mod fake_signed {
         Ok(read_zar(&output))
     }
 
-    fn package() -> (Vec<u8>, Vec<u8>) {
+    fn package(image_key: ImageKey) -> (Vec<u8>, Vec<u8>) {
         let eboot = pattern(3_000_000, 7);
         let inner = build_pfs(
             &[("eboot.bin", &eboot), ("data/level.bin", b"level")],
@@ -569,30 +569,33 @@ mod fake_signed {
             entry(0x0402, "nptitle.dat", b"title secret", true),
             entry(0x1000, "param.sfo", b"sfo", false),
         ];
-        (build_fake_signed(entries, outer_image(&inner)), eboot)
+        let package = build_fake_signed(entries, outer_image(&inner), image_key);
+        (package, eboot)
     }
 
     #[test]
     fn packs_an_encrypted_package() {
-        let (package, eboot) = package();
-        let files = unlock(&package).unwrap();
-        assert_eq!(files.len(), 5);
-        assert!(files["eboot.bin"] == eboot);
-        assert_eq!(files["data/level.bin"], b"level");
-        assert_eq!(files["sce_sys/license.dat"], b"license secret");
-        assert_eq!(files["sce_sys/nptitle.dat"], b"title secret");
-        assert_eq!(files["sce_sys/param.sfo"], b"sfo");
+        for image_key in [ImageKey::Plain, ImageKey::Seeded] {
+            let (package, eboot) = package(image_key);
+            let files = unlock(&package).unwrap();
+            assert_eq!(files.len(), 5);
+            assert!(files["eboot.bin"] == eboot);
+            assert_eq!(files["data/level.bin"], b"level");
+            assert_eq!(files["sce_sys/license.dat"], b"license secret");
+            assert_eq!(files["sce_sys/nptitle.dat"], b"title secret");
+            assert_eq!(files["sce_sys/param.sfo"], b"sfo");
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]
     async fn an_encrypted_package_needs_the_users_key() {
-        let (package, _) = package();
+        let (package, _) = package(ImageKey::Plain);
         assert!(matches!(convert(&package).await, Err(Ps4Error::NoEntryKey)));
     }
 
     #[test]
     fn names_a_package_locked_to_an_account() {
-        let (mut package, _) = package();
+        let (mut package, _) = package(ImageKey::Plain);
         let table = crate::util::bytes::u32_be(&package, 0x18) as usize;
         // Record 2, after the name table and the entry keys.
         let offset = crate::util::bytes::u32_be(&package, table + 2 * 0x20 + 0x10) as usize;

@@ -13,7 +13,6 @@ use aes::Aes128;
 use aes::cipher::KeyInit;
 use xts_mode::{Xts128, get_tweak_default};
 
-use super::crypto::xts_keys;
 use super::error::{Ps4Error, Ps4Result};
 use crate::util::bytes::{u16_le, u32_le, u64_le};
 use crate::util::positional_reader::seek_target;
@@ -75,19 +74,20 @@ pub(super) struct XtsReader<R> {
 
 impl<R: Read + Seek> XtsReader<R> {
     /// Wraps the PFS image `inner`, `len` bytes long. An image that is not
-    /// encrypted passes through, and never asks for `file_system_key`.
+    /// encrypted passes through, and never asks for `xts_keys`, which gets
+    /// the seed in the header and returns the data and tweak keys.
     ///
     /// # Errors
     /// Returns an error when the superblock is invalid or the key is missing.
     pub fn open(
         mut inner: R,
         len: u64,
-        file_system_key: impl FnOnce() -> Ps4Result<Vec<u8>>,
+        xts_keys: impl FnOnce(&[u8]) -> Ps4Result<([u8; 16], [u8; 16])>,
     ) -> Ps4Result<Self> {
         let head = read_superblock(&mut inner)?;
         let superblock = Superblock::parse(&head)?;
         let cipher = if superblock.mode & MODE_ENCRYPTED != 0 {
-            let (data, tweak) = xts_keys(&file_system_key()?, &head[KEY_SEED]);
+            let (data, tweak) = xts_keys(&head[KEY_SEED])?;
             Some(Xts128::new(
                 Aes128::new(&data.into()),
                 Aes128::new(&tweak.into()),

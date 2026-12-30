@@ -133,6 +133,8 @@ pub(crate) struct Cnt {
     /// Whether the raw table names a `param.json` record, even one that
     /// was dropped for pointing past the end of a truncated file.
     pub has_param_json: bool,
+    /// Options of the PFS image, from the container header.
+    pub pfs_flags: u64,
     /// From the outer image header when there is one, else from the
     /// container header.
     pub pfs_image_offset: u64,
@@ -238,6 +240,7 @@ impl Cnt {
             entries,
             records,
             has_param_json,
+            pfs_flags: u64_be(&head, 0x408),
             pfs_image_offset,
             pfs_image_size,
             package_size,

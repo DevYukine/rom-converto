@@ -116,15 +116,29 @@ pub(super) fn file_system_key(image_key: &[u8]) -> Ps4Result<Vec<u8>> {
 }
 
 /// Derives the AES-XTS data and tweak keys of a PFS image from its file
-/// system key and the seed in its header.
-pub(super) fn xts_keys(file_system_key: &[u8], seed: &[u8]) -> ([u8; 16], [u8; 16]) {
-    let mut mac =
-        Hmac::<Sha256>::new_from_slice(file_system_key).expect("HMAC takes a key of any length");
-    mac.update(&1u32.to_le_bytes());
-    mac.update(seed);
-    let secret: [u8; 32] = mac.finalize().into_bytes().into();
+/// system key and the seed in its header. With `seeded_key` the seed goes
+/// into the file system key first.
+pub(super) fn xts_keys(
+    file_system_key: &[u8],
+    seed: &[u8],
+    seeded_key: bool,
+) -> ([u8; 16], [u8; 16]) {
+    let index = 1u32.to_le_bytes();
+    let secret = if seeded_key {
+        hmac_sha256(&hmac_sha256(file_system_key, &[seed]), &[&index, seed])
+    } else {
+        hmac_sha256(file_system_key, &[&index, seed])
+    };
     let (tweak, data) = halves(&secret);
     (data, tweak)
+}
+
+fn hmac_sha256(key: &[u8], message: &[&[u8]]) -> [u8; 32] {
+    let mut mac = Hmac::<Sha256>::new_from_slice(key).expect("HMAC takes a key of any length");
+    for part in message {
+        mac.update(part);
+    }
+    mac.finalize().into_bytes().into()
 }
 
 fn halves(secret: &[u8; 32]) -> ([u8; 16], [u8; 16]) {

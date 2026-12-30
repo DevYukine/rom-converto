@@ -30,6 +30,8 @@ const ENTRY_LICENSE_INFO: u32 = 0x0401;
 const ENTRY_KEY_INDEX: u8 = 3;
 /// Cap on one entry, to bound what a corrupt table can allocate.
 const MAX_ENTRY_BYTES: u64 = 256 << 20;
+/// Bit of the header's PFS flags that puts the image's seed into its key.
+const PFS_FLAG_SEEDED_KEY: u64 = 1 << 61;
 
 const COPY_BUF_SIZE: usize = 1 << 20;
 
@@ -290,9 +292,11 @@ fn open_files(path: &Path, cnt: &mut Cnt, keys: &mut EntryKeys) -> Ps4Result<Pfs
         });
     }
     let image = PositionalReader::new(File::open(path)?.into(), offset, size);
-    let outer = XtsReader::open(image, size, || {
+    let outer = XtsReader::open(image, size, |seed| {
         let index = find_entry(cnt, ENTRY_IMAGE_KEY)?;
-        crypto::file_system_key(&keys.read(cnt, index)?)
+        let key = crypto::file_system_key(&keys.read(cnt, index)?)?;
+        let seeded_key = cnt.pfs_flags & PFS_FLAG_SEEDED_KEY != 0;
+        Ok(crypto::xts_keys(&key, seed, seeded_key))
     })?;
     let outer_len = outer.len();
     let mut outer = Pfs::open(outer, outer_len)?;

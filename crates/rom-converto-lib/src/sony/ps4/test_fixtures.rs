@@ -285,18 +285,34 @@ impl rsa::rand_core::TryRng for FixedRng {
 #[cfg(feature = "embedded-keys")]
 impl rsa::rand_core::TryCryptoRng for FixedRng {}
 
+/// How [`build_fake_signed`] derives the keys of the outer image.
+#[cfg(feature = "embedded-keys")]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ImageKey {
+    /// From the file system key.
+    Plain,
+    /// From the file system key with the image's seed in it, as header flag
+    /// bit 61 asks for.
+    Seeded,
+}
+
 /// A fake-signed package: the outer image and the entries flagged encrypted
 /// are locked with keys wrapped the way a packaging tool wraps them, entry
 /// key 3 with [`TEST_ENTRY_KEY_3`].
 #[cfg(feature = "embedded-keys")]
-pub fn build_fake_signed(mut entries: Vec<Entry>, mut outer: Vec<u8>) -> Vec<u8> {
+pub fn build_fake_signed(
+    mut entries: Vec<Entry>,
+    mut outer: Vec<u8>,
+    image_key: ImageKey,
+) -> Vec<u8> {
     use aes::Aes128;
     use aes::cipher::KeyInit;
+    use hmac::{Hmac, Mac};
     use rsa::{BoxedUint, Pkcs1v15Encrypt, PrivateKey, PublicKey};
     use sha2::{Digest, Sha256};
     use xts_mode::{Xts128, get_tweak_default};
 
-    use super::crypto::{PKG_IMAGE_KEY, xts_keys};
+    use super::crypto::PKG_IMAGE_KEY;
     use crate::util::aes::aes128_cbc_encrypt_nopad;
     use crate::util::bytes::u32_be;
 
@@ -319,8 +335,20 @@ pub fn build_fake_signed(mut entries: Vec<Entry>, mut outer: Vec<u8>) -> Vec<u8>
     let mode = u16::from_le_bytes([outer[0x1C], outer[0x1D]]) | 0x4;
     outer[0x1C..0x1E].copy_from_slice(&mode.to_le_bytes());
     outer[0x370..0x380].copy_from_slice(&SEED);
-    let (data, tweak) = xts_keys(&FILE_SYSTEM_KEY, &SEED);
-    Xts128::new(Aes128::new(&data.into()), Aes128::new(&tweak.into())).encrypt_area(
+    let hmac = |key: &[u8], message: &[u8]| {
+        <Hmac<Sha256> as KeyInit>::new_from_slice(key)
+            .unwrap()
+            .chain_update(message)
+            .finalize()
+            .into_bytes()
+    };
+    let key = match image_key {
+        ImageKey::Plain => FILE_SYSTEM_KEY.to_vec(),
+        ImageKey::Seeded => hmac(&FILE_SYSTEM_KEY, &SEED).to_vec(),
+    };
+    let secret = hmac(&key, &[&[1, 0, 0, 0], &SEED[..]].concat());
+    let cipher = |half: &[u8]| Aes128::new_from_slice(half).unwrap();
+    Xts128::new(cipher(&secret[16..]), cipher(&secret[..16])).encrypt_area(
         &mut outer[BLOCK_SIZE..],
         0x1000,
         (BLOCK_SIZE / 0x1000) as u128,
@@ -354,6 +382,9 @@ pub fn build_fake_signed(mut entries: Vec<Entry>, mut outer: Vec<u8>) -> Vec<u8>
         entry.data.resize(entry.data.len().next_multiple_of(16), 0);
     }
     let mut package = build_package(&entries, &outer);
+    if image_key == ImageKey::Seeded {
+        package[0x408] = 0x20;
+    }
     let table = u32_be(&package, 0x18) as usize;
     let count = u32_be(&package, 0x10) as usize;
     // Record 0 is the name table, which the builder adds.
