@@ -391,7 +391,7 @@ pub(crate) const COULD_NOT_VERIFY: &str = "Could not verify: ";
 /// into the same spelling. The CLI detects a kept valid output by this text.
 pub const VERIFIED_VALID: &str = "existing output verified valid";
 
-/// Result of a `xenon.verify` run.
+/// Result of a `xenon.verify` or `ps4.verify` run.
 #[derive(Debug, Serialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts-export", ts(export_to = "runner.ts"))]

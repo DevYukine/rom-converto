@@ -16,7 +16,10 @@ use super::ops_ms::{
     xbox_convert, xbox_extract, xenon_compress, xenon_convert, xenon_extract, xenon_verify,
 };
 use super::ops_nx_pack::{derive_pack_path, derive_unpack_dir, nx_pack, nx_rebuild, nx_unpack};
-use super::ops_sony::{ps3_decrypt, ps4_to_zar, psp_extract, psp_to_iso, psx_to_pbp, vita_extract};
+use super::ops_sony::{
+    ps3_decrypt, ps4_extract, ps4_to_zar, ps4_verify, psp_extract, psp_to_iso, psx_to_pbp,
+    vita_extract,
+};
 use super::organize::cdn::Platform;
 use super::organize::{
     FileIdentity, entry_location, location_under_root, organize, paths_overlap, real_layout,
@@ -933,6 +936,28 @@ pub(crate) static OPS: &[OpSpec] = &[
             crate::zar::dir_bytes(source).unwrap_or_else(|_| file_len(source))
         }),
         run: |req, progress, cancel| Box::pin(ps4_to_zar(req, progress, cancel)),
+    },
+    OpSpec {
+        name: "ps4.extract",
+        aliases: &[],
+        batch_exts: None,
+        input_exts: Some(&["zar"]),
+        batch_output_dir: None,
+        writes_output: true,
+        derive_output: None,
+        required_bytes: None,
+        run: |req, progress, cancel| Box::pin(ps4_extract(req, progress, cancel)),
+    },
+    OpSpec {
+        name: "ps4.verify",
+        aliases: &[],
+        batch_exts: None,
+        input_exts: Some(&["zar"]),
+        batch_output_dir: None,
+        writes_output: false,
+        derive_output: None,
+        required_bytes: None,
+        run: |req, progress, cancel| Box::pin(ps4_verify(req, progress, cancel)),
     },
     OpSpec {
         name: "psp.to_iso",
@@ -4035,6 +4060,18 @@ fn refuse_overwriting_input(policy: ConflictPolicy, input: &Path, output: &Path)
         )));
     }
     Ok(())
+}
+
+/// The response of an operation that verified a `.zar`.
+pub(crate) fn zar_verified(result: crate::zar::ZarVerifyResult) -> RunResponse {
+    RunResponse::ok(
+        "ZAR verification complete.",
+        Some(RunData::XenonVerify(super::models::XenonVerifyData {
+            blocks: result.blocks,
+            logical_bytes: result.logical_bytes,
+            hash_ok: result.hash_ok,
+        })),
+    )
 }
 
 pub(crate) async fn convert_op<F, Fut>(

@@ -485,6 +485,9 @@ fn read_info_cancellable(
         )),
         DetectedConsole::Vpk => Ok(InfoResult::Vpk(crate::sony::vita::vpk::read_info(path)?)),
         DetectedConsole::Pkg => Ok(InfoResult::Pkg(crate::sony::vita::pkg::read_info(path)?)),
+        DetectedConsole::Ps4Pkg if path.is_dir() || is_zar_extension(path) => Ok(
+            InfoResult::Ps4Pkg(crate::sony::ps4::read_folder_info(path)?),
+        ),
         DetectedConsole::Ps4Pkg => Ok(InfoResult::Ps4Pkg(crate::sony::ps4::pkg::read_info(path)?)),
         DetectedConsole::Ps5Pkg => Ok(InfoResult::Ps5Pkg(crate::sony::ps5::pkg::read_info(path)?)),
         DetectedConsole::Disc => Ok(InfoResult::Disc(crate::disc::info::read_info(path)?)),
@@ -608,6 +611,7 @@ pub fn detect_console(path: &Path) -> Result<DetectedConsole> {
         Some("wad") => return Ok(DetectedConsole::Wad),
         Some("gcz") | Some("wia") => return sniff_legacy_disc(path),
         Some("xiso") => return Ok(DetectedConsole::Xbox),
+        Some("zar") if crate::sony::ps4::is_title_zar(path) => return Ok(DetectedConsole::Ps4Pkg),
         Some("zar") => return Ok(DetectedConsole::Xenon),
         Some("cue") => return Ok(sniff_cue(path)),
         Some("avi") => return Ok(DetectedConsole::LaserDisc),
@@ -713,6 +717,9 @@ fn detect_listed_dir(path: &Path, listing: &FolderListing) -> Option<DetectedCon
     if crate::sony::vita::vpk::is_folder(path) {
         return Some(DetectedConsole::Vpk);
     }
+    if crate::sony::ps4::is_title_folder(path) {
+        return Some(DetectedConsole::Ps4Pkg);
+    }
     let tmd = pick_nus_names(&listing.files)?.tmd;
     // Wii and 3DS CDN folders hold a TMD under the same names.
     match tmd_platform(&path.join(tmd)).ok()??.0 {
@@ -750,8 +757,8 @@ fn detect_unclaimed_dir(path: &Path, listing: &FolderListing) -> Result<Detected
     Err(anyhow!(
         "{} is not a folder layout info reads. It reads Wii U loadiine folders, Wii U, 3DS \
          and Wii NUS or CDN folders, Switch RAW dumps and firmware folders, extracted Xbox \
-         and Xbox 360 games, Games on Demand trees, psx to-pbp and PSP extract folders, and \
-         Vita extract folders",
+         and Xbox 360 games, Games on Demand trees, psx to-pbp and PSP extract folders, Vita \
+         extract folders, and PS4 title folders",
         path.display()
     ))
 }
@@ -1826,6 +1833,32 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("default.xbe")).unwrap();
         assert_eq!(detect_dir(dir.path()), None);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn detect_routes_ps4_folders_and_tells_their_zar_from_an_xbox_one() {
+        let work = tempfile::tempdir().unwrap();
+        let game = work.path().join("game");
+        crate::sony::ps4::tests::write_title_folder(&game, "gd");
+        assert_eq!(detect_dir(&game), Some(DetectedConsole::Ps4Pkg));
+
+        let ps4 = work.path().join("ps4.zar");
+        let cancel = crate::util::CancelToken::new();
+        crate::sony::ps4::to_zar(&game, &ps4, &crate::util::NoProgress, cancel.clone())
+            .await
+            .unwrap();
+        for path in [&game, &ps4] {
+            let info = read_info(path, &InfoOptions::default()).unwrap();
+            assert!(matches!(info, InfoResult::Ps4Pkg(_)), "{info:?}");
+        }
+
+        std::fs::write(game.join("default.xex"), b"x").unwrap();
+        std::fs::remove_file(game.join("sce_sys/param.sfo")).unwrap();
+        let xbox = work.path().join("xbox.zar");
+        crate::microsoft::xenon::pack_zar(&game, &xbox, &crate::util::NoProgress, cancel)
+            .await
+            .unwrap();
+        assert_eq!(detect_console(&xbox).unwrap(), DetectedConsole::Xenon);
     }
 
     #[test]

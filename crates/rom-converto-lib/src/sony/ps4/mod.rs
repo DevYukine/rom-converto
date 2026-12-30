@@ -1,6 +1,7 @@
 //! PS4 `.pkg` packages: the `\x7FCNT` container shared with the PS5, the
 //! PS4 metadata reader built on it, and [`to_zar`], which packs a package or
 //! an unpacked title folder into the ZArchive an emulator mounts.
+//! [`extract_zar`] writes the folder back.
 
 pub mod cnt;
 pub(crate) mod crypto;
@@ -17,6 +18,7 @@ pub(crate) mod tests;
 
 pub use cnt::{CntEntry, CntPlatform};
 pub use error::{Ps4Error, Ps4Result};
+pub use folder::{is_title_folder, is_title_zar, read_folder_info};
 pub use pkg::Ps4PkgInfo;
 
 use std::fs::File;
@@ -26,6 +28,7 @@ use std::sync::atomic::AtomicU64;
 use tokio::task;
 
 use crate::util::{CancelToken, ProgressReporter, run_scratch_write};
+use crate::zar::ZarVerifyResult;
 
 /// What [`to_zar`] reads a title from.
 enum Title {
@@ -101,4 +104,33 @@ pub async fn to_zar(
         move |file, bytes_done, cancel| title.pack(file, &bytes_done, &cancel),
     )
     .await
+}
+
+/// Extract the ZArchive at `input` into `output_dir`. See
+/// [`crate::zar::extract_zar`].
+///
+/// # Errors
+/// The errors of [`crate::zar::extract_zar`].
+pub async fn extract_zar(
+    input: &Path,
+    output_dir: &Path,
+    progress: &dyn ProgressReporter,
+    cancel: CancelToken,
+) -> Ps4Result<()> {
+    let label = "Extracting PS4 ZArchive";
+    crate::zar::extract_zar(input, output_dir, label, progress, cancel).await?;
+    Ok(())
+}
+
+/// Check every block of the ZArchive at `input` against its hashes.
+///
+/// # Errors
+/// The errors of [`crate::zar::verify_zar`].
+pub async fn verify_zar(
+    input: &Path,
+    progress: &dyn ProgressReporter,
+    cancel: CancelToken,
+) -> Ps4Result<ZarVerifyResult> {
+    let label = "Verifying PS4 ZArchive";
+    Ok(crate::zar::verify_zar(input, label, progress, cancel).await?)
 }

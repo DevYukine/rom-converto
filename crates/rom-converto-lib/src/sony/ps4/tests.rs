@@ -311,6 +311,7 @@ pub(crate) fn write_title_folder(dir: &Path, category: &'static str) -> BTreeMap
             "sce_sys/param.sfo".to_string(),
             build_sfo(&[
                 ("CATEGORY", Val::Str(category)),
+                ("TITLE", Val::Str("Test Game")),
                 ("TITLE_ID", Val::Str("CUSA00001")),
             ]),
         ),
@@ -338,6 +339,45 @@ async fn packs_the_folder_of_a_game_an_update_and_an_add_on() {
         let reader = ZarReader::open(std::fs::File::open(&output).unwrap()).unwrap();
         let empty = reader.lookup("save").unwrap();
         assert!(!reader.entry(empty).unwrap().is_file(), "{category}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_archive_verifies_reads_like_its_folder_and_extracts_back() {
+    let work = tempfile::tempdir().unwrap();
+    let folder = work.path().join("title");
+    let want = write_title_folder(&folder, "gp");
+    let zar = work.path().join("title.zar");
+    to_zar(&folder, &zar, &NoProgress, CancelToken::new())
+        .await
+        .unwrap();
+    assert!(
+        verify_zar(&zar, &NoProgress, CancelToken::new())
+            .await
+            .unwrap()
+            .ok()
+    );
+
+    assert!(is_title_folder(&folder) && is_title_zar(&zar));
+    let size: usize = want.values().map(Vec::len).sum();
+    for (path, size) in [
+        (&folder, size as u64),
+        (&zar, std::fs::metadata(&zar).unwrap().len()),
+    ] {
+        let info = read_folder_info(path).unwrap();
+        assert_eq!(info.title.as_deref(), Some("Test Game"));
+        assert_eq!(info.title_id.as_deref(), Some("CUSA00001"));
+        assert_eq!(info.content_kind, Some(crate::info::ContentKind::Update));
+        assert_eq!((info.file_size, info.entry_count), (size, 0));
+    }
+
+    let out = work.path().join("out");
+    extract_zar(&zar, &out, &NoProgress, CancelToken::new())
+        .await
+        .unwrap();
+    assert!(out.join("save").is_dir());
+    for (path, data) in &want {
+        assert!(std::fs::read(out.join(path)).unwrap() == *data, "{path}");
     }
 }
 

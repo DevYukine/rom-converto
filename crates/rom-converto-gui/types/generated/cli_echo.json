@@ -250,6 +250,10 @@
       "ps3",
       "decrypt"
     ],
+    "ps4.extract": [
+      "ps4",
+      "extract"
+    ],
     "ps4.to-zar": [
       "ps4",
       "to-zar"
@@ -257,6 +261,10 @@
     "ps4.to_zar": [
       "ps4",
       "to-zar"
+    ],
+    "ps4.verify": [
+      "ps4",
+      "verify"
     ],
     "psp.extract": [
       "psp",
@@ -1608,6 +1616,10 @@
       "skip_probe",
       "verify_after"
     ],
+    "ps4.extract": [
+      "output_dir",
+      "output_template"
+    ],
     "ps4.to-zar": [
       "keys",
       "on_conflict",
@@ -1622,6 +1634,7 @@
       "output_template",
       "report"
     ],
+    "ps4.verify": [],
     "psp.extract": [
       "output_dir",
       "output_template"
@@ -1973,8 +1986,10 @@
     "playlist": "output_dir",
     "playlist.write": "output_dir",
     "ps3.decrypt": "positional",
+    "ps4.extract": "positional",
     "ps4.to-zar": "positional",
     "ps4.to_zar": "positional",
+    "ps4.verify": "none",
     "psp.extract": "positional",
     "psp.to-iso": "positional",
     "psp.to_iso": "positional",

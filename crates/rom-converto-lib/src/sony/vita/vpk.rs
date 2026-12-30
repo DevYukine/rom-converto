@@ -162,7 +162,7 @@ fn apply_sfo(info: &mut VpkInfo, sfo: &Sfo) {
 /// Reads the file at `path` whole, or `None` when it is missing, larger
 /// than `max`, or not a regular file. A symlink is not followed and a FIFO
 /// is never opened, so neither can lead out of the folder or block.
-fn read_file(path: &Path, max: u64) -> Result<Option<Vec<u8>>> {
+pub(crate) fn read_file(path: &Path, max: u64) -> Result<Option<Vec<u8>>> {
     if !std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file()) {
         return Ok(None);
     }

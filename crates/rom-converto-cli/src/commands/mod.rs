@@ -392,6 +392,7 @@ mod tests {
         ("vita extract", &[&["out"], &[]]),
         ("xbox extract", &[&["out"], &[]]),
         ("xenon extract", &[&["out"], &[]]),
+        ("ps4 extract", &[&["out"], &[]]),
         ("nx pack", &[&["--format", "nup"]]),
         ("nx2 pack", &[&["--format", "nup"]]),
         ("wup compress", &[&["--output", "out"], &[]]),

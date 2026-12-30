@@ -4,32 +4,27 @@
 //! Games on Demand layout a console installs.
 
 mod error;
-mod extract;
 mod god;
 mod info;
 mod pack;
-mod verify;
 
 #[cfg(test)]
 pub(crate) mod test_fixtures;
 
+pub use crate::zar::ZarVerifyResult;
 pub use error::{XenonError, XenonResult};
-pub use extract::XenonExtractSummary;
 pub use god::{
     GodError, GodInfo, GodResult, GodSummary, convert_to_god, holds_god_header, is_god_header,
     read_god_info,
 };
 pub use info::{ZarInfo, read_info};
 pub use pack::{XenonPackSummary, total_input_bytes};
-pub use verify::ZarVerifyResult;
 
 use std::path::Path;
-use std::sync::Arc;
-use std::sync::atomic::AtomicU64;
 
 use tokio::task;
 
-use crate::util::{CancelToken, ProgressReporter, await_with_progress_cancel, run_scratch_write};
+use crate::util::{CancelToken, ProgressReporter, run_scratch_write};
 
 /// Default GoD output directory for `input`: its file stem with `_god`
 /// appended, beside the input. Archive wrappers are stripped the way every
@@ -73,33 +68,16 @@ pub async fn pack_zar(
     Ok(())
 }
 
-/// Extract the ZArchive at `input` into `output_dir`. Output is a
-/// directory rather than a single file, so unlike the pack path there
-/// is no scratch/publish rename: files already extracted stay on disk
-/// if cancelled.
+/// Extract the ZArchive at `input` into `output_dir`. See
+/// [`crate::zar::extract_zar`].
 pub async fn extract_zar(
     input: &Path,
     output_dir: &Path,
     progress: &dyn ProgressReporter,
     cancel: CancelToken,
 ) -> XenonResult<()> {
-    let total = {
-        let input = input.to_path_buf();
-        task::spawn_blocking(move || extract::logical_size(&input)).await??
-    };
-    progress.start(total, "Extracting Xbox 360 ZArchive");
-
-    let input_owned = input.to_path_buf();
-    let output_owned = output_dir.to_path_buf();
-    let cancel_bg = cancel.clone();
-    let bytes_done = Arc::new(AtomicU64::new(0));
-    let bytes_done_bg = bytes_done.clone();
-
-    let handle = task::spawn_blocking(move || -> XenonResult<extract::XenonExtractSummary> {
-        extract::extract_blocking(&input_owned, &output_owned, &bytes_done_bg, &cancel_bg)
-    });
-
-    await_with_progress_cancel(progress, &bytes_done, handle, &cancel).await?;
+    let label = "Extracting Xbox 360 ZArchive";
+    crate::zar::extract_zar(input, output_dir, label, progress, cancel).await?;
     Ok(())
 }
 
@@ -109,22 +87,8 @@ pub async fn verify_zar(
     progress: &dyn ProgressReporter,
     cancel: CancelToken,
 ) -> XenonResult<ZarVerifyResult> {
-    let input_owned = input.to_path_buf();
-    let total = {
-        let input = input_owned.clone();
-        task::spawn_blocking(move || extract::logical_size(&input)).await??
-    };
-    progress.start(total, "Verifying Xbox 360 ZArchive");
-
-    let cancel_bg = cancel.clone();
-    let bytes_done = Arc::new(AtomicU64::new(0));
-    let bytes_done_bg = bytes_done.clone();
-
-    let handle = task::spawn_blocking(move || -> XenonResult<ZarVerifyResult> {
-        verify::verify_blocking(&input_owned, &bytes_done_bg, &cancel_bg)
-    });
-
-    await_with_progress_cancel(progress, &bytes_done, handle, &cancel).await
+    let label = "Verifying Xbox 360 ZArchive";
+    Ok(crate::zar::verify_zar(input, label, progress, cancel).await?)
 }
 
 #[cfg(test)]

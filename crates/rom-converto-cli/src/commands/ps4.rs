@@ -4,17 +4,21 @@ use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
 use crate::commands::support::{DispatchCtx, require_info_input, save_info_icon};
-use crate::util::{ensure_input_exists, resolve_policy};
+use crate::util::{ensure_input_exists, ok_str, resolve_policy};
 use crate::{batch, info_print};
 use anyhow::Result;
+use rom_converto_lib::info::InfoResult;
 use rom_converto_lib::runner::models::RunOptions;
+use rom_converto_lib::sony::ps4::{is_title_folder, is_title_zar, read_folder_info, verify_zar};
 use rom_converto_lib::util::ConflictPolicy;
 
-/// Commands for PS4 packages and title folders: PKG info and conversion to ZArchive
+/// Commands for PS4 packages and title folders: conversion to ZArchive and back, and info
 #[derive(Subcommand, Debug, Eq, PartialEq)]
 pub enum Ps4Commands {
     Info(InfoCommand),
     ToZar(ToZarCommand),
+    Extract(ExtractPs4Command),
+    Verify(VerifyPs4Command),
 }
 
 /// Convert a fake-signed PS4 .pkg or an unpacked title folder to a ZArchive
@@ -73,6 +77,49 @@ pub struct ToZarCommand {
     pub keys: KeysArgs,
 }
 
+/// Extract a PS4 ZArchive back into a title folder
+#[derive(Parser, Debug, Clone, Eq, PartialEq)]
+#[command(
+    long_about = "Extract a PS4 ZArchive back into a title folder\n\nWrites every file and folder in the archive into OUTPUT_DIR.",
+    after_long_help = "EXAMPLES:\n  rom-converto ps4 extract game.zar ./game\n"
+)]
+pub struct ExtractPs4Command {
+    /// Input ZArchive path (.zar)
+    #[arg(value_name = "INPUT")]
+    pub input: PathBuf,
+
+    /// Directory to extract into, created if missing
+    #[arg(value_name = "OUTPUT_DIR", required_unless_present = "output_template")]
+    pub output_dir: Option<PathBuf>,
+
+    #[arg(
+        long = "output-template", value_name = "TEMPLATE", conflicts_with = "output_dir",
+        help = output_template_help!(folder)
+    )]
+    pub output_template: Option<String>,
+
+    /// Folder the --output-template result goes in. Defaults to the current directory.
+    #[arg(
+        long = "output-dir",
+        value_name = "DIR",
+        requires = "output_template",
+        conflicts_with = "output_dir"
+    )]
+    pub output_dir_flag: Option<PathBuf>,
+}
+
+/// Verify a PS4 ZArchive
+#[derive(Parser, Debug, Clone, Eq, PartialEq)]
+#[command(
+    long_about = "Verify a PS4 ZArchive\n\nRe-hashes the archive's stored digest and decodes every block to prove the compressed data is intact.",
+    after_long_help = "EXAMPLES:\n  rom-converto ps4 verify game.zar\n"
+)]
+pub struct VerifyPs4Command {
+    /// Input ZArchive path (.zar)
+    #[arg(value_name = "INPUT")]
+    pub input: PathBuf,
+}
+
 /// Runs one `ps4` subcommand.
 pub async fn run(command: Ps4Commands, ctx: DispatchCtx<'_>) -> Result<()> {
     let DispatchCtx {
@@ -99,15 +146,20 @@ pub async fn run(command: Ps4Commands, ctx: DispatchCtx<'_>) -> Result<()> {
         Ps4Commands::Info(cmd) => {
             let input = require_info_input(&cmd.input)?;
             ensure_input_exists(input)?;
-            let resolved = rom_converto_lib::util::resolve_input(input, &["pkg"], &cancel)?;
-            let info = rom_converto_lib::info::read_info(
-                resolved.path(),
-                &rom_converto_lib::info::InfoOptions {
-                    keys_path: cmd.keys.clone(),
-                    basis: Some(input.to_path_buf()),
-                    ..Default::default()
-                },
-            )?;
+            let resolved = rom_converto_lib::util::resolve_input(input, &["pkg", "zar"], &cancel)?;
+            let path = resolved.path();
+            let info = if is_title_folder(path) || is_title_zar(path) {
+                InfoResult::Ps4Pkg(read_folder_info(path)?)
+            } else {
+                rom_converto_lib::info::read_info(
+                    path,
+                    &rom_converto_lib::info::InfoOptions {
+                        keys_path: cmd.keys.clone(),
+                        basis: Some(input.to_path_buf()),
+                        ..Default::default()
+                    },
+                )?
+            };
             if let Some(dir) = &cmd.save_icon {
                 save_info_icon(&info, dir)?;
             }
@@ -126,6 +178,30 @@ pub async fn run(command: Ps4Commands, ctx: DispatchCtx<'_>) -> Result<()> {
             });
             options.keys = cmd.keys.keys;
             batch::run(&run, "ps4.to_zar", cmd.input, cmd.output, options).await?;
+        }
+        Ps4Commands::Extract(cmd) => {
+            ensure_input_exists(&cmd.input)?;
+            let options = RunOptions::from(batch::Common {
+                recursive: false,
+                output_dir: cmd.output_dir_flag,
+                output_template: cmd.output_template,
+                max_depth: None,
+                report: None,
+                policy: ConflictPolicy::Error,
+                skip_space_check,
+            });
+            batch::run(&run, "ps4.extract", cmd.input, cmd.output_dir, options).await?;
+        }
+        Ps4Commands::Verify(cmd) => {
+            ensure_input_exists(&cmd.input)?;
+            let resolved = rom_converto_lib::util::resolve_input(&cmd.input, &["zar"], &cancel)?;
+            let result = verify_zar(resolved.path(), &progress, cancel.clone()).await?;
+            log::info!("Blocks: {}", result.blocks);
+            log::info!("Logical bytes: {}", result.logical_bytes);
+            log::info!("Hash: {}", ok_str(result.hash_ok));
+            if !result.ok() {
+                anyhow::bail!("verification failed");
+            }
         }
     }
     Ok(())
@@ -228,6 +304,16 @@ mod tests {
             panic!("expected ToZar");
         };
         assert_eq!(c.report, Some(PathBuf::from("run.json")));
+    }
+
+    #[test]
+    fn extract_requires_output_dir() {
+        let h = Harness::parse_from(["bin", "extract", "game.zar", "out"]);
+        let Ps4Commands::Extract(c) = h.cmd else {
+            panic!("expected Extract");
+        };
+        assert_eq!(c.output_dir, Some(PathBuf::from("out")));
+        assert!(Harness::try_parse_from(["bin", "extract", "game.zar"]).is_err());
     }
 
     #[test]

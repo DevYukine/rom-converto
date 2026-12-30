@@ -49,7 +49,7 @@ Each console links to its page.
 | [PSP](consoles/playstation.md) (`psp`) | `EBOOT.PBP` or PSN `.pkg` | extracted files or `.iso` | extract, to-iso |
 | [PS1 to PSP](consoles/playstation.md) (`psx`) | `.cue` with raw 2352-byte sectors, CD-mode `.chd`, or an `.m3u` of either | `EBOOT.PBP` game folders, or one `.pbp` | to-pbp |
 | [PS Vita](consoles/playstation.md) (`vita`) | `.pkg` | extracted files | extract |
-| [PlayStation 4](consoles/playstation.md) (`ps4`) | Fake-signed `.pkg` or unpacked title folder | `.zar` | to-zar |
+| [PlayStation 4](consoles/playstation.md) (`ps4`) | Fake-signed `.pkg` or unpacked title folder; `.zar` | `.zar`; title folder | to-zar; extract |
 | [GBA and DS trimming](library-tools.md#trim-and-untrim-commands) (`trim`, `untrim`) | `.gba`, `.nds`, `.dsi` | Same extension | trim, untrim |
 | [ROM patches](library-tools.md) (`patch`) | A plain ROM file plus a `.aps`, `.bps`, `.ebp`, `.ips`, `.ips32`, `.ppf`, `.rup`, `.ups`, `.vcdiff`, `.xd3`, `.xdelta`, or `.xdelta3` patch | Patched copy of the ROM | apply; also `organize --patch` |
 
@@ -75,7 +75,7 @@ Notes on the table:
 | Switch 2 | `.nup`, `.nx`; RAW dump folders |
 | CHD and CSO | `.chd` of a CD, GD-ROM, DVD, LaserDisc, or hard disk; `.cso`, `.zso`, `.dax`. Both also read the PlayStation, Sega, or other ISO9660 disc inside |
 | CD discs | `.cue` sheets and `.iso` images of any CD system, with the ISO9660 volume fields when the data track has them; Saturn, Sega CD, and Dreamcast `.cue` and `.iso`; Dreamcast `.gdi` sets |
-| PlayStation | PS1, PS2, PSP, and PS3 `.iso`; PS1 and PS2 `.cue`; `EBOOT.PBP` and `.pbp`; PKG for PSP, PS3, PS Vita, PS4, and PS5; Vita `.vpk`; a game folder holding an `EBOOT.PBP`, a folder of such game folders as `psx to-pbp` writes them, read as its first game, a `psp extract` folder, and a Vita title folder holding `sce_sys/param.sfo` |
+| PlayStation | PS1, PS2, PSP, and PS3 `.iso`; PS1 and PS2 `.cue`; `EBOOT.PBP` and `.pbp`; PKG for PSP, PS3, PS Vita, PS4, and PS5; Vita `.vpk`; a game folder holding an `EBOOT.PBP`, a folder of such game folders as `psx to-pbp` writes them, read as its first game, a `psp extract` folder, a Vita or PS4 title folder holding `sce_sys/param.sfo`, and a `.zar` of a PS4 one |
 | Xbox and Xbox 360 | XDVDFS `.iso` and `.xiso`; `.zar` of Xbox 360 and original Xbox games; a folder written by `xbox extract` or `xenon extract`; a Games on Demand install: the folder `xenon convert` writes, the title folder in it, its `00007000` folder, or the header file |
 | LaserDisc | `.avi` |
 | Cartridges | NES `.nes` (also headerless), FDS `.fds`, SNES `.sfc` and `.smc`, Nintendo 64 `.z64`, `.n64` and `.v64`, Game Boy `.gb`, Game Boy Color `.gbc`, Game Boy Advance `.gba`, Virtual Boy `.vb`, Mega Drive/Genesis `.md`, `.gen` and `.smd`, 32X `.32x`, Master System `.sms`, Game Gear `.gg`, WonderSwan `.ws` and `.wsc`, Neo Geo Pocket `.ngp` and `.ngc`, Lynx `.lnx` and headerless `.lyx`, Atari 7800 `.a78` (also headerless) |

@@ -823,6 +823,7 @@ const PATH_FLAGS: &[(&str, &[&str])] = &[
             "verify_after",
         ],
     ),
+    ("ps4 extract", &["output_dir", "output_template"]),
     (
         "ps4 to-zar",
         &[
@@ -833,6 +834,7 @@ const PATH_FLAGS: &[(&str, &[&str])] = &[
             "report",
         ],
     ),
+    ("ps4 verify", &[]),
     ("psp extract", &["output_dir", "output_template"]),
     (
         "psp to-iso",
@@ -1081,6 +1083,7 @@ const PATH_OUTPUT: &[(&str, OutputKind)] = &[
     ("nx2 verify", OutputKind::None),
     ("organize", OutputKind::OutputDir),
     ("playlist", OutputKind::OutputDir),
+    ("ps4 verify", OutputKind::None),
     ("rvl verify", OutputKind::None),
     ("wup compress", OutputKind::OutputFlag),
     ("wup decrypt", OutputKind::OutputFlag),

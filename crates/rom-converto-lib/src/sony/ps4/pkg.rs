@@ -13,7 +13,8 @@ use crate::info::{ContentKind, Image};
 use crate::util::sfo::Sfo;
 
 /// Metadata read from a PS4 `.pkg` header, entry table and plaintext
-/// `param.sfo`. Nothing here needs a key.
+/// `param.sfo`. Nothing here needs a key. A title folder and a `.zar` of one
+/// have no header or entries, so those fields are 0 or empty.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts-export", ts(export_to = "info.ts"))]
@@ -56,8 +57,9 @@ pub struct Ps4PkgInfo {
     pub entries: Vec<CntEntry>,
     pub pfs_image_offset: u64,
     pub pfs_image_size: u64,
-    /// Header `package_size`; the file length when the header stores 0.
+    /// Header `package_size`; [`Ps4PkgInfo::file_size`] when there is none.
     pub package_size: u64,
+    /// Length of the file, or of every file in a title folder.
     pub file_size: u64,
 }
 
@@ -91,10 +93,22 @@ pub fn read_info(path: &Path) -> Result<Ps4PkgInfo> {
         ..Default::default()
     };
 
-    if let Some(sfo) = cnt
+    let sfo = cnt
         .read_named("param.sfo", ENTRY_PARAM_SFO, MAX_SFO_BYTES)
-        .and_then(|bytes| Sfo::parse(&bytes).ok())
-    {
+        .and_then(|bytes| Sfo::parse(&bytes).ok());
+    fill_metadata(&mut info, sfo.as_ref());
+    info.icon = cnt.read_image("icon0.png", ENTRY_ICON0);
+    info.background = cnt
+        .read_image("pic1.png", ENTRY_PIC1)
+        .or_else(|| cnt.read_image("pic0.png", ENTRY_PIC0));
+
+    Ok(info)
+}
+
+/// Fills in what `param.sfo` states, and the labels derived from it and
+/// from the header fields already in `info`.
+pub(super) fn fill_metadata(info: &mut Ps4PkgInfo, sfo: Option<&Sfo>) {
+    if let Some(sfo) = sfo {
         info.title = sfo.get_str("TITLE").map(str::to_string);
         info.title_id = sfo.get_str("TITLE_ID").map(str::to_string);
         info.category = sfo.get_str("CATEGORY").map(str::to_string);
@@ -120,12 +134,6 @@ pub fn read_info(path: &Path) -> Result<Ps4PkgInfo> {
         info.content_type,
         info.content_flags,
     );
-    info.icon = cnt.read_image("icon0.png", ENTRY_ICON0);
-    info.background = cnt
-        .read_image("pic1.png", ENTRY_PIC1)
-        .or_else(|| cnt.read_image("pic0.png", ENTRY_PIC0));
-
-    Ok(info)
 }
 
 /// Decodes a BCD `0xAABBCCDD` firmware field to `"AA.BB"`.

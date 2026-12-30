@@ -36,6 +36,7 @@ const READ_ONLY_OPS: &[&str] = &[
     "wup.verify",
     "nx2.verify",
     "xenon.verify",
+    "ps4.verify",
     "dat.verify",
     "dat.scan",
     "dat.identify",
@@ -56,6 +57,7 @@ const FOLDER_OUTPUT_OPS: &[&str] = &[
     "vita.extract",
     "xbox.extract",
     "xenon.extract",
+    "ps4.extract",
 ];
 
 /// Ops whose input is a title folder, not a file.

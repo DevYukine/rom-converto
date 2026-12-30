@@ -14,7 +14,7 @@ Find your console or task, then follow the command link to its page. To convert 
 | PS1 to PSP | [`psx`](consoles/playstation.md#psx-command) | Convert PS1 disc images to PSP `EBOOT.PBP` files |
 | PSP EBOOT | [`psp`](consoles/playstation.md#psp-command) | Inspect and extract PSP `EBOOT.PBP` containers |
 | PS3 | [`ps3`](consoles/playstation.md#ps3-command) | Decrypt and inspect PlayStation 3 disc images |
-| PS4 | [`ps4`](consoles/playstation.md#ps4-command) | Inspect PS4 packages and convert a fake-signed PKG or a game folder to ZAR |
+| PS4 | [`ps4`](consoles/playstation.md#ps4-command) | Inspect PS4 packages, convert a fake-signed PKG or a game folder to ZAR, and extract and verify a ZAR |
 | PS Vita | [`vita`](consoles/playstation.md#vita-command) | Inspect PS Vita VPK/PKG packages and extract a PKG |
 | GameCube | [`dol`](consoles/gamecube-wii.md#dol-command) | Convert, compress, decompress, migrate, and verify GameCube disc images (ISO/GCZ/RVZ) |
 | Wii | [`rvl`](consoles/gamecube-wii.md#rvl-command) | Convert, compress, decompress, migrate, and verify Wii disc images (ISO/WBFS/GCZ/WIA/RVZ) |
@@ -302,11 +302,11 @@ Every command that writes output takes `--output-template`, in the app as a Temp
 
 #### Folder outputs
 
-Some commands write a folder: `nx extract`, `nx unpack`, `nx2 unpack`, `xbox extract`, `xenon extract`, `psp extract`, `vita extract`, `ctr unbundle`, `wup decrypt`, `xenon convert`, and `psx to-pbp`. `chd extract` writes files, not a folder.
+Some commands write a folder: `nx extract`, `nx unpack`, `nx2 unpack`, `xbox extract`, `xenon extract`, `ps4 extract`, `psp extract`, `vita extract`, `ctr unbundle`, `wup decrypt`, `xenon convert`, and `psx to-pbp`. `chd extract` writes files, not a folder.
 
 - The template names the output folder, and `{ext}` is empty.
 - `--output-dir` becomes the parent folder, not the folder itself.
-- A command that needs an output folder (`xbox extract`, `xenon extract`, `psp extract`, `vita extract`, and `wup decrypt`) does not need it when you give a template. The same goes for `wup compress -o`, which writes a file.
+- A command that needs an output folder (`xbox extract`, `xenon extract`, `ps4 extract`, `psp extract`, `vita extract`, and `wup decrypt`) does not need it when you give a template. The same goes for `wup compress -o`, which writes a file.
 - A template that resolves to the input itself is refused.
 
 #### Per-title files
@@ -321,7 +321,7 @@ With a template, a batch cannot predict names in advance. Pick a template with a
 
 - Two inputs of one run that resolve to the same output: under `overwrite` the later one is refused. Under `skip` it is skipped, under `error` it errors, and under `rename` it gets a numbered name.
 - Under `overwrite`, an output that would replace an input of the run is refused.
-- A template that names a folder never replaces an existing file at that path. Under `overwrite` it also refuses an existing folder that is not empty. `skip` and `error` behave as usual. To redo a templated extract or unpack, delete the old folder first or pick another template. This covers `nx unpack`, `nx2 unpack`, `xbox extract`, `xenon extract`, `psp extract`, `vita extract`, `xenon convert`, `ctr unbundle`, and `wup decrypt`.
+- A template that names a folder never replaces an existing file at that path. Under `overwrite` it also refuses an existing folder that is not empty. `skip` and `error` behave as usual. To redo a templated extract or unpack, delete the old folder first or pick another template. This covers `nx unpack`, `nx2 unpack`, `xbox extract`, `xenon extract`, `ps4 extract`, `psp extract`, `vita extract`, `xenon convert`, `ctr unbundle`, and `wup decrypt`.
 - An output inside a folder input, such as a CDN title folder or a merge game folder, is always refused.
 - A template whose last part resolves to nothing, for example a title of only dots, is an error. It does not write into the parent folder.
 

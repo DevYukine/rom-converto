@@ -31,13 +31,16 @@ export const ps4Pkg: KindModule<"ps4_pkg"> = {
 		add(rom, "Parental level", info.parental_level);
 		if (info.ps2_classic) add(rom, "PS2 Classic", info.emu_version != null ? `yes (EMU_VERSION ${info.emu_version})` : "yes");
 		add(rom, "Size", formatBytes(info.file_size));
-		if (info.package_size !== info.file_size) add(rom, "Package size", formatBytes(info.package_size));
-		add(rom, "Entries", info.entry_count);
-		add(rom, "DRM type", info.drm_type);
-		add(rom, "Content flags", contentFlagsLabel(info.content_flags, info.content_flag_labels));
-		add(rom, "Finalized", info.finalized ? "yes" : "no");
-		add(rom, "PFS image", `${formatBytes(info.pfs_image_size)} @ 0x${hex(info.pfs_image_offset, 8)}`);
-		add(rom, "Version date", versionDateLabel(info.version_date));
+		// A title folder and a .zar of one have no package header.
+		if (info.entry_count > 0) {
+			if (info.package_size !== info.file_size) add(rom, "Package size", formatBytes(info.package_size));
+			add(rom, "Entries", info.entry_count);
+			add(rom, "DRM type", info.drm_type);
+			add(rom, "Content flags", contentFlagsLabel(info.content_flags, info.content_flag_labels));
+			add(rom, "Finalized", info.finalized ? "yes" : "no");
+			add(rom, "PFS image", `${formatBytes(info.pfs_image_size)} @ 0x${hex(info.pfs_image_offset, 8)}`);
+			add(rom, "Version date", versionDateLabel(info.version_date));
+		}
 		return {
 			rom,
 			innerTitle: "Package entries",
@@ -47,16 +50,16 @@ export const ps4Pkg: KindModule<"ps4_pkg"> = {
 			})),
 		};
 	},
-	title: (info) => info.title || info.title_id || "PS4 package",
+	title: (info) => info.title || info.title_id || "PS4 title",
 	size: (info) => info.file_size,
 	console: () => "PS4",
-	format: () => "PKG",
+	format: (info) => (info.entry_count > 0 ? "PKG" : "FILES"),
 	meta: (info) => [
 		info.content_kind ? contentTypeDisplayName(info.content_kind) : (info.category_label ?? info.content_type_label),
 	],
 	stats: (info) => [
 		...(info.title_id ? [{ label: "Title ID", value: info.title_id }] : []),
-		{ label: "Entries", value: String(info.entry_count) },
+		...(info.entry_count > 0 ? [{ label: "Entries", value: String(info.entry_count) }] : []),
 	],
 	titleId: (info) => info.title_id ?? "",
 };

@@ -41,7 +41,7 @@ export function buildInspectView(info: InfoResult & { archive_member?: ArchiveMe
 export function quickActionDef(op: "compress" | "verify", info: InfoOutput, path: string, dir: boolean): OpDef | undefined {
 	// A bundle is not an input for the 3DS compress/verify ops, only for unbundle.
 	if (info.kind === "ctr" && info.bundle_kind) return undefined;
-	let family: string = info.kind;
+	let family: string = info.kind === "ps4_pkg" ? "ps4" : info.kind;
 	// NUP and NX archives verify under the family of the platform they hold.
 	if (op === "verify" && (info.kind === "nup" || info.kind === "nxar")) family = info.platform === "Switch 2" ? "nx2" : "nx";
 	const def = opDef(op, family);

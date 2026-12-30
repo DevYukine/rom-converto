@@ -1,22 +1,101 @@
-//! PS4 title folders, the unpacked files of a game, an update or an add-on.
-//! Every file and folder is packed as it is.
+//! PS4 title folders, the unpacked files of a game, an update or an add-on,
+//! and the ZArchive of one. Every file and folder is packed as it is.
 
 use std::fs::File;
-use std::io::BufWriter;
+use std::io::{BufReader, BufWriter};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicU64;
 
-use super::cnt::MAX_SFO_BYTES;
+use super::cnt::{MAX_IMAGE_BYTES, MAX_SFO_BYTES};
 use super::error::{Ps4Error, Ps4Result};
+use super::pkg::{Ps4PkgInfo, fill_metadata};
 
+use crate::info::Image;
+use crate::sony::vita::vpk::read_file;
 use crate::util::CancelToken;
 use crate::util::fs::file_len;
 use crate::util::sfo::Sfo;
-use crate::zar::{dir_bytes, pack_dir};
+use crate::zar::{ZarReader, ZarResult, dir_bytes, pack_dir};
+
+const PARAM_SFO: &str = "sce_sys/param.sfo";
 
 /// What a PS Vita title folder, which has the same layout, states in its
 /// `param.sfo`.
 const VITA_KEY: &str = "PSP2_DISP_VER";
+
+/// Whether `path` is a PS4 title folder: it holds the `sce_sys/param.sfo`
+/// of a PS4 game, update or add-on.
+pub fn is_title_folder(path: &Path) -> bool {
+    title_sfo(|name, max| folder_file(path, name, max)).is_some()
+}
+
+/// Whether `path` is a ZArchive of a PS4 title folder.
+pub fn is_title_zar(path: &Path) -> bool {
+    open_zar(path)
+        .is_ok_and(|mut zar| title_sfo(|name, max| zar_file(&mut zar, name, max)).is_some())
+}
+
+/// Reads the metadata of a PS4 title folder, or of a ZArchive of one.
+///
+/// # Errors
+/// Returns [`Ps4Error::NotTitleFolder`] if `path` holds no PS4 title, and
+/// an error if it cannot be read.
+pub fn read_folder_info(path: &Path) -> Ps4Result<Ps4PkgInfo> {
+    if path.is_dir() {
+        let size = dir_bytes(path)?;
+        read_metadata(path, size, |name, max| folder_file(path, name, max))
+    } else {
+        let mut zar = open_zar(path)?;
+        read_metadata(path, file_len(path), |name, max| {
+            zar_file(&mut zar, name, max)
+        })
+    }
+}
+
+fn read_metadata(
+    path: &Path,
+    size: u64,
+    mut read: impl FnMut(&str, u64) -> Option<Vec<u8>>,
+) -> Ps4Result<Ps4PkgInfo> {
+    let sfo = title_sfo(&mut read).ok_or_else(|| Ps4Error::NotTitleFolder(path.to_path_buf()))?;
+    let mut info = Ps4PkgInfo {
+        package_size: size,
+        file_size: size,
+        ..Default::default()
+    };
+    fill_metadata(&mut info, Some(&sfo));
+    let mut image = |name| Image::from_png(read(name, MAX_IMAGE_BYTES)?);
+    info.icon = image("sce_sys/icon0.png");
+    info.background = image("sce_sys/pic1.png").or_else(|| image("sce_sys/pic0.png"));
+    Ok(info)
+}
+
+/// The `param.sfo` of a PS4 title, read with `read`.
+fn title_sfo(read: impl FnOnce(&str, u64) -> Option<Vec<u8>>) -> Option<Sfo> {
+    let sfo = Sfo::parse(&read(PARAM_SFO, MAX_SFO_BYTES)?).ok()?;
+    (sfo.get_str("CATEGORY").is_some() && sfo.get_str(VITA_KEY).is_none()).then_some(sfo)
+}
+
+/// Reads the file `name` of a title folder when it is at most `max` bytes.
+fn folder_file(root: &Path, name: &str, max: u64) -> Option<Vec<u8>> {
+    read_file(&root.join(name), max).ok().flatten()
+}
+
+fn open_zar(path: &Path) -> ZarResult<ZarReader<BufReader<File>>> {
+    ZarReader::open(BufReader::new(File::open(path)?))
+}
+
+/// Reads the file `name` of an archive when it is at most `max` bytes.
+fn zar_file(zar: &mut ZarReader<BufReader<File>>, name: &str, max: u64) -> Option<Vec<u8>> {
+    let index = zar.lookup(name).ok()?;
+    let entry = zar.entry(index).ok()?;
+    if !entry.is_file() || entry.file_size() > max {
+        return None;
+    }
+    let mut data = Vec::new();
+    zar.read_file(index, &mut data).ok()?;
+    Some(data)
+}
 
 /// An unpacked title.
 pub(super) struct TitleFolder {
@@ -31,13 +110,7 @@ impl TitleFolder {
     /// Returns [`Ps4Error::NotTitleFolder`] if `sce_sys/param.sfo` is
     /// missing or not a PS4 one.
     pub fn open(root: &Path) -> Ps4Result<Self> {
-        let sfo = root.join("sce_sys").join("param.sfo");
-        let is_title = sfo.is_file()
-            && file_len(&sfo) <= MAX_SFO_BYTES
-            && Sfo::parse(&std::fs::read(&sfo)?).is_ok_and(|sfo| {
-                sfo.get_str("CATEGORY").is_some() && sfo.get_str(VITA_KEY).is_none()
-            });
-        if !is_title {
+        if !is_title_folder(root) {
             return Err(Ps4Error::NotTitleFolder(root.to_path_buf()));
         }
         Ok(Self {

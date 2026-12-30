@@ -80,6 +80,7 @@ describe("op registry", () => {
 			"xenon-convert",
 			"xbox-extract",
 			"xenon-extract",
+			"ps4-extract",
 			"psp-extract",
 			"vita-extract",
 		]) {

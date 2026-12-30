@@ -122,6 +122,7 @@ Operations added since the first ABI v1 release:
 - `psp.to_iso`, `psp.extract`
 - `psx.to_pbp`
 - `vita.extract`
+- `ps4.to_zar`, `ps4.extract`, `ps4.verify`
 - `xbox.convert`, `xbox.extract`
 - `wup.to_wux`, `wup.to_wud`, `wup.cdn_to_wua`
 - `rvl.cdn_to_wad`
@@ -187,7 +188,7 @@ Operations added since the first ABI v1 release:
 
 #### Directory-output operations
 
-- Covers `nx.split`, `nx.extract`, `nx.unpack`, `nx2.unpack`, `nx.rebuild`, `ctr.unbundle`, `psp.extract`, `vita.extract`, `xbox.extract`, `xenon.extract`, `xenon.convert`, and `wup.decrypt`.
+- Covers `nx.split`, `nx.extract`, `nx.unpack`, `nx2.unpack`, `nx.rebuild`, `ctr.unbundle`, `psp.extract`, `vita.extract`, `xbox.extract`, `xenon.extract`, `xenon.convert`, `ps4.extract`, and `wup.decrypt`.
 - They accept `on_conflict` `error`, `overwrite`, and `skip`. `rename` is refused when the output directory already holds files.
 - `overwrite` replaces an existing file at the path and writes into a non-empty directory as it is. It refuses an output path that is the input itself, or an existing file inside a directory input, with `invalid_argument`.
 - `overwrite_invalid` acts as `skip`.

@@ -7,10 +7,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::util::CancelToken;
 use crate::util::worker_pool::{Pool, Worker, drive, parallelism};
-use crate::zar::format::ZarError;
+use crate::zar::format::{ZarError, ZarResult};
 use crate::zar::{ZarReader, decompress_block};
 
-use super::error::{XenonError, XenonResult};
 use super::extract::logical_size;
 use crate::util::Cancelled;
 
@@ -32,9 +31,9 @@ impl ZarVerifyResult {
 
 struct BlockDecodeWorker;
 
-impl Worker<(Vec<u8>, bool), Vec<u8>, XenonError> for BlockDecodeWorker {
-    fn process(&mut self, (payload, stored_raw): (Vec<u8>, bool)) -> XenonResult<Vec<u8>> {
-        Ok(decompress_block(&payload, stored_raw)?)
+impl Worker<(Vec<u8>, bool), Vec<u8>, ZarError> for BlockDecodeWorker {
+    fn process(&mut self, (payload, stored_raw): (Vec<u8>, bool)) -> ZarResult<Vec<u8>> {
+        decompress_block(&payload, stored_raw)
     }
 }
 
@@ -42,21 +41,20 @@ pub fn verify_blocking(
     input: &Path,
     bytes_done: &AtomicU64,
     cancel: &CancelToken,
-) -> XenonResult<ZarVerifyResult> {
+) -> ZarResult<ZarVerifyResult> {
     let mut reader = ZarReader::open(std::fs::File::open(input)?)?;
     let logical_bytes = logical_size(input)?;
 
     let hash_ok = match reader.verify_integrity(cancel) {
         Ok(()) => true,
         Err(ZarError::HashMismatch) => false,
-        Err(ZarError::Cancelled(_)) => return Err(Cancelled.into()),
-        Err(e) => return Err(e.into()),
+        Err(e) => return Err(e),
     };
 
     let block_count = reader.block_count();
     let n_threads = parallelism();
     let workers: Vec<BlockDecodeWorker> = (0..n_threads).map(|_| BlockDecodeWorker).collect();
-    let pool: Pool<(Vec<u8>, bool), Vec<u8>, XenonError> = Pool::spawn(workers);
+    let pool: Pool<(Vec<u8>, bool), Vec<u8>, ZarError> = Pool::spawn(workers);
 
     // Blocks are always the full 65536 bytes, but the trailing block
     // may include padding past the last file's logical size; clamp so
@@ -70,7 +68,7 @@ pub fn verify_blocking(
             if cancel.is_cancelled() {
                 return Err(Cancelled.into());
             }
-            Ok(reader.read_block_raw(seq)?)
+            reader.read_block_raw(seq)
         },
         |_seq, block| {
             if cancel.is_cancelled() {

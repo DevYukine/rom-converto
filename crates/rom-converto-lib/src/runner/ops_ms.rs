@@ -1,9 +1,9 @@
 //! Xbox and Xbox 360 handlers.
 
-use super::models::{RunData, RunRequest, RunResponse, XenonConvertData, XenonVerifyData};
+use super::models::{RunData, RunRequest, RunResponse, XenonConvertData};
 use super::ops::{
     ConvertTarget, convert_op, dir_op, required_input, required_output_dir, stage_input,
-    staged_path,
+    staged_path, zar_verified,
 };
 use crate::microsoft::xbox::XisoCreateOptions;
 use crate::util::fs::file_len;
@@ -180,14 +180,7 @@ pub(crate) async fn xenon_verify(
     let result =
         crate::microsoft::xenon::verify_zar(staged_path(&resolved, &input), progress, cancel)
             .await?;
-    Ok(RunResponse::ok(
-        "ZAR verification complete.",
-        Some(RunData::XenonVerify(XenonVerifyData {
-            blocks: result.blocks,
-            logical_bytes: result.logical_bytes,
-            hash_ok: result.hash_ok,
-        })),
-    ))
+    Ok(zar_verified(result))
 }
 
 #[cfg(test)]

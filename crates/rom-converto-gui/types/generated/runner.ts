@@ -539,6 +539,6 @@ kind: string, ok: boolean, titles: Array<TitleVerdict>, };
 export type XenonConvertData = { title_id: number, media_id: number, part_count: number, total_bytes: number, };
 
 /**
- * Result of a `xenon.verify` run.
+ * Result of a `xenon.verify` or `ps4.verify` run.
  */
 export type XenonVerifyData = { blocks: number, logical_bytes: number, hash_ok: boolean, };

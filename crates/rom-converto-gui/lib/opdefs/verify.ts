@@ -6,6 +6,7 @@ import { useNxVerifyStore } from "~/stores/nx-verify";
 import { useNx2VerifyStore } from "~/stores/nx2-verify";
 import { useChdVerifyStore } from "~/stores/chd-verify";
 import { useCsoVerifyStore } from "~/stores/cso-verify";
+import { usePs4VerifyStore } from "~/stores/ps4-verify";
 import { useXenonVerifyStore } from "~/stores/xenon-verify";
 import { nxKeysColor, nxKeysDisplay } from "./nx-keys";
 import { NX_KEYS_AUTO, NX_KEYS_TOOLTIP, runArgs, type OpDef } from "./types";
@@ -318,6 +319,30 @@ export const verifyOps: OpDef[] = [
 		actionNote: ACTION_NOTE,
 		deriveOutput: undefined,
 		buildArgs: (_store, item, taskId) => runArgs("xenon.verify", item.path, null, {}, false, taskId),
+		chips: () => "",
+	},
+	{
+		op: "verify",
+		console: "ps4",
+		opLabel: "ps4 verify",
+		storeId: "ps4-verify",
+		useStore: usePs4VerifyStore,
+		command: "cmd_run",
+		resultKind: "verify",
+		progressKey: "ps4-verify",
+		title: "Verify PS4 ZArchives",
+		subtitle: SUBTITLE,
+		dropText: DROP_TEXT,
+		acceptedExts: ["zar", "zip", "7z", "rar", "tar", "tgz", "gz"],
+		browseFilters: [{ name: "ZArchive", extensions: ["zar", "zip", "7z", "rar", "tar", "tgz", "gz"] }],
+		fields: [],
+		outputRows: [],
+		showConflict: false,
+		showVerify: false,
+		showDryRun: false,
+		actionNote: ACTION_NOTE,
+		deriveOutput: undefined,
+		buildArgs: (_store, item, taskId) => runArgs("ps4.verify", item.path, null, {}, false, taskId),
 		chips: () => "",
 	},
 ];

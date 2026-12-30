@@ -1036,6 +1036,7 @@ function verifyResult(console: string): unknown {
 				: { ok: false, kind: "Nup", ncas: [{ ok: false, name: "base/romfs/data.bin: hash mismatch", partition: "package 0", mismatched_sections: 1 }] };
 		case "cso":
 			return pass ? { ok: true, mismatches: 0 } : { ok: false, mismatches: 3 };
+		case "ps4":
 		case "xenon":
 			return { blocks: 28_100, logical_bytes: 7_200_000_000, hash_ok: pass };
 		default:

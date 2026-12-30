@@ -54,7 +54,7 @@ pub(crate) const MAX_SFO_BYTES: u64 = 1 << 20;
 /// Cap on a `param.json` read out of an untrusted package.
 pub(crate) const MAX_JSON_BYTES: u64 = 4 << 20;
 /// Cap on an artwork entry read out of an untrusted package.
-const MAX_IMAGE_BYTES: u64 = 4 << 20;
+pub(crate) const MAX_IMAGE_BYTES: u64 = 4 << 20;
 
 const FLAG_FIRST_PATCH: u32 = 0x0010_0000;
 const FLAG_SUBSEQUENT_PATCH: u32 = 0x4000_0000;

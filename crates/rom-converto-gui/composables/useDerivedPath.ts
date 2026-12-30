@@ -285,7 +285,7 @@ export function deriveCtrUnbundleDir(input: string): string {
   return `${stemOf(stripArchiveExt(input))}_unbundled`;
 }
 
-// Extract-to-directory ops (xbox, xenon) place output files under a sibling
+// Extract-to-directory ops (xbox, xenon, ps4) place output files under a sibling
 // directory rather than deriving a single output file.
 export function deriveExtractDir(input: string): string {
   return `${stemOf(stripArchiveExt(input))}_extracted`;
