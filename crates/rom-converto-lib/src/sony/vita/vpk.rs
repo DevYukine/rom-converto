@@ -345,6 +345,7 @@ mod tests {
             ("gd", "PCSE00001", false, VITA),
             ("gd", "HOME00001", true, VITA),
             ("??", "HOME00001", false, VITA),
+            ("??", "CUSA00001", false, NEITHER),
         ] {
             let dir = tempfile::tempdir().unwrap();
             std::fs::create_dir(dir.path().join("sce_sys")).unwrap();

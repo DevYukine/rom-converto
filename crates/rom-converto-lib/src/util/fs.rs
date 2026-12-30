@@ -33,8 +33,8 @@ pub fn file_len(path: &Path) -> u64 {
 }
 
 /// Reads the file at `path` whole, or `None` when it is missing, larger
-/// than `max`, or not a regular file. A symlink is not followed and a FIFO
-/// is never opened, so neither can lead out of a folder or block.
+/// than `max`, or not a regular file. A symlink at `path` itself is not
+/// followed and a FIFO is never opened. Symlinks above it are followed.
 pub(crate) fn read_capped(path: &Path, max: u64) -> std::io::Result<Option<Vec<u8>>> {
     if !std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file()) {
         return Ok(None);

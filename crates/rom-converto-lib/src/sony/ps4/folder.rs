@@ -25,12 +25,18 @@ const SAVE_DATA: &str = "sd";
 /// title folder has the same layout and shares category codes, but states
 /// Vita firmware versions or a Vita title ID.
 pub(crate) fn is_ps4_sfo(sfo: &Sfo) -> bool {
+    let title_id = sfo.get_str("TITLE_ID").unwrap_or_default();
+    if title_id.starts_with("CUSA") || title_id.starts_with("PLAS") {
+        return true;
+    }
     let vita = sfo.get_str("PSP2_DISP_VER").is_some()
         || sfo.get_u32("PSP2_SYSTEM_VER").is_some()
-        || sfo
-            .get_str("TITLE_ID")
-            .is_some_and(|id| id.starts_with("PCS"));
-    !vita && sfo.get_str("CATEGORY").and_then(category_label).is_some()
+        || title_id.starts_with("PCS");
+    !vita && has_known_category(sfo)
+}
+
+fn has_known_category(sfo: &Sfo) -> bool {
+    sfo.get_str("CATEGORY").and_then(category_label).is_some()
 }
 
 /// Whether `path` is a PS4 title folder: it holds the `sce_sys/param.sfo`
@@ -87,7 +93,9 @@ fn read_metadata(
 /// The `param.sfo` of a PS4 title, read with `read`.
 fn title_sfo(read: impl FnOnce(&str, u64) -> Option<Vec<u8>>) -> Option<Sfo> {
     let sfo = Sfo::parse(&read(PARAM_SFO, MAX_SFO_BYTES)?).ok()?;
-    (is_ps4_sfo(&sfo) && sfo.get_str("CATEGORY") != Some(SAVE_DATA)).then_some(sfo)
+    let is_title =
+        is_ps4_sfo(&sfo) && has_known_category(&sfo) && sfo.get_str("CATEGORY") != Some(SAVE_DATA);
+    is_title.then_some(sfo)
 }
 
 /// Reads the file `name` of a title folder when it is at most `max` bytes.
