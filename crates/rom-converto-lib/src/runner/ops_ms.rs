@@ -218,11 +218,8 @@ pub(crate) async fn x1z_compress(
         },
     )
     .await?;
-    match &mut response.data {
-        Some(RunData::Plan(line)) => line.media = Some("X1Z".to_string()),
-        // A folder has no format, and its name can hold dots.
-        Some(RunData::Comparison(data)) => data.comparison.input_format.clear(),
-        _ => {}
+    if let Some(RunData::Plan(line)) = &mut response.data {
+        line.media = Some("X1Z".to_string());
     }
     Ok(response)
 }

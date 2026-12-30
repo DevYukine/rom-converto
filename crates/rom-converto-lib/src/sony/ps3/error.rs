@@ -1,10 +1,10 @@
-//! Error type for the PS3 ISO module.
+//! Error type for the PS3 module.
 
 use std::path::PathBuf;
 
 use thiserror::Error;
 
-/// Errors from PS3 ISO decryption and metadata reading.
+/// Errors from reading and converting PS3 discs and disc folders.
 #[derive(Debug, Error)]
 pub enum Ps3Error {
     /// Wraps an underlying I/O failure.
@@ -69,6 +69,17 @@ pub enum Ps3Error {
         "PS3 ISO is still encrypted; pass --decrypt to decrypt it while compressing, or run ps3 decrypt first"
     )]
     StillEncrypted,
+
+    /// The input folder is not the unpacked files of a disc.
+    #[error(
+        "{} is not a PS3 disc folder; pick the folder that holds PS3_DISC.SFB and PS3_GAME",
+        .0.display()
+    )]
+    NotDiscFolder(PathBuf),
+
+    /// A ZArchive could not be read or written.
+    #[error(transparent)]
+    Zar(#[from] crate::zar::ZarError),
 
     /// The worker pool's channel closed before the task could be submitted.
     #[error(transparent)]

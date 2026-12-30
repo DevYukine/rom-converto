@@ -1,6 +1,7 @@
 use anyhow::Result;
 use rom_converto_lib::info::{ArchiveMemberInfo, DiscContent, InfoOutput, InfoResult};
 use rom_converto_lib::microsoft::xex::XexInfo;
+use rom_converto_lib::sony::ps3::Ps3Source;
 use rom_converto_lib::sony::ps4::Ps4Source;
 use std::fmt::Write;
 
@@ -1659,7 +1660,15 @@ fn push_xbe_rows(t: &mut KeyValueTable, xbe: &rom_converto_lib::microsoft::xbox:
 /// the "Size" a CHD or CSO shows for the disc inside.
 fn ps3_rom_table(info: &rom_converto_lib::info::Ps3Info, size_label: &str) -> KeyValueTable {
     let mut t = KeyValueTable::new();
-    t.push("Format", "PS3 ISO");
+    t.push(
+        "Format",
+        match info.source {
+            Ps3Source::Disc => "PS3 ISO",
+            Ps3Source::Folder => "PS3 disc folder",
+            Ps3Source::Zar => "PS3 ZArchive",
+        },
+    );
+    let is_disc = info.source == Ps3Source::Disc;
     t.push(
         "Content type",
         match (info.content_kind, &info.category) {
@@ -1684,15 +1693,19 @@ fn ps3_rom_table(info: &rom_converto_lib::info::Ps3Info, size_label: &str) -> Ke
         t.push("App version", v.clone());
     }
     t.push(size_label, format!("{}", info.size_bytes));
-    t.push("Regions", format!("{}", info.region_count));
-    t.push("Total sectors", format!("{}", info.total_sectors));
+    if is_disc {
+        t.push("Regions", format!("{}", info.region_count));
+        t.push("Total sectors", format!("{}", info.total_sectors));
+    }
     if let Some(encrypted) = info.encrypted {
         t.push(
             "Encryption",
             if encrypted { "encrypted" } else { "decrypted" },
         );
     }
-    t.push("Encrypted sectors", format!("{}", info.encrypted_sectors));
+    if is_disc {
+        t.push("Encrypted sectors", format!("{}", info.encrypted_sectors));
+    }
     if let Some(v) = &info.resolution {
         t.push("Resolution", v.clone());
     }
@@ -1733,7 +1746,11 @@ fn ps3_rom_table(info: &rom_converto_lib::info::Ps3Info, size_label: &str) -> Ke
 
 fn render_ps3(info: &rom_converto_lib::info::Ps3Info) -> String {
     let mut out = String::new();
-    section(&mut out, "ROM", &ps3_rom_table(info, "Physical bytes"));
+    let size_label = match info.source {
+        Ps3Source::Disc => "Physical bytes",
+        Ps3Source::Folder | Ps3Source::Zar => "Size",
+    };
+    section(&mut out, "ROM", &ps3_rom_table(info, size_label));
     ps3_root_files(&mut out, info);
     out
 }
@@ -4125,6 +4142,26 @@ mod tests {
         let info = rom_converto_lib::info::Ps3Info::default();
         let out = render_ps3(&info);
         assert!(!out.contains("Encryption"));
+    }
+
+    #[test]
+    fn render_ps3_leaves_the_sector_rows_out_without_a_disc_image() {
+        for (source, format) in [
+            (Ps3Source::Folder, "PS3 disc folder"),
+            (Ps3Source::Zar, "PS3 ZArchive"),
+        ] {
+            let info = rom_converto_lib::info::Ps3Info {
+                source,
+                size_bytes: 4096,
+                ..Default::default()
+            };
+            let out = render_ps3(&info);
+            assert!(has_field(&out, "Format", format), "{out}");
+            assert!(has_field(&out, "Size", "4096"), "{out}");
+            for row in ["Regions", "sectors", "Encryption", "Physical bytes"] {
+                assert!(!out.contains(row), "{out}");
+            }
+        }
     }
 
     #[test]

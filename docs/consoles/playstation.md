@@ -5,7 +5,7 @@ rom-converto handles several PlayStation formats.
 - `cso` compresses PSP and PS2 ISOs to CSO or ZSO and restores them.
 - `psx` builds PSP `EBOOT.PBP` files from PS1 games.
 - `psp` and `vita` inspect and extract EBOOT.PBP and PKG files.
-- `ps3` decrypts PS3 disc ISOs. `chd compress` writes them to CHD.
+- `ps3` decrypts PS3 disc ISOs, and packs a PS3 game folder into ZAR and back. `chd compress` writes the ISOs to CHD.
 - `ps4` converts fake-signed PS4 PKG files and unpacked game folders to ZAR, and a ZAR back to a folder.
 
 For PS1 and PS2 discs as CHD, see [CD and DVD games to CHD](cd-dvd.md).
@@ -14,10 +14,10 @@ For PS1 and PS2 discs as CHD, see [CD and DVD games to CHD](cd-dvd.md).
 
 | | |
 |---|---|
-| Recommended format | CSO for PSP ([PPSSPP](https://www.ppsspp.org/)). CHD for PS1, see [CD and DVD games to CHD](cd-dvd.md). A decrypted ISO for PS3, since no [RPCS3](https://rpcs3.net/) release loads CHD. See [Recommended formats](../formats.md#recommended-formats). |
+| Recommended format | CSO for PSP ([PPSSPP](https://www.ppsspp.org/)). CHD for PS1, see [CD and DVD games to CHD](cd-dvd.md). A decrypted ISO for PS3, since no [RPCS3](https://rpcs3.net/) release loads CHD or ZAR. See [Recommended formats](../formats.md#recommended-formats). |
 | Key files | An encrypted PS4 PKG needs your [`ps4.keys`](../keys.md#ps4-ps4keys). Normal builds embed every other key. Keyless builds also need `psp.keys`, `vita.keys` or a PS3 disc key file. See [Builds without embedded keys](../keys.md#builds-without-embedded-keys). |
 | CLI commands | [`cso`](#cso-command), [`ps3`](#ps3-command), [`ps4`](#ps4-command), [`psp`](#psp-command), [`psx`](#psx-command), [`vita`](#vita-command) |
-| In the app | Compress, Extract, Verify, Convert > PSP / PS2. Extract, Convert > PSP. Extract > PS Vita. Convert > PS1. Convert, Extract, Verify > PS4. Decrypt > PlayStation 3. Compress > CD / DVD (PS3 to CHD) |
+| In the app | Compress, Extract, Verify, Convert > PSP / PS2. Extract, Convert > PSP. Extract > PS Vita. Convert > PS1. Convert, Extract, Verify > PS4. Decrypt, Compress, Extract, Verify > PlayStation 3. Compress > CD / DVD (PS3 to CHD) |
 
 - [Compress an ISO to CSO or ZSO](#compress-an-iso-to-cso-or-zso)
 - [Restore an ISO from CSO, ZSO or DAX](#restore-an-iso-from-cso-zso-or-dax)
@@ -27,6 +27,8 @@ For PS1 and PS2 discs as CHD, see [CD and DVD games to CHD](cd-dvd.md).
 - [Extract a PSP EBOOT.PBP or PKG](#extract-a-psp-ebootpbp-or-pkg)
 - [Decrypt a PS3 disc ISO](#decrypt-a-ps3-disc-iso)
 - [Compress a PS3 ISO to CHD](#compress-a-ps3-iso-to-chd)
+- [Pack a PS3 game folder into ZAR](#pack-a-ps3-game-folder-into-zar)
+- [Extract a PS3 ZAR to a folder](#extract-a-ps3-zar-to-a-folder)
 - [Extract a PS Vita PKG](#extract-a-ps-vita-pkg)
 - [Convert a PS4 PKG or folder to ZAR](#convert-a-ps4-pkg-or-folder-to-zar)
 - [Extract a PS4 ZAR to a folder](#extract-a-ps4-zar-to-a-folder)
@@ -143,6 +145,27 @@ rom-converto chd compress game.iso
 rom-converto chd compress game.iso --decrypt --key game.dkey
 ```
 
+### Pack a PS3 game folder into ZAR
+
+Run `ps3 compress` on the folder of an unpacked, decrypted PS3 disc. It is the folder that holds `PS3_DISC.SFB` and `PS3_GAME`. The command writes one `.zar`, which RPCS3 mounts without unpacking once it supports the format. See [PS3 game folder to ZAR rules](#ps3-game-folder-to-zar-rules).
+
+```sh
+# Write BLES00000.zar beside the folder
+rom-converto ps3 compress ./BLES00000
+
+# Pack every game folder under a folder
+rom-converto ps3 compress -R ./games --output-dir ./zar
+```
+
+### Extract a PS3 ZAR to a folder
+
+Run `ps3 extract` to get the game folder back from a `.zar`. Run `ps3 verify` to check an archive for damage.
+
+```sh
+rom-converto ps3 verify BLES00000.zar
+rom-converto ps3 extract BLES00000.zar ./BLES00000
+```
+
 ### Extract a PS Vita PKG
 
 Run `vita extract` to decrypt a PKG and write every file item into a folder. Run `vita info` to read a `.vpk` or PSN `.pkg` first.
@@ -203,6 +226,13 @@ It needs a disc key from the built-in database, or a `.dkey`, `.key` or `ps3_dis
 ### PS3 decrypt in the app
 
 **Skip verification probe** cannot be combined with **Delete originals after success**. It also cannot be combined with Recursive and a key file. The job fails with an error.
+
+### PS3 folders and ZAR in the app
+
+**PlayStation 3** under Compress takes PS3 game folders. **PlayStation 3** under Extract and Verify takes the `.zar` files.
+
+- Drop the game folder itself, the one that holds `PS3_DISC.SFB`, and it is one job.
+- With **Recursive** on, any other folder is searched, and each game folder in it becomes its own job.
 
 ### PS4 packages and folders in the app
 
@@ -276,6 +306,16 @@ These rules apply when `chd compress` (or the app's Compress to CHD page) reads 
 - The CHD map for a 50 GB disc takes about 400 MB of memory while compressing (twice that at `--hunk-size 2048`).
 - `info` on a PS3 CHD shows the same disc fields and root file list as on the ISO. It probes the encryption state the same way, with the disc key found the same way: `--key`, a `.dkey` or `.key` beside the CHD (or beside the archive it was read from), `ps3_disc.keys`, or the embedded database. Without a key the state stays open, since other tools write an encrypted ISO to CHD as it is. A PS3 CSO shows no encryption state.
 
+### PS3 game folder to ZAR rules
+
+- A folder needs `PS3_DISC.SFB` and `PS3_GAME/PARAM.SFO` inside. A game installed from a PSN `.pkg` has no `PS3_DISC.SFB` and is refused.
+- RPCS3 opens a `.zar` only in builds with ZArchive support (RPCS3 PR 19437, not in a release yet).
+- The files must come from a decrypted disc. `ps3 compress` does not check that. For an ISO, use [`chd compress`](#compress-a-ps3-iso-to-chd).
+- Every file and folder is packed as it is, empty folders included. A folder that holds a symbolic link or a special file is refused, and so is an output path inside the folder.
+- `OUTPUT` defaults to the folder's whole name with `.zar` appended, so `Game v1.02` gives `Game v1.02.zar`.
+- A folder that holds several games is refused without `-R`. `-R` packs each game folder it finds. It does not look inside a game folder or follow links.
+- With `--delete-source`, the whole folder goes. A ZAR has no output check, so `--verify-after` keeps the folder.
+
 ### CSO and ZSO
 
 CSO is a CISO v1 container. ZSO uses LZ4 blocks. Both are block-compressed ISO storage. Pick one with `cso compress --format cso` or `--format zso`. Check the target software's documentation for the formats it supports.
@@ -325,19 +365,25 @@ rom-converto ps3 <SUBCOMMAND> <INPUT> [OUTPUT]
 | Subcommand | Description |
 |---|---|
 | `decrypt <INPUT> [OUTPUT]` | Decrypt an encrypted PS3 ISO into a plain ISO. |
-| `info <INPUT>` | Inspect PS3 disc metadata. See [info](../library-tools.md#info-command). |
+| `compress <INPUT> [OUTPUT]` | Pack a PS3 game folder into a `.zar`. |
+| `extract <INPUT> [OUTPUT_DIR]` | Extract a `.zar` back into a game folder. |
+| `verify <INPUT>` | Check a `.zar` against its stored SHA-256 and decode every block. |
+| `info <INPUT>` | Inspect the metadata of a PS3 disc, game folder or `.zar`. See [info](../library-tools.md#info-command). |
 
 | Flag | Applies to | Description |
 |---|---|---|
 | `--key <FILE>` | `decrypt` | Disc key file (`.dkey`, `.key`) or disc key list. Optional, see [Key resolution](#key-resolution). Works with `--recursive`. |
 | `--skip-probe` | `decrypt` | Skip the encryption and key verification probe (use if a correct key is rejected). See [Notes on `ps3`](#notes-on-ps3). |
-| `--output-dir <DIR>` | `decrypt` | Write outputs under this directory instead of beside each input. See [Common output and batch flags](../cli.md#common-output-and-batch-flags). |
-| `--output-template <TEMPLATE>` | `decrypt` | Output path template applied per file. See [Output path templates](../cli.md#output-path-templates). |
-| `-R, --recursive` | `decrypt` | Decrypt every `.iso` found in `INPUT` and its subdirectories. See [Batch conversion](../batch-conversion.md). |
-| `--max-depth <N>` | `decrypt` | Maximum directory depth under `--recursive`. 1 = top level only. See [Common output and batch flags](../cli.md#common-output-and-batch-flags). |
-| `--report <FILE>` | `decrypt` | Write a run report. See [Run reports](../cli.md#run-reports). |
-| `--delete-source` | `decrypt` | Delete the input after its output was written. See [Delete sources after conversion](../batch-conversion.md#delete-sources-after-conversion). |
-| `--verify-after` | `decrypt` | Delete a source only after its output passed its check. Needs `--delete-source`. See [Delete sources after conversion](../batch-conversion.md#delete-sources-after-conversion). |
+| `--output-dir <DIR>` | `decrypt`, `compress` | Write outputs under this directory instead of beside each input. See [Common output and batch flags](../cli.md#common-output-and-batch-flags). |
+| `--output-template <TEMPLATE>` | `decrypt`, `compress` | Output path template applied per file. See [Output path templates](../cli.md#output-path-templates). |
+| `--output-dir <DIR>` | `extract` | Folder the template result goes in. Requires `--output-template`. Conflicts with the positional `OUTPUT_DIR`. Defaults to the current directory. |
+| `--output-template <TEMPLATE>` | `extract` | Name the output folder from metadata tokens, with an empty `{ext}`. `OUTPUT_DIR` is not needed. See [Output path templates](../cli.md#output-path-templates) and [Template conflict rules](../cli.md#template-conflict-rules). |
+| `-R, --recursive` | `decrypt`, `compress` | Decrypt every `.iso`, or pack every game folder, found in `INPUT` and its subdirectories. See [Batch conversion](../batch-conversion.md). |
+| `--max-depth <N>` | `decrypt`, `compress` | Maximum directory depth under `--recursive`. 1 = top level only. See [Common output and batch flags](../cli.md#common-output-and-batch-flags). |
+| `--on-conflict`, `-f` | `decrypt`, `compress` | See [Conflict policy](../cli.md#conflict-policy). |
+| `--report <FILE>` | `decrypt`, `compress` | Write a run report. See [Run reports](../cli.md#run-reports). |
+| `--delete-source` | `decrypt`, `compress` | Delete the input after its output was written. See [Delete sources after conversion](../batch-conversion.md#delete-sources-after-conversion). |
+| `--verify-after` | `decrypt`, `compress` | Delete a source only after its output passed its check. Needs `--delete-source`. See [Delete sources after conversion](../batch-conversion.md#delete-sources-after-conversion). |
 
 #### Notes on `ps3`
 
@@ -346,6 +392,7 @@ rom-converto ps3 <SUBCOMMAND> <INPUT> [OUTPUT]
 - `--skip-probe` is not allowed with `--delete-source`, or with `--recursive` and `--key`. With a `--key` file, the one unlabeled key in it is used for the disc.
 - `--delete-source` removes the `<name>.dkey` or `<name>.key` only when the disc's key came from that file and it holds one key. See [What counts as the source](../technical.md#what-counts-as-the-source).
 - `info --save-icon <DIR>` writes the `ICON0.PNG` icon as `<title_id>.png`. No key is needed to read it.
+- `info` also reads a game folder or a `.zar` of one. The JSON field `source` is `disc`, `folder` or `zar`. A folder and a `.zar` have no region table, so the text leaves its rows out. In JSON they are 0, and `size_bytes` is the size on disk.
 - The generic `info` command and `ps3 info --json` also return `PS3_GAME/PIC1.PNG` as the background. The `ps3 info` text output leaves it out. See [JSON output](../library-tools.md#json-output).
 
 #### Key resolution

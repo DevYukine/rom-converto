@@ -100,6 +100,7 @@ function summarize(data: Record<string, any>, console: string): { ok: boolean; d
 			const detail = ok ? "structure ok" : `structure mismatch${mismatches}`;
 			return { ok, detail, lines: [detail] };
 		}
+		case "ps3":
 		case "ps4":
 		case "xenon": {
 			const ok = data.hash_ok !== false;

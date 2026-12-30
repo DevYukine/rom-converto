@@ -8,19 +8,37 @@ use serde::{Deserialize, Serialize};
 
 use crate::info::{ContentKind, Image};
 use crate::sony::ps3::error::{Ps3Error, Ps3Result};
-use crate::sony::ps3::fs::read_plain_files;
+use crate::sony::ps3::fs::{PlainFiles, read_plain_files};
 use crate::sony::ps3::key::{Ps3Key, Ps3KeySource, info_key};
 use crate::sony::ps3::region::{Region, SECTOR_SIZE, parse_region_table};
 use crate::sony::ps3::sfb::Sfb;
 use crate::util::iso9660::SectorSource;
 use crate::util::sfo::Sfo;
 
+/// What a [`Ps3Info`] was read from.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-export", ts(export_to = "info.ts"))]
+pub enum Ps3Source {
+    /// A disc image, or the disc inside a CHD.
+    #[default]
+    Disc,
+    /// A disc folder.
+    Folder,
+    /// A ZArchive of a disc folder.
+    Zar,
+}
+
 /// Summary of a PS3 disc's region table and plaintext `PARAM.SFO`/
-/// `PS3_DISC.SFB` metadata.
+/// `PS3_DISC.SFB` metadata. A disc folder and a `.zar` of one have no
+/// region table, so those fields are 0.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts-export", ts(export_to = "info.ts"))]
 pub struct Ps3Info {
+    #[serde(default)]
+    pub source: Ps3Source,
     pub title: Option<String>,
     pub title_id: Option<String>,
     pub region: Option<String>,
@@ -52,12 +70,12 @@ pub struct Ps3Info {
     /// `PS3_GAME/PIC1.PNG` when present.
     #[serde(default)]
     pub background: Option<Image>,
-    /// ISO9660 root directory listing, dot entries excluded.
+    /// Root directory listing, dot entries excluded.
     #[serde(default)]
     pub root_files: Vec<Ps3RootEntry>,
 }
 
-/// One entry from a PS3 disc's ISO9660 root directory listing.
+/// One entry from a PS3 disc's root directory listing.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts-export", ts(export_to = "info.ts"))]
@@ -124,46 +142,50 @@ pub(crate) fn read_ps3_info_from<S: SectorSource>(
     };
 
     if let Ok(files) = read_plain_files(src) {
-        if let Some(sfo) = files.param_sfo.as_deref().and_then(|b| Sfo::parse(b).ok()) {
-            info.title = sfo.get_str("TITLE").map(str::to_string);
-            info.title_id = sfo.get_str("TITLE_ID").map(str::to_string);
-            info.version = sfo.get_str("VERSION").map(str::to_string);
-            info.app_ver = sfo.get_str("APP_VER").map(str::to_string);
-            info.firmware = sfo.get_str("PS3_SYSTEM_VER").map(str::to_string);
-            info.parental_level = sfo.get_u32("PARENTAL_LEVEL");
-            info.resolution = sfo.get_u32("RESOLUTION").and_then(decode_resolution);
-            info.sound_format = sfo.get_u32("SOUND_FORMAT").and_then(decode_sound_format);
-            info.category = sfo.get_str("CATEGORY").map(str::to_string);
-            info.content_kind = info
-                .category
-                .as_deref()
-                .and_then(content_kind_from_category);
-        }
-        if let Some(sfb) = files.disc_sfb.as_deref().and_then(|b| Sfb::parse(b).ok()) {
-            // The SFB carries the authoritative physical-disc VERSION.
-            if let Some(v) = sfb.get("VERSION") {
-                info.version = Some(v.to_string());
-            }
-            if info.title_id.is_none() {
-                info.title_id = sfb.get("TITLE_ID").map(str::to_string);
-            }
-        }
-        info.icon = files.icon0.and_then(Image::from_png);
-        info.background = files.pic1.and_then(Image::from_png);
-        info.root_files = files
-            .root_entries
-            .into_iter()
-            .map(|(name, size, is_dir)| Ps3RootEntry { name, size, is_dir })
-            .collect();
+        fill_metadata(&mut info, files);
     }
 
+    Ok((info, regions))
+}
+
+/// Fills `info` from the metadata files and root listing in `files`.
+pub(super) fn fill_metadata(info: &mut Ps3Info, files: PlainFiles) {
+    if let Some(sfo) = files.param_sfo.as_deref().and_then(|b| Sfo::parse(b).ok()) {
+        info.title = sfo.get_str("TITLE").map(str::to_string);
+        info.title_id = sfo.get_str("TITLE_ID").map(str::to_string);
+        info.version = sfo.get_str("VERSION").map(str::to_string);
+        info.app_ver = sfo.get_str("APP_VER").map(str::to_string);
+        info.firmware = sfo.get_str("PS3_SYSTEM_VER").map(str::to_string);
+        info.parental_level = sfo.get_u32("PARENTAL_LEVEL");
+        info.resolution = sfo.get_u32("RESOLUTION").and_then(decode_resolution);
+        info.sound_format = sfo.get_u32("SOUND_FORMAT").and_then(decode_sound_format);
+        info.category = sfo.get_str("CATEGORY").map(str::to_string);
+        info.content_kind = info
+            .category
+            .as_deref()
+            .and_then(content_kind_from_category);
+    }
+    if let Some(sfb) = files.disc_sfb.as_deref().and_then(|b| Sfb::parse(b).ok()) {
+        // The SFB carries the authoritative physical-disc VERSION.
+        if let Some(v) = sfb.get("VERSION") {
+            info.version = Some(v.to_string());
+        }
+        if info.title_id.is_none() {
+            info.title_id = sfb.get("TITLE_ID").map(str::to_string);
+        }
+    }
+    info.icon = files.icon0.and_then(Image::from_png);
+    info.background = files.pic1.and_then(Image::from_png);
+    info.root_files = files
+        .root_entries
+        .into_iter()
+        .map(|(name, size, is_dir)| Ps3RootEntry { name, size, is_dir })
+        .collect();
     info.region = info
         .title_id
         .as_deref()
         .and_then(region_from_title_id)
         .map(str::to_string);
-
-    Ok((info, regions))
 }
 
 /// Whether the encrypted regions still hold ciphertext, as far as the

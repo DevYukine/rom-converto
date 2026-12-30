@@ -157,10 +157,12 @@ export function ps3Rom(info: Ps3Info): InspectField[] {
 	add(rom, "Sound format", info.sound_format);
 	add(rom, "Firmware", info.firmware);
 	add(rom, "Parental level", info.parental_level);
-	add(rom, "Regions", info.region_count);
-	add(rom, "Total sectors", info.total_sectors);
+	// A disc folder and a .zar of one have no sectors.
+	const isDisc = info.source === "disc";
+	if (isDisc) add(rom, "Regions", info.region_count);
+	if (isDisc) add(rom, "Total sectors", info.total_sectors);
 	if (info.encrypted !== null) add(rom, "Encryption", info.encrypted ? "encrypted" : "decrypted");
-	add(rom, "Encrypted sectors", info.encrypted_sectors);
+	if (isDisc) add(rom, "Encrypted sectors", info.encrypted_sectors);
 	return rom;
 }
 

@@ -29,6 +29,7 @@ import { useCsoDecompressStore } from "~/stores/cso-decompress";
 import { useXboxExtractStore } from "~/stores/xbox-extract";
 import { useXenonExtractStore } from "~/stores/xenon-extract";
 import { useX1zExtractStore } from "~/stores/x1z-extract";
+import { usePs3ExtractStore } from "~/stores/ps3-extract";
 import { usePs4ExtractStore } from "~/stores/ps4-extract";
 import { usePspExtractStore } from "~/stores/psp-extract";
 import { useVitaExtractStore } from "~/stores/vita-extract";
@@ -554,6 +555,36 @@ const x1z: OpDef = {
 	chips: () => "",
 };
 
+const ps3: OpDef = {
+	op: "extract",
+	console: "ps3",
+	opLabel: "Extract",
+	storeId: "ps3-extract",
+	useStore: usePs3ExtractStore,
+	command: "cmd_run",
+	resultKind: "convert",
+	title: "Extract ZArchive",
+	subtitle: "Writes every file and folder in a PS3 archive to a game folder.",
+	dropText: "Drop .zar files or folders",
+	acceptedExts: ["zar", ...ARCHIVE_EXTS],
+	browseFilters: [{ name: "ZArchive", extensions: ["zar"] }],
+	fields: recursiveFields(),
+	outputRows: directoryOutputRows(EXTRACT_DIR_TOOLTIP),
+	renameDisabled: true,
+	actionNote: "Extraction never overwrites the source archive.",
+	deriveOutput: deriveExtractDir,
+	buildArgs: (store, item, taskId) =>
+		withTemplate(store, runArgs(
+			"ps3.extract",
+			item.path,
+			withOutputDir(deriveExtractDir(item.path), store.outputDir || ""),
+			{ on_conflict: directoryConflict(store.onConflict), skip_space_check: store.skipSpaceCheck },
+			false,
+			taskId,
+		)),
+	chips: () => "",
+};
+
 const ps4: OpDef = {
 	op: "extract",
 	console: "ps4",
@@ -645,4 +676,4 @@ const vita: OpDef = {
 	chips: () => "",
 };
 
-export const extractOps: OpDef[] = [ctr, dol, rvl, nx, nxExtract, nxUnpackDef("nx"), nxUnpackDef("nx2"), chd, cso, xbox, xenon, x1z, ps4, psp, vita];
+export const extractOps: OpDef[] = [ctr, dol, rvl, nx, nxExtract, nxUnpackDef("nx"), nxUnpackDef("nx2"), chd, cso, xbox, xenon, x1z, ps3, ps4, psp, vita];

@@ -398,6 +398,7 @@ mod tests {
         ("xbox extract", &[&["out"], &[]]),
         ("xenon extract", &[&["out"], &[]]),
         ("x1z extract", &[&["out"], &[]]),
+        ("ps3 extract", &[&["out"], &[]]),
         ("ps4 extract", &[&["out"], &[]]),
         ("nx pack", &[&["--format", "nup"]]),
         ("nx2 pack", &[&["--format", "nup"]]),

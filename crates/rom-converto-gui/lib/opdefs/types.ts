@@ -160,7 +160,8 @@ export interface OpDef {
 	// Input can be a file or a directory; DropZone offers both pickers.
 	browseAlsoDirectory?: boolean;
 	// A file that makes a dropped folder one input, even when the folder also
-	// holds files the scan would pick up.
+	// holds files the scan would pick up. An op that takes folders only also
+	// looks for it below a dropped folder, and stages each folder that holds it.
 	folderMarker?: string;
 	// false: a dropped folder is ignored instead of scanned for inputs.
 	scanFolders?: boolean;
@@ -411,15 +412,15 @@ export const NX_KEYS_AUTO = "Automatic (~/.switch/prod.keys)";
 export const NX_KEYS_TOOLTIP =
 	"Path to prod.keys, used to decrypt Switch content. When unset, the app looks in ~/.switch (the same location nsz uses), then next to the rom-converto executable.";
 
-export function recursiveFields(): FieldDef[] {
+export function recursiveFields(input = "file"): FieldDef[] {
 	return [
 		{
 			kind: "toggle",
 			key: "recursive",
 			label: "Recursive",
-			description: "Scan the dropped folder and process every file inside it",
+			description: `Scan the dropped folder and process every ${input} inside it`,
 			tooltip:
-				"Processes every matching file inside a dropped folder, skipping junk files, instead of only the folder itself.",
+				`Processes every matching ${input} inside a dropped folder, skipping junk files, instead of only the folder itself.`,
 		},
 		{
 			kind: "number",

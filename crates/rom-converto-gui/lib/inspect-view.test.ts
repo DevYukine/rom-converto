@@ -579,6 +579,7 @@ describe("buildInspectView ps3", () => {
 	it("shows the Encryption row reflecting the probe verdict", () => {
 		const v = view({
 			kind: "ps3",
+			source: "disc",
 			title_id: "BLES00000",
 			encrypted: true,
 			encrypted_sectors: 10,
@@ -592,6 +593,7 @@ describe("buildInspectView ps3", () => {
 	it("omits the Encryption row when the probe couldn't decide", () => {
 		const v = view({
 			kind: "ps3",
+			source: "disc",
 			title_id: "BLES00000",
 			encrypted: null,
 			encrypted_sectors: 10,
@@ -600,6 +602,18 @@ describe("buildInspectView ps3", () => {
 			root_files: [],
 		});
 		expect(row(v.rom, "Encryption")).toBeUndefined();
+	});
+});
+
+describe("buildInspectView ps3 folder", () => {
+	it("leaves the sector rows out for a disc folder or a .zar of one", () => {
+		for (const source of ["disc", "folder", "zar"] as const) {
+			const v = view({ kind: "ps3", source, title_id: "BLES00000", encrypted: null, region_count: 0, total_sectors: 0, encrypted_sectors: 0, root_files: [] });
+			for (const label of ["Regions", "Total sectors", "Encrypted sectors"]) {
+				expect(row(v.rom, label) === undefined, `${source} ${label}`).toBe(source !== "disc");
+			}
+			expect(row(v.rom, "Title ID")).toBe("BLES00000");
+		}
 	});
 });
 
@@ -718,6 +732,12 @@ describe("quickActionDef", () => {
 		expect(quickActions({ kind: "ps4_pkg" }, "/roms/Game.zar")).toEqual(["verify"]);
 		expect(quickActions({ kind: "ps4_pkg" }, "/roms/Game.pkg")).toEqual([]);
 		expect(quickActions({ kind: "ps4_pkg" }, "/roms/Game", true)).toEqual([]);
+	});
+
+	it("offers compress for a PS3 disc folder and verify for its .zar", () => {
+		expect(quickActions({ kind: "ps3" }, "/roms/Game", true)).toEqual(["compress"]);
+		expect(quickActions({ kind: "ps3" }, "/roms/Game.zar")).toEqual(["verify"]);
+		expect(quickActions({ kind: "ps3" }, "/roms/Game.iso")).toEqual([]);
 	});
 
 	it("offers nothing for a .wbf1 part", () => {

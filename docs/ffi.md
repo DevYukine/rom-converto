@@ -118,7 +118,7 @@ Operations added since the first ABI v1 release:
 - `ctr.bundle`, `ctr.unbundle`
 - `patch.apply`
 - `trim`, `untrim`
-- `ps3.decrypt`
+- `ps3.decrypt`, `ps3.compress`, `ps3.extract`, `ps3.verify`
 - `psp.to_iso`, `psp.extract`
 - `psx.to_pbp`
 - `vita.extract`
@@ -195,7 +195,7 @@ Operations added since the first ABI v1 release:
 
 #### Directory-output operations
 
-- Covers `nx.split`, `nx.extract`, `nx.unpack`, `nx2.unpack`, `nx.rebuild`, `ctr.unbundle`, `psp.extract`, `vita.extract`, `xbox.extract`, `xenon.extract`, `x1z.extract`, `xenon.convert`, `ps4.extract`, and `wup.decrypt`.
+- Covers `nx.split`, `nx.extract`, `nx.unpack`, `nx2.unpack`, `nx.rebuild`, `ctr.unbundle`, `psp.extract`, `vita.extract`, `xbox.extract`, `xenon.extract`, `x1z.extract`, `xenon.convert`, `ps3.extract`, `ps4.extract`, and `wup.decrypt`.
 - They accept `on_conflict` `error`, `overwrite`, and `skip`. `rename` is refused when the output directory already holds files.
 - `overwrite` replaces an existing file at the path and writes into a non-empty directory as it is. It refuses an output path that is the input itself, or an existing file inside a directory input, with `invalid_argument`.
 - `overwrite_invalid` acts as `skip`.
@@ -237,7 +237,7 @@ Operations added since the first ABI v1 release:
 
 ### Recursive runs
 
-`options.recursive: true` walks `input` for the extensions the operation handles. It processes each file as its own child request. `ctr.cdn_to_cia`, `wup.cdn_to_wua`, and `rvl.cdn_to_wad` enumerate title directories instead.
+`options.recursive: true` walks `input` for the extensions the operation handles. It processes each file as its own child request. `ctr.cdn_to_cia`, `wup.cdn_to_wua`, and `rvl.cdn_to_wad` enumerate title directories instead, and `ps3.compress` finds the PS3 game folders at any depth.
 
 Input rules:
 

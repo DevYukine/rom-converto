@@ -29,7 +29,7 @@ use std::sync::atomic::AtomicU64;
 use tokio::task;
 
 use crate::util::{CancelToken, ProgressReporter, run_scratch_write};
-use crate::zar::ZarVerifyResult;
+use crate::zar::{ZarVerifyResult, folder_zar_path};
 
 /// What [`to_zar`] reads a title from.
 enum Title {
@@ -68,14 +68,7 @@ pub fn derive_zar_path(input: &Path) -> PathBuf {
     if !input.is_dir() {
         return input.with_extension("zar");
     }
-    // `.` and `..` name no folder until they are resolved.
-    let folder = match input.file_name() {
-        Some(_) => input.to_path_buf(),
-        None => input.canonicalize().unwrap_or_else(|_| input.to_path_buf()),
-    };
-    let mut name = folder.file_name().unwrap_or_default().to_os_string();
-    name.push(".zar");
-    folder.with_file_name(name)
+    folder_zar_path(input)
 }
 
 /// Packs the PS4 package or title folder at `input` into a ZArchive at

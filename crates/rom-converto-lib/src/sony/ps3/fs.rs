@@ -9,14 +9,14 @@ use crate::util::iso9660::{self, SectorSource};
 
 const PVD_SECTOR: u32 = 16;
 const MAX_DIR_BYTES: u32 = 1 << 20;
-const MAX_FILE_BYTES: u32 = 4 << 20;
+pub(super) const MAX_FILE_BYTES: u32 = 4 << 20;
 
-const DISC_SFB: &str = "PS3_DISC.SFB";
-const PS3_GAME: &str = "PS3_GAME";
-const PARAM_SFO: &str = "PARAM.SFO";
-const ICON0_PNG: &str = "ICON0.PNG";
-const PIC1_PNG: &str = "PIC1.PNG";
-const MAX_ROOT_ENTRIES: usize = 64;
+pub(super) const DISC_SFB: &str = "PS3_DISC.SFB";
+pub(super) const PS3_GAME: &str = "PS3_GAME";
+pub(super) const PARAM_SFO: &str = "PARAM.SFO";
+pub(super) const ICON0_PNG: &str = "ICON0.PNG";
+pub(super) const PIC1_PNG: &str = "PIC1.PNG";
+pub(super) const MAX_ROOT_ENTRIES: usize = 64;
 
 pub struct PlainFiles {
     pub disc_sfb: Option<Vec<u8>>,

@@ -3,6 +3,7 @@ import {
 	deriveChdPath,
 	deriveCompressedPath,
 	deriveCsoPath,
+	deriveFolderZarPath,
 	deriveNszPath,
 	deriveRvzPath,
 	deriveWuaPath,
@@ -16,6 +17,7 @@ import { useCsoCompressStore } from "~/stores/cso-compress";
 import { useCtrCompressStore } from "~/stores/ctr-compress";
 import { useDolCompressStore } from "~/stores/dol-compress";
 import { isXciInput, useNxCompressStore } from "~/stores/nx-compress";
+import { usePs3CompressStore } from "~/stores/ps3-compress";
 import { useRvlCompressStore } from "~/stores/rvl-compress";
 import { useWupCompressStore } from "~/stores/wup-compress";
 import { useXenonCompressStore } from "~/stores/xenon-compress";
@@ -631,6 +633,41 @@ export const compressOps: OpDef[] = [
 				taskId,
 			),
 		chips: (s) => `level ${s.level}`,
+	},
+
+	{
+		op: "compress",
+		console: "ps3",
+		opLabel: "ps3 compress",
+		storeId: "ps3-compress",
+		useStore: usePs3CompressStore,
+		command: "cmd_run",
+		resultKind: "convert",
+		title: "Compress to ZAR",
+		subtitle: "Packs the folder of an unpacked PS3 disc into one .zar, which an emulator mounts without unpacking.",
+		dropText: "Drop PS3 game folders, or a folder of them",
+		acceptedExts: [],
+		browseDirectory: true,
+		folderMarker: "PS3_DISC.SFB",
+		fields: [...recursiveFields("game folder"), deleteSourceField(true)],
+		note: "A game folder is the one that holds PS3_DISC.SFB and PS3_GAME, from a decrypted disc. For an ISO, use the CD / DVD page.",
+		outputRows: outputRows({ template: true, report: "field" }),
+		showVerify: true,
+		verifyLabel: "Compute output hash",
+		actionNote:
+			"Jobs start automatically. Parameters can't be changed after queuing. Remove it and add it again.",
+		deriveOutput: (input) => deriveFolderZarPath(input),
+		buildArgs: (store, item, taskId) =>
+			runArgs(
+				"ps3.compress",
+				item.path,
+				outPath(store, deriveFolderZarPath(item.path)),
+				commonOptions(store, true),
+				false,
+				taskId,
+				store.reportFile || null,
+			),
+		chips: () => "",
 	},
 
 	// Rendered by BundleView (see pages/[op]/[console].vue), not OpPage: Wii U

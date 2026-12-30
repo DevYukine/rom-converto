@@ -416,7 +416,7 @@ Text output uses `Container`, `ROM`, and `Inner files` sections when relevant. `
 
 **Notes**
 
-- `--save-icon` is supported for `ctr`, `dol`, `rvl`, `nx`, `wup`, `xbox`, `xenon`, `x1z`, `ps3`, PSP images, VPK, PKG files (PSP, PS3, Vita, PS4, PS5), and a PS4 title folder or `.zar`. The generic `info` also supports it for CHD and CSO files that hold a PSP or PS3 disc with an icon. It writes the `display.icon` PNG, named after the title id.
+- `--save-icon` is supported for `ctr`, `dol`, `rvl`, `nx`, `wup`, `xbox`, `xenon`, `x1z`, `ps3` (a disc image, a game folder or its `.zar`), PSP images, VPK, PKG files (PSP, PS3, Vita, PS4, PS5), and a PS4 title folder or `.zar`. The generic `info` also supports it for CHD and CSO files that hold a PSP or PS3 disc with an icon. It writes the `display.icon` PNG, named after the title id.
 - `chd info` and `cso info` reject `--save-icon`. Use the generic `info` for those files.
 - `--save-icon` is unavailable for PS1, PS2, retro cartridge, and LaserDisc inputs, including a PS1 or PS2 disc inside a CHD or CSO. A supported file that carries no icon prints a warning and writes nothing.
 - `--keys`: a disc key here still works on `info`, `ps3 info`, and `wup info`, but is deprecated. Use `--key`.
@@ -452,7 +452,7 @@ The same object appears in:
 - the `data` of the [runner and C API](ffi.md) `info` operation
 - the desktop app
 
-`ps3 info --json` adds one field, `data_key`. It is `{"resolved": true, "error": null}` when the disc key was found. Otherwise `resolved` is `false` and `error` says why. A disc whose region table cannot be read prints no JSON and exits with the error, as `info --json` does.
+`ps3 info --json` adds one field for a disc image, `data_key`. It is `{"resolved": true, "error": null}` when the disc key was found. Otherwise `resolved` is `false` and `error` says why. A disc whose region table cannot be read prints no JSON and exits with the error, as `info --json` does.
 
 **Images.** Every image in info JSON, inside `display` and in the fields of the format, is an object. It replaces the former `png_bytes` number array.
 
@@ -487,7 +487,7 @@ Cartridge and disc header names fill `title` when nothing better exists. These c
 |---|---|
 | PSP disc image | `PSP_GAME/PIC1.PNG` |
 | EBOOT.PBP | `PIC1.PNG` |
-| PS3 disc | `PS3_GAME/PIC1.PNG` |
+| PS3 disc, game folder and `.zar` | `PS3_GAME/PIC1.PNG` |
 | Vita VPK and Vita PKG | `sce_sys/pic0.png` |
 | PSP, PS3, and PS4 PKG | `pic1.png`, else `pic0.png` |
 | PS4 title folder and `.zar` | `sce_sys/pic1.png`, else `sce_sys/pic0.png` |
