@@ -1256,7 +1256,7 @@ pub(crate) fn console_of(operation: &str) -> Option<crate::keys::console::Consol
 }
 
 /// Loads the console keys `op` uses from `options.keys` or a search beside
-/// the input. The note about a file it skipped is shown once per run.
+/// the input. Each note about a file it skipped is shown once per run.
 async fn prepare_console_keys(
     req: &RunRequest,
     op: &'static OpSpec,
@@ -1281,7 +1281,7 @@ async fn prepare_console_keys(
             .map_or(op.name, |(family, _)| family),
         "organize" | "info" | "dat"
     );
-    let note = tokio::task::spawn_blocking(move || {
+    let notes = tokio::task::spawn_blocking(move || {
         use crate::keys::console::{prepare_any_noted, prepare_noted};
         if takes_prod_keys {
             prepare_any_noted(keys.as_deref(), basis.as_deref())
@@ -1290,15 +1290,16 @@ async fn prepare_console_keys(
         }
     })
     .await??;
-    if let Some(note) = note
-        && req
+    for note in notes {
+        let first = req
             .ctx
             .key_notes
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(note.clone())
-    {
-        progress.warn(&note);
+            .insert(note.clone());
+        if first {
+            progress.warn(&note);
+        }
     }
     Ok(())
 }
@@ -1375,9 +1376,7 @@ pub(crate) async fn run_batch_request(
     }
     // Each file searches only its own folder, so a key file at the root of
     // the scan is loaded here.
-    if req.options.keys.is_none() {
-        prepare_console_keys(&req, op, progress).await?;
-    }
+    prepare_console_keys(&req, op, progress).await?;
     // A CDN dump is a tree of title directories, not of files, so its batch
     // form enumerates the subdirectories instead of scanning for extensions,
     // plus the archives beside them that each hold a title.

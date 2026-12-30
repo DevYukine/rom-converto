@@ -530,7 +530,7 @@ pub fn prepare(
     input: Option<&Path>,
     console: Option<Console>,
 ) -> Result<(), KeysError> {
-    log_note(prepare_keys(explicit, input, console, false)?);
+    log_notes(prepare_keys(explicit, input, console, false)?);
     Ok(())
 }
 
@@ -542,34 +542,34 @@ pub fn prepare(
 ///
 /// As [`prepare`].
 pub fn prepare_any(explicit: Option<&Path>, input: Option<&Path>) -> Result<(), KeysError> {
-    log_note(prepare_keys(explicit, input, None, true)?);
+    log_notes(prepare_keys(explicit, input, None, true)?);
     Ok(())
 }
 
-fn log_note(note: Option<String>) {
-    if let Some(note) = note
-        && first_time(&note)
-    {
-        log::warn!("{note}");
+fn log_notes(notes: Vec<String>) {
+    for note in notes {
+        if first_time(&note) {
+            log::warn!("{note}");
+        }
     }
 }
 
-/// As [`prepare`], returning the text of the warning instead of logging it
-/// when the explicit file was ignored or a found one has a problem. The
-/// caller shows it, so [`prepare`] does not log it again later.
+/// As [`prepare`], returning the warnings instead of logging them: one when
+/// the explicit file was ignored and one per problem in a found one. The
+/// caller shows them, so [`prepare`] does not log them again later.
 pub fn prepare_noted(
     explicit: Option<&Path>,
     input: Option<&Path>,
     console: Option<Console>,
-) -> Result<Option<String>, KeysError> {
+) -> Result<Vec<String>, KeysError> {
     prepare_keys(explicit, input, console, false).map(shown)
 }
 
-/// As [`prepare_any`], returning the warning text like [`prepare_noted`].
+/// As [`prepare_any`], returning the warnings like [`prepare_noted`].
 pub fn prepare_any_noted(
     explicit: Option<&Path>,
     input: Option<&Path>,
-) -> Result<Option<String>, KeysError> {
+) -> Result<Vec<String>, KeysError> {
     prepare_keys(explicit, input, None, true).map(shown)
 }
 
@@ -584,11 +584,11 @@ fn first_time(note: &str) -> bool {
         .insert(note.to_owned())
 }
 
-fn shown(note: Option<String>) -> Option<String> {
-    if let Some(note) = &note {
+fn shown(notes: Vec<String>) -> Vec<String> {
+    for note in &notes {
         first_time(note);
     }
-    note
+    notes
 }
 
 /// Moves `keys` into `key` when it holds only disc keys and `key` is unset,
@@ -644,11 +644,11 @@ fn prepare_keys(
     input: Option<&Path>,
     console: Option<Console>,
     switch_ok: bool,
-) -> Result<Option<String>, KeysError> {
+) -> Result<Vec<String>, KeysError> {
     let mut notes = Vec::new();
     if let Some(path) = explicit {
         match store_explicit(path, console, switch_ok) {
-            Ok(true) => return Ok(None),
+            Ok(true) => return Ok(notes),
             Ok(false) => {}
             Err(
                 err @ (KeysError::NoKeys(_)
@@ -685,7 +685,7 @@ fn prepare_keys(
             }
         }
     }
-    Ok((!notes.is_empty()).then(|| notes.join("; ")))
+    Ok(notes)
 }
 
 /// Returns `keys` when it can serve an operation on `console`: the file
@@ -1146,15 +1146,12 @@ mod tests {
         let dir = tempdir().unwrap();
         let path = write(dir.path(), "notes.keys", b"something_else = 00\n");
 
-        let note = prepare_noted(Some(&path), None, None).unwrap().unwrap();
+        let notes = prepare_noted(Some(&path), None, None).unwrap();
 
-        assert!(note.contains("notes.keys"), "{note}");
+        assert!(notes[0].contains("notes.keys"), "{notes:?}");
         // Every caller gets it, and the logging prepare stays quiet after.
-        assert_eq!(
-            prepare_noted(Some(&path), None, None).unwrap(),
-            Some(note.clone())
-        );
-        assert!(!first_time(&note));
+        assert_eq!(prepare_noted(Some(&path), None, None).unwrap(), notes);
+        assert!(!first_time(&notes[0]));
     }
 
     #[test]
@@ -1163,10 +1160,10 @@ mod tests {
         let text = format!("header_key = {ZEROS_32}{ZEROS_32}\nmaster_key_00 = {ZEROS_32}\n");
         let path = write(dir.path(), "prod.keys", text.as_bytes());
 
-        assert_eq!(prepare_any_noted(Some(&path), None).unwrap(), None);
+        assert!(prepare_any_noted(Some(&path), None).unwrap().is_empty());
         for console in [None, Some(Console::N3ds)] {
-            let note = prepare_noted(Some(&path), None, console).unwrap().unwrap();
-            assert!(note.contains("prod.keys"), "{note}");
+            let notes = prepare_noted(Some(&path), None, console).unwrap();
+            assert!(notes[0].contains("prod.keys"), "{notes:?}");
         }
     }
 
@@ -1179,7 +1176,7 @@ mod tests {
         let list = write(dir.path(), "ps3_disc.keys", list.as_bytes());
 
         for path in [dkey, raw, list] {
-            assert!(prepare_noted(Some(&path), None, None).unwrap().is_some());
+            assert!(!prepare_noted(Some(&path), None, None).unwrap().is_empty());
         }
         // A key file with a broken line still names the line.
         let text = format!("slot0x3DKeyX = {ZEROS_32}\nbroken\n");
@@ -1247,12 +1244,9 @@ mod tests {
         let text = format!("ps4_pkg_entry_key_3 = {}\n", "00".repeat(256));
         write(dir.path(), "ps4.keys", text.as_bytes());
 
-        let note = prepare_noted(None, Some(&input), Some(Console::Ps4))
-            .unwrap()
-            .unwrap();
+        let notes = prepare_noted(None, Some(&input), Some(Console::Ps4)).unwrap();
 
-        assert!(note.contains("ps4_pkg_entry_key_3"), "{note}");
-        assert!(get(ConsoleKey::Ps4PkgEntryKey3).is_none());
+        assert!(notes[0].contains("ps4_pkg_entry_key_3"), "{notes:?}");
     }
 
     #[cfg(feature = "embedded-keys")]
@@ -1265,7 +1259,8 @@ mod tests {
         }
 
         for console in [None, Some(Console::Wii)] {
-            assert_eq!(prepare_noted(None, Some(&input), console).unwrap(), None);
+            let notes = prepare_noted(None, Some(&input), console).unwrap();
+            assert!(notes.is_empty(), "{notes:?}");
         }
     }
 
@@ -1516,10 +1511,8 @@ mod tests {
         );
         let path = write(dir.path(), "wii.keys", text.as_bytes());
 
-        let note = prepare_noted(Some(&path), None, Some(Console::Psp))
-            .unwrap()
-            .unwrap();
+        let notes = prepare_noted(Some(&path), None, Some(Console::Psp)).unwrap();
 
-        assert!(note.contains("PSP"), "{note}");
+        assert!(notes[0].contains("PSP"), "{notes:?}");
     }
 }

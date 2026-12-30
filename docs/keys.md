@@ -48,7 +48,7 @@ A repeated folder is searched once. A file over 16 MiB is skipped with a warning
 What the search finds depends on the kind of key:
 
 - **`prod.keys`:** `nx` and `nx2` commands use only `prod.keys`, never the console key files.
-- **`ps4.keys`:** a `ps4` command without `--keys` searches the folders above in every build. With `-R`, it searches the scanned folder too.
+- **`ps4.keys`:** a `ps4` command without `--keys` searches the folders above in every build. With `-R`, it searches the scanned folder too. A `--keys` file that holds no PS4 key does not stop the search.
 - **Other console key files:** a normal build without `--keys` uses its embedded keys and does not search, since a key file must hold the same values anyway. A keyless build searches the folders above.
 - **Problems in a console key file:** the search skips, with a warning, a file it cannot read and any single key whose value is wrong. The file's other keys still load. An operation fails when no file holds a key it needs.
 - **Disc keys and seeds:** found files come first. The embedded database is the fallback (the CDN for seeds).
@@ -161,7 +161,7 @@ A 16-byte file is matched against every known 16-byte key, so a renamed file sti
 - A wrong value is an error that names the file and the key.
 - A key the file does not hold comes from the embedded keys in a normal build, except `ps4_pkg_entry_key_3`. A keyless build fails and says no key file supplied it.
 - A file counts as a Switch key file when it holds a Switch key name (`header_key`, `master_key_*`, `titlekek_*`, `key_area_key_*`).
-- Outside `nx` and `nx2`, a readable file that holds no keys for the command's console is ignored with a warning. The search goes on as if no file was given. A run warns once, however many files it reads.
+- Outside `nx` and `nx2`, a readable file that holds no keys for the command's console is ignored with a warning. The search goes on as if no file was given. A run shows each warning once, however many files it reads.
 - On `info`, `ps3 info`, and `wup info`, a disc key given with `--keys` still works but is deprecated. It prints `--keys with a disc key is deprecated; use --key`. Use `--key`.
 
 On `info`, `organize` and `dat`, `--keys` can be `prod.keys` or any key file:
@@ -325,7 +325,7 @@ With `wup compress --delete-source`, a `<name>.key` or `game.key` stays while it
 A keyless build has no embedded console keys, disc key databases or PS1 multi-disc table. It reads console keys, disc keys, `prod.keys` and `seeddb.bin` from the files described on this page.
 
 - A 3DS, DS, Wii, Wii U, PSP, Vita, PS4 or Xbox 360 operation works once its key file sits in the search path or is passed with `--keys`.
-- If no file has a console key, the operation fails and says "this build has no embedded console keys".
+- If no file has a console key, the operation fails and says "this build has no embedded console keys". Without `ps4_pkg_entry_key_3`, it names that key instead, as in a normal build.
 - A disc key comes from a file only. A missing PS3 disc key fails with "no PS3 disc key found...".
 - `rom-converto capabilities` reports `"embedded_keys": false` for such a build.
 

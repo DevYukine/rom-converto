@@ -524,26 +524,53 @@ mod tests {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, crate::sony::ps4::tests::plaintext_package()).unwrap();
         }
-        // A wrong value proves the file was read: it is named in a warning.
+        // Wrong values prove the files were read: warnings name them. The
+        // second file is found by one package only.
         let keys = format!("ps4_pkg_entry_key_3 = {}", "00".repeat(256));
-        std::fs::write(root.join("ps4.keys"), keys).unwrap();
-        let out = dir.path().join("out");
+        std::fs::write(root.join("ps4.keys"), &keys).unwrap();
+        std::fs::write(root.join("game/ps4.keys"), &keys).unwrap();
+        // A key file without a PS4 key does not stop the search.
+        let other = dir.path().join("notes.keys");
+        std::fs::write(&other, "something_else = 00").unwrap();
 
-        let req = json!({
-            "operation": "ps4.to_zar",
-            "input": root,
-            "options": { "recursive": true, "output_dir": out, "skip_space_check": true }
-        });
-        let res = run_json(&req.to_string(), CancelToken::new()).await;
+        for keys in [None, Some(&other)] {
+            let out = tempfile::tempdir().unwrap();
+            let req = json!({
+                "operation": "ps4.to_zar",
+                "input": root,
+                "options": {
+                    "recursive": true,
+                    "output_dir": out.path(),
+                    "keys": keys,
+                    "skip_space_check": true
+                }
+            });
+            let res = run_json(&req.to_string(), CancelToken::new()).await;
 
-        assert!(res.ok, "{res:?}");
-        assert_eq!(res.records.len(), 2);
-        assert!(out.join("game/game.zar").is_file());
-        assert!(out.join("game/dlc/add-on.zar").is_file());
-        let warned = res.events.iter().filter(|event| {
-            matches!(event, ProgressEvent::Warn { message } if message.contains("ps4_pkg_entry_key_3"))
-        });
-        assert_eq!(warned.count(), 1);
+            assert!(res.ok, "{res:?}");
+            assert_eq!(res.records.len(), 2);
+            assert!(out.path().join("game/game.zar").is_file());
+            assert!(out.path().join("game/dlc/add-on.zar").is_file());
+            let mut warned: Vec<_> = res
+                .events
+                .iter()
+                .filter_map(|event| match event {
+                    ProgressEvent::Warn { message } => Some(message),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                warned.len(),
+                if keys.is_some() { 3 } else { 2 },
+                "{warned:?}"
+            );
+            warned.dedup();
+            let read = |name: &str| {
+                let path = root.join(name).display().to_string();
+                warned.iter().filter(|line| line.contains(&path)).count()
+            };
+            assert_eq!((read("ps4.keys"), read("game/ps4.keys")), (1, 1));
+        }
     }
 
     #[tokio::test]
