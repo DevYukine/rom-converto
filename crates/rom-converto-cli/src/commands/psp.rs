@@ -214,7 +214,7 @@ mod tests {
     }
 
     #[test]
-    fn to_iso_leaves_on_conflict_to_the_config() {
+    fn to_iso_parses_without_a_conflict_policy() {
         let h = Harness::parse_from(["bin", "to-iso", "EBOOT.PBP"]);
         let PspCommands::ToIso(c) = h.cmd else {
             panic!("expected ToIso");
