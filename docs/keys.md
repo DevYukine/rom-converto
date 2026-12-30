@@ -2,7 +2,9 @@
 
 Some consoles encrypt their games. To convert, decrypt or inspect those games, rom-converto needs keys. This covers Switch, 3DS, DS, Wii, Wii U, PSP, PS1-on-PSP, Vita, PS3, PS4 and Xbox 360. 3DS decryption also needs seeds.
 
-Normal builds embed the console keys and the disc key databases, so most operations work without any file. Four things to know:
+In general, rom-converto embeds only the keys of end-of-life (EOL) consoles. You provide the keys of consoles that are still supported, such as Switch and PS4, yourself.
+
+Normal builds also embed the disc key databases, so most operations work without any file. Four things to know:
 
 - Switch `prod.keys` always comes from a file.
 - The PS4 key `ps4_pkg_entry_key_3` always comes from a file, usually `ps4.keys`. See [PS4 ps4.keys](#ps4-ps4keys).
@@ -13,7 +15,7 @@ Every operation that uses a key or seed takes a flag that names the file: `--key
 
 ## What you need
 
-Only `prod.keys` (Switch) and `ps4.keys` (PS4) must always come from a file, because no build ships the keys of a console its maker still supports. The other console keys are embedded in normal builds. Disc keys and 3DS seeds have fallbacks. A [keyless build](#builds-without-embedded-keys) needs every console key file and the disc key files.
+Only `prod.keys` (Switch) and `ps4.keys` (PS4) must always come from a file. The other console keys are embedded in normal builds. Disc keys and 3DS seeds have fallbacks. A [keyless build](#builds-without-embedded-keys) needs every console key file and the disc key files.
 
 To supply a file, put it next to the ROM, in the folder of the program, or in the config folder (see [Search order](#search-order)). You can also pass it with its flag. See [Files by console](#files-by-console) for names, formats and flags.
 

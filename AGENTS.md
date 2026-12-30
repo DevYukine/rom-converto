@@ -108,6 +108,7 @@ These apply to every language in the repository.
 - Performance is deliberate in hot paths (decoders, hashing, large copies). Choose data structures and streaming on purpose and measure before and after. Do not micro-optimise cold paths at the cost of readability.
 - Indentation: Rust is whatever `cargo fmt` produces. In the frontend, match the indentation of the file you edit. YAML uses two spaces. Line endings are LF everywhere (`.gitattributes`).
 - If a requirement is ambiguous, state your interpretation in the PR or ask. Do not pick silently.
+- Embed only the keys of end-of-life (EOL) consoles. Users provide the keys of consoles that are still supported, such as Switch (`prod.keys`) and PS4 (`ps4.keys`). Never commit such a key. Keys made by the homebrew scene, such as the PS4 fake-signing key, may be embedded.
 - Treat external services and other repositories as read-only. Do not change CI, release automation, or upstream projects as part of a feature; ask first.
 
 ### Rust
