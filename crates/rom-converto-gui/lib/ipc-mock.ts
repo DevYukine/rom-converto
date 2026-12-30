@@ -1325,7 +1325,11 @@ export const handlers: Record<string, Handler> = {
 	cmd_delete_preset: async () => null,
 	cmd_save_icon: async () => null,
 	cmd_write_report: async () => null,
-	cmd_file_size: async () => 12_400_000_000,
+	cmd_file_size: async (a) => {
+		// Only a PS4 title folder holds the file the PS4 page looks for.
+		const folder = String(a.path ?? "").split("/sce_sys/param.sfo");
+		return folder.length > 1 && !PS4_TITLE.test(baseName(folder[0]!)) ? 0 : 12_400_000_000;
+	},
 	cmd_scan_dir: async (a) => {
 		const dir = typeof a.dir === "string" ? a.dir : FAKE_DIR;
 		// A file, which the Tauri command rejects. A folder name may hold a dot ("Game v1.0").

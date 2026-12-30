@@ -71,6 +71,20 @@ describe("useStaging", () => {
 		expect(sizeCalls).toHaveLength(0);
 	});
 
+	it("stages a folder that holds the marker file as itself, with the packages inside it", async () => {
+		const titles = { ...def, folderMarker: "sce_sys/param.sfo" };
+		invoke.mockImplementation(async (cmd: string, args: { path?: string }) => {
+			if (cmd === "cmd_scan_dir") return ["/lib/packages/a.nsp"];
+			return args.path === "/lib/Game/sce_sys/param.sfo" ? 512 : 0;
+		});
+		const { staged, add } = useStaging(titles);
+		await add(["/lib/Game", "/lib/packages"]);
+		expect(staged.value.map((s) => [s.path, s.dir])).toEqual([
+			["/lib/Game", true],
+			["/lib/packages/a.nsp", false],
+		]);
+	});
+
 	it("skips a path that is already staged", async () => {
 		invoke.mockImplementation(async (cmd: string) => {
 			if (cmd === "cmd_scan_dir") throw new Error("not a directory");

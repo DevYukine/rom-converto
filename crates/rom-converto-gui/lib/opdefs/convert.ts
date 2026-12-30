@@ -711,6 +711,11 @@ const psp: OpDef = {
 	chips: () => "",
 };
 
+// Mirrors `rom-converto ps4 to-zar`: a folder keeps its whole name.
+function ps4ZarPath(input: string, dir?: boolean): string {
+	return dir ? `${input.replace(/[\\/]+$/, "")}.zar` : deriveZarPath(input);
+}
+
 const ps4: OpDef = {
 	op: "convert",
 	console: "ps4",
@@ -725,6 +730,7 @@ const ps4: OpDef = {
 	acceptedExts: ["pkg", ...ARCHIVE_EXTS],
 	browseFilters: [{ name: "PKG", extensions: ["pkg"] }],
 	browseAlsoDirectory: true,
+	folderMarker: "sce_sys/param.sfo",
 	fields: [
 		{
 			kind: "file",
@@ -742,12 +748,12 @@ const ps4: OpDef = {
 	showVerify: true,
 	verifyLabel: "Compute output hash",
 	actionNote: "Jobs start automatically. Parameters lock once queued.",
-	deriveOutput: (input) => deriveZarPath(input),
+	deriveOutput: (input, _store, dir) => ps4ZarPath(input, dir),
 	buildArgs: (store, item, taskId) =>
 		runArgs(
 			"ps4.to_zar",
 			item.path,
-			templateIsActive(store) ? null : withOutputDir(deriveZarPath(item.path), store.outputDir || ""),
+			templateIsActive(store) ? null : withOutputDir(ps4ZarPath(item.path, item.dir), store.outputDir || ""),
 			{ ...commonOptions(store), keys: store.keys || null },
 			false,
 			taskId,

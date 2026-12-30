@@ -59,10 +59,14 @@ describe("op registry", () => {
 	it("takes a PS4 game folder and keeps its whole name", () => {
 		const def = defs.find((def) => def.storeId === "ps4-to-zar")!;
 		const store = def.useStore();
-		const output = (path: string) => def.buildArgs(store, { ...ITEM, path }, "task-1").request.output;
+		const output = (path: string, dir: boolean) =>
+			def.buildArgs(store, { ...ITEM, path, dir }, "task-1").request.output;
 		expect(acceptsInput(def, "/roms/Game v1.02", true)).toBe(true);
-		expect(output("/roms/Game v1.02")).toBe("/roms/Game v1.02.zar");
-		expect(output("/roms/game.pkg")).toBe("/roms/game.zar");
+		for (const name of ["Game v1.02", "Game.pkg", "Game.zip"]) {
+			expect(output(`/roms/${name}`, true)).toBe(`/roms/${name}.zar`);
+			expect(def.deriveOutput!(`/roms/${name}/`, store, true)).toBe(`/roms/${name}.zar`);
+		}
+		expect(output("/roms/game.pkg", false)).toBe("/roms/game.zar");
 	});
 
 	it("sends the picked ps4.keys and echoes it as --keys", () => {

@@ -159,6 +159,9 @@ export interface OpDef {
 	browseDirectory?: boolean;
 	// Input can be a file or a directory; DropZone offers both pickers.
 	browseAlsoDirectory?: boolean;
+	// A file that makes a dropped folder one input, even when the folder also
+	// holds files the scan would pick up.
+	folderMarker?: string;
 	// false: a dropped folder is ignored instead of scanned for inputs.
 	scanFolders?: boolean;
 	// True while the input is a base folder (Merge Switch game folders): a
@@ -191,8 +194,9 @@ export interface OpDef {
 	// Runs after new items are staged (e.g. to adapt defaults to the input kind).
 	onStaged?: (store: OpStore, items: StagedItem[]) => void;
 
-	// Output path shown in the staged-row meta and the dry-run plan.
-	deriveOutput?: (input: string, store: OpStore) => string;
+	// Output path shown in the staged-row meta and the dry-run plan. `dir` is
+	// set for a folder that is the input itself.
+	deriveOutput?: (input: string, store: OpStore, dir?: boolean) => string;
 	buildArgs: (store: OpStore, item: StagedItem, taskId: string) => RunPayload;
 	// When set, all staged items build a single spec instead of one per item
 	// (e.g. merge, which combines every dropped file into one output). Read it

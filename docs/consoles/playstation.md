@@ -206,9 +206,11 @@ It needs a disc key from the built-in database, or a `.dkey`, `.key` or `ps3_dis
 
 ### PS4 packages and folders in the app
 
-**PS4** under Convert takes `.pkg` files and unpacked game folders. Drop the game folder itself, the one that holds `sce_sys`. A dropped folder that holds `.pkg` files is scanned, and each package becomes its own job. **PS4** under Extract and Verify takes the `.zar` files.
+**PS4** under Convert takes `.pkg` files and unpacked game folders. **PS4** under Extract and Verify takes the `.zar` files.
 
-**ps4.keys** is the `--keys` file. Leave it empty to use the `ps4.keys` beside the package or in the config folder.
+- **ps4.keys** is the `--keys` file. Leave it empty to use the `ps4.keys` beside the package or in the config folder.
+- Drop the game folder itself, the one that holds `sce_sys`. A folder that holds `sce_sys/param.sfo` is one job, even when it also holds `.pkg` files.
+- Any other folder is scanned, and each `.pkg` in it becomes its own job.
 
 ### PS1 EBOOT conversion
 

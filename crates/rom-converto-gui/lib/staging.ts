@@ -64,6 +64,11 @@ export function useStaging(def: OpDef) {
 		const dirs = new Set<string>();
 		const roots = new Map<string, string>();
 		for (const p of paths) {
+			if (def.folderMarker && (await fileSize(`${p}/${def.folderMarker}`)) > 0) {
+				dirs.add(p);
+				if (!files.includes(p)) files.push(p);
+				continue;
+			}
 			const scanned = await scan.expand(p, recursive ? maxDepth : 1);
 			if (scanned !== null && def.scanFolders === false) continue;
 			let expanded: string[];
@@ -92,7 +97,7 @@ export function useStaging(def: OpDef) {
 				path,
 				name: basename(path),
 				size: 0,
-				outExt: def.deriveOutput ? extOf(def.deriveOutput(path, store)) : "",
+				outExt: def.deriveOutput ? extOf(def.deriveOutput(path, store, dirs.has(path))) : "",
 				dir: dirs.has(path),
 				...(roots.has(path) ? { sourceRoot: roots.get(path) } : {}),
 			};
@@ -114,7 +119,7 @@ export function useStaging(def: OpDef) {
 		if (!derive) return;
 		const ids = new Set(added.map((item) => item.id));
 		for (const item of staged.value) {
-			if (ids.has(item.id)) item.outExt = extOf(derive(item.path, store));
+			if (ids.has(item.id)) item.outExt = extOf(derive(item.path, store, item.dir));
 		}
 	}
 
