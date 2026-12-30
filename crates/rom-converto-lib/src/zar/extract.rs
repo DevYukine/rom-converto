@@ -189,7 +189,10 @@ pub fn extract_blocking(
             .join("/")
             .to_ascii_lowercase();
         let duplicate = || {
-            ZarError::CorruptStructure(format!("duplicate extraction destination: {}", entry.path))
+            ZarError::CorruptStructure(format!(
+                "duplicate extraction destination: {:?}",
+                entry.path
+            ))
         };
         if entry.is_file {
             if seen_files.contains(&key) || seen_dirs.contains(&key) {
@@ -390,7 +393,7 @@ mod tests {
             assert!(matches!(
                 result,
                 Err(ZarError::CorruptStructure(message))
-                    if message == format!("duplicate extraction destination: {expected_name}")
+                    if message == format!("duplicate extraction destination: {expected_name:?}")
             ));
             assert!(!out_dir.join("a.bin").exists());
         }
