@@ -56,6 +56,7 @@ pub(crate) const DELETE_SOURCE_OPS: &[&str] = &[
     "xenon.compress",
     "x1z.compress",
     "xbox.convert",
+    "ps3.compress",
     "ps3.decrypt",
 ];
 

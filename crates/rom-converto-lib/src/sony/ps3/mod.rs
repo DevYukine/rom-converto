@@ -9,6 +9,9 @@
 //!
 //! CHD compression reads a PS3 ISO through [`plan_chd_source`], which
 //! refuses an image that is still encrypted and can decrypt it on the fly.
+//!
+//! [`to_zar`] packs a disc folder, the unpacked files of a disc, into the
+//! ZArchive an emulator mounts. [`extract_zar`] writes the folder back.
 
 use std::fs::File;
 use std::io::{self, BufReader, Read, Seek, Write};
@@ -27,6 +30,7 @@ pub mod info;
 
 pub(crate) mod crypto;
 pub(crate) mod embedded_keys;
+pub(crate) mod folder;
 pub(crate) mod fs;
 pub(crate) mod key;
 pub(crate) mod region;
@@ -34,7 +38,11 @@ pub(crate) mod sfb;
 pub(crate) mod worker;
 
 pub use error::{Ps3Error, Ps3Result};
-pub use info::{Ps3Info, read_ps3_info};
+pub use folder::{
+    extract_zar, find_disc_folders, is_disc_folder, is_disc_zar, read_folder_info, to_zar,
+    verify_zar,
+};
+pub use info::{Ps3Info, Ps3Source, read_ps3_info};
 pub use key::{Ps3Key, Ps3KeySource, ps3_info_key};
 
 use crypto::decrypt_sector;

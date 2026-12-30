@@ -4,7 +4,7 @@ This page shows how to convert many ROMs at once with the CLI or the app. It cov
 
 ## Pick the input
 
-Pass a folder and add `-R` to process every supported file under it. `--max-depth <N>` limits how deep the scan goes. `1` scans only the input folder. `--max-depth` needs `-R` unless the command is always recursive.
+Pass a folder and add `-R` to process every supported file under it. `--max-depth <N>` limits how deep the scan goes. `1` scans only the input folder. `--max-depth` needs `-R` unless the command is always recursive. `ps3 compress -R` looks for [game folders](consoles/playstation.md#pack-a-ps3-game-folder-into-zar) instead of files.
 
 ```sh
 # Compress every supported file in ./ps1 and its subfolders
@@ -76,7 +76,7 @@ These commands accept both flags:
 - `xenon compress`
 - `x1z compress`
 - `xbox convert`
-- `ps3 decrypt`
+- `ps3 decrypt` and `compress`
 
 Other commands reject the flags.
 

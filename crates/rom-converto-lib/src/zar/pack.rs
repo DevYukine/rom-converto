@@ -28,6 +28,21 @@ pub fn dir_bytes(root: &Path) -> std::io::Result<u64> {
     Ok(total)
 }
 
+/// Default output path for the archive of `folder`: `.zar` appended, so a
+/// dot in its name (`Game v1.02`) cuts nothing off.
+pub(crate) fn folder_zar_path(folder: &Path) -> PathBuf {
+    // `.` and `..` name no folder until they are resolved.
+    let folder = match folder.file_name() {
+        Some(_) => folder.to_path_buf(),
+        None => folder
+            .canonicalize()
+            .unwrap_or_else(|_| folder.to_path_buf()),
+    };
+    let mut name = folder.file_name().unwrap_or_default().to_os_string();
+    name.push(".zar");
+    folder.with_file_name(name)
+}
+
 /// Pack the directory tree rooted at `root` into `writer`. Archive paths
 /// are forward-slash, relative to `root`.
 ///

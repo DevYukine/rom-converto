@@ -4,19 +4,25 @@ use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
 use crate::commands::support::{DispatchCtx, require_input, save_ps3_icon};
-use crate::util::{file_len, resolve_policy};
+use crate::util::{ensure_input_exists, file_len, ok_str, resolve_policy};
 use crate::{batch, info_print};
 use anyhow::{Context, Result};
 use rom_converto_lib::info::{InfoOutput, InfoResult};
 use rom_converto_lib::runner::models::RunOptions;
-use rom_converto_lib::sony::ps3::{Ps3KeySource, ps3_info_key, read_ps3_info};
+use rom_converto_lib::sony::ps3::{
+    Ps3KeySource, ps3_info_key, read_folder_info, read_ps3_info, verify_zar,
+};
 use rom_converto_lib::util::ConflictPolicy;
+use rom_converto_lib::util::fs::has_ext;
 
-/// Commands for PlayStation 3 disc images
+/// Commands for PlayStation 3 disc images and disc folders
 #[derive(Subcommand, Debug, Eq, PartialEq)]
 pub enum Ps3Commands {
     Decrypt(DecryptPs3Command),
     Info(InfoCommand),
+    Compress(CompressPs3Command),
+    Extract(ExtractPs3Command),
+    Verify(VerifyPs3Command),
 }
 
 /// Decrypt a PS3 ISO into a plain ISO
@@ -73,6 +79,97 @@ pub struct DecryptPs3Command {
 
     #[command(flatten)]
     pub source: SourceArgs,
+}
+
+/// Pack a PS3 disc folder into a ZArchive
+#[derive(Parser, Debug, Clone, Eq, PartialEq)]
+#[command(
+    long_about = "Pack a PS3 disc folder into a ZArchive\n\n\
+Packs the unpacked, decrypted files of a PS3 disc into one .zar. No RPCS3 release opens a .zar \
+yet, so keep the folder. ps3 extract writes it back. The folder is packed as it is, and needs \
+PS3_DISC.SFB and PS3_GAME/PARAM.SFO inside. \
+A disc image is not taken: chd compress packs an ISO.\n\n\
+Output defaults to the folder's name with .zar appended.",
+    after_long_help = "EXAMPLES:\n  rom-converto ps3 compress ./BLES00000\n  \
+rom-converto ps3 compress ./BLES00000 game.zar\n  \
+rom-converto ps3 compress -R ./games --output-dir ./zar\n"
+)]
+pub struct CompressPs3Command {
+    /// Input disc folder, the one that holds PS3_DISC.SFB and PS3_GAME, or a folder of them with --recursive
+    #[arg(value_name = "INPUT")]
+    pub input: PathBuf,
+
+    /// Output archive path, defaults to the folder's name with .zar appended
+    #[arg(value_name = "OUTPUT")]
+    pub output: Option<PathBuf>,
+
+    /// Alias for the positional OUTPUT argument
+    #[arg(
+        short = 'o',
+        long = "output",
+        value_name = "OUTPUT",
+        conflicts_with = "output"
+    )]
+    pub output_flag: Option<PathBuf>,
+
+    #[command(flatten)]
+    pub out: OutputArgs,
+
+    #[command(flatten)]
+    pub conflict: ConflictArgs,
+
+    /// Pack every disc folder found in the INPUT directory and its subdirectories
+    #[arg(long, short = 'R', default_value_t = false)]
+    pub recursive: bool,
+
+    #[command(flatten)]
+    pub batch: BatchArgs,
+
+    #[command(flatten)]
+    pub source: SourceArgs,
+}
+
+/// Extract a PS3 ZArchive back into a disc folder
+#[derive(Parser, Debug, Clone, Eq, PartialEq)]
+#[command(
+    long_about = "Extract a PS3 ZArchive back into a disc folder\n\nWrites every file and folder in the archive into OUTPUT_DIR.",
+    after_long_help = "EXAMPLES:\n  rom-converto ps3 extract game.zar ./game\n"
+)]
+pub struct ExtractPs3Command {
+    /// Input ZArchive path (.zar)
+    #[arg(value_name = "INPUT")]
+    pub input: PathBuf,
+
+    /// Directory to extract into, created if missing
+    #[arg(value_name = "OUTPUT_DIR", required_unless_present = "output_template")]
+    pub output_dir: Option<PathBuf>,
+
+    #[arg(
+        long = "output-template", value_name = "TEMPLATE", conflicts_with = "output_dir",
+        help = output_template_help!(folder)
+    )]
+    pub output_template: Option<String>,
+
+    /// Folder the --output-template result goes in. Defaults to the current directory.
+    #[arg(
+        long = "output-dir",
+        value_name = "DIR",
+        requires = "output_template",
+        conflicts_with = "output_dir"
+    )]
+    pub output_dir_flag: Option<PathBuf>,
+}
+
+/// Verify a PS3 ZArchive
+#[derive(Parser, Debug, Clone, Eq, PartialEq)]
+#[command(
+    long_about = "Verify a PS3 ZArchive\n\nRe-hashes the archive's stored digest and decodes every block to prove the compressed data is intact.",
+    after_long_help = "EXAMPLES:\n  rom-converto ps3 verify game.zar\n"
+)]
+pub struct VerifyPs3Command {
+    /// Input ZArchive path (.zar)
+    #[arg(value_name = "INPUT")]
+    pub input: PathBuf,
 }
 
 /// `ps3 info --json`: the object `info --json` prints, plus whether the disc
@@ -145,10 +242,67 @@ pub async fn run(command: Ps3Commands, ctx: DispatchCtx<'_>) -> Result<()> {
             )
             .await?;
         }
+        Ps3Commands::Compress(cmd) => {
+            require_input(&cmd.input, cmd.recursive)?;
+            let mut options = RunOptions::from(batch::Common {
+                recursive: cmd.recursive,
+                output_dir: cmd.out.output_dir,
+                output_template: cmd.out.output_template,
+                max_depth: cmd.batch.max_depth,
+                report: cmd.batch.report,
+                policy: resolve_policy(
+                    cmd.conflict.on_conflict,
+                    cmd.conflict.force,
+                    ConflictPolicy::Error,
+                ),
+                skip_space_check,
+            });
+            cmd.source.apply(&mut options);
+            batch::run(
+                &run,
+                "ps3.compress",
+                cmd.input,
+                cmd.output_flag.or(cmd.output),
+                options,
+            )
+            .await?;
+        }
+        Ps3Commands::Extract(cmd) => {
+            ensure_input_exists(&cmd.input)?;
+            let options = RunOptions::from(batch::Common {
+                recursive: false,
+                output_dir: cmd.output_dir_flag,
+                output_template: cmd.output_template,
+                max_depth: None,
+                report: None,
+                policy: ConflictPolicy::Error,
+                skip_space_check,
+            });
+            batch::run(&run, "ps3.extract", cmd.input, cmd.output_dir, options).await?;
+        }
+        Ps3Commands::Verify(cmd) => {
+            ensure_input_exists(&cmd.input)?;
+            let resolved = rom_converto_lib::util::resolve_input(&cmd.input, &["zar"], &cancel)?;
+            let result = verify_zar(resolved.path(), &progress, cancel.clone()).await?;
+            log::info!("Blocks: {}", result.blocks);
+            log::info!("Logical bytes: {}", result.logical_bytes);
+            log::info!("Hash: {}", ok_str(result.hash_ok));
+            if !result.ok() {
+                anyhow::bail!("verification failed");
+            }
+        }
         Ps3Commands::Info(mut cmd) => {
             cmd.reroute_disc_key();
             let input = cmd.prepared_input(None)?;
-            let resolved = rom_converto_lib::util::resolve_input(input, &["iso"], &cancel)?;
+            let resolved = rom_converto_lib::util::resolve_input(input, &["iso", "zar"], &cancel)?;
+            // Neither has sectors or a disc key to report on.
+            if resolved.path().is_dir() || has_ext(resolved.path(), "zar") {
+                let info = read_folder_info(resolved.path())?;
+                if let Some(dir) = &cmd.save_icon {
+                    save_ps3_icon(&info, dir)?;
+                }
+                return info_print::print(&InfoResult::Ps3(info), cmd.json);
+            }
             let key_source = Ps3KeySource::new(input, resolved.path(), cmd.key.clone());
             let input = resolved.path();
             let info = read_ps3_info(input, &key_source);
@@ -251,6 +405,37 @@ mod tests {
         assert_eq!(c.input, PathBuf::from("game.iso"));
         assert_eq!(c.key, Some(PathBuf::from("k.dkey")));
         assert_eq!(c.output, None);
+    }
+
+    #[test]
+    fn parses_compress_with_an_output_and_as_a_recursive_run() {
+        let h = Harness::parse_from(["bin", "compress", "BLES00000", "-o", "out.zar", "-f"]);
+        let Ps3Commands::Compress(c) = h.cmd else {
+            panic!("expected Compress");
+        };
+        assert_eq!(c.input, PathBuf::from("BLES00000"));
+        assert_eq!(c.output_flag, Some(PathBuf::from("out.zar")));
+        assert!(c.conflict.force && !c.recursive);
+
+        let h = Harness::parse_from(["bin", "compress", "games", "-R", "--max-depth", "2"]);
+        let Ps3Commands::Compress(c) = h.cmd else {
+            panic!("expected Compress");
+        };
+        assert!(c.recursive);
+        assert_eq!(c.batch.max_depth, Some(2));
+        assert!(Harness::try_parse_from(["bin", "compress", "games", "--max-depth", "2"]).is_err());
+    }
+
+    #[test]
+    fn extract_takes_an_output_folder_or_a_template() {
+        let h = Harness::parse_from(["bin", "extract", "game.zar", "out"]);
+        let Ps3Commands::Extract(c) = h.cmd else {
+            panic!("expected Extract");
+        };
+        assert_eq!(c.output_dir, Some(PathBuf::from("out")));
+        let template = ["bin", "extract", "game.zar", "--output-template", "{title}"];
+        assert!(Harness::try_parse_from(template).is_ok());
+        assert!(Harness::try_parse_from(["bin", "extract", "game.zar"]).is_err());
     }
 
     #[test]

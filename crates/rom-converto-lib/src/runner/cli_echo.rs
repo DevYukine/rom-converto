@@ -809,6 +809,19 @@ const PATH_FLAGS: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "ps3 compress",
+        &[
+            "delete_source",
+            "max_depth",
+            "on_conflict",
+            "output_dir",
+            "output_template",
+            "recursive",
+            "report",
+            "verify_after",
+        ],
+    ),
+    (
         "ps3 decrypt",
         &[
             "delete_source",
@@ -823,6 +836,8 @@ const PATH_FLAGS: &[(&str, &[&str])] = &[
             "verify_after",
         ],
     ),
+    ("ps3 extract", &["output_dir", "output_template"]),
+    ("ps3 verify", &[]),
     ("ps4 extract", &["output_dir", "output_template"]),
     (
         "ps4 to-zar",
@@ -1100,6 +1115,7 @@ const PATH_OUTPUT: &[(&str, OutputKind)] = &[
     ("nx2 verify", OutputKind::None),
     ("organize", OutputKind::OutputDir),
     ("playlist", OutputKind::OutputDir),
+    ("ps3 verify", OutputKind::None),
     ("ps4 verify", OutputKind::None),
     ("rvl verify", OutputKind::None),
     ("wup compress", OutputKind::OutputFlag),

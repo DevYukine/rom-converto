@@ -681,6 +681,35 @@ const PKG_INFO = {
 	display: { title: "Sample Vita Title", publisher: null, description: null, icon: null, background: null },
 };
 
+const PS3_FOLDER_INFO = {
+	kind: "ps3",
+	source: "folder",
+	title: "Sample PS3 Title",
+	title_id: "BLES00000",
+	region: "Europe",
+	version: "01.00",
+	app_ver: "01.00",
+	resolution: "480, 720",
+	sound_format: "LPCM 2.0, Dolby Digital 5.1",
+	firmware: "03.5500",
+	parental_level: 5,
+	category: "DG",
+	content_kind: "game",
+	region_count: 0,
+	total_sectors: 0,
+	encrypted_sectors: 0,
+	encrypted: null,
+	size_bytes: 12_400_000_000,
+	icon: null,
+	background: null,
+	root_files: [
+		{ name: "PS3_DISC.SFB", size: 1_536, is_dir: false },
+		{ name: "PS3_GAME", size: 0, is_dir: true },
+		{ name: "PS3_UPDATE", size: 0, is_dir: true },
+	],
+	display: { title: "Sample PS3 Title", publisher: null, description: null, icon: null, background: null },
+};
+
 const PS4_PKG_INFO = {
 	kind: "ps4_pkg",
 	source: "package",
@@ -1006,6 +1035,8 @@ const INFO_SAMPLES: Record<string, unknown> = {
 	pbp: PBP_INFO,
 	vpk: VPK_INFO,
 	pkg: PKG_INFO,
+	ps3_folder: PS3_FOLDER_INFO,
+	ps3_zar: { ...PS3_FOLDER_INFO, source: "zar", size_bytes: 9_800_000_000 },
 	ps4_pkg: PS4_PKG_INFO,
 	ps4_folder: { ...PS4_FILES_INFO, source: "folder" },
 	ps4_zar: { ...PS4_FILES_INFO, source: "zar" },
@@ -1014,13 +1045,15 @@ const INFO_SAMPLES: Record<string, unknown> = {
 	playlist: PLAYLIST_INFO,
 };
 
+const PS3_TITLE = /^B[CL][A-Z]{2}\d{5}/i;
 const PS4_TITLE = /^CUSA\d{5}/i;
 
 function infoKindFor(path: string): string {
 	if (baseName(path).toLowerCase().includes("firmware")) return "nx_firmware";
 	if (/\braw\b/i.test(baseName(path))) return "nx_raw";
 	const e = extOf(path);
-	// A PS4 title is named after its title ID in the docs examples.
+	// PS3 and PS4 titles are named after their title ID in the docs examples.
+	if (PS3_TITLE.test(baseName(path))) return e === "zar" ? "ps3_zar" : "ps3_folder";
 	if (PS4_TITLE.test(baseName(path))) return e === "zar" ? "ps4_zar" : e === "pkg" ? "ps4_pkg" : "ps4_folder";
 	if (["nsp", "xci", "nsz", "xcz"].includes(e)) return "nx";
 	if (e === "nup") return "nup";
@@ -1089,6 +1122,7 @@ function verifyResult(console: string): unknown {
 				: { ok: false, kind: "Nup", ncas: [{ ok: false, name: "base/romfs/data.bin: hash mismatch", partition: "package 0", mismatched_sections: 1 }] };
 		case "cso":
 			return pass ? { ok: true, mismatches: 0 } : { ok: false, mismatches: 3 };
+		case "ps3":
 		case "ps4":
 		case "xenon":
 			return { blocks: 28_100, logical_bytes: 7_200_000_000, hash_ok: pass };
@@ -1360,9 +1394,12 @@ export const handlers: Record<string, Handler> = {
 	cmd_save_icon: async () => null,
 	cmd_write_report: async () => null,
 	cmd_file_size: async (a) => {
-		// Only a PS4 title folder holds the file the PS4 page looks for.
-		const folder = String(a.path ?? "").split("/sce_sys/param.sfo");
-		return folder.length > 1 && !PS4_TITLE.test(baseName(folder[0]!)) ? 0 : 12_400_000_000;
+		// Only a PS3 or PS4 title folder holds the file its page looks for.
+		const path = String(a.path ?? "");
+		for (const [marker, title] of [["/PS3_DISC.SFB", PS3_TITLE], ["/sce_sys/param.sfo", PS4_TITLE]] as const) {
+			if (path.endsWith(marker) && !title.test(baseName(path.slice(0, -marker.length)))) return 0;
+		}
+		return 12_400_000_000;
 	},
 	cmd_scan_dir: async (a) => {
 		const dir = typeof a.dir === "string" ? a.dir : FAKE_DIR;
@@ -1371,6 +1408,8 @@ export const handlers: Record<string, Handler> = {
 		// An empty extension list matches nothing, as the Tauri command does,
 		// so folder-input ops (dat, organize) stage the directory itself.
 		if (Array.isArray(a.exts) && a.exts.length === 0) return [];
+		// What the PS3 page looks for in a folder of games.
+		if (Array.isArray(a.exts) && a.exts.includes("sfb")) return [1, 2].map((n) => `${dir}/BLES0000${n}/PS3_DISC.SFB`);
 		// Two files sit in subfolders so Merge Switch game folders has games to stage.
 		return [`${dir}/a.nsp`, `${dir}/Game A/b.nsp`, `${dir}/Game B/c.nsp`];
 	},

@@ -39,6 +39,17 @@ function subfoldersOf(base: string, files: string[]): string[] {
 	return [...dirs];
 }
 
+// The game folders below `base`: each one that holds the file `marker`. One
+// inside another belongs to the outer game.
+async function markedFolders(base: string, marker: string, maxDepth: number | null): Promise<string[]> {
+	// The scan counts down to the file, one level below its folder.
+	const depth = maxDepth === null ? null : maxDepth + 1;
+	const files = await useFolderScan([extOf(marker)], false).expand(base, depth);
+	const found = (files ?? []).filter((f) => basename(f) === marker).map((f) => f.slice(0, -marker.length - 1));
+	const inside = (dir: string, outer: string) => dir.startsWith(outer) && /^[\\/]/.test(dir.slice(outer.length));
+	return found.filter((dir) => !found.some((outer) => inside(dir, outer)));
+}
+
 async function fileSize(path: string): Promise<number> {
 	try {
 		return await invoke<number>("cmd_file_size", { path });
@@ -68,6 +79,15 @@ export function useStaging(def: OpDef) {
 				dirs.add(p);
 				if (!files.includes(p)) files.push(p);
 				continue;
+			}
+			if (def.folderMarker && !def.acceptedExts.length && recursive) {
+				const games = await markedFolders(p, def.folderMarker, maxDepth);
+				for (const game of games) {
+					dirs.add(game);
+					if (!roots.has(game)) roots.set(game, p);
+					if (!files.includes(game)) files.push(game);
+				}
+				if (games.length) continue;
 			}
 			const scanned = await scan.expand(p, recursive ? maxDepth : 1);
 			if (scanned !== null && def.scanFolders === false) continue;

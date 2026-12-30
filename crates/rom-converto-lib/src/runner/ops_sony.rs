@@ -73,6 +73,72 @@ pub(crate) async fn ps3_decrypt(
     }
 }
 
+pub(crate) async fn ps3_compress(
+    req: RunRequest,
+    progress: &dyn ProgressReporter,
+    cancel: CancelToken,
+) -> Result<RunResponse> {
+    let input = required_input(&req)?;
+    // Packing refuses any other input too, but a dry run never packs.
+    let folder = input.clone();
+    if !tokio::task::spawn_blocking(move || crate::sony::ps3::is_disc_folder(&folder)).await? {
+        return Err(crate::sony::ps3::Ps3Error::NotDiscFolder(input).into());
+    }
+    convert_op(
+        progress,
+        &req,
+        ConvertTarget {
+            skip_if_already: None,
+            input: &input,
+            derive: &|basis, _| crate::zar::folder_zar_path(basis),
+            operation: "ps3.compress",
+            verify: OutputVerify::None,
+        },
+        cancel,
+        |input, output, cancel| async move {
+            crate::sony::ps3::to_zar(&input, &output, progress, cancel)
+                .await
+                .map_err(anyhow::Error::from)
+        },
+    )
+    .await
+}
+
+pub(crate) async fn ps3_extract(
+    req: RunRequest,
+    progress: &dyn ProgressReporter,
+    cancel: CancelToken,
+) -> Result<RunResponse> {
+    let input = required_input(&req)?;
+    dir_op(
+        &req,
+        &input,
+        || required_output_dir(&req),
+        "ps3.extract",
+        |source| crate::zar::logical_size(source).unwrap_or_else(|_| file_len(source)),
+        cancel,
+        |source, output, cancel| async move {
+            crate::sony::ps3::extract_zar(&source, &output, progress, cancel)
+                .await
+                .map(|_| (0, None))
+                .map_err(anyhow::Error::from)
+        },
+    )
+    .await
+}
+
+pub(crate) async fn ps3_verify(
+    req: RunRequest,
+    progress: &dyn ProgressReporter,
+    cancel: CancelToken,
+) -> Result<RunResponse> {
+    let input = required_input(&req)?;
+    let resolved = stage_input(&input, "ps3.verify", &cancel).await?;
+    let source = staged_path(&resolved, &input);
+    let result = crate::sony::ps3::verify_zar(source, progress, cancel).await?;
+    Ok(zar_verified(result))
+}
+
 pub(crate) async fn ps4_to_zar(
     req: RunRequest,
     progress: &dyn ProgressReporter,
@@ -377,8 +443,10 @@ pub(crate) async fn vita_extract(
 mod tests {
     use super::super::models::ProgressEvent;
     use super::super::run_json;
+    use crate::sony::ps3::folder::tests::write_disc_folder;
     use crate::util::CancelToken;
-    use serde_json::json;
+    use serde_json::{Value, json};
+    use std::path::Path;
 
     #[tokio::test]
     async fn sony_ops_dry_run_plans() {
@@ -393,6 +461,8 @@ mod tests {
         }
         let folder = dir.path().join("Game v1.02");
         crate::sony::ps4::tests::write_title_folder(&folder, "gd");
+        let disc = dir.path().join("Disc v1.02");
+        write_disc_folder(&disc);
         let out_dir = dir.path().join("out");
         let cases = [
             (
@@ -401,6 +471,13 @@ mod tests {
                 None,
                 dir.path().join("game.decrypted.iso"),
             ),
+            (
+                "ps3.compress",
+                &disc,
+                None,
+                dir.path().join("Disc v1.02.zar"),
+            ),
+            ("ps3.extract", &zar, Some(&out_dir), out_dir.clone()),
             ("ps4.to_zar", &pkg, None, dir.path().join("game.zar")),
             (
                 "ps4.to_zar",
@@ -475,6 +552,138 @@ mod tests {
             };
             assert!(!used.exists() && rejected.exists(), "{folder}");
         }
+    }
+
+    async fn ps3_compress(
+        input: &Path,
+        output: Option<&Path>,
+        dry_run: bool,
+        mut options: Value,
+    ) -> super::RunResponse {
+        options["skip_space_check"] = json!(true);
+        let req = json!({
+            "operation": "ps3.compress",
+            "input": input,
+            "output": output,
+            "dry_run": dry_run,
+            "options": options
+        });
+        run_json(&req.to_string(), CancelToken::new()).await
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ps3_compress_keeps_the_whole_folder_name_in_every_output_mode() {
+        let dir = tempfile::tempdir().unwrap();
+        let game = dir.path().join("Game v1.02");
+        write_disc_folder(&game);
+        let out = dir.path().join("out");
+        for (options, name) in [
+            (json!({}), "Game v1.02.zar"),
+            (json!({ "output_dir": out }), "out/Game v1.02.zar"),
+            (
+                json!({ "output_template": "{basename} [{titleId}].{ext}" }),
+                "Game v1.02 [BLES00000].zar",
+            ),
+        ] {
+            let res = ps3_compress(&game, None, false, options).await;
+            assert!(res.ok, "{res:?}");
+            assert_eq!(
+                Path::new(&res.records[0].output_path),
+                dir.path().join(name)
+            );
+            assert!(dir.path().join(name).is_file(), "{name}");
+            let data = serde_json::to_value(res.data.unwrap()).unwrap();
+            assert_eq!(data["comparison"]["input_format"], "");
+        }
+        assert!(game.join("PS3_DISC.SFB").is_file());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ps3_compress_refuses_to_write_inside_the_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let game = dir.path().join("game");
+        write_disc_folder(&game);
+        let inside = game.join("zar/game.zar");
+        for dry_run in [true, false] {
+            let res = ps3_compress(&game, Some(&inside), dry_run, json!({})).await;
+            assert!(!res.ok && res.message.contains("inside the game folder"));
+            assert!(!inside.parent().unwrap().exists());
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ps3_compress_refuses_a_folder_that_is_no_game_in_a_dry_run_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let other = dir.path().join("other");
+        std::fs::create_dir(&other).unwrap();
+        for dry_run in [true, false] {
+            let res = ps3_compress(&other, None, dry_run, json!({})).await;
+            assert!(!res.ok && res.message.contains("is not a PS3 disc folder"));
+            assert!(!dir.path().join("other.zar").exists());
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ps3_compress_packs_every_game_of_a_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("games");
+        for game in ["Game v1.02", "shelf/other"] {
+            write_disc_folder(&root.join(game));
+        }
+        std::fs::create_dir(root.join("notes")).unwrap();
+        let out = dir.path().join("out");
+
+        let options = json!({ "recursive": true, "output_dir": out });
+        let res = ps3_compress(&root, None, false, options).await;
+        assert!(res.ok, "{res:?}");
+        assert_eq!(res.records.len(), 2);
+        for name in ["Game v1.02.zar", "shelf/other.zar"] {
+            assert!(out.join(name).is_file(), "{name}");
+        }
+
+        let options = json!({ "recursive": true, "max_depth": 1, "delete_source": true });
+        let res = ps3_compress(&root, None, false, options).await;
+        assert!(res.ok, "{res:?}");
+        assert!(root.join("Game v1.02.zar").is_file() && !root.join("Game v1.02").exists());
+        assert!(root.join("shelf/other").is_dir() && !root.join("shelf/other.zar").exists());
+
+        // The folder of one game is that game.
+        let game = root.join("shelf/other");
+        let res = ps3_compress(&game, None, false, json!({ "recursive": true })).await;
+        assert!(res.ok, "{res:?}");
+        assert!(root.join("shelf/other.zar").is_file());
+
+        let options = json!({ "recursive": true });
+        let res = ps3_compress(&root.join("notes"), None, false, options).await;
+        assert!(!res.ok && res.message.contains("no PS3 disc folders found"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ps3_verify_and_extract_read_the_archive_of_a_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let game = dir.path().join("game");
+        write_disc_folder(&game);
+        let zar = dir.path().join("game.zar");
+        let out = dir.path().join("out");
+        let res = ps3_compress(&game, Some(&zar), false, json!({})).await;
+        assert!(res.ok, "{res:?}");
+
+        for operation in ["ps3.verify", "ps3.extract"] {
+            assert!(!out.exists());
+            let req = json!({
+                "operation": operation,
+                "input": zar,
+                "output": out,
+                "options": { "skip_space_check": true }
+            });
+            let res = run_json(&req.to_string(), CancelToken::new()).await;
+            assert!(res.ok, "{res:?}");
+            if operation == "ps3.verify" {
+                let data = serde_json::to_value(res.data.unwrap()).unwrap();
+                assert_eq!(data["hash_ok"], true);
+            }
+        }
+        assert!(out.join("PS3_UPDATE").is_dir() && out.join("PS3_GAME/PARAM.SFO").is_file());
     }
 
     #[tokio::test(flavor = "multi_thread")]

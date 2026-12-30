@@ -134,7 +134,7 @@ A source that cannot be removed fails its row. The output stays.
 | `ps3 decrypt` `.iso` | The `.iso` and its key file. See below |
 | `wup compress` | Every input of the bundle and the key file a disc was read with. See below |
 | `wup to-wux`, `wup to-wud` | The image only. Key files stay, because the output is still encrypted |
-| Folder (Wii U title folder, Wii CDN folder, extracted Xbox or Xbox 360 tree, Xbox One or Series X\|S dump folder) | The whole folder, unless the output was written inside it. A Wii U title folder, Wii CDN folder or Xbox One or Series X\|S dump folder stays when it holds anything the output does not include (see [When a source is kept](#when-a-source-is-kept)) |
+| Folder (Wii U title folder, Wii CDN folder, extracted Xbox or Xbox 360 tree, PS3 game folder, Xbox One or Series X\|S dump folder) | The whole folder, unless the output was written inside it. A Wii U title folder, Wii CDN folder or Xbox One or Series X\|S dump folder stays when it holds anything the output does not include (see [When a source is kept](#when-a-source-is-kept)) |
 | Archive | The archive, when the conversion used every entry in it. See below |
 
 Details for the rows above:

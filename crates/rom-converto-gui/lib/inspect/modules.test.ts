@@ -146,6 +146,7 @@ const fixtures: Partial<{ [K in InfoKind]: InfoOf<K> }> = {
 	}),
 	ps3: fixture({
 		kind: "ps3",
+		source: "disc",
 		title: "TEST GAME",
 		title_id: "BLES00000",
 		size_bytes: 1024,

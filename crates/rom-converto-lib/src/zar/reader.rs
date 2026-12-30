@@ -294,6 +294,19 @@ impl<R: Read + Seek> ZarReader<R> {
         self.read_file_range(index, 0, size, out)
     }
 
+    /// The contents of the file at `path`, or `None` when it is missing,
+    /// unreadable or over `max` bytes.
+    pub fn read_small_file(&mut self, path: &str, max: u64) -> Option<Vec<u8>> {
+        let index = self.lookup(path).ok()?;
+        let entry = self.entry(index).ok()?;
+        if !entry.is_file() || entry.file_size() > max {
+            return None;
+        }
+        let mut data = Vec::new();
+        self.read_file(index, &mut data).ok()?;
+        Some(data)
+    }
+
     /// Re-hash the archive and compare against the stored digest. The
     /// hash covers every byte before the footer plus the footer itself
     /// with its hash field zeroed.

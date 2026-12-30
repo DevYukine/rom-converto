@@ -246,9 +246,21 @@
     "playlist.write": [
       "playlist"
     ],
+    "ps3.compress": [
+      "ps3",
+      "compress"
+    ],
     "ps3.decrypt": [
       "ps3",
       "decrypt"
+    ],
+    "ps3.extract": [
+      "ps3",
+      "extract"
+    ],
+    "ps3.verify": [
+      "ps3",
+      "verify"
     ],
     "ps4.extract": [
       "ps4",
@@ -1616,6 +1628,16 @@
       "output_dir",
       "playlist_mode"
     ],
+    "ps3.compress": [
+      "delete_source",
+      "max_depth",
+      "on_conflict",
+      "output_dir",
+      "output_template",
+      "recursive",
+      "report",
+      "verify_after"
+    ],
     "ps3.decrypt": [
       "delete_source",
       "key",
@@ -1628,6 +1650,11 @@
       "skip_probe",
       "verify_after"
     ],
+    "ps3.extract": [
+      "output_dir",
+      "output_template"
+    ],
+    "ps3.verify": [],
     "ps4.extract": [
       "output_dir",
       "output_template"
@@ -2018,7 +2045,10 @@
     "patch.apply": "positional",
     "playlist": "output_dir",
     "playlist.write": "output_dir",
+    "ps3.compress": "positional",
     "ps3.decrypt": "positional",
+    "ps3.extract": "positional",
+    "ps3.verify": "none",
     "ps4.extract": "positional",
     "ps4.to-zar": "positional",
     "ps4.to_zar": "positional",

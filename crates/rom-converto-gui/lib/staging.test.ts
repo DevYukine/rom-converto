@@ -85,6 +85,29 @@ describe("useStaging", () => {
 		]);
 	});
 
+	it("stages each game folder below a dropped one when the op takes folders only", async () => {
+		const games = {
+			...def,
+			acceptedExts: [],
+			folderMarker: "PS3_DISC.SFB",
+			useStore: () => ({ output: "", recursive: true, maxDepth: 2 }),
+		};
+		const found = ["A", "A/PS3_EXTRA/copy", "A2", "shelf/B"].map((game) => `/lib/${game}/PS3_DISC.SFB`);
+		invoke.mockImplementation(async (cmd: string, args: { dir?: string; exts?: string[]; maxDepth?: number }) => {
+			if (cmd !== "cmd_scan_dir" || !args.exts?.length) return cmd === "cmd_scan_dir" ? [] : 0;
+			expect([args.exts, args.maxDepth]).toEqual([["sfb"], 3]);
+			return args.dir === "/lib" ? [...found, "/lib/other/NOTES.SFB"] : [];
+		});
+		const { staged, add } = useStaging(games);
+		await add(["/lib", "/empty"]);
+		expect(staged.value.map((s) => [s.path, s.dir, s.sourceRoot])).toEqual([
+			["/lib/A", true, "/lib"],
+			["/lib/A2", true, "/lib"],
+			["/lib/shelf/B", true, "/lib"],
+			["/empty", true, undefined],
+		]);
+	});
+
 	it("skips a path that is already staged", async () => {
 		invoke.mockImplementation(async (cmd: string) => {
 			if (cmd === "cmd_scan_dir") throw new Error("not a directory");

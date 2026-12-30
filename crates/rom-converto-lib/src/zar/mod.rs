@@ -6,9 +6,9 @@
 //! footer at the very end. It is Cemu's container, so every console
 //! that uses it lives on top of this module: Xenia mounts a `.zar` as an
 //! Xbox 360 game's virtual filesystem (ISO -> XDVDFS extract ->
-//! ZArchive pack), shadPS4 mounts one as a PS4 title
-//! ([`crate::sony::ps4`]), and Cemu mounts a `.wua` as one or more Wii U
-//! titles ([`crate::nintendo::wup`]).
+//! ZArchive pack), RPCS3 mounts one as a PS3 disc ([`crate::sony::ps3`]),
+//! shadPS4 mounts one as a PS4 title ([`crate::sony::ps4`]), and Cemu mounts
+//! a `.wua` as one or more Wii U titles ([`crate::nintendo::wup`]).
 //!
 //! [`format`] holds the on-disk structures, [`reader`] parses and
 //! streams an archive, and [`writer`] packs one with parallel block
@@ -37,7 +37,7 @@ pub use format::{
     COMPRESSED_BLOCK_SIZE, CompressionOffsetRecord, FileDirectoryEntry, Footer, Section, ZarError,
     ZarResult,
 };
-pub(crate) use pack::COPY_BUF_SIZE;
+pub(crate) use pack::{COPY_BUF_SIZE, folder_zar_path};
 pub use pack::{dir_bytes, pack_dir};
 pub use reader::{ZarEntry, ZarReader, decompress_block};
 pub use verify::ZarVerifyResult;

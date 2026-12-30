@@ -32,7 +32,7 @@ import { useXenonConvertStore } from "~/stores/xenon-convert";
 import { useWupConvertStore } from "~/stores/wup-convert";
 import { useDolConvertStore } from "~/stores/dol-convert";
 import { useRvlConvertStore } from "~/stores/rvl-convert";
-import { basename, deriveConvertedPath, deriveChdPath, deriveCsoPath, deriveDiscPath, deriveDiscIsoPath, deriveGodDir, derivePbpDir, deriveWupDiscPath, deriveXisoPath, deriveZarPath, hasArchiveExt, withOutputDir } from "~/composables/useDerivedPath";
+import { basename, deriveConvertedPath, deriveChdPath, deriveCsoPath, deriveDiscPath, deriveDiscIsoPath, deriveGodDir, derivePbpDir, deriveWupDiscPath, deriveXisoPath, deriveFolderZarPath, deriveZarPath, hasArchiveExt, withOutputDir } from "~/composables/useDerivedPath";
 
 const ARCHIVE_EXTS = ["zip", "7z", "rar", "tar", "tgz", "gz"];
 
@@ -713,7 +713,7 @@ const psp: OpDef = {
 
 // Mirrors `rom-converto ps4 to-zar`: a folder keeps its whole name.
 function ps4ZarPath(input: string, dir?: boolean): string {
-	return dir ? `${input.replace(/[\\/]+$/, "")}.zar` : deriveZarPath(input);
+	return dir ? deriveFolderZarPath(input) : deriveZarPath(input);
 }
 
 const ps4: OpDef = {

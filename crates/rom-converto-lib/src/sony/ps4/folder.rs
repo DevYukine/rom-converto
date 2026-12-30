@@ -48,7 +48,7 @@ pub fn is_title_folder(path: &Path) -> bool {
 /// Whether `path` is a ZArchive of a PS4 title folder.
 pub fn is_title_zar(path: &Path) -> bool {
     open_zar(path)
-        .is_ok_and(|mut zar| title_sfo(|name, max| zar_file(&mut zar, name, max)).is_some())
+        .is_ok_and(|mut zar| title_sfo(|name, max| zar.read_small_file(name, max)).is_some())
 }
 
 /// Reads the metadata of a PS4 title folder, or of a ZArchive of one.
@@ -65,7 +65,7 @@ pub fn read_folder_info(path: &Path) -> Ps4Result<Ps4PkgInfo> {
     } else {
         let mut zar = open_zar(path)?;
         read_metadata(path, Ps4Source::Zar, file_len(path), |name, max| {
-            zar_file(&mut zar, name, max)
+            zar.read_small_file(name, max)
         })
     }
 }
@@ -105,18 +105,6 @@ fn folder_file(root: &Path, name: &str, max: u64) -> Option<Vec<u8>> {
 
 fn open_zar(path: &Path) -> ZarResult<ZarReader<BufReader<File>>> {
     ZarReader::open(BufReader::new(File::open(path)?))
-}
-
-/// Reads the file `name` of an archive when it is at most `max` bytes.
-fn zar_file(zar: &mut ZarReader<BufReader<File>>, name: &str, max: u64) -> Option<Vec<u8>> {
-    let index = zar.lookup(name).ok()?;
-    let entry = zar.entry(index).ok()?;
-    if !entry.is_file() || entry.file_size() > max {
-        return None;
-    }
-    let mut data = Vec::new();
-    zar.read_file(index, &mut data).ok()?;
-    Some(data)
 }
 
 /// An unpacked title.

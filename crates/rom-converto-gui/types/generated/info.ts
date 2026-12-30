@@ -1151,9 +1151,10 @@ truncated: boolean, };
 
 /**
  * Summary of a PS3 disc's region table and plaintext `PARAM.SFO`/
- * `PS3_DISC.SFB` metadata.
+ * `PS3_DISC.SFB` metadata. A disc folder and a `.zar` of one have no
+ * region table, so those fields are 0.
  */
-export type Ps3Info = { title: string | null, title_id: string | null, region: string | null, version: string | null, app_ver: string | null, resolution: string | null, sound_format: string | null, firmware: string | null, parental_level: number | null, 
+export type Ps3Info = { source: Ps3Source, title: string | null, title_id: string | null, region: string | null, version: string | null, app_ver: string | null, resolution: string | null, sound_format: string | null, firmware: string | null, parental_level: number | null, 
 /**
  * The raw `PARAM.SFO` `CATEGORY` code, kept verbatim even when undecoded.
  */
@@ -1178,14 +1179,19 @@ icon: Image | null,
  */
 background: Image | null, 
 /**
- * ISO9660 root directory listing, dot entries excluded.
+ * Root directory listing, dot entries excluded.
  */
 root_files: Array<Ps3RootEntry>, };
 
 /**
- * One entry from a PS3 disc's ISO9660 root directory listing.
+ * One entry from a PS3 disc's root directory listing.
  */
 export type Ps3RootEntry = { name: string, size: number, is_dir: boolean, };
+
+/**
+ * What a [`Ps3Info`] was read from.
+ */
+export type Ps3Source = "disc" | "folder" | "zar";
 
 /**
  * Metadata read from a PS4 `.pkg` header, entry table and plaintext
