@@ -585,6 +585,26 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn ps4_to_zar_keeps_the_whole_folder_name_in_a_template() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("Game v1.02");
+        crate::sony::ps4::tests::write_title_folder(&folder, "gd");
+        for operation in ["ps4.to_zar", "ps4.to-zar"] {
+            let req = json!({
+                "operation": operation,
+                "input": folder,
+                "dry_run": true,
+                "options": { "output_template": "{basename} T.{ext}" }
+            });
+            let res = run_json(&req.to_string(), CancelToken::new()).await;
+            assert!(res.ok, "{res:?}");
+            let data = serde_json::to_value(res.data.unwrap()).unwrap();
+            let want = dir.path().join("Game v1.02 T.zar");
+            assert_eq!(data["output"], want.display().to_string(), "{operation}");
+        }
+    }
+
     /// The only test that stores the PS4 entry key, which every test shares.
     #[cfg(feature = "embedded-keys")]
     #[tokio::test(flavor = "multi_thread")]

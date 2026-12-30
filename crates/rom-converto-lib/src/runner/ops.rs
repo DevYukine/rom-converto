@@ -5337,9 +5337,13 @@ pub(crate) fn output_or(
         let input = req.input.as_deref().unwrap_or(input);
         let ext = derived.extension().and_then(|s| s.to_str()).unwrap_or("");
         let mut tokens = template_tokens(req, input, source, ext);
-        // The names of dump folders hold dots, so the last part is no
-        // extension.
-        if req.operation == "x1z.compress"
+        // The names of dump and title folders hold dots, so the last part is
+        // no extension.
+        if source.is_dir()
+            && matches!(
+                req.operation.as_str(),
+                "x1z.compress" | "ps4.to_zar" | "ps4.to-zar"
+            )
             && let Some(name) = derived.file_stem().and_then(|name| name.to_str())
         {
             tokens.basename = name.to_string();
