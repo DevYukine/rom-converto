@@ -110,6 +110,9 @@ rom-converto psp extract EBOOT.PBP ./out
 
 # Decrypt an NPUMDIMG EBOOT to an ISO
 rom-converto psp to-iso EBOOT.PBP game.iso
+
+# Decrypt every EBOOT and package under a folder
+rom-converto psp to-iso -R ./packages --output-dir ./iso
 ```
 
 A build without embedded keys needs `--keys psp.keys`. See [Builds without embedded keys](../keys.md#builds-without-embedded-keys).
@@ -401,7 +404,11 @@ rom-converto psp to-iso <INPUT> [OUTPUT] [--output-template TEMPLATE]
 | Flag | Applies to | Description |
 |---|---|---|
 | `--output-template <TEMPLATE>` | `extract`, `to-iso` | Build the output path from metadata tokens. See [Output path templates](../cli.md#output-path-templates). Conflicts with an explicit output. On `extract` the template names the folder, so `OUTPUT_DIR` is not needed. |
-| `--output-dir <DIR>` | `extract`, `to-iso` | Folder the template result goes in. Requires `--output-template`. Conflicts with the positional `OUTPUT_DIR` or `OUTPUT`. Defaults to the current directory. |
+| `--output-dir <DIR>` | `extract` | Folder the template result goes in. Requires `--output-template`. Conflicts with the positional `OUTPUT_DIR`. Defaults to the current directory. |
+| `--output-dir <DIR>` | `to-iso` | Write outputs under this directory instead of beside each input. See [Common output and batch flags](../cli.md#common-output-and-batch-flags). |
+| `-R, --recursive` | `to-iso` | Convert every `.pbp` and `.pkg` found in `INPUT` and its subdirectories. See [Batch conversion](../batch-conversion.md). |
+| `--max-depth <N>` | `to-iso` | Maximum directory depth under `--recursive`. 1 = top level only. See [Common output and batch flags](../cli.md#common-output-and-batch-flags). |
+| `--on-conflict`, `-f`, `--report` | `to-iso` | See [Conflict policy](../cli.md#conflict-policy) and [Run reports](../cli.md#run-reports). |
 
 **Notes**
 
@@ -409,7 +416,7 @@ rom-converto psp to-iso <INPUT> [OUTPUT] [--output-template TEMPLATE]
 - For a PS1 EBOOT, `info` also lists every disc with its own serial, title, offset and size, read from each disc's header. `PARAM.SFO` names only disc 1.
 - `extract` writes each present segment (`PARAM.SFO`, `ICON0.PNG`, ..., `DATA.PSAR`) into `OUTPUT_DIR` under its standard name. `DATA.PSAR` is written as stored, so it stays encrypted for an `NPUMDIMG` image.
 - `rom-converto info` also reads a folder. A game folder that holds an `EBOOT.PBP` reads as that EBOOT. A folder of game folders, the way `psx to-pbp` writes them, reads as the first game by name. `info --batch` reads each of its games instead. A folder of the segments `psp extract` writes reads the same fields as the EBOOT, but the PBP version and segment offsets are unknown.
-- `to-iso` decrypts an `NPUMDIMG` EBOOT into a plain ISO, and also accepts a PSN `.pkg` directly, reading the EBOOT out of the decrypted package. `OUTPUT` defaults to `<INPUT>.iso`.
+- `to-iso` decrypts an `NPUMDIMG` EBOOT into a plain ISO, and also accepts a PSN `.pkg` directly, reading the EBOOT out of the decrypted package. `OUTPUT` defaults to `<INPUT>.iso`. With `-R`, a PS1 Classic, or a `.pkg` of another console, fails and the run goes on with the next file.
 
 ### `psx` command
 

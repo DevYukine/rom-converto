@@ -1,9 +1,9 @@
 use crate::commands::info_command::InfoCommand;
-use crate::commands::{ConflictPolicyArg, KeysArgs};
+use crate::commands::{BatchArgs, ConflictArgs, KeysArgs, OutputArgs};
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
-use crate::commands::support::{DispatchCtx, save_pbp_icon};
+use crate::commands::support::{DispatchCtx, require_input, save_pbp_icon};
 use crate::util::{ensure_input_exists, resolve_policy};
 use crate::{batch, info_print};
 use anyhow::Result;
@@ -60,46 +60,38 @@ Decrypts the NPUMDIMG image inside DATA.PSAR and writes the UMD ISO it holds. A 
 read in place, so its EBOOT.PBP need not be extracted first. PS1 Classic EBOOTs and packages \
 (PSISOIMG/PSTITLEIMG) are not converted. Defaults to <INPUT>.iso next to the input.",
     after_long_help = "EXAMPLES:\n  rom-converto psp to-iso EBOOT.PBP\n  \
-rom-converto psp to-iso game.pkg\n  rom-converto psp to-iso EBOOT.PBP game.iso\n"
+rom-converto psp to-iso game.pkg\n  rom-converto psp to-iso EBOOT.PBP game.iso\n  \
+rom-converto psp to-iso -R ./packages --output-dir ./iso\n"
 )]
 pub struct ToIsoCommand {
-    /// Input EBOOT or package path (.pbp or .pkg)
+    /// Input EBOOT or package path (.pbp or .pkg), or a directory with --recursive
     #[arg(value_name = "INPUT")]
     pub input: PathBuf,
     /// Output ISO path, defaults to <INPUT>.iso
     #[arg(value_name = "OUTPUT")]
     pub output: Option<PathBuf>,
-    #[arg(
-        long = "output-template", value_name = "TEMPLATE", conflicts_with = "output",
-        help = output_template_help!(joined)
-    )]
-    pub output_template: Option<String>,
 
-    /// Folder the --output-template result goes in. Defaults to the current directory.
+    /// Alias for the positional OUTPUT argument
     #[arg(
-        long = "output-dir",
-        value_name = "DIR",
-        requires = "output_template",
+        short = 'o',
+        long = "output",
+        value_name = "OUTPUT",
         conflicts_with = "output"
     )]
-    pub output_dir: Option<PathBuf>,
+    pub output_flag: Option<PathBuf>,
 
-    /// What to do when an output already exists: error, overwrite, skip, or rename to a numbered sibling
-    #[arg(long = "on-conflict", value_enum, default_value_t = ConflictPolicyArg::Error)]
-    pub on_conflict: ConflictPolicyArg,
+    #[command(flatten)]
+    pub out: OutputArgs,
 
-    /// Alias for --on-conflict overwrite
-    #[arg(
-        long,
-        short = 'f',
-        default_value_t = false,
-        conflicts_with = "on_conflict"
-    )]
-    pub force: bool,
+    #[command(flatten)]
+    pub conflict: ConflictArgs,
 
-    /// Write a run report to FILE. Format inferred from the extension: .csv, .json, .html or .htm. Unknown extensions default to JSON. The file is overwritten directly
-    #[arg(long = "report", value_name = "FILE")]
-    pub report: Option<PathBuf>,
+    /// Convert every .pbp and .pkg found in the INPUT directory and its subdirectories
+    #[arg(long, short = 'R', default_value_t = false)]
+    pub recursive: bool,
+
+    #[command(flatten)]
+    pub batch: BatchArgs,
 
     #[command(flatten)]
     pub keys: KeysArgs,
@@ -151,18 +143,29 @@ pub async fn run(command: PspCommands, ctx: DispatchCtx<'_>) -> Result<()> {
             batch::run(&run, "psp.extract", cmd.input, cmd.output_dir, options).await?;
         }
         PspCommands::ToIso(cmd) => {
-            ensure_input_exists(&cmd.input)?;
+            require_input(&cmd.input, cmd.recursive)?;
             let mut options = RunOptions::from(batch::Common {
-                recursive: false,
-                output_dir: cmd.output_dir,
-                output_template: cmd.output_template,
-                max_depth: None,
-                report: cmd.report,
-                policy: resolve_policy(Some(cmd.on_conflict), cmd.force, ConflictPolicy::Error),
+                recursive: cmd.recursive,
+                output_dir: cmd.out.output_dir,
+                output_template: cmd.out.output_template,
+                max_depth: cmd.batch.max_depth,
+                report: cmd.batch.report,
+                policy: resolve_policy(
+                    cmd.conflict.on_conflict,
+                    cmd.conflict.force,
+                    ConflictPolicy::Error,
+                ),
                 skip_space_check,
             });
             options.keys = cmd.keys.keys;
-            batch::run(&run, "psp.to_iso", cmd.input, cmd.output, options).await?;
+            batch::run(
+                &run,
+                "psp.to_iso",
+                cmd.input,
+                cmd.output_flag.or(cmd.output),
+                options,
+            )
+            .await?;
         }
     }
     Ok(())
@@ -171,6 +174,7 @@ pub async fn run(command: PspCommands, ctx: DispatchCtx<'_>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::ConflictPolicyArg;
 
     #[derive(Parser, Debug)]
     struct Harness {
@@ -210,13 +214,13 @@ mod tests {
     }
 
     #[test]
-    fn to_iso_defaults_on_conflict_to_error() {
+    fn to_iso_leaves_on_conflict_to_the_config() {
         let h = Harness::parse_from(["bin", "to-iso", "EBOOT.PBP"]);
         let PspCommands::ToIso(c) = h.cmd else {
             panic!("expected ToIso");
         };
-        assert_eq!(c.on_conflict, ConflictPolicyArg::Error);
-        assert!(!c.force);
+        assert!(c.conflict.on_conflict.is_none());
+        assert!(!c.conflict.force);
     }
 
     #[test]
@@ -225,7 +229,7 @@ mod tests {
         let PspCommands::ToIso(c) = h.cmd else {
             panic!("expected ToIso");
         };
-        assert_eq!(c.on_conflict, ConflictPolicyArg::Skip);
+        assert_eq!(c.conflict.on_conflict, Some(ConflictPolicyArg::Skip));
     }
 
     #[test]
@@ -234,8 +238,8 @@ mod tests {
         let PspCommands::ToIso(c) = h.cmd else {
             panic!("expected ToIso");
         };
-        assert!(c.force);
-        assert_eq!(c.on_conflict, ConflictPolicyArg::Error);
+        assert!(c.conflict.force);
+        assert!(c.conflict.on_conflict.is_none());
     }
 
     #[test]
@@ -257,7 +261,7 @@ mod tests {
         let PspCommands::ToIso(c) = h.cmd else {
             panic!("expected ToIso");
         };
-        assert_eq!(c.output_template, Some("{title}.{ext}".to_string()));
+        assert_eq!(c.out.output_template, Some("{title}.{ext}".to_string()));
     }
 
     #[test]
@@ -279,7 +283,29 @@ mod tests {
         let PspCommands::ToIso(c) = h.cmd else {
             panic!("expected ToIso");
         };
-        assert_eq!(c.report, Some(PathBuf::from("run.json")));
+        assert_eq!(c.batch.report, Some(PathBuf::from("run.json")));
+    }
+
+    #[test]
+    fn to_iso_parses_a_recursive_run() {
+        let sub = "to-iso";
+        let h = Harness::parse_from([
+            "bin",
+            sub,
+            "roms",
+            "-R",
+            "--max-depth",
+            "2",
+            "--output-dir",
+            "out",
+        ]);
+        let PspCommands::ToIso(c) = h.cmd else {
+            panic!("expected ToIso");
+        };
+        assert!(c.recursive);
+        assert_eq!(c.batch.max_depth, Some(2));
+        assert_eq!(c.out.output_dir, Some(PathBuf::from("out")));
+        assert!(Harness::try_parse_from(["bin", sub, "roms", "--max-depth", "2"]).is_err());
     }
 
     #[test]

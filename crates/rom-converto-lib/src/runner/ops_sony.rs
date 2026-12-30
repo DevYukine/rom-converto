@@ -533,6 +533,33 @@ mod tests {
         assert_eq!(warned.count(), 1);
     }
 
+    #[tokio::test]
+    async fn psp_to_iso_plans_every_eboot_and_package_of_a_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        for input in ["one/EBOOT.PBP", "two/EBOOT.PBP", "game.pkg"] {
+            let path = dir.path().join(input);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"x").unwrap();
+        }
+        let req = json!({
+            "operation": "psp.to_iso",
+            "input": dir.path(),
+            "dry_run": true,
+            "options": { "recursive": true }
+        });
+        let res = run_json(&req.to_string(), CancelToken::new()).await;
+        assert!(res.ok, "{res:?}");
+        let data = serde_json::to_value(res.data.unwrap()).unwrap();
+        let outputs: Vec<_> = data["plans"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|plan| plan["output"].as_str().unwrap())
+            .collect();
+        let want = ["game.iso", "one/EBOOT.iso", "two/EBOOT.iso"].map(|iso| dir.path().join(iso));
+        assert_eq!(outputs, want.map(|path| path.display().to_string()));
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn ps4_verify_and_extract_read_the_archive_of_a_folder() {
         let dir = tempfile::tempdir().unwrap();

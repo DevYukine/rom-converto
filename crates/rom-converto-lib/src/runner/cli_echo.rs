@@ -842,9 +842,11 @@ const PATH_FLAGS: &[(&str, &[&str])] = &[
         "psp to-iso",
         &[
             "keys",
+            "max_depth",
             "on_conflict",
             "output_dir",
             "output_template",
+            "recursive",
             "report",
         ],
     ),
