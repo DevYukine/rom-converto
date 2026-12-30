@@ -7,21 +7,18 @@
 //! file boundaries as results come back in order.
 
 use std::collections::HashSet;
-use std::io::{BufReader, BufWriter, Write};
+use std::io::{BufReader, BufWriter, Read, Seek, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::util::CancelToken;
 use crate::util::worker_pool::{Pool, Worker, drive, parallelism};
+use crate::util::{CancelToken, Cancelled, is_safe_dirent_name};
 use crate::zar::format::{ZarError, ZarResult, split_path};
-use crate::zar::{ZarEntry, ZarReader, decompress_block};
-
-use crate::util::Cancelled;
+use crate::zar::{COMPRESSED_BLOCK_SIZE, ZarEntry, ZarReader, decompress_block};
 
 /// Rejects an archive entry path that could escape `output_dir`: a
-/// leading separator (root- or drive-relative), an empty path, a `.`
-/// or `..` component, a component carrying a NUL byte, or a component
-/// with a Windows drive/colon prefix.
+/// leading separator (root- or drive-relative), an empty path, or a
+/// component that is unsafe as a file name or holds a colon.
 fn validate_entry_path(path: &str) -> ZarResult<()> {
     let unsafe_path = || ZarError::UnsafePath {
         path: path.to_string(),
@@ -32,11 +29,7 @@ fn validate_entry_path(path: &str) -> ZarResult<()> {
     let mut has_component = false;
     for component in split_path(path) {
         has_component = true;
-        if component == "."
-            || component == ".."
-            || component.contains(':')
-            || component.contains('\0')
-        {
+        if !is_safe_dirent_name(component) || component.contains(':') {
             return Err(unsafe_path());
         }
     }
@@ -60,12 +53,24 @@ pub fn logical_size(input: &Path) -> ZarResult<u64> {
         1 << 20,
         std::fs::File::open(input)?,
     ))?;
-    Ok(reader
-        .entries()?
+    let entries = reader.entries()?;
+    total_size(&reader, &entries)
+}
+
+/// Sums the sizes of `entries`, which their files take out of the blocks one
+/// after the other.
+fn total_size<R: Read + Seek>(reader: &ZarReader<R>, entries: &[ZarEntry]) -> ZarResult<u64> {
+    let held = reader.block_count() * COMPRESSED_BLOCK_SIZE as u64;
+    entries
         .iter()
-        .filter(|e| e.is_file)
-        .map(|e| e.size)
-        .sum())
+        .try_fold(0u64, |total, entry| {
+            total.checked_add(entry.size).filter(|&total| total <= held)
+        })
+        .ok_or_else(|| {
+            ZarError::CorruptStructure(format!(
+                "the files are larger than the {held} bytes the blocks hold"
+            ))
+        })
 }
 
 struct BlockDecompressWorker;
@@ -154,17 +159,6 @@ impl<'a> ExtractCursor<'a> {
         }
         Ok(written)
     }
-
-    /// Checks that the blocks filled every file.
-    fn finish(self) -> ZarResult<()> {
-        if self.writer.is_some() {
-            return Err(ZarError::CorruptStructure(format!(
-                "the data ends {} bytes before the end of a file",
-                self.remaining
-            )));
-        }
-        Ok(())
-    }
 }
 
 /// Extract every entry in `input` into `output_dir`.
@@ -217,7 +211,7 @@ pub fn extract_blocking(
     // by offset they exactly partition it. An empty file shares its offset
     // with the file that follows it and has to come first.
     files.sort_by_key(|e| (e.offset, e.size));
-    let logical_bytes = files.iter().map(|e| e.size).sum();
+    let logical_bytes = total_size(&reader, &files)?;
 
     let block_count = reader.block_count();
     let n_threads = parallelism();
@@ -247,7 +241,6 @@ pub fn extract_blocking(
     );
     pool.shutdown();
     result?;
-    cursor.finish()?;
 
     Ok(ZarExtractSummary {
         file_count,
@@ -437,7 +430,7 @@ mod tests {
     }
 
     #[test]
-    fn extract_errors_when_the_data_ends_before_the_last_file() {
+    fn extract_refuses_files_larger_than_the_blocks_before_writing_one() {
         let mut buf = Vec::new();
         let mut writer = ZarWriter::new(&mut buf, 1).unwrap();
         writer.start_file("a.bin").unwrap();
@@ -448,6 +441,7 @@ mod tests {
             let node = reader.lookup("a.bin").unwrap() as usize;
             reader.footer().file_tree.offset as usize + node * 16 + 8
         };
+        // One byte more than the only block holds.
         let claimed = COMPRESSED_BLOCK_SIZE as u32 + 1;
         buf[size_pos..size_pos + 4].copy_from_slice(&claimed.to_be_bytes());
 
@@ -457,6 +451,11 @@ mod tests {
         let out = work.path().join("out");
         let result = extract_blocking(&zar_path, &out, &AtomicU64::new(0), &CancelToken::new());
         assert!(matches!(result, Err(ZarError::CorruptStructure(_))));
+        assert!(!out.join("a.bin").exists());
+        assert!(matches!(
+            logical_size(&zar_path),
+            Err(ZarError::CorruptStructure(_))
+        ));
     }
 
     #[test]

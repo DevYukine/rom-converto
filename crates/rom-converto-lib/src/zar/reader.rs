@@ -17,12 +17,12 @@ use sha2::{Digest, Sha256};
 use std::io::{Read, Seek, SeekFrom, Write};
 
 /// Largest offset record, name or file tree section read into memory. A
-/// title with a million files stays well below it.
-const MAX_SECTION_BYTES: u64 = 256 << 20;
+/// title with a million files stays below it.
+const MAX_SECTION_BYTES: u64 = 64 << 20;
 
-/// Most path bytes [`ZarReader::entries`] builds. A few nested directories
-/// that share a long name would otherwise expand without a bound.
-const MAX_LISTING_BYTES: usize = 256 << 20;
+/// Most memory [`ZarReader::entries`] takes. A few nested directories that
+/// share a long name would otherwise expand without a bound.
+const MAX_LISTING_BYTES: usize = 64 << 20;
 
 /// One node of the file tree paired with its full path from the root.
 #[derive(Debug, Clone)]
@@ -81,19 +81,12 @@ impl<R: Read + Seek> ZarReader<R> {
             }
         }
 
-        let record_bytes = read_section(&mut inner, "offset records", footer.offset_records)?;
-        if !record_bytes.len().is_multiple_of(OFFSET_RECORD_SIZE) {
-            return Err(ZarError::BadSectionLength {
-                name: "offset records",
-                len: footer.offset_records.size,
-            });
-        }
-        let records: Vec<CompressionOffsetRecord> = record_bytes
-            .as_chunks::<OFFSET_RECORD_SIZE>()
-            .0
-            .iter()
-            .map(CompressionOffsetRecord::from_bytes)
-            .collect();
+        let records = read_table::<_, OFFSET_RECORD_SIZE, _>(
+            &mut inner,
+            "offset records",
+            footer.offset_records,
+            CompressionOffsetRecord::from_bytes,
+        )?;
         if records.is_empty() && footer.compressed_data.size > 0 {
             return Err(ZarError::BadSectionLength {
                 name: "offset records",
@@ -103,19 +96,18 @@ impl<R: Read + Seek> ZarReader<R> {
 
         let names = read_section(&mut inner, "names", footer.names)?;
 
-        let tree_bytes = read_section(&mut inner, "file tree", footer.file_tree)?;
-        if tree_bytes.is_empty() || !tree_bytes.len().is_multiple_of(FILE_DIRECTORY_ENTRY_SIZE) {
+        let tree = read_table::<_, FILE_DIRECTORY_ENTRY_SIZE, _>(
+            &mut inner,
+            "file tree",
+            footer.file_tree,
+            FileDirectoryEntry::from_bytes,
+        )?;
+        if tree.is_empty() {
             return Err(ZarError::BadSectionLength {
                 name: "file tree",
-                len: footer.file_tree.size,
+                len: 0,
             });
         }
-        let tree: Vec<FileDirectoryEntry> = tree_bytes
-            .as_chunks::<FILE_DIRECTORY_ENTRY_SIZE>()
-            .0
-            .iter()
-            .map(FileDirectoryEntry::from_bytes)
-            .collect();
 
         let block_count = count_blocks(&records, footer.compressed_data.size);
         Ok(Self {
@@ -172,29 +164,20 @@ impl<R: Read + Seek> ZarReader<R> {
         self.entries_within(MAX_LISTING_BYTES)
     }
 
-    fn entries_within(&self, max_path_bytes: usize) -> ZarResult<Vec<ZarEntry>> {
-        let mut path_bytes = 0;
-        let mut out = Vec::new();
-        let mut queue: Vec<(u32, String)> = vec![(self.root(), String::new())];
+    fn entries_within(&self, max_bytes: usize) -> ZarResult<Vec<ZarEntry>> {
+        let mut bytes = 0;
+        // Doubles as the queue of folders to list, so no path is held twice.
+        let mut out: Vec<ZarEntry> = Vec::new();
         let mut cursor = 0usize;
-        while cursor < queue.len() {
-            // `children()` already rejects a range that doesn't start
-            // after its own node, which rules out cycles; this is a
-            // belt-and-suspenders cap on overlapping ranges blowing up
-            // the traversal.
-            if queue.len() > self.tree.len() {
-                return Err(ZarError::CorruptStructure(format!(
-                    "file tree traversal visited more than the {} nodes present",
-                    self.tree.len()
-                )));
-            }
-            let (index, prefix) = queue[cursor].clone();
-            cursor += 1;
+        let (mut index, mut prefix) = (self.root(), String::new());
+        loop {
             let entry = self.entry(index)?;
-            if entry.is_file() {
-                continue;
-            }
-            for child in self.children(index, &entry)? {
+            let children = if entry.is_file() {
+                0..0
+            } else {
+                self.children(index, &entry)?
+            };
+            for child in children {
                 let child_entry = self.entry(child)?;
                 let name = String::from_utf8(self.name_of(child)?.to_vec()).map_err(|_| {
                     ZarError::CorruptStructure("entry name is not valid UTF-8".into())
@@ -204,14 +187,14 @@ impl<R: Read + Seek> ZarReader<R> {
                 } else {
                     format!("{prefix}/{name}")
                 };
-                path_bytes += path.len();
-                if path_bytes > max_path_bytes {
+                bytes += size_of::<ZarEntry>() + path.len();
+                if bytes > max_bytes {
                     return Err(ZarError::CorruptStructure(
                         "the file tree expands to too many paths".into(),
                     ));
                 }
                 out.push(ZarEntry {
-                    path: path.clone(),
+                    path,
                     index: child,
                     is_file: child_entry.is_file(),
                     offset: if child_entry.is_file() {
@@ -225,10 +208,24 @@ impl<R: Read + Seek> ZarReader<R> {
                         0
                     },
                 });
-                queue.push((child, path));
             }
+            // `children()` already rejects a range that doesn't start
+            // after its own node, which rules out cycles; this is a
+            // belt-and-suspenders cap on overlapping ranges blowing up
+            // the traversal.
+            if out.len() >= self.tree.len() {
+                return Err(ZarError::CorruptStructure(format!(
+                    "file tree traversal visited more than the {} nodes present",
+                    self.tree.len()
+                )));
+            }
+            let Some(next) = out[cursor..].iter().position(|entry| !entry.is_file) else {
+                return Ok(out);
+            };
+            cursor += next + 1;
+            index = out[cursor - 1].index;
+            prefix.clone_from(&out[cursor - 1].path);
         }
-        Ok(out)
     }
 
     /// Number of 64 KiB blocks in the compressed-data section.
@@ -435,6 +432,24 @@ fn read_section<R: Read + Seek>(
     let mut buf = vec![0u8; section.size as usize];
     inner.read_exact(&mut buf)?;
     Ok(buf)
+}
+
+/// Reads the `name` section as records of `LEN` bytes.
+fn read_table<R: Read + Seek, const LEN: usize, T>(
+    inner: &mut R,
+    name: &'static str,
+    section: Section,
+    parse: fn(&[u8; LEN]) -> T,
+) -> ZarResult<Vec<T>> {
+    let bytes = read_section(inner, name, section)?;
+    let (records, rest) = bytes.as_chunks::<LEN>();
+    if !rest.is_empty() {
+        return Err(ZarError::BadSectionLength {
+            name,
+            len: section.size,
+        });
+    }
+    Ok(records.iter().map(parse).collect())
 }
 
 #[cfg(test)]
@@ -651,9 +666,10 @@ mod tests {
         let reader = ZarReader::open(Cursor::new(bare_archive(&tree, b"dir"))).expect("opens");
 
         // Paths of 3, 7, 11, ... bytes: 100 of them hold 20,100 bytes.
-        assert_eq!(reader.entries_within(20_100).expect("fits").len(), 100);
+        let bytes = 20_100 + 100 * size_of::<ZarEntry>();
+        assert_eq!(reader.entries_within(bytes).expect("fits").len(), 100);
         assert!(matches!(
-            reader.entries_within(20_099),
+            reader.entries_within(bytes - 1),
             Err(ZarError::CorruptStructure(_))
         ));
     }

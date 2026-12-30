@@ -198,6 +198,8 @@ Sizes and counts declared inside a file are checked against the file before anyt
 - stored packed groups whose size differs from their declared record stream
 - ISO sizes above 64 GiB
 
+For ZAR, the checks reject an offset, name or file table above 64 MiB, a file list that takes more than 64 MiB of memory, and files that are larger together than the data blocks.
+
 `info` and conversion refuse a partitioned RVZ whose chunk size exceeds 2 MiB, and `verify` reports it as unverifiable. `info` retains only the entries it reports (for example PKG artwork and SFO items, CHD metadata tags without their payloads).
 
 ### Sheets
