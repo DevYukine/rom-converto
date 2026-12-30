@@ -363,7 +363,7 @@ A list file is matched by label first, and the sector probe picks the key. See [
 
 ```sh
 rom-converto ps4 info <INPUT> [--json] [--save-icon DIR]
-rom-converto ps4 to-zar <INPUT> [OUTPUT] [--output-template TEMPLATE]
+rom-converto ps4 to-zar <INPUT> [OUTPUT] [-R] [--output-dir DIR] [--output-template TEMPLATE]
 rom-converto ps4 extract <INPUT> [OUTPUT_DIR] [--output-template TEMPLATE]
 rom-converto ps4 verify <INPUT>
 ```
@@ -400,7 +400,7 @@ rom-converto ps4 verify <INPUT>
 ```sh
 rom-converto psp info <INPUT> [--json] [--save-icon DIR]
 rom-converto psp extract <INPUT> [OUTPUT_DIR] [--output-template TEMPLATE]
-rom-converto psp to-iso <INPUT> [OUTPUT] [--output-template TEMPLATE]
+rom-converto psp to-iso <INPUT> [OUTPUT] [-R] [--output-dir DIR] [--output-template TEMPLATE]
 ```
 
 `psp to-iso` takes `--keys <FILE>` (`psp.keys` or another console key file). See [Key files](../keys.md).
