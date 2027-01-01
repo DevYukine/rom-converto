@@ -101,6 +101,12 @@ pub fn get_release_asset_query_for_target(target: &str) -> anyhow::Result<Releas
             vec!["gui", "musl"],
             None,
         )),
+        "armv7-unknown-linux-musleabihf" => Ok(ReleaseAssetQuery::new(
+            "rom-converto-cli-linux-arm7-musl",
+            vec![vec!["linux"], vec!["arm7", "armv7"], vec!["musl"]],
+            vec!["gui"],
+            None,
+        )),
         "x86_64-pc-windows-msvc" => Ok(ReleaseAssetQuery::new(
             "rom-converto-cli-windows-x64.exe",
             vec![
@@ -570,5 +576,28 @@ mod tests {
         let assets = ["rom-converto-cli-linux-arm64"];
 
         assert_eq!(select_release_asset_name(assets, &query), None);
+    }
+
+    #[test]
+    fn asset_selector_distinguishes_armv7_musl_and_gnu() {
+        let musl = get_release_asset_query_for_target("armv7-unknown-linux-musleabihf").unwrap();
+        let gnu = get_release_asset_query_for_target("armv7-unknown-linux-gnueabihf").unwrap();
+
+        assert_eq!(
+            select_release_asset_name(["rom-converto-cli-linux-arm7"], &musl),
+            None
+        );
+        assert_eq!(
+            select_release_asset_name(["rom-converto-cli-linux-arm64-musl"], &musl),
+            None
+        );
+        assert_eq!(
+            select_release_asset_name(["rom-converto-cli-linux-arm7-musl"], &musl),
+            Some("rom-converto-cli-linux-arm7-musl")
+        );
+        assert_eq!(
+            select_release_asset_name(["rom-converto-cli-linux-arm7-musl"], &gnu),
+            None
+        );
     }
 }
