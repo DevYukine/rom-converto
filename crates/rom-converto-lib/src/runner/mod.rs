@@ -448,6 +448,7 @@ mod tests {
             "cso.to-chd",
             "chd.to-cso",
             "ctr.cdn-to-cia",
+            "ctr.gba-to-cia",
             "ctr.generate-cdn-ticket",
             "playlist",
             "info.read",

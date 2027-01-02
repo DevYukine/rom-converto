@@ -44,8 +44,8 @@ pub struct CliFlag {
     pub global: bool,
     pub kind: FlagKind,
     /// The CLI can spell this option's explicit off or empty value
-    /// (`--flag=false`, `--flag=`), which overrides a config value where
-    /// omitting the flag would take the config value.
+    /// (`--flag=false`, `--flag=`), which overrides a config or detected value
+    /// where omitting the flag would take that value.
     pub explicit_off: bool,
 }
 
@@ -226,6 +226,11 @@ const FIELDS: &[(&str, FlagKind)] = &[
     ("move_delete_dirs", FlagKind::Value),
     ("romfs", FlagKind::Bool),
     ("exefs", FlagKind::Bool),
+    ("save_type", FlagKind::Value),
+    ("rtc", FlagKind::Bool),
+    ("title_id", FlagKind::Value),
+    ("icon", FlagKind::Value),
+    ("banner", FlagKind::Value),
 ];
 
 /// Non-global option fields each subcommand accepts, keyed by the joined
@@ -419,6 +424,23 @@ const PATH_FLAGS: &[(&str, &[&str])] = &[
             "output_template",
             "recursive",
             "seeddb",
+        ],
+    ),
+    (
+        "ctr gba-to-cia",
+        &[
+            "banner",
+            "icon",
+            "max_depth",
+            "on_conflict",
+            "output_dir",
+            "output_template",
+            "recursive",
+            "report",
+            "rtc",
+            "save_type",
+            "title",
+            "title_id",
         ],
     ),
     (
@@ -1146,7 +1168,7 @@ fn find_override(key: &str) -> Option<&'static Override> {
 }
 
 /// Option fields whose explicit off or empty value has a CLI spelling that
-/// overrides a config value.
+/// overrides a config or detected value.
 const EXPLICIT_OFF: &[&str] = &[
     "dat",
     "move_source",
@@ -1179,6 +1201,7 @@ const EXPLICIT_OFF: &[&str] = &[
     "prefer_region",
     "prefer_filename_regex",
     "clean_exclude",
+    "rtc",
 ];
 
 /// The subcommand path for an operation: the name split on `.`, with `_`

@@ -103,6 +103,7 @@ const CONSOLES: Record<string, ConsoleRow[]> = {
 	],
 	convert: [
 		{ id: "ctr", name: "3DS", hint: "CIA ↔ CCI" },
+		{ id: "gba", name: "Game Boy Advance", hint: "GBA → 3DS CIA" },
 		{ id: "dol", name: "GameCube", hint: "ISO, GCZ, RVZ" },
 		{ id: "rvl", name: "Wii", hint: "ISO, WBFS, GCZ, WIA, RVZ" },
 		{ id: "wup", name: "Wii U", hint: "WUD ↔ WUX" },

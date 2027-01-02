@@ -116,6 +116,7 @@ Operations added since the first ABI v1 release:
 - `nx.decrypt`, `nx.decrypt_firmware`, `nx.merge`, `nx.split`, `nx.extract`, `nx.pack`, `nx.unpack`, `nx.rebuild`
 - `nx2.pack`, `nx2.unpack`, `nx2.verify`
 - `ctr.bundle`, `ctr.unbundle`
+- `ctr.gba_to_cia`
 - `patch.apply`
 - `trim`, `untrim`
 - `ps3.decrypt`, `ps3.compress`, `ps3.extract`, `ps3.verify`
@@ -193,6 +194,17 @@ Operations added since the first ABI v1 release:
 
 - `ctr.bundle` takes its member ROM paths in `options.inputs`. The first names the record. An explicit `output` must end in the bundle extension the member set produces (`.bcci`, `.bcxi`, or `.bcia`).
 - `ctr.unbundle` writes into `output` or `options.output_dir`. The default is a `<name>_unbundled` directory next to the input.
+
+#### `ctr.gba_to_cia`
+
+- Takes a `.gba` and writes one `.cia`. The default output is the input name with a `.cia` extension.
+- `options.save_type` is `none`, `eeprom-4k`, `eeprom-64k`, `sram`, `flash-512k`, or `flash-1m`. Unset detects it.
+- `options.rtc` is `true` or `false`. Unset detects it. `true` needs a flash save type.
+- `options.title` is the name the HOME Menu shows. It defaults to the input file name.
+- `options.title_id` is 16 hex digits. Unset derives it from the ROM content. See [GBA titles](consoles/3ds-ds.md#gba-titles) for the range and the rules.
+- `options.icon` (48x48) and `options.banner` (256x128) take PNG or JPEG paths.
+- `options.title` and `options.title_id` cannot be combined with `options.recursive`.
+- An unknown save type, a blank title, a malformed title ID, or `rtc` set to `true` with a `save_type` that is not flash returns `invalid_argument`, also under `dry_run`.
 
 #### Directory-output operations
 

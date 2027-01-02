@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">
+  <defs>
+    <clipPath id="label">
+      <rect x="6" y="20" width="36" height="12" rx="2"/>
+    </clipPath>
+  </defs>
+  <rect width="48" height="48" fill="#FB3"/>
+  <rect y="30" width="48" height="18" fill="#F92"/>
+  <path fill="#216" d="M6 12H42a2 2 0 0 1 2 2V20H45a1 1 0 0 1 1 1V36a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V21a1 1 0 0 1 1-1H4V14a2 2 0 0 1 2-2Z"/>
+  <path fill="#75E" d="M6 10H42a2 2 0 0 1 2 2V18H45a1 1 0 0 1 1 1V34a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V19a1 1 0 0 1 1-1H4V12a2 2 0 0 1 2-2Z"/>
+  <path fill="#42A" d="M6 11H42a2 2 0 0 1 2 2V19H45a1 1 0 0 1 1 1V34a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V20a1 1 0 0 1 1-1H4V13a2 2 0 0 1 2-2Z"/>
+  <g fill="#216">
+    <rect x="8" y="12" width="2" height="4"/>
+    <rect x="14" y="12" width="2" height="4"/>
+    <rect x="20" y="12" width="2" height="4"/>
+    <rect x="26" y="12" width="2" height="4"/>
+    <rect x="32" y="12" width="2" height="4"/>
+    <rect x="38" y="12" width="2" height="4"/>
+    <rect x="5" y="19" width="38" height="14" rx="3"/>
+  </g>
+  <rect x="6" y="20" width="36" height="12" rx="2" fill="#FEC"/>
+  <g clip-path="url(#label)">
+    <circle cx="12" cy="32" r="11" fill="#F54"/>
+    <circle cx="12" cy="32" r="8" fill="#FB3"/>
+    <circle cx="12" cy="32" r="5" fill="#1BA"/>
+    <circle cx="12" cy="32" r="2" fill="#42A"/>
+    <path fill="#42A" d="M28 32l6-12h4l-6 12Z"/>
+    <path fill="#1BA" d="M35 32l6-12h4l-6 12Z"/>
+    <circle cx="26" cy="24" r="2" fill="#F54"/>
+  </g>
+</svg>

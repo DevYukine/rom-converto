@@ -1,13 +1,19 @@
 //! Conversion between the CIA and CCI/3DS container formats, dispatched by
 //! input file extension. See [`cia_to_cci`] and [`cci_to_cia`].
+//! [`gba_to_cia`] builds a Virtual Console CIA from a GBA ROM.
 
 mod cci_to_cia;
 mod cia_to_cci;
+mod gba_to_cia;
 mod template;
 
 pub use cci_to_cia::cci_to_cia;
 use cia_to_cci::cci_image_size;
 pub use cia_to_cci::cia_to_cci;
+pub use gba_to_cia::{
+    GbaSaveType, GbaToCiaError, GbaToCiaOptions, GbaToCiaResult, derive_gba_cia_path, gba_cia_size,
+    gba_to_cia, parse_title, parse_title_id,
+};
 pub(crate) use template::retail_cert_chain;
 
 use crate::nintendo::ctr::util::{mirrored_output, run_batch};

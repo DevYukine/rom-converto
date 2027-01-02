@@ -96,50 +96,7 @@ pub async fn cci_to_cia(
         chunk_records[i].hash = hash.to_vec();
     }
 
-    let title_version = 0u16;
-
-    let info_records = build_info_records(&chunk_records)?;
-    let content_info_records_hash = hash_info_records(&info_records)?;
-
-    let tmd = build_tmd(
-        title_id,
-        title_version,
-        save_data_size,
-        chunk_records.clone(),
-        info_records,
-        content_info_records_hash,
-    );
-    let ticket = build_ticket(title_id, title_version);
-
-    let mut tmd_buf = Vec::new();
-    tmd.write_options(&mut Cursor::new(&mut tmd_buf), Endian::Big, ())?;
-    let tmd_size = tmd_buf.len() as u32;
-
-    let mut tik_buf = Vec::new();
-    ticket.write_options(&mut Cursor::new(&mut tik_buf), Endian::Big, ())?;
-    let ticket_size = tik_buf.len() as u32;
-
-    let mut cia_wo = CiaFileWithoutContent {
-        header: CiaHeader {
-            header_size: CIA_HEADER_SIZE,
-            cia_type: 0,
-            version: 0,
-            cert_chain_size: CIA_CERT_CHAIN_SIZE,
-            ticket_size,
-            tmd_size,
-            meta_size: 0,
-            content_size: total_size,
-            content_index: vec![0u8; CIA_CONTENT_INDEX_SIZE],
-        },
-        cert_chain: retail_cert_chain(),
-        ticket,
-        tmd,
-    };
-    for record in &cia_wo.tmd.content_chunk_records {
-        cia_wo
-            .header
-            .set_content_index(record.content_index as usize);
-    }
+    let preamble = build_cia_preamble(title_id, save_data_size, chunk_records, 0)?;
 
     let (file, tmp) = scratch_output_file(output)
         .context("creating CIA output")?
@@ -148,8 +105,6 @@ pub async fn cci_to_cia(
     let mut out = BufWriter::new(out);
 
     let stream = async {
-        let mut preamble = Vec::new();
-        cia_wo.write_options(&mut Cursor::new(&mut preamble), Endian::Little, ())?;
         out.write_all(&preamble).await?;
 
         let mut buf = vec![0u8; CONTENT_COPY_BUF];
@@ -355,6 +310,66 @@ async fn stream_partition(
         }
     }
     Ok(())
+}
+
+/// Builds everything a CIA stores before its contents: the header, certificate
+/// chain, ticket, and title metadata, each padded to 64 bytes. The contents
+/// that `chunk_records` describes follow it, then `meta_size` bytes of meta data.
+pub(super) fn build_cia_preamble(
+    title_id: u64,
+    save_data_size: u32,
+    chunk_records: Vec<ContentChunkRecord>,
+    meta_size: u32,
+) -> Result<Vec<u8>> {
+    let title_version = 0u16;
+    let content_size = chunk_records.iter().map(|r| r.content_size).sum();
+
+    let info_records = build_info_records(&chunk_records)?;
+    let content_info_records_hash = hash_info_records(&info_records)?;
+
+    let tmd = build_tmd(
+        title_id,
+        title_version,
+        save_data_size,
+        chunk_records,
+        info_records,
+        content_info_records_hash,
+    );
+    let ticket = build_ticket(title_id, title_version);
+
+    let mut tmd_buf = Vec::new();
+    tmd.write_options(&mut Cursor::new(&mut tmd_buf), Endian::Big, ())?;
+    let tmd_size = tmd_buf.len() as u32;
+
+    let mut tik_buf = Vec::new();
+    ticket.write_options(&mut Cursor::new(&mut tik_buf), Endian::Big, ())?;
+    let ticket_size = tik_buf.len() as u32;
+
+    let mut cia_wo = CiaFileWithoutContent {
+        header: CiaHeader {
+            header_size: CIA_HEADER_SIZE,
+            cia_type: 0,
+            version: 0,
+            cert_chain_size: CIA_CERT_CHAIN_SIZE,
+            ticket_size,
+            tmd_size,
+            meta_size,
+            content_size,
+            content_index: vec![0u8; CIA_CONTENT_INDEX_SIZE],
+        },
+        cert_chain: retail_cert_chain(),
+        ticket,
+        tmd,
+    };
+    for record in &cia_wo.tmd.content_chunk_records {
+        cia_wo
+            .header
+            .set_content_index(record.content_index as usize);
+    }
+
+    let mut preamble = Vec::new();
+    cia_wo.write_options(&mut Cursor::new(&mut preamble), Endian::Little, ())?;
+    Ok(preamble)
 }
 
 fn build_tmd(

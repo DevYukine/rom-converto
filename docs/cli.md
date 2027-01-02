@@ -20,7 +20,7 @@ Find your console or task, then follow the command link to its page. To convert 
 | GameCube | [`dol`](consoles/gamecube-wii.md#dol-command) | Convert, compress, decompress, migrate, and verify GameCube disc images (ISO/GCZ/RVZ) |
 | Wii | [`rvl`](consoles/gamecube-wii.md#rvl-command) | Convert, compress, decompress, migrate, and verify Wii disc images (ISO/WBFS/GCZ/WIA/RVZ) |
 | Wii U | [`wup`](consoles/wii-u.md#wup-command) | Bundle and decrypt Wii U titles (WUA); convert WUD and WUX disc images |
-| 3DS | [`ctr`](consoles/3ds-ds.md#ctr-command) | Convert, decrypt, compress, and verify Nintendo 3DS ROMs; bundle members for [Azahar](https://azahar-emu.org/) |
+| 3DS | [`ctr`](consoles/3ds-ds.md#ctr-command) | Convert, decrypt, compress, and verify Nintendo 3DS ROMs; bundle members for [Azahar](https://azahar-emu.org/); turn GBA ROMs into 3DS titles |
 | DS | [`ntr`](consoles/3ds-ds.md#ntr-command) | Encrypt, decrypt, and inspect Nintendo DS ROMs |
 | Switch | [`nx`](consoles/switch.md#nx-command) | Compress NSP/XCI to NSZ/XCZ and back; verify and inspect; merge, split, extract, and decrypt NSP/XCI for [NxEmu](https://www.nxemu.com/); pack, unpack, and rebuild `.nup` and `.nx` |
 | Switch 2 | [`nx2`](consoles/switch.md#nx2-command) | Pack, unpack, verify, and inspect Switch 2 `.nup` and `.nx` archives |

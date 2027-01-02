@@ -85,24 +85,28 @@ fn scan_save_type(reader: &mut impl Read, len: u64) -> Result<Option<&'static st
         let count = (len - offset).min(IO_BLOCK_LEN as u64) as usize;
         reader.read_exact(&mut buf[kept..kept + count])?;
         offset += count as u64;
-        let window = &buf[..kept + count];
-        let found = (0..window.len()).find_map(|at| {
-            if !matches!(window[at], b'E' | b'S' | b'F') {
-                return None;
-            }
-            SAVE_TAGS
-                .iter()
-                .find(|(tag, _)| window[at..].starts_with(tag))
-                .map(|(_, name)| *name)
-        });
-        if found.is_some() {
-            return Ok(found);
-        }
         let end = kept + count;
+        if let Some((_, _, save_type)) = find_save_tag(&buf[..end]) {
+            return Ok(Some(save_type));
+        }
         kept = end.min(TAG_OVERLAP);
         buf.copy_within(end - kept..end, 0);
     }
     Ok(None)
+}
+
+/// The first save library ID in `window`: its offset, the ID, and the save
+/// type it names.
+pub(crate) fn find_save_tag(window: &[u8]) -> Option<(usize, &'static [u8], &'static str)> {
+    (0..window.len()).find_map(|at| {
+        if !matches!(window[at], b'E' | b'S' | b'F') {
+            return None;
+        }
+        SAVE_TAGS
+            .iter()
+            .find(|(tag, _)| window[at..].starts_with(tag))
+            .map(|&(tag, save_type)| (at, tag, save_type))
+    })
 }
 
 /// Parses the GBA cartridge header at the start of `data`.

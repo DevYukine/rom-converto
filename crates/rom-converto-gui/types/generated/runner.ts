@@ -379,7 +379,30 @@ romfs: boolean | null,
 /**
  * `nx.extract` writes only the ExeFS. Neither this nor `romfs` set writes both.
  */
-exefs: boolean | null, };
+exefs: boolean | null, 
+/**
+ * Save type `ctr.gba_to_cia` gives the game, such as `flash-1m`; unset
+ * detects it.
+ */
+save_type: string | null, 
+/**
+ * Whether `ctr.gba_to_cia` gives the game a real-time clock; unset
+ * detects it.
+ */
+rtc: boolean | null, 
+/**
+ * Title ID `ctr.gba_to_cia` writes, 16 hex digits; unset derives it from
+ * the ROM content.
+ */
+title_id: string | null, 
+/**
+ * PNG or JPEG `ctr.gba_to_cia` uses as the HOME Menu icon.
+ */
+icon: string | null, 
+/**
+ * PNG or JPEG `ctr.gba_to_cia` uses as the HOME Menu banner.
+ */
+banner: string | null, };
 
 /**
  * Result of a report-capable command. The message drives the operation log;

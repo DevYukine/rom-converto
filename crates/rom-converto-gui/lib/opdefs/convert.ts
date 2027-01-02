@@ -21,6 +21,7 @@ import {
 } from "./compress";
 import { useChdMigrateStore } from "~/stores/chd-migrate";
 import { useCtrConvertStore } from "~/stores/ctr-convert";
+import { useCtrGbaToCiaStore } from "~/stores/ctr-gba-to-cia";
 import { useCsoToChdStore } from "~/stores/cso-to-chd";
 import { useChdToCsoStore } from "~/stores/chd-to-cso";
 import { useCueConvertStore } from "~/stores/cue-convert";
@@ -32,9 +33,10 @@ import { useXenonConvertStore } from "~/stores/xenon-convert";
 import { useWupConvertStore } from "~/stores/wup-convert";
 import { useDolConvertStore } from "~/stores/dol-convert";
 import { useRvlConvertStore } from "~/stores/rvl-convert";
-import { basename, deriveConvertedPath, deriveChdPath, deriveCsoPath, deriveDiscPath, deriveDiscIsoPath, deriveGodDir, derivePbpDir, deriveWupDiscPath, deriveXisoPath, deriveFolderZarPath, deriveZarPath, hasArchiveExt, withOutputDir } from "~/composables/useDerivedPath";
+import { basename, deriveConvertedPath, deriveGbaCiaPath, deriveChdPath, deriveCsoPath, deriveDiscPath, deriveDiscIsoPath, deriveGodDir, derivePbpDir, deriveWupDiscPath, deriveXisoPath, deriveFolderZarPath, deriveZarPath, hasArchiveExt, withOutputDir } from "~/composables/useDerivedPath";
 
 const ARCHIVE_EXTS = ["zip", "7z", "rar", "tar", "tgz", "gz"];
+const IMAGE_FILTERS = [{ name: "PNG or JPEG", extensions: ["png", "jpg", "jpeg"] }];
 
 function templateOutputRows(): OpDef["outputRows"] {
 	return [
@@ -119,6 +121,121 @@ const ctr: OpDef = {
 		);
 	},
 	chips: (store) => (store.trim ? "trim 3ds" : ""),
+};
+
+const gba: OpDef = {
+	op: "convert",
+	console: "gba",
+	opLabel: "Convert",
+	storeId: "ctr-gba-to-cia",
+	useStore: useCtrGbaToCiaStore,
+	command: "cmd_run",
+	resultKind: "convert",
+	title: "Convert GBA → 3DS CIA",
+	subtitle: "Builds a Game Boy Advance title that installs to the 3DS HOME Menu and runs on the console's GBA hardware.",
+	dropText: "Drop .gba files or folders",
+	acceptedExts: ["gba", ...ARCHIVE_EXTS],
+	browseFilters: [{ name: "Game Boy Advance", extensions: ["gba"] }],
+	fields: [
+		{
+			kind: "select",
+			key: "saveType",
+			label: "Save type",
+			options: [
+				{ label: "Automatic", value: "" },
+				{ label: "None", value: "none" },
+				{ label: "EEPROM 512 bytes", value: "eeprom-4k" },
+				{ label: "EEPROM 8 KiB", value: "eeprom-64k" },
+				{ label: "SRAM 32 KiB", value: "sram" },
+				{ label: "Flash 64 KiB", value: "flash-512k" },
+				{ label: "Flash 128 KiB", value: "flash-1m" },
+			],
+			tooltip:
+				"The save memory the game expects, detected from the ROM. Change it if the game cannot save or reports a damaged save. An existing save may not work with another save type.",
+		},
+		{
+			kind: "segmented",
+			key: "rtc",
+			label: "Clock (RTC)",
+			options: [
+				{ label: "Automatic", value: "auto" },
+				{ label: "On", value: "on" },
+				{ label: "Off", value: "off" },
+			],
+			tooltip:
+				"Gives the game a real-time clock, which needs a Flash save type. Automatic detects it from the ROM. Change it if time based events do not work.",
+		},
+		{
+			kind: "text",
+			key: "title",
+			label: "Title (optional)",
+			placeholder: "File name",
+			tooltip: "Name the HOME Menu shows. Set it when the file name is not the name you want.",
+		},
+		{
+			kind: "text",
+			key: "titleId",
+			label: "Title ID (optional)",
+			placeholder: "From the ROM",
+			tooltip:
+				"The same ROM always gets the same ID. A changed ROM gets another one and installs as a separate title. Enter the old ID to replace the installed title. Back up its save first, because FBI deletes the save with the old title.",
+		},
+		{
+			kind: "file",
+			key: "icon",
+			label: "Icon",
+			section: "Images",
+			filters: IMAGE_FILTERS,
+			display: (s) => (s.icon ? basename(s.icon) : ""),
+			placeholder: "Built-in",
+			tooltip: "PNG or JPEG the HOME Menu shows as the game's icon, such as its cover, fitted to 48 by 48 pixels.",
+		},
+		{
+			kind: "file",
+			key: "banner",
+			label: "Banner",
+			section: "Images",
+			filters: IMAGE_FILTERS,
+			display: (s) => (s.banner ? basename(s.banner) : ""),
+			placeholder: "Built-in",
+			tooltip: "PNG or JPEG the HOME Menu shows on the top screen for the game, fitted to 256 by 128 pixels.",
+		},
+		...recursiveFields(),
+	],
+	note: "The CIA needs a 3DS with custom firmware.",
+	outputRows: templateOutputRowsWithReport(),
+	showVerify: true,
+	verifyLabel: "Compute output hash",
+	actionNote: "Jobs start automatically. Parameters lock once queued.",
+	// A dropped folder stages its files one by one, so this also covers Recursive.
+	runBlocked: (store, items = []) =>
+		items.length > 1 && (store.title || store.titleId)
+			? "Title and Title ID apply to one file. Clear them or stage a single file."
+			: null,
+	showBlockedReason: true,
+	deriveOutput: (input) => (hasArchiveExt(input) ? "" : deriveGbaCiaPath(input)),
+	buildArgs: (store, item, taskId) => {
+		const derived = runnerDerivedOutput(store, item.path, deriveGbaCiaPath);
+		return runArgs(
+			"ctr.gba_to_cia",
+			item.path,
+			derived.output,
+			{
+				save_type: store.saveType || null,
+				rtc: store.rtc === "auto" ? null : store.rtc === "on",
+				title: store.title || null,
+				title_id: store.titleId || null,
+				icon: store.icon || null,
+				banner: store.banner || null,
+				...derived.options,
+				...commonOptions(store),
+			},
+			false,
+			taskId,
+			store.reportFile || null,
+		);
+	},
+	chips: (store) => store.saveType,
 };
 
 const wup: OpDef = {
@@ -762,8 +879,6 @@ const ps4: OpDef = {
 	chips: () => "",
 };
 
-const IMAGE_FILTERS = [{ name: "PNG or JPEG", extensions: ["png", "jpg", "jpeg"] }];
-
 const psx: OpDef = {
 	op: "convert",
 	console: "psx",
@@ -927,4 +1042,4 @@ const xenon: OpDef = {
 	chips: (store) => (store.title ? "custom title" : ""),
 };
 
-export const convertOps: OpDef[] = [ctr, discConvert("dol"), discConvert("rvl"), wup, cso, chd, chdMigrate, cue, xbox, psp, psx, ps4, xenon];
+export const convertOps: OpDef[] = [ctr, gba, discConvert("dol"), discConvert("rvl"), wup, cso, chd, chdMigrate, cue, xbox, psp, psx, ps4, xenon];

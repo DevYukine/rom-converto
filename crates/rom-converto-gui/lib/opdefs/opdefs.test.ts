@@ -245,6 +245,7 @@ describe("archive outputs on runner-derived pages", () => {
 		["untrim", "/roms/Game (USA).nds", "/roms/Game (USA).untrimmed.nds"],
 		["ctr-compress", "/roms/Game (USA).3ds", "/roms/Game (USA).zcci"],
 		["ctr-convert", "/roms/Game (USA).cia", "/roms/Game (USA).3ds"],
+		["ctr-gba-to-cia", "/roms/Game (USA).gba", "/roms/Game (USA).cia"],
 		["nx-compress", "/roms/Game (USA).nsp", "/roms/Game (USA).nsz"],
 		["nx-decompress", "/roms/Game (USA).nsz", "/roms/Game (USA).nsp"],
 		["ctr-decompress", "/roms/Game (USA).zcia", "/roms/Game (USA).cia"],
@@ -282,6 +283,63 @@ describe("ctr compress page args", () => {
 		expect(def.buildArgs(store, ITEM, "task-1").request.options.decrypt).toBe(false);
 		store.decrypt = true;
 		expect(def.buildArgs(store, ITEM, "task-1").request.options.decrypt).toBe(true);
+	});
+});
+
+describe("gba to cia page", () => {
+	beforeEach(() => setActivePinia(createPinia()));
+
+	const gba = () => defs.find((def) => def.storeId === "ctr-gba-to-cia")!;
+
+	it("sends Automatic as null and an override as its value", () => {
+		const def = gba();
+		const store = def.useStore();
+		const options = () => def.buildArgs(store, { ...ITEM, path: "/roms/game.gba" }, "task-1").request.options;
+		expect(options().save_type).toBeNull();
+		expect(options().rtc).toBeNull();
+		store.saveType = "flash-1m";
+		store.rtc = "off";
+		expect(options().save_type).toBe("flash-1m");
+		expect(options().rtc).toBe(false);
+		store.rtc = "on";
+		expect(options().rtc).toBe(true);
+	});
+
+	it("sends the title, title ID, pictures and report", () => {
+		const def = gba();
+		const store = def.useStore();
+		Object.assign(store, {
+			title: "My Game",
+			titleId: "0004000000123400",
+			icon: "/art/icon.png",
+			banner: "/art/banner.png",
+			reportFile: "/out/run.csv",
+		});
+		const { request, reportFile } = def.buildArgs(store, { ...ITEM, path: "/roms/game.gba" }, "task-1");
+		expect(reportFile).toBe("/out/run.csv");
+		expect(request).toMatchObject({
+			operation: "ctr.gba_to_cia",
+			output: "/roms/game.cia",
+			options: {
+				title: "My Game",
+				title_id: "0004000000123400",
+				icon: "/art/icon.png",
+				banner: "/art/banner.png",
+			},
+		});
+	});
+
+	it("refuses one title or title ID for two files", () => {
+		const def = gba();
+		const store = def.useStore();
+		const two = [ITEM, { ...ITEM, id: "item-2" }];
+		expect(def.runBlocked!(store, two)).toBeNull();
+		for (const key of ["title", "titleId"]) {
+			store.$reset();
+			store[key] = "0004000000123400";
+			expect(def.runBlocked!(store, two)).not.toBeNull();
+			expect(def.runBlocked!(store, [ITEM])).toBeNull();
+		}
 	});
 });
 

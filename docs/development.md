@@ -147,6 +147,27 @@ A PS1 EBOOT with two or more discs needs a 64-byte table at PSTITLEIMG+0x28C. Th
 
 The table is the `POPS_MULTIDISC_TABLE` static in `crates/rom-converto-lib/src/sony/psx/pbp/format.rs`. It was read from a reference two-disc EBOOT. That EBOOT's 128-byte slot has the SHA-256 the [POPS reference](https://github.com/chiva/skiff/blob/main/docs/development/pops.md#how-pops-uses-it) publishes, `70c0b99a16396068390533fa061a52493396596dca414a89a45cef8f63fb56b7`. The table is that slot's first 64 bytes, SHA-256 `246a68a915cdb6b329de09ce51e340a985c1b49065a5f685f1b28c958ea7ec38`.
 
+## Embedded GBA title files
+
+`ctr gba-to-cia` embeds the files in `resources/ctr_gba_vc/`. The ones from other projects are under the MIT License, and `NOTICE` holds their copyright lines.
+
+| File | Contents | Source | SHA-256 |
+|---|---|---|---|
+| `exheader.bin` | ExHeader and access descriptor of a GBA Virtual Console title, 0x800 bytes | `assets/template/exheader.bin` in [gba-to-3ds-cia](https://github.com/lxwiq/gba-to-3ds-cia) at commit `9a72742afd0b084886e50f7012835dfc61c0dabf` | `44f8f254992ba7355b85d41262336ec10e1252dc0750a1628a609a2143cb32a9` |
+| `homebrew_logo.bin` | Boot logo of homebrew titles, compressed | `Homebrew_LZ` in `makerom/src/ncch_logo.h` of [Project_CTR](https://github.com/3DSGuy/Project_CTR) at commit `d52c2b0e788c2d085763d7c5dcc4b2edd9ffb7d8` | `62a5a1f9091aefb46b52e31fbeca2fdba9a99fe2473237e21e35b8d2e5659dff` |
+| `banner_cgfx.bin` | Banner model, up to where its texture starts | `BANNER_CGFX_HEADER` in `source/3ds/data.h` of [bannertool](https://github.com/diasurgical/bannertool) at commit `16d8c5a0ce02a5e06e64ab42275132fca57c04a2` | `9db98cc31f8fe7451be66bbb88f50b011e517c284113185295e3b414d1911d0e` |
+| `icon.png` | Built-in icon, 48x48 | `icon.svg` | `ee1f8064f20283d9a58591cf29f34819b558e6af455bd835c4f6427b9cf9f125` |
+| `banner.png` | Built-in banner, 256x128 | `banner.svg` | `c9cfd59bd8acafdf56c8a9657f0a0e70bfb3dc914aef1192ba99b9495d27ddc5` |
+
+The access descriptor in `exheader.bin` (from 0x400) carries a signature, so it cannot be rebuilt. It allows every application title ID. The code changes only the name, save data size, and title IDs before it.
+
+Render the pictures with [resvg](https://github.com/linebender/resvg):
+
+```sh
+resvg --width 48 --height 48 resources/ctr_gba_vc/icon.svg resources/ctr_gba_vc/icon.png
+resvg --width 256 --height 128 resources/ctr_gba_vc/banner.svg resources/ctr_gba_vc/banner.png
+```
+
 ## Documentation and releases
 
 Public `rom-converto-lib` APIs need Rust documentation.

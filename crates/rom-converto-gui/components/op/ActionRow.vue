@@ -30,7 +30,8 @@ const emit = defineEmits<{ enqueued: [] }>();
 const queue = useQueueStore();
 
 const count = computed(() => props.items.length);
-const blocked = computed(() => !!props.def.runBlocked?.(props.store));
+const blockedReason = computed(() => props.def.runBlocked?.(props.store, props.items) ?? null);
+const blocked = computed(() => !!blockedReason.value);
 const label = computed(() => (count.value > 0 ? `Add ${count.value} to queue` : "Nothing staged"));
 
 // Every job owns a unique task id, which is what the backend's cancel registry
@@ -170,7 +171,7 @@ async function dryRun() {
 		<PrimaryButton v-if="def.showDryRun !== false" variant="outlined" :disabled="count === 0 || blocked" @click="dryRun">
 			Dry run
 		</PrimaryButton>
-		<span class="rc-actions__note">{{ def.actionNote }}</span>
+		<span class="rc-actions__note">{{ (def.showBlockedReason && blockedReason) || def.actionNote }}</span>
 
 		<DryRunModal v-if="dryOpen" :command="dryCommand" :lines="dryLines" @close="dryOpen = false" />
 	</div>

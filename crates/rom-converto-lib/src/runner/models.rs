@@ -848,6 +848,19 @@ pub struct RunOptions {
     pub romfs: Option<bool>,
     /// `nx.extract` writes only the ExeFS. Neither this nor `romfs` set writes both.
     pub exefs: Option<bool>,
+    /// Save type `ctr.gba_to_cia` gives the game, such as `flash-1m`; unset
+    /// detects it.
+    pub save_type: Option<String>,
+    /// Whether `ctr.gba_to_cia` gives the game a real-time clock; unset
+    /// detects it.
+    pub rtc: Option<bool>,
+    /// Title ID `ctr.gba_to_cia` writes, 16 hex digits; unset derives it from
+    /// the ROM content.
+    pub title_id: Option<String>,
+    /// PNG or JPEG `ctr.gba_to_cia` uses as the HOME Menu icon.
+    pub icon: Option<PathBuf>,
+    /// PNG or JPEG `ctr.gba_to_cia` uses as the HOME Menu banner.
+    pub banner: Option<PathBuf>,
 }
 
 /// One Wii U title input: a bare path, or a path with an explicit format

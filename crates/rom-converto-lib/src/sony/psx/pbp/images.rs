@@ -1,32 +1,20 @@
 //! The boot screen and XMB images, fitted to the sizes the PSP shows them at.
 
-use std::io::{BufReader, Read};
+use std::io::Read;
 use std::path::Path;
 
-use image::imageops::{self, FilterType};
-use image::{GenericImageView, ImageFormat, ImageReader, Limits, Rgba, RgbaImage};
+use image::{GenericImageView, Rgba};
 
 use super::error::{PsxPbpError, PsxPbpResult};
+use crate::util::image_fit::{self, Frame, ImageFitError, fit_image};
 use crate::util::pixel::encode_png;
 
 const TRANSPARENT: Rgba<u8> = Rgba([0, 0, 0, 0]);
 const BLACK: Rgba<u8> = Rgba([0, 0, 0, 0xFF]);
 
-/// Cover art never needs more; bounds what a decode can allocate.
-const MAX_IMAGE_SIDE: u32 = 8192;
-
 /// A frame-sized PNG up to this size is used as is. Anything larger carries
 /// data the PSP never shows and is encoded again.
 const MAX_PASS_THROUGH: u64 = 1 << 20;
-
-/// The size the PSP shows an image at, and what fills the space a fitted
-/// image leaves.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct Frame {
-    pub width: u32,
-    pub height: u32,
-    pub background: Rgba<u8>,
-}
 
 /// The XMB icon. Transparent around the image, as the XMB draws icons over
 /// its own background.
@@ -57,24 +45,14 @@ pub(crate) fn fit(path: &Path, frame: Frame) -> PsxPbpResult<Vec<u8>> {
         path: path.to_path_buf(),
         source,
     };
-    // The format comes from the content alone, so only the PNG and JPEG
-    // decoders are reachable whatever the file is named.
-    let mut reader = std::fs::File::open(path)
-        .map(|file| ImageReader::new(BufReader::new(file)))
-        .and_then(ImageReader::with_guessed_format)
-        .map_err(read_error)?;
-    let mut limits = Limits::default();
-    limits.max_image_width = Some(MAX_IMAGE_SIDE);
-    limits.max_image_height = Some(MAX_IMAGE_SIDE);
-    reader.limits(limits);
-    let is_png = reader.format() == Some(ImageFormat::Png);
-    let decoded = reader
-        .decode()
-        .map_err(|source| PsxPbpError::InvalidImage {
+    let decoded = image_fit::decode(path).map_err(|error| match error {
+        ImageFitError::Read(source) => read_error(source),
+        ImageFitError::Decode(source) => PsxPbpError::InvalidImage {
             path: path.to_path_buf(),
             source,
-        })?;
-    if is_png && decoded.dimensions() == (frame.width, frame.height) {
+        },
+    })?;
+    if decoded.is_png && decoded.image.dimensions() == (frame.width, frame.height) {
         let mut bytes = Vec::new();
         std::fs::File::open(path)
             .and_then(|file| file.take(MAX_PASS_THROUGH + 1).read_to_end(&mut bytes))
@@ -83,40 +61,13 @@ pub(crate) fn fit(path: &Path, frame: Frame) -> PsxPbpResult<Vec<u8>> {
             return Ok(bytes);
         }
     }
-    let fitted = fit_image(&decoded.into_rgba8(), frame);
+    let fitted = fit_image(&decoded.image.into_rgba8(), frame);
     encode_png(fitted.as_raw(), frame.width, frame.height).map_err(|source| {
         PsxPbpError::ImageEncode {
             path: path.to_path_buf(),
             source,
         }
     })
-}
-
-/// `source` scaled to fit inside `frame` and centred on its background.
-fn fit_image(source: &RgbaImage, frame: Frame) -> RgbaImage {
-    let (width, height) = source.dimensions();
-    let scale = f64::min(
-        f64::from(frame.width) / f64::from(width),
-        f64::from(frame.height) / f64::from(height),
-    );
-    let scaled_width = scaled(width, scale, frame.width);
-    let scaled_height = scaled(height, scale, frame.height);
-    let scaled = imageops::resize(source, scaled_width, scaled_height, FilterType::Lanczos3);
-
-    let mut canvas = RgbaImage::from_pixel(frame.width, frame.height, frame.background);
-    imageops::overlay(
-        &mut canvas,
-        &scaled,
-        i64::from((frame.width - scaled_width) / 2),
-        i64::from((frame.height - scaled_height) / 2),
-    );
-    canvas
-}
-
-/// `length * scale`, rounded, at least one pixel and at most `limit`.
-fn scaled(length: u32, scale: f64, limit: u32) -> u32 {
-    let pixels = (f64::from(length) * scale).round() as u32;
-    pixels.clamp(1, limit)
 }
 
 /// The width and height a PNG's IHDR declares, or `None` for anything
@@ -159,7 +110,7 @@ pub(crate) mod test_fixtures {
 
 #[cfg(test)]
 mod tests {
-    use image::Rgb;
+    use image::{ImageFormat, Rgb, RgbaImage};
 
     use super::test_fixtures::{jpeg, png};
     use super::*;

@@ -514,6 +514,26 @@ pub(crate) static OPS: &[OpSpec] = &[
         run: |req, progress, cancel| Box::pin(ctr_convert(req, progress, cancel)),
     },
     OpSpec {
+        name: "ctr.gba_to_cia",
+        aliases: &["ctr.gba-to-cia"],
+        batch_exts: Some(&["gba"]),
+        input_exts: None,
+        batch_output_dir: None,
+        writes_output: true,
+        required_bytes: Some(|_, source, _| {
+            // An archive, not staged yet, and a ROM without the cartridge
+            // logo have no footer to read.
+            let rom_len = std::fs::File::open(source)
+                .ok()
+                .and_then(|mut rom| crate::trim::detect_restore(&mut rom).ok().flatten())
+                .filter(|restore| restore.from_footer)
+                .map_or_else(|| file_len(source), |restore| restore.restored_len);
+            crate::nintendo::ctr::convert::gba_cia_size(rom_len)
+        }),
+        derive_output: Some(|_, p| crate::nintendo::ctr::convert::derive_gba_cia_path(p)),
+        run: |req, progress, cancel| Box::pin(ctr_gba_to_cia(req, progress, cancel)),
+    },
+    OpSpec {
         name: "ctr.verify",
         aliases: &[],
         batch_exts: Some(&["cia", "3ds", "cci", "cxi", "zcia", "zcci", "zcxi"]),
@@ -1471,8 +1491,11 @@ pub(crate) async fn run_batch_request(
     let root = required_input(&req)?;
     let op = find_op(&req.operation)
         .ok_or_else(|| invalid_arg(format!("unknown operation {:?}", req.operation)))?;
-    if op.name == "xenon.convert" && req.options.title.is_some() {
+    if matches!(op.name, "xenon.convert" | "ctr.gba_to_cia") && req.options.title.is_some() {
         return Err(invalid_arg("title cannot be combined with recursive"));
+    }
+    if op.name == "ctr.gba_to_cia" && req.options.title_id.is_some() {
+        return Err(invalid_arg("title_id cannot be combined with recursive"));
     }
     let is_game_folder = match op.name {
         "ps3.compress" => crate::sony::ps3::is_disc_folder(&root),
@@ -3091,6 +3114,69 @@ pub(crate) async fn ctr_convert(
                 cancel,
             )
             .await
+        },
+    )
+    .await
+}
+
+pub(crate) async fn ctr_gba_to_cia(
+    req: RunRequest,
+    progress: &dyn ProgressReporter,
+    cancel: CancelToken,
+) -> Result<RunResponse> {
+    use crate::nintendo::ctr::convert::{
+        GbaSaveType, GbaToCiaError, GbaToCiaOptions, derive_gba_cia_path, gba_to_cia, parse_title,
+        parse_title_id,
+    };
+
+    let input = required_input(&req)?;
+    let options = GbaToCiaOptions {
+        save_type: req
+            .options
+            .save_type
+            .as_deref()
+            .map(str::parse::<GbaSaveType>)
+            .transpose()
+            .map_err(|err| invalid_arg(err.to_string()))?,
+        rtc: req.options.rtc,
+        title: req
+            .options
+            .title
+            .as_deref()
+            .map(parse_title)
+            .transpose()
+            .map_err(|err| invalid_arg(err.to_string()))?,
+        title_id: req
+            .options
+            .title_id
+            .as_deref()
+            .map(parse_title_id)
+            .transpose()
+            .map_err(|err| invalid_arg(err.to_string()))?,
+        icon: req.options.icon.clone(),
+        banner: req.options.banner.clone(),
+    };
+    if options.rtc == Some(true)
+        && let Some(save_type) = options.save_type
+        && !save_type.can_have_clock()
+    {
+        return Err(invalid_arg(
+            GbaToCiaError::ClockNeedsFlash(save_type).to_string(),
+        ));
+    }
+    convert_op(
+        progress,
+        &req,
+        ConvertTarget {
+            skip_if_already: None,
+            input: &input,
+            derive: &|basis, _| derive_gba_cia_path(basis),
+            operation: "ctr.gba_to_cia",
+            verify: OutputVerify::None,
+        },
+        cancel,
+        |input, output, cancel| async move {
+            gba_to_cia(&input, &output, &options, progress, cancel).await
         },
     )
     .await
@@ -8037,6 +8123,46 @@ mod tests {
         assert_eq!(res.status, RunStatus::InvalidArgument.as_i32(), "{res:?}");
     }
 
+    /// Every file of a batch would get the same name or title ID, so neither
+    /// goes with `recursive`.
+    #[tokio::test]
+    async fn gba_to_cia_recursive_rejects_title_and_title_id() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("game.gba"), b"gba").unwrap();
+        for (option, value) in [("title", "Title"), ("title_id", "0004000000123400")] {
+            let req = json!({
+                "operation": "ctr.gba_to_cia",
+                "input": dir.path(),
+                "dry_run": true,
+                "options": { "recursive": true, option: value }
+            });
+            let res = run_json(&req.to_string(), CancelToken::new()).await;
+            assert_eq!(res.status, RunStatus::InvalidArgument.as_i32(), "{res:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn gba_to_cia_dry_run_rejects_bad_options() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("game.gba");
+        std::fs::write(&input, b"gba").unwrap();
+        for options in [
+            json!({ "save_type": "flash" }),
+            json!({ "title": " " }),
+            json!({ "title_id": "0004000000123401" }),
+            json!({ "rtc": true, "save_type": "sram" }),
+        ] {
+            let req = json!({
+                "operation": "ctr.gba_to_cia",
+                "input": input,
+                "dry_run": true,
+                "options": options
+            });
+            let res = run_json(&req.to_string(), CancelToken::new()).await;
+            assert_eq!(res.status, RunStatus::InvalidArgument.as_i32(), "{res:?}");
+        }
+    }
+
     /// A skipped duplicate names the input that claimed the output first.
     fn assert_duplicate_skip(res: &RunResponse, loser: &std::path::Path, winner: &str) {
         assert!(res.ok, "{res:?}");
@@ -8277,6 +8403,31 @@ mod tests {
             required_bytes(op, &req, &archive, &CancelToken::new()).await,
             file_len(&archive)
         );
+    }
+
+    /// The space check counts what the title holds: the cartridge a trimmed ROM
+    /// came from, and the repeated copies of a small one.
+    #[tokio::test]
+    async fn gba_to_cia_requires_the_size_in_the_title() {
+        const MIB: u64 = 1024 * 1024;
+        let dir = tempfile::tempdir().unwrap();
+        let small = crate::trim::test_fixtures::gba_rom(5000, 5000, 0xFF);
+        let trimmed = crate::trim::test_fixtures::footered(&small, 0xFF, 8 * MIB - 5000);
+        let archive = dir.path().join("game.zip");
+        write_zip(&archive, &[("game.gba", &small)]);
+        let input = dir.path().join("game.gba");
+        let op = find_op("ctr.gba_to_cia").unwrap();
+        let req: RunRequest =
+            serde_json::from_value(json!({ "operation": "ctr.gba_to_cia", "input": input }))
+                .unwrap();
+
+        for (rom, in_title) in [(&small, 4 * MIB), (&trimmed, 8 * MIB)] {
+            std::fs::write(&input, rom).unwrap();
+            let required = required_bytes(op, &req, &input, &CancelToken::new()).await;
+            assert!((in_title..in_title + MIB).contains(&required), "{required}");
+        }
+        let required = required_bytes(op, &req, &archive, &CancelToken::new()).await;
+        assert!(required >= 4 * MIB, "{required}");
     }
 
     #[tokio::test]

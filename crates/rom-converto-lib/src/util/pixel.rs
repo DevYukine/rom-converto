@@ -1,10 +1,12 @@
-//! Pixel-format decoders and PNG encoder shared by per-console info extractors.
+//! Pixel-format decoders and encoders shared by the per-console modules.
 //!
 //! Console icons live in unusual tiled / swizzled layouts. Decoders here turn
 //! those raw bytes into linear RGBA8888 buffers; [`encode_png`] turns an RGBA8
 //! buffer into a PNG byte vector suitable for embedding in [`crate::info`].
+//! The Morton encoders write 3DS textures.
 
 use anyhow::{Context, Result, anyhow};
+use image::RgbaImage;
 use std::io::Cursor;
 
 /// Decode RGB565 pixels stored in 8x8 Morton-tiled order.
@@ -60,6 +62,41 @@ pub fn decode_rgb565_morton_tiled(data: &[u8], width: u32, height: u32) -> Resul
     }
 
     Ok(out)
+}
+
+/// Encode `image` as little-endian RGB565 in the layout
+/// [`decode_rgb565_morton_tiled`] reads. Alpha is dropped.
+///
+/// The width and height must both be multiples of 8.
+pub(crate) fn encode_rgb565_morton_tiled(image: &RgbaImage) -> Vec<u8> {
+    encode_morton_tiled(image, |[r, g, b, _]| {
+        (u16::from(r >> 3) << 11) | (u16::from(g >> 2) << 5) | u16::from(b >> 3)
+    })
+}
+
+/// Encode `image` as little-endian RGBA4444 in 8x8 Morton-tiled order, red in
+/// the top bits and alpha in the lowest.
+///
+/// The width and height must both be multiples of 8.
+pub(crate) fn encode_rgba4444_morton_tiled(image: &RgbaImage) -> Vec<u8> {
+    encode_morton_tiled(image, |[r, g, b, a]| {
+        (u16::from(r >> 4) << 12)
+            | (u16::from(g >> 4) << 8)
+            | (u16::from(b >> 4) << 4)
+            | u16::from(a >> 4)
+    })
+}
+
+fn encode_morton_tiled(image: &RgbaImage, pack: impl Fn([u8; 4]) -> u16) -> Vec<u8> {
+    let (width, height) = image.dimensions();
+    let tiles_x = width / 8;
+    let mut out = vec![0u8; (width * height * 2) as usize];
+    for (x, y, pixel) in image.enumerate_pixels() {
+        let tile_idx = (y / 8) * tiles_x + x / 8;
+        let byte_off = ((tile_idx * 64 + morton_index_8x8(x & 7, y & 7)) * 2) as usize;
+        out[byte_off..byte_off + 2].copy_from_slice(&pack(pixel.0).to_le_bytes());
+    }
+    out
 }
 
 /// Decode RGB5A3 pixels stored in 4x4-tiled order.
@@ -807,6 +844,17 @@ mod tests {
     #[test]
     fn decode_rgb565_rejects_short_input() {
         assert!(decode_rgb565_morton_tiled(&[0u8; 10], 8, 8).is_err());
+    }
+
+    #[test]
+    fn encode_rgb565_round_trips_via_decode() {
+        let image = RgbaImage::from_fn(24, 16, |x, y| {
+            let (r, g, b) = rgb565_to_rgb8(((y * 24 + x) * 170) as u16);
+            image::Rgba([r, g, b, 0xFF])
+        });
+        let encoded = encode_rgb565_morton_tiled(&image);
+        let decoded = decode_rgb565_morton_tiled(&encoded, 24, 16).unwrap();
+        assert_eq!(&decoded, image.as_raw());
     }
 
     #[test]

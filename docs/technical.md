@@ -166,6 +166,7 @@ Payload memory does not grow with the size of the input file. Every operation re
 |---|---|
 | Demand decoding | `info` on Z3DS, NCZ, RVZ, WIA, GCZ, CHD, CSO, ZSO, DAX, ZAR, WUA and XEX decodes only the frames, blocks or hunks that hold the requested bytes. |
 | WUX dedup table | `wup to-wux` keeps a dedup entry per unique 32 KiB sector, tens of MiB for a full disc. Its sector hashers share the 512 MiB worker working set (see [Worker memory](#worker-memory)). |
+| GBA to CIA | `ctr gba-to-cia` holds the whole ROM in memory, at most 32 MiB. |
 | X1Z tables | `x1z` commands keep the file and block tables in memory. All sections of a file besides its game data may take at most 256 MiB uncompressed. `compress` refuses a folder that needs more, and `extract` and `verify` report a file with more as not supported. `compress` also keeps a dedup entry per unique 128 KiB block. |
 | Worker memory | Decoders with file-defined unit sizes and the ZAR, X1Z, Z3DS and NCZ block compressors size their pools against a 512 MiB working set per operation. See [Worker memory](#worker-memory). |
 | Size checks | Declared sizes and counts are checked against the file before allocation. See [Size checks](#size-checks). |

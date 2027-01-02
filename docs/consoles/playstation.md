@@ -280,7 +280,7 @@ It needs a disc key from the built-in database, or a `.dkey`, `.key` or `ps3_dis
 
 The page writes one game folder per EBOOT into the picked directory, such as `PSP/GAME`. Without one, it writes into `<stem>_psp` beside the input. Copy those folders into `PSP/GAME`.
 
-The options match `psx to-pbp`: compression, title, disc ID, and the boot image, icon and background. Images may be PNG or JPEG files up to 8192 pixels on a side.
+The options match `psx to-pbp`: compression, title, disc ID, and the boot image, icon and background. Images may be PNG or JPEG files up to 8192 pixels on a side and 64 MiB.
 
 ## Format notes
 
@@ -574,7 +574,7 @@ rom-converto psx to-pbp <INPUT> [OUTPUT] [--compression deflate|stored] [--title
 - It writes one game folder per EBOOT, named after the disc ID, into the folder `OUTPUT` (default `<INPUT>_psp` next to the input). Copy those folders into `PSP/GAME` on the Memory Stick, or pass `PSP/GAME` as `OUTPUT` to write there directly.
 - An `OUTPUT` ending in `.pbp` that is not a folder is written as that one file, for a tool that places the EBOOT itself. The PSP only runs it as `EBOOT.PBP` in a folder of its own. A set that needs one EBOOT per disc is refused for an output file. The error says why: more than 5 discs, no multi-disc table (it names the key to add), or over 4 GiB.
 - `--on-conflict` applies to this game's EBOOTs, not to the folder, so other games in it are never a conflict. `skip` keeps the game's existing EBOOT, `error` refuses it, and `overwrite` replaces it. `overwrite-invalid` acts as `skip`, since an EBOOT is not verified. The folder is never emptied.
-- Images may be PNG or JPEG files up to 8192 pixels on a side. A PNG already at the listed size and under 1 MiB is kept as it is. Any other image is scaled to fit, keeping its aspect ratio, and centred. It sits on a transparent icon, or on black for the two full-screen images.
+- Images may be PNG or JPEG files up to 8192 pixels on a side and 64 MiB. A PNG already at the listed size and under 1 MiB is kept as it is. Any other image is scaled to fit, keeping its aspect ratio, and centred. It sits on a transparent icon, or on black for the two full-screen images.
 - Multi-disc playlists follow [Multi-disc sets](#multi-disc-sets).
 - If any disc fails, none of the set's EBOOTs is written. Existing ones stay as they were, and a folder the run created is removed again. An empty `EBOOT.PBP`, which a run killed while publishing can leave, counts as missing and is replaced.
 - A CHD is extracted to a private folder in the system temp folder (`TMPDIR`) first and removed afterwards. The run stops before extracting when that disk lacks the room. The disc IDs, `--disc-id`, the images and each CHD's tracks are all checked before any CHD is extracted.

@@ -87,6 +87,7 @@ rom-converto chd verify -R ./chd
 | [Compress a Switch NSP to NSZ](docs/consoles/switch.md#compress-nsp-or-xci-to-nsz-or-xcz) | `rom-converto nx compress game.nsp --keys prod.keys` |
 | [Decrypt a 3DS CIA or .3ds ROM](docs/consoles/3ds-ds.md#decrypt-a-cia-3ds-or-cci) | `rom-converto ctr decrypt game.cia` |
 | [Compress a 3DS ROM to Z3DS for Azahar](docs/consoles/3ds-ds.md#compress-a-3ds-rom-to-z3ds) | `rom-converto ctr compress --decrypt game.3ds` |
+| [Convert a GBA ROM to a 3DS CIA](docs/consoles/3ds-ds.md#convert-a-gba-rom-to-a-3ds-cia) | `rom-converto ctr gba-to-cia game.gba` |
 | [Pack a Wii U game and its update into WUA](docs/consoles/wii-u.md#pack-a-game-with-its-update-and-dlc-into-wua) | `rom-converto wup compress ./game ./update -o game.wua` |
 | [Compress a PSP ISO to CSO](docs/consoles/playstation.md#compress-an-iso-to-cso-or-zso) | `rom-converto cso compress game.iso` |
 | [Pack an Xbox 360 ISO into ZAR](docs/consoles/xbox.md#convert-an-xbox-360-iso-or-folder-to-zar) | `rom-converto xenon compress game.iso` |
@@ -102,7 +103,7 @@ Not sure which format to pick? [Recommended formats](docs/formats.md#recommended
 | [PS1, PS2, Saturn, Sega CD, Dreamcast](docs/consoles/cd-dvd.md) | CUE/BIN, GDI, and ISO to CHD; CHD back to CUE/BIN or ISO; merge multi-track CUE/BIN |
 | [GameCube and Wii](docs/consoles/gamecube-wii.md) | ISO, WBFS, GCZ, WIA, and NKit to RVZ, or back to ISO; Wii CDN content to WAD |
 | [Wii U](docs/consoles/wii-u.md) | NUS, loadiine, WUD, and WUX to WUA; WUD to WUX and back |
-| [Nintendo 3DS and DS](docs/consoles/3ds-ds.md) | Decrypt and encrypt CIA, CCI, and NDS; compress to Z3DS; bundles for Azahar; CDN to CIA |
+| [Nintendo 3DS and DS](docs/consoles/3ds-ds.md) | Decrypt and encrypt CIA, CCI, and NDS; compress to Z3DS; bundles for Azahar; CDN to CIA; GBA ROMs to CIA |
 | [Nintendo Switch](docs/consoles/switch.md) | NSP and XCI to NSZ and XCZ and back; merge, split, and decrypt; NUP and NX |
 | [Nintendo Switch 2](docs/consoles/switch.md#pack-a-switch-2-raw-dump-to-nup-or-nx-switch-2) | RAW dumps to NUP and NX, and back |
 | [PSP, PS1 on PSP, PS3, PS4, PS5, PS Vita](docs/consoles/playstation.md) | ISO to CSO and ZSO; PS1 games to EBOOT.PBP; decrypt PS3 ISOs and compress them to CHD; PS3 game folder to ZAR and back; extract PKG; PS4 PKG or folder to ZAR, and ZAR to folder; PS5 game folder to ZAR and back |
@@ -183,4 +184,4 @@ Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) be
 
 ## Acknowledgments
 
-The original 3DS work builds on [Makerom/Ctrtool](https://github.com/3DSGuy/Project_CTR), [Cia-Unix](https://github.com/shijimasoft/cia-unix), [ctrdecrypt](https://github.com/shijimasoft/ctrdecrypt), [make_cdn_cia](https://github.com/llakssz/make_cdn_cia), [TikGenerator](https://github.com/matiffeder/TikGenerator), [3DSBrew](https://www.3dbrew.org/wiki/Main_Page), and [decrypt.py](https://gist.github.com/melvincabatuan/3675deef7c58ce13b28236e61917e577).
+The original 3DS work builds on [Makerom/Ctrtool](https://github.com/3DSGuy/Project_CTR), [Cia-Unix](https://github.com/shijimasoft/cia-unix), [ctrdecrypt](https://github.com/shijimasoft/ctrdecrypt), [make_cdn_cia](https://github.com/llakssz/make_cdn_cia), [TikGenerator](https://github.com/matiffeder/TikGenerator), [gba-to-3ds-cia](https://github.com/lxwiq/gba-to-3ds-cia), [bannertool](https://github.com/diasurgical/bannertool), [3DSBrew](https://www.3dbrew.org/wiki/Main_Page), and [decrypt.py](https://gist.github.com/melvincabatuan/3675deef7c58ce13b28236e61917e577).

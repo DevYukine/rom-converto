@@ -76,6 +76,14 @@
       "ctr",
       "encrypt"
     ],
+    "ctr.gba-to-cia": [
+      "ctr",
+      "gba-to-cia"
+    ],
+    "ctr.gba_to_cia": [
+      "ctr",
+      "gba-to-cia"
+    ],
     "ctr.generate-cdn-ticket": [
       "ctr",
       "generate-cdn-ticket"
@@ -458,6 +466,12 @@
       "kind": "value",
       "explicit_off": false
     },
+    "banner": {
+      "flag": "--banner",
+      "global": false,
+      "kind": "value",
+      "explicit_off": false
+    },
     "block_size": {
       "flag": "--block-size",
       "global": false,
@@ -676,6 +690,12 @@
     },
     "hunk_size": {
       "flag": "--hunk-size",
+      "global": false,
+      "kind": "value",
+      "explicit_off": false
+    },
+    "icon": {
+      "flag": "--icon",
       "global": false,
       "kind": "value",
       "explicit_off": false
@@ -968,6 +988,18 @@
       "kind": "bool",
       "explicit_off": false
     },
+    "rtc": {
+      "flag": "--rtc",
+      "global": false,
+      "kind": "bool",
+      "explicit_off": true
+    },
+    "save_type": {
+      "flag": "--save-type",
+      "global": false,
+      "kind": "value",
+      "explicit_off": false
+    },
     "seeddb": {
       "flag": "--seeddb",
       "global": false,
@@ -1018,6 +1050,12 @@
     },
     "title": {
       "flag": "--title",
+      "global": false,
+      "kind": "value",
+      "explicit_off": false
+    },
+    "title_id": {
+      "flag": "--title-id",
       "global": false,
       "kind": "value",
       "explicit_off": false
@@ -1245,6 +1283,34 @@
       "output_template",
       "recursive",
       "seeddb"
+    ],
+    "ctr.gba-to-cia": [
+      "banner",
+      "icon",
+      "max_depth",
+      "on_conflict",
+      "output_dir",
+      "output_template",
+      "recursive",
+      "report",
+      "rtc",
+      "save_type",
+      "title",
+      "title_id"
+    ],
+    "ctr.gba_to_cia": [
+      "banner",
+      "icon",
+      "max_depth",
+      "on_conflict",
+      "output_dir",
+      "output_template",
+      "recursive",
+      "report",
+      "rtc",
+      "save_type",
+      "title",
+      "title_id"
     ],
     "ctr.generate-cdn-ticket": [
       "keys",
@@ -2028,6 +2094,8 @@
     "ctr.decompress": "positional",
     "ctr.decrypt": "positional",
     "ctr.encrypt": "positional",
+    "ctr.gba-to-cia": "positional",
+    "ctr.gba_to_cia": "positional",
     "ctr.generate-cdn-ticket": "positional",
     "ctr.generate_cdn_ticket": "positional",
     "ctr.unbundle": "output_dir",

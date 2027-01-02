@@ -1,6 +1,8 @@
 use crate::commands::info_command::InfoCommand;
-use crate::commands::{ConflictArgs, ConflictPolicyArg, KeysArgs, OutputArgs, SourceArgs};
-use clap::{Parser, Subcommand};
+use crate::commands::{
+    BatchArgs, ConflictArgs, ConflictPolicyArg, KeysArgs, OutputArgs, SourceArgs,
+};
+use clap::{Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
 
 use crate::commands::support::{ALL_IMAGE_EXTS, DispatchCtx, require_input, save_ctr_icon};
@@ -20,6 +22,7 @@ use rom_converto_lib::util::{CancelToken, ConflictPolicy, FileStatus};
 #[derive(Subcommand, Debug, Eq, PartialEq)]
 pub enum CtrCommands {
     CdnToCia(CdnToCiaCommand),
+    GbaToCia(GbaToCiaCommand),
     GenerateCdnTicket(GenerateCdnTicketCommand),
     Decrypt(DecryptCommand),
     Encrypt(EncryptCommand),
@@ -95,6 +98,112 @@ pub struct CdnToCiaCommand {
 
     #[command(flatten)]
     pub keys: KeysArgs,
+}
+
+/// How a GBA cartridge stores its save
+#[derive(ValueEnum, Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SaveTypeArg {
+    /// No save
+    None,
+    /// EEPROM, 512 bytes
+    #[value(name = "eeprom-4k")]
+    Eeprom4k,
+    /// EEPROM, 8 KiB
+    #[value(name = "eeprom-64k")]
+    Eeprom64k,
+    /// SRAM, 32 KiB
+    Sram,
+    /// Flash, 64 KiB
+    #[value(name = "flash-512k")]
+    Flash512k,
+    /// Flash, 128 KiB
+    #[value(name = "flash-1m")]
+    Flash1m,
+}
+
+impl SaveTypeArg {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Eeprom4k => "eeprom-4k",
+            Self::Eeprom64k => "eeprom-64k",
+            Self::Sram => "sram",
+            Self::Flash512k => "flash-512k",
+            Self::Flash1m => "flash-1m",
+        }
+    }
+}
+
+/// Convert a GBA ROM to a 3DS Virtual Console CIA
+#[derive(Parser, Debug, Clone, Eq, PartialEq)]
+#[command(
+    long_about = "Convert a GBA ROM to a 3DS Virtual Console CIA\n\n\
+Writes a .cia that installs the game as a title on the HOME Menu and runs it on the GBA hardware \
+inside the 3DS. It needs a 3DS with custom firmware.\n\n\
+The save type and the real-time clock are detected from the ROM. If a game does not save or its \
+clock does not run, set them with --save-type and --rtc.\n\n\
+The title ID comes from the ROM content, so the same ROM always gets the same ID. A changed ROM, \
+such as an updated hack, gets another ID and installs as a separate title without a save. Pass the \
+old ID with --title-id to replace the installed title instead. rom-converto ctr info prints the \
+title ID of a CIA.\n\n\
+Back up the save before you replace an installed title. FBI deletes the old title together with its \
+save. GodMode9 keeps the save if the save type stays the same.",
+    after_long_help = "EXAMPLES:\n  Single file:     rom-converto ctr gba-to-cia game.gba\n  Title and icon:  rom-converto ctr gba-to-cia game.gba --title \"My Game\" --icon icon.png\n  Updated hack:    rom-converto ctr gba-to-cia hack-v2.gba --title-id 0004000000123400\n  Whole folder:    rom-converto ctr gba-to-cia -R ./roms --output-dir ./cia\n"
+)]
+pub struct GbaToCiaCommand {
+    /// Input GBA ROM path, or a directory when --recursive is set (.gba)
+    #[arg(value_name = "INPUT")]
+    pub input: PathBuf,
+
+    /// Output CIA file path, defaults to the input path with .cia extension (ignored with --recursive)
+    #[arg(value_name = "OUTPUT")]
+    pub output: Option<PathBuf>,
+
+    /// Output CIA file path, defaults to the input path with .cia extension (ignored with --recursive)
+    #[arg(
+        short = 'o',
+        long = "output",
+        value_name = "OUTPUT",
+        conflicts_with = "output"
+    )]
+    pub output_flag: Option<PathBuf>,
+
+    #[command(flatten)]
+    pub out: OutputArgs,
+
+    /// Convert every .gba found in the INPUT directory and its subdirectories
+    #[arg(long, short = 'R', default_value = "false")]
+    pub recursive: bool,
+
+    #[command(flatten)]
+    pub batch: BatchArgs,
+
+    /// How the cartridge stores its save. Detected from the ROM when omitted
+    #[arg(long = "save-type", value_enum, value_name = "TYPE")]
+    pub save_type: Option<SaveTypeArg>,
+
+    /// Give the game a real-time clock, which needs a flash save type. Detected from the ROM when omitted. Bare flag or =true enables; =false disables, overriding the detection
+    #[arg(long, require_equals = true, default_missing_value = "true", num_args = 0..=1)]
+    pub rtc: Option<bool>,
+
+    /// Title shown on the HOME Menu, defaults to the input file name. Cannot be combined with --recursive
+    #[arg(long, value_name = "TITLE", conflicts_with = "recursive")]
+    pub title: Option<String>,
+
+    /// Title ID as 16 hex digits, such as 0004000000123400. Defaults to one made from the ROM content. Cannot be combined with --recursive
+    #[arg(long = "title-id", value_name = "ID", conflicts_with = "recursive")]
+    pub title_id: Option<String>,
+
+    /// PNG or JPEG the HOME Menu shows as the icon, in place of the built-in one; fitted to 48x48
+    #[arg(long, value_name = "IMAGE")]
+    pub icon: Option<PathBuf>,
+
+    /// PNG or JPEG the top screen shows while the title is selected, in place of the built-in one; fitted to 256x128
+    #[arg(long, value_name = "IMAGE")]
+    pub banner: Option<PathBuf>,
+
+    #[command(flatten)]
+    pub conflict: ConflictArgs,
 }
 
 /// Generate a Ticket file from CDN content
@@ -525,6 +634,36 @@ pub async fn run(command: CtrCommands, ctx: DispatchCtx<'_>) -> Result<()> {
             )
             .await?;
         }
+        CtrCommands::GbaToCia(cmd) => {
+            require_input(&cmd.input, cmd.recursive)?;
+            let mut options = RunOptions::from(batch::Common {
+                recursive: cmd.recursive,
+                output_dir: cmd.out.output_dir,
+                output_template: cmd.out.output_template,
+                max_depth: cmd.batch.max_depth,
+                report: cmd.batch.report,
+                policy: resolve_policy(
+                    cmd.conflict.on_conflict,
+                    cmd.conflict.force,
+                    ConflictPolicy::Error,
+                ),
+                skip_space_check,
+            });
+            options.save_type = cmd.save_type.map(|arg| arg.as_str().to_string());
+            options.rtc = cmd.rtc;
+            options.title = cmd.title;
+            options.title_id = cmd.title_id;
+            options.icon = cmd.icon;
+            options.banner = cmd.banner;
+            batch::run(
+                &run,
+                "ctr.gba_to_cia",
+                cmd.input,
+                cmd.output_flag.or(cmd.output),
+                options,
+            )
+            .await?;
+        }
         CtrCommands::GenerateCdnTicket(cmd) => {
             ensure_input_exists(&cmd.cdn_dir)?;
             prepare(
@@ -842,6 +981,7 @@ pub async fn run(command: CtrCommands, ctx: DispatchCtx<'_>) -> Result<()> {
 mod tests {
     use super::*;
     use crate::commands::ConflictPolicyArg;
+    use rom_converto_lib::nintendo::ctr::convert::GbaSaveType;
 
     #[derive(Parser, Debug)]
     struct Harness {
@@ -1025,6 +1165,73 @@ mod tests {
         };
         assert!(c.recursive);
         assert_eq!(c.conflict.on_conflict, Some(ConflictPolicyArg::Skip));
+    }
+
+    #[test]
+    fn gba_to_cia_detects_by_default() {
+        let h = Harness::parse_from(["bin", "gba-to-cia", "game.gba"]);
+        let CtrCommands::GbaToCia(c) = h.cmd else {
+            panic!("expected GbaToCia");
+        };
+        assert_eq!(c.input, PathBuf::from("game.gba"));
+        assert_eq!(c.save_type, None);
+        assert_eq!(c.rtc, None);
+        assert_eq!(c.title, None);
+        assert_eq!(c.title_id, None);
+    }
+
+    #[test]
+    fn parses_gba_to_cia_options() {
+        let h = Harness::parse_from([
+            "bin",
+            "gba-to-cia",
+            "game.gba",
+            "-o",
+            "out.cia",
+            "--save-type",
+            "flash-1m",
+            "--title",
+            "My Game",
+            "--title-id",
+            "0004000000123400",
+            "--icon",
+            "icon.png",
+            "--banner",
+            "banner.jpg",
+        ]);
+        let CtrCommands::GbaToCia(c) = h.cmd else {
+            panic!("expected GbaToCia");
+        };
+        assert_eq!(c.output, None);
+        assert_eq!(c.output_flag, Some(PathBuf::from("out.cia")));
+        assert_eq!(c.save_type, Some(SaveTypeArg::Flash1m));
+        assert_eq!(c.title.as_deref(), Some("My Game"));
+        assert_eq!(c.title_id.as_deref(), Some("0004000000123400"));
+        assert_eq!(c.icon, Some(PathBuf::from("icon.png")));
+        assert_eq!(c.banner, Some(PathBuf::from("banner.jpg")));
+    }
+
+    #[test]
+    fn parses_gba_to_cia_rtc_on_and_off() {
+        for (flag, rtc) in [("--rtc", true), ("--rtc=false", false)] {
+            let h = Harness::parse_from(["bin", "gba-to-cia", flag, "game.gba"]);
+            let CtrCommands::GbaToCia(c) = h.cmd else {
+                panic!("expected GbaToCia");
+            };
+            assert_eq!(c.input, PathBuf::from("game.gba"));
+            assert_eq!(c.rtc, Some(rtc));
+        }
+    }
+
+    /// The runner parses the same spellings the flag accepts.
+    #[test]
+    fn save_type_values_match_the_library() {
+        for arg in SaveTypeArg::value_variants() {
+            let value = arg.to_possible_value().unwrap();
+            assert_eq!(value.get_name(), arg.as_str());
+            let parsed: GbaSaveType = arg.as_str().parse().unwrap();
+            assert_eq!(parsed.as_str(), arg.as_str());
+        }
     }
 
     #[test]

@@ -137,6 +137,10 @@ export function deriveConvertedPath(input: string): string {
   return replaceExt(input, CONVERT_MAP[ext] ?? "out");
 }
 
+export function deriveGbaCiaPath(input: string): string {
+  return replaceExt(stripArchiveExt(input), "cia");
+}
+
 export function deriveChdPath(input: string): string {
   return replaceExt(stripArchiveExt(input), "chd");
 }

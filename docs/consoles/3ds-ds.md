@@ -1,13 +1,13 @@
 # Nintendo 3DS and DS: CIA, CCI, Z3DS, bundles and NDS
 
-The `ctr` command decrypts, encrypts, converts, compresses and verifies Nintendo 3DS ROMs. It reads `.cia`, `.3ds`/`.cci`, `.cxi` and `.3dsx` files and CDN content. It writes Z3DS archives, and packs a game with its update and DLC into one bundle for [Azahar](https://azahar-emu.org/). The `ntr` command encrypts and decrypts the KEY1 secure area of Nintendo DS ROMs.
+The `ctr` command decrypts, encrypts, converts, compresses and verifies Nintendo 3DS ROMs. It reads `.cia`, `.3ds`/`.cci`, `.cxi` and `.3dsx` files and CDN content. It writes Z3DS archives, and packs a game with its update and DLC into one bundle for [Azahar](https://azahar-emu.org/). It also turns Game Boy Advance ROMs into titles for the 3DS HOME Menu. The `ntr` command encrypts and decrypts the KEY1 secure area of Nintendo DS ROMs.
 
 | | |
 |---|---|
 | Recommended format | A `.bcci` bundle of Z3DS members, for Azahar. See [Recommended formats](../formats.md#recommended-formats). |
 | Key files | None in normal builds, which embed the 3DS and DS keys. Keyless builds need `aes_keys.txt` (3DS) or a Blowfish table file (DS). Seeds come from `seeddb.bin`, then the CDN. See [Files by console](../keys.md#files-by-console) and [3DS seeds](../keys.md#3ds-seeds). |
 | CLI commands | [`ctr`](#ctr-command), [`ntr`](#ntr-command) |
-| In the app | 3DS: Compress, Extract, Verify, Decrypt, Encrypt, Convert. Nintendo DS: Decrypt, Encrypt. Tools: Bundle 3DS ROM (Azahar), Unbundle 3DS ROM, CDN to CIA, Generate ticket. |
+| In the app | 3DS: Compress, Extract, Verify, Decrypt, Encrypt, Convert. Game Boy Advance: Convert. Nintendo DS: Decrypt, Encrypt. Tools: Bundle 3DS ROM (Azahar), Unbundle 3DS ROM, CDN to CIA, Generate ticket. |
 
 - [Decrypt a CIA, .3ds or CCI](#decrypt-a-cia-3ds-or-cci)
 - [Encrypt a decrypted CIA, .3ds, CCI or CXI](#encrypt-a-decrypted-cia-3ds-cci-or-cxi)
@@ -17,6 +17,7 @@ The `ctr` command decrypts, encrypts, converts, compresses and verifies Nintendo
 - [Bundle a game with its update and DLC for Azahar](#bundle-a-game-with-its-update-and-dlc-for-azahar)
 - [Unbundle an Azahar bundle](#unbundle-an-azahar-bundle)
 - [Convert CDN content to CIA](#convert-cdn-content-to-cia)
+- [Convert a GBA ROM to a 3DS CIA](#convert-a-gba-rom-to-a-3ds-cia)
 - [Verify and inspect a 3DS ROM](#verify-and-inspect-a-3ds-rom)
 - [Decrypt or encrypt a Nintendo DS ROM](#decrypt-or-encrypt-a-nintendo-ds-rom)
 
@@ -124,6 +125,28 @@ rom-converto ctr cdn-to-cia ./cdn_title --ensure-ticket-exists --decrypt
 rom-converto ctr cdn-to-cia ./cdn_titles -R --output-dir ./cia
 ```
 
+### Convert a GBA ROM to a 3DS CIA
+
+`ctr gba-to-cia` turns a Game Boy Advance ROM into a `.cia`. Install it, and the game starts from the HOME Menu and runs on the GBA hardware inside the 3DS. You need a 3DS with custom firmware. 3DS emulators cannot run these titles.
+
+```sh
+# Convert one ROM, writing game.cia beside it
+rom-converto ctr gba-to-cia game.gba
+
+# Choose the name and the pictures the HOME Menu shows
+rom-converto ctr gba-to-cia game.gba --title "My Game" --icon icon.png --banner banner.png
+
+# Set the save type of a game that does not save
+rom-converto ctr gba-to-cia game.gba --save-type flash-1m
+
+# Convert every .gba in a folder
+rom-converto ctr gba-to-cia ./roms -R --output-dir ./cia
+```
+
+Save type and clock are detected from the ROM. The same ROM always gives the same title ID, so a new CIA replaces the installed title. An updated hack gets another ID. To replace the old version, pass its ID with `--title-id`.
+
+Back up the save before you replace an installed title, because [FBI](https://github.com/nh-server/FBI-NH) deletes the save with the old title. See [GBA saves](#gba-saves) for an installer that keeps it.
+
 ### Verify and inspect a 3DS ROM
 
 `ctr verify` checks `.cia` legitimacy or `.3ds`/`.cci` NCCH integrity. Add `--full` to also check content hashes against the TMD (CIA only, slower). To print metadata, use `ctr info` (see [`info`](../library-tools.md#info-command)).
@@ -180,6 +203,10 @@ Both pages support output directory, conflicts, and dry run. Unbundle has no Ren
 
 Under Tools, **Convert CDN to CIA** takes a CDN title folder or an archive (`.zip`, `.7z`, `.rar`, `.tar`, `.tar.gz`, `.tgz`) that holds one title. Each dropped or browsed archive is one job. A dropped folder is one job too. With **Recursive** on, a folder job converts every title folder and title archive directly inside it.
 
+### Convert GBA to CIA
+
+Under Convert, **Game Boy Advance** has the options of [`ctr gba-to-cia`](#convert-a-gba-rom-to-a-3ds-cia). A dropped folder becomes one job per ROM. **Title** and **Title ID** apply to one ROM, so the page does not run while either is set and more than one file is staged.
+
 ## Format notes
 
 ### Z3DS
@@ -214,6 +241,56 @@ Bundles load in [Azahar 2127.0](https://github.com/azahar-emu/azahar/releases/ta
 
 `ctr bundle` packs members into a bundle and `ctr unbundle` extracts them. `organize --bundle` builds bundles from a library: a base game with its newest update and DLC, one bundle per base. It also merges newer updates or DLC into a bundle already in the output (see [3DS bundles](../organize.md#3ds-bundles)).
 
+### GBA titles
+
+`ctr gba-to-cia` puts the whole ROM into an unsigned CIA. The 3DS starts it in its own GBA mode, as it does with Nintendo's GBA Virtual Console titles. Ambiguous detections print a warning, and the log names the title ID, save type, and clock of each title.
+
+The save type comes from the save library named in the ROM. The first name found counts.
+
+| `--save-type` | Save memory | Detected from |
+|---|---|---|
+| `flash-1m` | Flash, 128 KiB | `FLASH1M_V` |
+| `flash-512k` | Flash, 64 KiB | `FLASH_V`, `FLASH512_V` |
+| `sram` | SRAM, 32 KiB | `SRAM_V`, `SRAM_F_V` |
+| `eeprom-64k` | EEPROM, 8 KiB | `EEPROM_V121`, `EEPROM_V124`, and the game code of The Minish Cap |
+| `eeprom-4k` | EEPROM, 512 bytes | Every other `EEPROM_V`, and game codes that start with `F` (Classic NES Series, Famicom Mini) |
+| `none` | None | No name found |
+
+- The two EEPROM sizes share one library, so the size is a guess. If the game does not save, convert it again with the other size.
+- Homebrew and some hacks name no library. Set the save type yourself if the game should save.
+
+The clock is on when the ROM holds the clock library (`SIIRTC_V`), and for FireRed, LeafGreen, Rockman EXE 4.5, and Sennen Kazoku. FireRed and LeafGreen ignore it, but many of their hacks use it. GBA mode emulates a clock only next to flash memory. With any other save type, a detected clock is turned off with a warning, and `--rtc` is an error.
+
+The title ID comes from the ROM content without its padding. A trimmed and a full dump get the same ID, and the file name and the other options do not change it.
+
+- A changed ROM, such as an updated hack or another revision, gets another ID. It installs as a separate title without a save.
+- To replace the old version instead, read the ID of its CIA with `ctr info` and pass it with `--title-id`. Then follow [GBA saves](#gba-saves).
+- Two different games can get the same ID. This is rare (one in 917,504 for a given pair). The second one then replaces the first on the console, so give one of them another ID.
+- `--title-id` takes 16 hex digits from `0004000000030000` to `000400000FFFFF00` that end in `00`. Do not use the ID of another installed title, because the CIA replaces it.
+
+ROM and picture limits:
+
+- A ROM can have up to 32 MiB. It is padded with `0xFF` to the next power of two, at least 1 MiB. A 1 MiB ROM is stored four times, because the Classic NES Series reads the copies a real cartridge shows. A ROM from [`trim`](../library-tools.md#trim-gba-and-ds-roms) gets its original size back.
+- A wrong header checksum is corrected with a warning, because the GBA can refuse to start such a ROM.
+- `--icon` and `--banner` take a PNG or JPEG up to 8192 pixels on a side and 64 MiB. Each is scaled to fit. The icon goes on a white background. The banner keeps its transparency.
+- Without them, the title shows a built-in picture of a cartridge.
+
+### GBA saves
+
+The console keeps one save per title ID. When you install a CIA over an installed GBA title, the installer decides what happens to the save:
+
+| Installer | Save of the installed title |
+|---|---|
+| [FBI](https://github.com/nh-server/FBI-NH) | Deleted with the old title |
+| [GodMode9](https://github.com/d0k3/GodMode9) (`Install game image` in the CIA menu) | Kept if the save type stays the same |
+
+To use FBI, move the save with [Checkpoint](https://github.com/BernardoGiordano/Checkpoint):
+
+1. Back up the save of the installed title.
+2. Install the new CIA.
+3. Start the game, save once, and go back to the HOME Menu.
+4. Restore the backup. It only fits a title with the same save type.
+
 ### 3DS and DS info
 
 - A CIA takes its title and icon from its meta block. A CIA without one, such as the output of `ctr convert` or `ctr cdn-to-cia`, takes them from the ExeFS of its first content.
@@ -236,6 +313,7 @@ rom-converto ctr <SUBCOMMAND> <INPUT> [OUTPUT]
 | Subcommand | Description |
 |---|---|
 | `cdn-to-cia <CDN_DIR> [OUTPUT]` | Convert a CDN directory or single-title archive to `.cia` |
+| `gba-to-cia <INPUT> [OUTPUT]` | Convert a GBA ROM to a `.cia` for a 3DS with custom firmware |
 | `generate-cdn-ticket <CDN_DIR> [OUTPUT]` | Generate a `.tik` ticket from CDN content |
 | `decrypt <INPUT> [OUTPUT]` | Decrypt an encrypted ROM for emulator use |
 | `encrypt <INPUT> [OUTPUT]` | Encrypt a decrypted `.cia`, `.3ds`, `.cci`, or `.cxi` |
@@ -251,15 +329,21 @@ These flags are specific to `ctr`. For the shared conflict, recursion, template 
 
 | Flag | Applies to | Description |
 |---|---|---|
-| `--output-dir <DIR>` | `cdn-to-cia`, `decrypt`, `encrypt`, `compress`, `decompress`, `convert` | Write outputs under this directory instead of beside each input |
+| `--output-dir <DIR>` | `cdn-to-cia`, `gba-to-cia`, `decrypt`, `encrypt`, `compress`, `decompress`, `convert` | Write outputs under this directory instead of beside each input |
 | `--output-dir <DIR>` | `bundle`, `generate-cdn-ticket` | Folder the template result goes in. Requires `--output-template`. Conflicts with an explicit output. Defaults to the current directory. |
-| `--output-template <TEMPLATE>` | `cdn-to-cia`, `generate-cdn-ticket`, `bundle`, `unbundle`, `decrypt`, `encrypt`, `compress`, `decompress`, `convert` | Build output paths from metadata tokens. See [Output-path templates](../cli.md#output-path-templates). Conflicts with an explicit output. On `unbundle` it names the folder and `--output-dir` is its parent. The result goes under `--output-dir`, else the current directory |
+| `--output-template <TEMPLATE>` | `cdn-to-cia`, `gba-to-cia`, `generate-cdn-ticket`, `bundle`, `unbundle`, `decrypt`, `encrypt`, `compress`, `decompress`, `convert` | Build output paths from metadata tokens. See [Output-path templates](../cli.md#output-path-templates). Conflicts with an explicit output. On `unbundle` it names the folder and `--output-dir` is its parent. The result goes under `--output-dir`, else the current directory |
 | `-o, --output <FILE>` | `bundle` | Output bundle file path. Defaults to `<main ROM name>.bcci`, `.bcxi`, or `.bcia` next to the main ROM |
 | `--output-dir <DIR>` | `unbundle` | Directory to extract members into. Defaults to `<input name>_unbundled` next to the input |
 | `-C, --cleanup` | `cdn-to-cia` | Remove original CDN files after conversion. See the notes below |
 | `-T, --ensure-ticket-exists` | `cdn-to-cia` | Generate a ticket file if one is not found. See the notes below |
 | `-D, --decrypt` | `cdn-to-cia` | Also decrypt the CIA after creation |
 | `-Z, --compress` | `cdn-to-cia` | Also compress the CIA to `.zcia` after creation. Needs `--decrypt`, because an encrypted CIA is refused |
+| `--save-type <TYPE>` | `gba-to-cia` | `none`, `eeprom-4k`, `eeprom-64k`, `sram`, `flash-512k`, or `flash-1m`. Detected by default. See [GBA titles](#gba-titles) |
+| `--rtc`, `--rtc=false` | `gba-to-cia` | Turn the real-time clock on or off. Detected by default. On needs a flash save type |
+| `--title <TITLE>` | `gba-to-cia` | Name the HOME Menu shows. Defaults to the input file name. Cannot be combined with `-R` |
+| `--title-id <ID>` | `gba-to-cia` | Title ID as 16 hex digits. Defaults to one made from the ROM content. Cannot be combined with `-R` |
+| `--icon <IMAGE>` | `gba-to-cia` | PNG or JPEG for the HOME Menu icon, fitted to 48x48 |
+| `--banner <IMAGE>` | `gba-to-cia` | PNG or JPEG for the top screen banner, fitted to 256x128 |
 | `-l, --level <LEVEL>` | `compress` | Zstd compression level 0..=22 (0 = library default, 22 = maximum ratio) |
 | `--decrypt` | `compress` | Decrypt an encrypted ROM, then compress it. See the notes below |
 | `--allow-encrypted` | `compress` | Compress even if the input ROM appears encrypted. See the notes below |

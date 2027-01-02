@@ -48,6 +48,7 @@ Each console links to its page.
 | [Xbox 360](consoles/xbox.md) (`xenon`) | XDVDFS `.iso`; extracted game directories for ZAR only | `.zar` or GoD install tree | compress, extract, convert |
 | [Xbox One / Series X\|S](consoles/xbox.md) (`x1z`) | Decrypted dump folder of one base game or DLC | `.x1z` | compress, extract, verify, info |
 | [PlayStation 3](consoles/playstation.md) (`ps3`) | Encrypted disc `.iso`; decrypted disc `.iso` for CHD; decrypted game folder or `.zar` | Plain `.iso`; DVD-mode `.chd`; `.zar`; game folder | decrypt; `chd compress`; compress; extract |
+| [GBA to 3DS](consoles/3ds-ds.md#gba-titles) (`ctr`) | `.gba` | `.cia` that runs on a 3DS with custom firmware | gba-to-cia |
 | [Nintendo DS](consoles/3ds-ds.md) (`ntr`) | `.nds`, `.dsi` | Same extension | encrypt or decrypt the secure area |
 | [PSP](consoles/playstation.md) (`psp`) | `EBOOT.PBP` or PSN `.pkg` | extracted files or `.iso` | extract, to-iso |
 | [PS1 to PSP](consoles/playstation.md) (`psx`) | `.cue` with raw 2352-byte sectors, CD-mode `.chd`, or an `.m3u` of either | `EBOOT.PBP` game folders, or one `.pbp` | to-pbp |

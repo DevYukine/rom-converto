@@ -33,8 +33,8 @@ export type CliFlag = { flag: string,
 global: boolean, kind: FlagKind, 
 /**
  * The CLI can spell this option's explicit off or empty value
- * (`--flag=false`, `--flag=`), which overrides a config value where
- * omitting the flag would take the config value.
+ * (`--flag=false`, `--flag=`), which overrides a config or detected value
+ * where omitting the flag would take that value.
  */
 explicit_off: boolean, };
 
