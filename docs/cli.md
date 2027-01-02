@@ -124,7 +124,44 @@ deciding. What it checks depends on the format:
 ### Dry run
 
 `--dry-run` resolves inputs and output paths, detects formats, checks conflicts, and prints
-one plan line per file. It does not write converted ROMs or rename source files.
+the plan. It does not write converted ROMs or rename source files.
+
+One input prints one plan line, such as `Would compress one.iso -> one.cso (CSO) [new]`.
+`organize` and recursive runs print the whole plan at the end, with one entry per ROM or game folder:
+
+```text
+Dry run of ./library (nothing was written)
+
+./sorted
+  3DS/
+    Animal Crossing (Europe).zcia
+      Convert CDN files to .zcia, from cdn/Animal Crossing (Europe)/ (17 files)
+      14 files are not needed and stay where they are
+  Game Boy Advance/
+    Metroid Fusion (USA).zip
+      Zip, from gba/Metroid Fusion (USA).gba
+      Replaces the existing file
+
+Skipped
+  Duplicate (1)
+    copies/Metroid Fusion (USA).gba
+      Would get the same name as Metroid Fusion (USA).gba in gba
+  Not recognized (1)
+    readme.txt
+
+Needs attention
+  Game Boy Advance/Metroid Fusion (USA).zip
+    Replaces the existing file
+
+1 to write, 1 needs attention, 2 skipped
+Dry run: 2 ok, 2 skipped planned in 0.1s
+```
+
+| Part | Shows |
+|---|---|
+| Folder tree | The final layout: every result under its folder, what happens, and which source it comes from. Results that are already there are marked. Other files in the output folder are not listed, and neither are playlists for disc folders that do not exist yet |
+| Skipped | The inputs left alone, grouped by reason. Each group lists up to 20. `--report` lists them all |
+| Needs attention | Everything that fails, lacks its keys, replaces or deletes a file, or gets another name |
 
 It can still:
 
@@ -136,8 +173,8 @@ Add `--no-update-check` when a fully local preview is required.
 
 Details:
 
-- With `overwrite-invalid`, the preview reads and verifies an existing output before showing `keep (valid)`, `rewrite (invalid)`, or `skip` when the output cannot be verified.
-- Recursive `ctr` batches show resolved output paths. Recursive `ctr cdn-to-cia` also shows each conflict decision.
+- With `overwrite-invalid`, the preview reads and verifies an existing output. It then shows whether the output is valid and stays, is damaged and gets replaced, or is skipped because it cannot be verified.
+- `-q` hides the plan. Failed inputs still print a warning.
 - A conversion dry run lists an archive without extracting it. Three exceptions read the member to plan the output: `chd extract`, `nx extract`, and any run with an output template. They extract it to a temporary directory that is removed afterward.
 - Verification, `hash`, and `info` have no plan to make, so they run normally and extract under `--dry-run` too.
 - A `dol`, `rvl`, or `chd` `migrate` dry run reads only the header of a zip, 7z, or tar member. `chd migrate` refuses a v5 or newer CHD and a member that is not a CHD. The others refuse a member that is not a GCZ, WIA, or NKit image.

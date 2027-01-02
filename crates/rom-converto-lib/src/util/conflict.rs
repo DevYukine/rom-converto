@@ -18,11 +18,17 @@ pub enum ConflictPolicy {
     OverwriteInvalid,
 }
 
+/// The text of [`OutputExists`] before and after its path.
+pub(crate) const OUTPUT_EXISTS_TEXT: (&str, &str) = (
+    "output already exists: ",
+    "; pass --on-conflict overwrite to replace it",
+);
+
 /// The `error` policy's refusal of an existing output, carried as the
 /// source of the `AlreadyExists` error so callers can tell it apart from
 /// any other `AlreadyExists` raised while writing.
 #[derive(Debug, thiserror::Error)]
-#[error("output already exists: {}; pass --on-conflict overwrite to replace it", .0.display())]
+#[error("{}{}{}", OUTPUT_EXISTS_TEXT.0, .0.display(), OUTPUT_EXISTS_TEXT.1)]
 pub struct OutputExists(pub PathBuf);
 
 impl OutputExists {

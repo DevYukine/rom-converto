@@ -8,7 +8,7 @@ use super::ext_of;
 use super::plan::{Action, UnitPlan, action_label};
 use super::skip_row;
 use crate::dat::units::DatUnit;
-use crate::runner::models::{OrganizeRow, RunOptions, RunRequest, VerifyVerdict};
+use crate::runner::models::{OUTPUT_EXISTS, OrganizeRow, RunOptions, RunRequest, VerifyVerdict};
 use crate::runner::ops::{conflict_policy, elapsed_ms, preflight_space};
 use crate::runner::{invalid_arg, is_cancelled_error};
 use crate::util::archive::kind_of;
@@ -265,7 +265,7 @@ pub(super) async fn run_place(
             return Ok(skip_row(
                 &primary,
                 console,
-                "output exists",
+                OUTPUT_EXISTS,
                 Some(desired.clone()),
                 input_bytes,
                 unit_started,
@@ -350,6 +350,8 @@ pub(super) async fn run_place(
             input_bytes,
             output_bytes: 0,
             elapsed_ms: elapsed_ms(unit_started),
+            folder: None,
+            missing_keys: None,
         });
     }
     if prepared.kept_valid {
@@ -369,7 +371,7 @@ pub(super) async fn run_place(
         return Ok(skip_row(
             &primary,
             console,
-            "output exists",
+            OUTPUT_EXISTS,
             Some(desired.clone()),
             input_bytes,
             unit_started,
@@ -494,6 +496,8 @@ pub(super) async fn run_place(
                     input_bytes,
                     output_bytes: output_bytes(&output),
                     elapsed_ms: elapsed_ms(unit_started),
+                    folder: None,
+                    missing_keys: None,
                 });
             }
             // The check never produced a verdict: the freshly written
@@ -512,6 +516,8 @@ pub(super) async fn run_place(
                     input_bytes,
                     output_bytes: output_bytes(&output),
                     elapsed_ms: elapsed_ms(unit_started),
+                    folder: None,
+                    missing_keys: None,
                 });
             }
             Err(err) if is_cancelled_error(&err) || cancel.is_cancelled() => return Err(err),
@@ -530,6 +536,8 @@ pub(super) async fn run_place(
                     input_bytes,
                     output_bytes: output_bytes(&output),
                     elapsed_ms: elapsed_ms(unit_started),
+                    folder: None,
+                    missing_keys: None,
                 });
             }
         }
@@ -560,6 +568,8 @@ pub(super) async fn run_place(
         input_bytes,
         output_bytes: output_bytes(&output),
         elapsed_ms: elapsed_ms(unit_started),
+        folder: None,
+        missing_keys: None,
     })
 }
 

@@ -22,6 +22,8 @@ Every flag of `rom-converto organize`, with its rules and limits, for the CLI an
 - Only the first member, by name, with a supported extension is organized per archive. Other members stay in the archive, and with `--move` such an archive keeps its source.
 - An archive holding one 3DS, Wii U, or Wii CDN title is the exception. See [3DS CDN dumps](organize.md#3ds-cdn-dumps), [Wii U CDN dumps](organize.md#wii-u-cdn-dumps), and [Wii CDN dumps](organize.md#wii-cdn-dumps).
 - Detection needs the member, so a dry run extracts each archive to the temp directory just like the real run.
+- A dry run lists a game folder as one entry: a CDN title together with the files its conversion does not need, or an extracted game, which is skipped. A folder without any recognized file is one entry too. A real run reports each file it skips.
+- A file inside an extracted game that organize does convert keeps its own entry, and so does a subfolder that looks like a game of its own. When INPUT itself is such an extracted game, its loose files are listed one by one.
 - Files whose console or target cannot be determined are skipped, including archives without a recognizable member. One odd file never fails the run.
 
 ## Toggles and in-place files

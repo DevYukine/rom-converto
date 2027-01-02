@@ -21,6 +21,8 @@ pub(super) mod cdn;
 mod clean;
 mod cue_set;
 mod dat_match;
+pub(super) mod detail;
+mod folders;
 mod headers;
 mod input;
 mod layout;
@@ -31,8 +33,8 @@ mod select;
 
 use super::defaults::apply_config_defaults;
 use super::models::{
-    COULD_NOT_VERIFY, OrganizeData, OrganizeRow, PlaylistPlanData, RunData, RunOptions, RunRequest,
-    RunResponse, RunRow, RunStatus, VERIFIED_VALID, VerifyVerdict,
+    COULD_NOT_VERIFY, OUTPUT_EXISTS, OrganizeData, OrganizeRow, PlaylistPlanData, RunData,
+    RunOptions, RunRequest, RunResponse, RunRow, RunStatus, VERIFIED_VALID, VerifyVerdict,
 };
 use super::ops::{
     batch_message, conflict_policy, console_of, elapsed_ms, required_input, run_single_request,
@@ -49,6 +51,7 @@ use crate::util::{
 };
 use anyhow::{Context, Result};
 use dat_match::DatNaming;
+use detail::{DUPLICATE_OUTPUT, RENAME_TO, SOURCE_KEPT, kept_note};
 use place::LinkMode;
 use plan::{Action, Decision, UnitPlan, action_label};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -199,8 +202,26 @@ pub(crate) async fn organize(
     );
     // The outer bar counts units; per-file byte progress goes to a child
     // channel so it never resets the outer counter (same split as dat_scan).
-    progress.start(units.len() as u64, "Organizing");
+    // A dry run spends its time planning, so its units count as they are read
+    // and the phases after that name themselves.
+    let span = if dry_run {
+        "Reading games"
+    } else {
+        "Organizing"
+    };
+    progress.start(units.len() as u64, span);
     let file_progress = progress.child("file");
+    let dry_run_phase = |label: &str| {
+        if dry_run {
+            progress.set_phase(label);
+        }
+    };
+    // A dry run folds its rows at the end, and streams them only then.
+    let stream = |row: &OrganizeRow| {
+        if !dry_run {
+            progress.row(&RunRow::Organize(row.clone()));
+        }
+    };
 
     // Patch indexing and DAT checksum bounds are ready before planning so
     // staged members can compute every later hash while the extraction lives.
@@ -242,6 +263,7 @@ pub(crate) async fn organize(
     // Phase 2: the global passes, in fixed order. Matching runs before patch
     // expansion, so `plans` holds only base plans here.
     let naming = if let Some(bounds) = dat_bounds.as_ref() {
+        dry_run_phase("Matching the DAT");
         dat_match::match_plans(
             &req,
             &units,
@@ -265,6 +287,7 @@ pub(crate) async fn organize(
     let crcs = if patch_index.is_empty() {
         Vec::new()
     } else {
+        dry_run_phase("Reading patches");
         unit_crcs(&plans, &units, progress, &cancel).await?
     };
     patch::expand_patched(
@@ -402,6 +425,7 @@ pub(crate) async fn organize(
     }
 
     // Phase 3: execute the surviving plans.
+    dry_run_phase("Checking the output folder");
     let mut rows = Vec::with_capacity(plans.len());
     let mut disc_dirs = BTreeSet::new();
     // Source files this run actually removed (`move_source`): the
@@ -472,7 +496,7 @@ pub(crate) async fn organize(
             if !group.members.is_empty()
                 && let Some(owner) = bundles.get(&select::path_key(&group.bundle, fold_case))
             {
-                let reason = format!("duplicate output {}", owner.display());
+                let reason = format!("{DUPLICATE_OUTPUT}{}", owner.display());
                 for &plan in &group.plans {
                     if matches!(plans[plan].decision, Decision::Keep) {
                         plans[plan].decision = Decision::Skip(reason.clone());
@@ -499,7 +523,7 @@ pub(crate) async fn organize(
                 .as_deref()
                 .and_then(|desired| bundles.get(&select::path_key(desired, fold_case)))
             {
-                plan.decision = Decision::Skip(format!("duplicate output {}", bundle.display()));
+                plan.decision = Decision::Skip(format!("{DUPLICATE_OUTPUT}{}", bundle.display()));
             }
         }
         // Dedupe spared the plans that may bundle; those that did not group
@@ -707,9 +731,12 @@ pub(crate) async fn organize(
         } = unit_plans[plan.index];
         if done == plan_count {
             stagings[plan.index] = None;
-            // The unit's last plan: the batch advances once per unit.
-            progress.batch_advance(unit.size_bytes());
-            progress.inc(1);
+            // The unit's last plan: the batch advances once per unit. A dry
+            // run advanced it while planning.
+            if !dry_run {
+                progress.batch_advance(unit.size_bytes());
+                progress.inc(1);
+            }
             // Sources move out only after every Keep plan of the unit
             // (base plus patched variants) is satisfied, and never when the
             // base plan lost dedupe_by_path or was dropped by patch_only:
@@ -837,9 +864,9 @@ pub(crate) async fn organize(
                 for &(index, _) in unit_rows[plan.index].2.iter() {
                     rows[index].detail = Some(match rows[index].detail.take() {
                         Some(existing) => {
-                            format!("{existing}; source kept: DAT match failed")
+                            format!("{existing}; {SOURCE_KEPT}DAT match failed")
                         }
-                        None => "source kept: DAT match failed".to_string(),
+                        None => format!("{SOURCE_KEPT}DAT match failed"),
                     });
                 }
             }
@@ -848,7 +875,7 @@ pub(crate) async fn organize(
             // last plan and the source removal) keeps rows from being
             // streamed twice or under an action that later changes.
             for &(index, _) in unit_rows[plan.index].2.iter() {
-                progress.row(&RunRow::Organize(rows[index].clone()));
+                stream(&rows[index]);
             }
         }
     }
@@ -915,16 +942,17 @@ pub(crate) async fn organize(
                 status: FileStatus::Failed,
                 planned: dry_run,
                 verify: None,
-                detail: Some(
-                    "clean skipped: a unit failed to stage, resolve its output path, or match \
-                     the DAT"
-                        .to_string(),
-                ),
+                detail: Some(format!(
+                    "{}a unit failed to stage, resolve its output path, or match the DAT",
+                    detail::CLEAN_SKIPPED
+                )),
                 input_bytes: 0,
                 output_bytes: 0,
                 elapsed_ms: 0,
+                folder: None,
+                missing_keys: None,
             };
-            progress.row(&RunRow::Organize(row.clone()));
+            stream(&row);
             records.push(row_record(&row, dry_run));
             rows.push(row);
         }
@@ -993,7 +1021,7 @@ pub(crate) async fn organize(
             .map(|row| row.input.clone())
             .collect();
         for row in clean_rows {
-            progress.row(&RunRow::Organize(row.clone()));
+            stream(&row);
             records.push(row_record(&row, dry_run));
             rows.push(row);
         }
@@ -1018,7 +1046,7 @@ pub(crate) async fn organize(
             (Vec::new(), Vec::new(), BTreeSet::new(), BTreeSet::new())
         };
     for row in playlist_rows {
-        progress.row(&RunRow::Organize(row.clone()));
+        stream(&row);
         records.push(row_record(&row, dry_run));
         rows.push(row);
     }
@@ -1053,7 +1081,7 @@ pub(crate) async fn organize(
         )
         .await?;
         for row in stale_rows {
-            progress.row(&RunRow::Organize(row.clone()));
+            stream(&row);
             records.push(row_record(&row, dry_run));
             rows.push(row);
         }
@@ -1069,6 +1097,16 @@ pub(crate) async fn organize(
         if !removed.is_empty() {
             progress.set_phase(&format!("removed {} empty directories", removed.len()));
         }
+    }
+    // Everything above pairs a row with its plan, so the rows fold last.
+    if dry_run {
+        let derived = rows.split_off(plans.len());
+        rows = folders::fold_rows(rows, &plans, &units, &unit_files, &root, &cancel).await?;
+        rows.extend(derived);
+        for row in &rows {
+            progress.row(&RunRow::Organize(row.clone()));
+        }
+        records = rows.iter().map(|row| row_record(row, dry_run)).collect();
     }
 
     let ok = rows.iter().filter(|r| r.status == FileStatus::Ok).count();
@@ -1209,11 +1247,11 @@ async fn execute_group(
         {
             Ok(crate::util::ConflictResolution::Write(path)) => target = path,
             Ok(crate::util::ConflictResolution::Skip) => {
-                uniform = Some((FileStatus::Skipped, "output exists".to_string()));
+                uniform = Some((FileStatus::Skipped, OUTPUT_EXISTS.to_string()));
             }
             Err(err) if OutputExists::in_chain(&err) => {
                 progress.warn(&err.to_string());
-                uniform = Some((FileStatus::Skipped, "output exists".to_string()));
+                uniform = Some((FileStatus::Skipped, OUTPUT_EXISTS.to_string()));
             }
             Err(err) => uniform = Some((FileStatus::Failed, plan::error_detail(&err))),
         }
@@ -1248,6 +1286,8 @@ async fn execute_group(
             input_bytes: unit.size_bytes(),
             output_bytes: 0,
             elapsed_ms: elapsed_ms(started),
+            folder: None,
+            missing_keys: None,
         }
     };
 
@@ -1268,11 +1308,11 @@ async fn execute_group(
         }
     } else if dry_run {
         let detail = if group.merge {
-            "merge".to_string()
+            detail::MERGE.to_string()
         } else if target != group.bundle {
-            format!("rename to {}", target.display())
+            format!("{RENAME_TO}{}", target.display())
         } else if target.exists() {
-            "overwrite".to_string()
+            detail::OVERWRITE.to_string()
         } else {
             "new".to_string()
         };
@@ -1467,7 +1507,7 @@ async fn execute_unit(
         return Ok(skip_row(
             &primary,
             console,
-            "already in place",
+            detail::IN_PLACE,
             Some(desired.clone()),
             input_bytes,
             unit_started,
@@ -1669,6 +1709,8 @@ async fn execute_unit(
                     input_bytes,
                     output_bytes: 0,
                     elapsed_ms: elapsed_ms(unit_started),
+                    folder: None,
+                    missing_keys: None,
                 });
             }
             let row = run_conversion(
@@ -1745,17 +1787,19 @@ async fn run_conversion(
             status: FileStatus::Skipped,
             planned: dry_run,
             verify: None,
-            detail: Some("kept: this run already wrote the output".to_string()),
+            detail: Some(detail::KEPT_WRITTEN.to_string()),
             input_bytes,
             output_bytes: 0,
             elapsed_ms: elapsed_ms(unit_started),
+            folder: None,
+            missing_keys: None,
         });
     }
     // The other causes keep the existing output through the child's skip
     // policy; the row's detail names the cause either way.
     let convert_keep_detail = convert_keep_reason.as_ref().map(|cause| match cause {
-        RefusalCause::UnderInput => "kept: existing output is in the input tree, not rewritten",
-        RefusalCause::Source(_) => "kept: it is another unit's source file",
+        RefusalCause::UnderInput => detail::KEPT_UNDER_INPUT,
+        RefusalCause::Source(_) => detail::KEPT_OTHER_SOURCE,
         RefusalCause::Realized => unreachable!("realized keeps return above"),
     });
     // A plan-time encrypted 3DS image goes to one compress child with decrypt
@@ -1841,6 +1885,8 @@ async fn run_conversion(
                     input_bytes,
                     output_bytes: 0,
                     elapsed_ms: elapsed_ms(unit_started),
+                    folder: None,
+                    missing_keys: line.missing_keys,
                 });
             }
             let (status, detail, output, output_bytes, verify) = fold_conversion_outcome(
@@ -1872,6 +1918,8 @@ async fn run_conversion(
                 input_bytes,
                 output_bytes,
                 elapsed_ms: elapsed_ms(unit_started),
+                folder: None,
+                missing_keys: None,
             })
         }
         Err(err) if is_cancelled_error(&err) => Err(err),
@@ -1880,7 +1928,7 @@ async fn run_conversion(
             Ok(skip_row(
                 &primary,
                 console,
-                "output exists",
+                OUTPUT_EXISTS,
                 Some(desired.clone()),
                 input_bytes,
                 unit_started,
@@ -2633,23 +2681,17 @@ pub(super) async fn remove_sources(
                 any_kept = true;
             } else if shares_output_identity(part) {
                 any_kept = true;
-                notes.push(format!("kept {}: it is also an output", part.display()));
+                notes.push(kept_note(part, "it is also an output"));
             } else {
                 let claimed = FileIdentity::of(part)
                     .and_then(|identity| claims.get(&identity).copied())
                     .unwrap_or(1);
                 if claimed > 1 {
                     any_kept = true;
-                    notes.push(format!(
-                        "kept {}: another scanned unit references it",
-                        part.display()
-                    ));
+                    notes.push(kept_note(part, detail::KEPT_SHARED));
                 } else if !entry_location(part).starts_with(root) {
                     any_kept = true;
-                    notes.push(format!(
-                        "kept {}: it lies outside the input",
-                        part.display()
-                    ));
+                    notes.push(kept_note(part, detail::KEPT_OUTSIDE_INPUT));
                 }
             }
         }
@@ -2664,21 +2706,18 @@ pub(super) async fn remove_sources(
             continue;
         }
         if shares_output_identity(bin) {
-            kept.push(format!("kept {}: it is also an output", bin.display()));
+            kept.push(kept_note(bin, "it is also an output"));
             continue;
         }
         let claimed = FileIdentity::of(bin)
             .and_then(|identity| claims.get(&identity).copied())
             .unwrap_or(1);
         if claimed > 1 {
-            kept.push(format!(
-                "kept {}: another scanned unit references it",
-                bin.display()
-            ));
+            kept.push(kept_note(bin, detail::KEPT_SHARED));
             continue;
         }
         if !entry_location(bin).starts_with(root) {
-            kept.push(format!("kept {}: it lies outside the input", bin.display()));
+            kept.push(kept_note(bin, detail::KEPT_OUTSIDE_INPUT));
             continue;
         }
         // A dry run applies every gate above and reports what it would
@@ -2694,7 +2733,7 @@ pub(super) async fn remove_sources(
                 false
             }
             Ok(false) => {
-                kept.push(format!("kept {}: it is also an output", bin.display()));
+                kept.push(kept_note(bin, "it is also an output"));
                 true
             }
             Err(err) => {
@@ -2737,7 +2776,7 @@ pub(super) async fn remove_sources(
             return (removed, failures, kept);
         }
         if shares_output_identity(cue) {
-            kept.push(format!("kept {}: it is also an output", cue.display()));
+            kept.push(kept_note(cue, "it is also an output"));
             return (removed, failures, kept);
         }
         let outcome = if dry_run {
@@ -2748,7 +2787,7 @@ pub(super) async fn remove_sources(
         let released = match outcome {
             Ok(true) => true,
             Ok(false) => {
-                kept.push(format!("kept {}: it is also an output", cue.display()));
+                kept.push(kept_note(cue, "it is also an output"));
                 false
             }
             Err(err) => {
@@ -2819,19 +2858,19 @@ async fn archive_member_note(unit: &DatUnit, cdn_title: bool) -> Option<String> 
         return match claimed {
             Ok(Ok(true)) => None,
             Ok(Ok(false)) => Some(format!(
-                "source kept: {display} holds entries outside its CDN title"
+                "{SOURCE_KEPT}{display} holds entries outside its CDN title"
             )),
-            Ok(Err(err)) => Some(format!("source kept: could not inspect {display}: {err}")),
-            Err(err) => Some(format!("source kept: could not inspect {display}: {err}")),
+            Ok(Err(err)) => Some(format!("{SOURCE_KEPT}could not inspect {display}: {err}")),
+            Err(err) => Some(format!("{SOURCE_KEPT}could not inspect {display}: {err}")),
         };
     }
     let listed =
         tokio::task::spawn_blocking(move || crate::util::archive::entry_count(&path)).await;
     match listed {
-        Ok(Ok(count)) if count > 1 => Some(format!("source kept: {display} holds {count} entries")),
+        Ok(Ok(count)) if count > 1 => Some(format!("{SOURCE_KEPT}{display} holds {count} entries")),
         Ok(Ok(_)) => None,
-        Ok(Err(err)) => Some(format!("source kept: could not inspect {display}: {err}")),
-        Err(err) => Some(format!("source kept: could not inspect {display}: {err}")),
+        Ok(Err(err)) => Some(format!("{SOURCE_KEPT}could not inspect {display}: {err}")),
+        Err(err) => Some(format!("{SOURCE_KEPT}could not inspect {display}: {err}")),
     }
 }
 
@@ -3006,15 +3045,15 @@ pub(crate) const VERIFY_FAILED_PREFIX: &str = "verify failed";
 /// Status and detail text for a dry-run plan decision.
 fn plan_outcome(decision: &PlanDecision) -> (FileStatus, Option<String>) {
     match decision {
-        PlanDecision::Skip => (FileStatus::Skipped, Some("output exists".to_string())),
+        PlanDecision::Skip => (FileStatus::Skipped, Some(OUTPUT_EXISTS.to_string())),
         PlanDecision::KeepValid => (FileStatus::Skipped, Some(VERIFIED_VALID.to_string())),
         PlanDecision::New => (FileStatus::Ok, Some("new".to_string())),
-        PlanDecision::Overwrite => (FileStatus::Ok, Some("overwrite".to_string())),
+        PlanDecision::Overwrite => (FileStatus::Ok, Some(detail::OVERWRITE.to_string())),
         PlanDecision::Rename(path) => (
             FileStatus::Ok,
-            Some(format!("rename to {}", path.display())),
+            Some(format!("{RENAME_TO}{}", path.display())),
         ),
-        PlanDecision::RewriteInvalid => (FileStatus::Ok, Some("rewrite (invalid)".to_string())),
+        PlanDecision::RewriteInvalid => (FileStatus::Ok, Some(detail::REWRITE_INVALID.to_string())),
     }
 }
 
@@ -3043,6 +3082,8 @@ fn skip_row(
         input_bytes,
         output_bytes: 0,
         elapsed_ms: elapsed_ms(started),
+        folder: None,
+        missing_keys: None,
     }
 }
 
@@ -3068,6 +3109,8 @@ fn failed_row(
         input_bytes,
         output_bytes: 0,
         elapsed_ms: elapsed_ms(started),
+        folder: None,
+        missing_keys: None,
     }
 }
 
@@ -3191,20 +3234,17 @@ impl WriteGuards<'_> {
 
     /// The refusal detail for a cause: names the desired path and says why.
     fn refusal_detail(cause: &RefusalCause, desired: &Path) -> String {
+        use detail::{REFUSED, REFUSED_OTHER_SOURCE, REFUSED_UNDER_INPUT, REFUSED_WRITTEN};
         match cause {
-            RefusalCause::Realized => format!(
-                "refusing to overwrite {}: this run already wrote it",
-                desired.display()
-            ),
+            RefusalCause::Realized => format!("{REFUSED}{}: {REFUSED_WRITTEN}", desired.display()),
             RefusalCause::Source(owner) => format!(
-                "refusing to overwrite {}: it is another unit's source file ({})",
+                "{REFUSED}{}: {REFUSED_OTHER_SOURCE} ({})",
                 desired.display(),
                 owner.display()
             ),
-            RefusalCause::UnderInput => format!(
-                "refusing to overwrite {}: it is under the input directory",
-                desired.display()
-            ),
+            RefusalCause::UnderInput => {
+                format!("{REFUSED}{}: {REFUSED_UNDER_INPUT}", desired.display())
+            }
         }
     }
 
@@ -3596,10 +3636,12 @@ async fn write_playlists(
                 status: FileStatus::Skipped,
                 planned: dry_run,
                 verify: None,
-                detail: Some("already current".to_string()),
+                detail: Some(detail::PLAYLIST_CURRENT.to_string()),
                 input_bytes: 0,
                 output_bytes: 0,
                 elapsed_ms: 0,
+                folder: None,
+                missing_keys: None,
             });
             continue;
         }
@@ -3629,10 +3671,12 @@ async fn write_playlists(
                 status: FileStatus::Skipped,
                 planned: dry_run,
                 verify: None,
-                detail: Some("playlist is under the input directory".to_string()),
+                detail: Some(detail::PLAYLIST_UNDER_INPUT.to_string()),
                 input_bytes: 0,
                 output_bytes: 0,
                 elapsed_ms: 0,
+                folder: None,
+                missing_keys: None,
             });
             continue;
         }
@@ -3653,10 +3697,12 @@ async fn write_playlists(
                 status: FileStatus::Skipped,
                 planned: dry_run,
                 verify: None,
-                detail: Some("playlist is a symlink".to_string()),
+                detail: Some(detail::PLAYLIST_SYMLINK.to_string()),
                 input_bytes: 0,
                 output_bytes: 0,
                 elapsed_ms: 0,
+                folder: None,
+                missing_keys: None,
             });
             continue;
         }
@@ -3734,10 +3780,12 @@ async fn write_playlists(
                 // The playlist existed but differed: say the row rewrote it.
                 detail: existing
                     .is_some()
-                    .then(|| "rewrote playlist that differed".to_string()),
+                    .then(|| detail::PLAYLIST_REWRITTEN.to_string()),
                 input_bytes: 0,
                 output_bytes: 0,
                 elapsed_ms: 0,
+                folder: None,
+                missing_keys: None,
             });
         }
     }
@@ -4005,6 +4053,66 @@ mod tests {
             );
             assert_eq!(std::fs::read(&placed).unwrap(), b"only copy");
         }
+    }
+
+    /// A dry run streams the folded rows and the clean rows after them, each
+    /// once and in the order it returns them.
+    #[tokio::test]
+    async fn a_dry_run_streams_the_rows_it_returns() {
+        let lib = TempDir::new().unwrap();
+        let out = TempDir::new().unwrap();
+        std::fs::write(lib.path().join("Test Game.gba"), gba_bytes()).unwrap();
+        std::fs::create_dir(lib.path().join("Saves")).unwrap();
+        for name in ["a.sav", "b.sav"] {
+            std::fs::write(lib.path().join("Saves").join(name), b"save").unwrap();
+        }
+        let stale = out.path().join("Game Boy Advance/Stale.zip");
+        std::fs::create_dir(stale.parent().unwrap()).unwrap();
+        std::fs::write(&stale, b"stale").unwrap();
+        let mut req = organize_request(lib.path(), Some(out.path()), true);
+        req.options.clean = Some(true);
+        let progress = RowRecorder::default();
+
+        let response = organize(req, &progress, CancelToken::new()).await.unwrap();
+
+        let Some(RunData::Organize(data)) = response.data else {
+            panic!("expected organize data");
+        };
+        let inputs = |rows: &[OrganizeRow]| -> Vec<PathBuf> {
+            rows.iter().map(|row| row.input.clone()).collect()
+        };
+        assert_eq!(data.rows.len(), 3, "{:?}", data.rows);
+        assert_eq!(data.rows[2].action, "clean");
+        assert_eq!(inputs(&progress.rows()), inputs(&data.rows));
+    }
+
+    /// The plan line of a Switch game without `prod.keys` says so, and its
+    /// row keeps that: the real run fails.
+    #[tokio::test]
+    async fn a_dry_run_row_keeps_the_missing_keys_of_its_plan() {
+        use crate::runner::plan_entry::{PlanStatus, plan_entries};
+        let lib = TempDir::new().unwrap();
+        let out = TempDir::new().unwrap();
+        let nsp = crate::nintendo::nx::test_fixtures::build_test_nsp(&[(
+            "00.nca".to_string(),
+            vec![0xAB; 0x800],
+        )]);
+        std::fs::write(lib.path().join("Game.nsp"), nsp).unwrap();
+        let mut req = organize_request(lib.path(), Some(out.path()), true);
+        req.options.keys = Some(lib.path().join("missing.keys"));
+
+        let response = organize(req, &RecordingProgress::default(), CancelToken::new())
+            .await
+            .unwrap();
+
+        let entries = plan_entries(&response);
+        let Some(RunData::Organize(data)) = response.data else {
+            panic!("expected organize data");
+        };
+        let row = row_for(&data, "Game.nsp");
+        assert_eq!(row.action, "nx.compress", "{row:?}");
+        assert!(row.missing_keys.is_some(), "{row:?}");
+        assert_eq!(entries[0].status, PlanStatus::Attention, "{entries:?}");
     }
 
     #[tokio::test]
@@ -5619,6 +5727,8 @@ mod tests {
             input_bytes: 0,
             output_bytes: 0,
             elapsed_ms: 0,
+            folder: None,
+            missing_keys: None,
         };
         // A failed row whose source removal failed keeps its output.
         let plans = vec![plan("/out/Game.zip")];
@@ -10538,6 +10648,7 @@ mod tests {
 
     mod copied_sets;
     mod ctr_bundle;
+    mod game_folders;
     mod linked_archives;
     #[cfg(feature = "embedded-keys")]
     mod rvl_cdn;

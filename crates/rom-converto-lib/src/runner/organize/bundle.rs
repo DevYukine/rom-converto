@@ -6,6 +6,7 @@
 //! selection, and one writer rewrites it from the entries it keeps plus the
 //! new members.
 
+use super::detail::{BUNDLED_IN, SUPERSEDED_BY};
 use super::plan::{Action, Decision, UnitPlan};
 use crate::dat::units::DatUnit;
 use crate::nintendo::ctr::bundle::{
@@ -376,7 +377,7 @@ pub(super) fn group_plans(
             // Two groups never rewrite one bundle.
             [held] if held_bases(held) == 1 => {
                 for &(base, _) in &bases {
-                    skips.push((base, format!("already bundled in {}", held.path.display())));
+                    skips.push((base, format!("{BUNDLED_IN}{}", held.path.display())));
                 }
                 let entries = held
                     .entries
@@ -449,11 +450,11 @@ pub(super) fn group_plans(
             for &(position, ..) in &inputs {
                 let reason = match chosen {
                     Some((chosen, _, version)) if chosen != position => format!(
-                        "superseded by {} (v{version})",
+                        "{SUPERSEDED_BY}{} (v{version})",
                         plans[chosen].source.display()
                     ),
                     Some(_) => continue,
-                    None => format!("already bundled in {}", bundle.display()),
+                    None => format!("{BUNDLED_IN}{}", bundle.display()),
                 };
                 skips.push((position, reason));
             }
@@ -643,6 +644,8 @@ mod tests {
             input_bytes: 1,
             output_bytes: 1,
             elapsed_ms: 0,
+            folder: None,
+            missing_keys: None,
         }
     }
 

@@ -21,6 +21,8 @@ mod ops_ms;
 mod ops_nx_pack;
 mod ops_sony;
 mod organize;
+/// A dry run in plain words, shared by every front end.
+pub mod plan_entry;
 mod release;
 
 /// Request, response, and progress-event types for [`run_json`] and friends.

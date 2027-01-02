@@ -14,6 +14,7 @@ use rom_converto_lib::keys::console::{Console, prepare};
 use rom_converto_lib::runner::models::{
     OrganizeRow, PlaylistsData, RunData, RunOptions, RunRequest, RunResponse, RunRow,
 };
+use rom_converto_lib::runner::plan_entry::plan_entries;
 use rom_converto_lib::runner::{VERIFIED_VALID, run_request};
 use rom_converto_lib::util::fs::{collect_all_files, is_os_junk_dir};
 use rom_converto_lib::util::{
@@ -76,7 +77,8 @@ pub struct BatchRun<'a> {
 
 /// Runs one operation through the runner, streaming its rows to the progress
 /// bars and the log, then logs the closing tally and fails the process when
-/// any file failed. An empty recursive input is a warning, not an error.
+/// any file failed. A recursive dry run prints its plan at the end instead of
+/// streaming rows. An empty recursive input is a warning, not an error.
 pub async fn run(
     ctx: &BatchRun<'_>,
     operation: &str,
@@ -87,6 +89,7 @@ pub async fn run(
     let recursive = options.recursive == Some(true);
     let direction = direction(operation);
     let media = plan_media(operation, &options, output.as_deref());
+    let planned = (ctx.dry_run && recursive).then(|| (input.clone(), options.output_dir.clone()));
     let mut req = RunRequest {
         schema: None,
         operation: operation.to_string(),
@@ -102,8 +105,8 @@ pub async fn run(
     let reporter = CliProgress {
         file: ctx.progress,
         total: ctx.total_progress,
-        print_row: if ctx.dry_run {
-            print_plan_row
+        print_row: if planned.is_some() {
+            planned_row
         } else {
             print_row
         },
@@ -122,15 +125,20 @@ pub async fn run(
         Err(err) => return Err(err),
     };
     // Single runs never stream rows, so their plan line and skip note print here.
-    match &response.data {
-        Some(RunData::Plan(line)) => {
+    match (&response.data, &planned) {
+        (Some(RunData::Playlists(data)), _) => {
+            print_playlists(data, &response.records, ctx.dry_run)
+        }
+        (_, Some((library, output_dir))) => {
+            crate::plan_view::print(library, output_dir.as_deref(), &plan_entries(&response))
+        }
+        (Some(RunData::Plan(line)), None) => {
             let mut line = line.clone();
             if line.media.is_none() {
                 line.media = media;
             }
             info!("{}", plan_text(&line));
         }
-        Some(RunData::Playlists(data)) => print_playlists(data, &response.records, ctx.dry_run),
         _ => {}
     }
     let skipped = (!recursive)
@@ -288,7 +296,6 @@ fn plan_media(operation: &str, options: &RunOptions, output: Option<&Path>) -> O
 }
 
 /// One organize row: `[status] console · action · input -> output (detail)`.
-/// Dry-run rows carry the same `Would ` prefix the plan lines use.
 fn organize_line(row: &OrganizeRow) -> String {
     let status = match row.status {
         FileStatus::Ok => "ok",
@@ -307,29 +314,22 @@ fn organize_line(row: &OrganizeRow) -> String {
         row.input.display(),
         target,
     );
-    let line = match &row.detail {
+    match &row.detail {
         Some(detail) => format!("{line} ({detail})"),
         None => line,
-    };
-    match row.planned {
-        true => format!("Would {line}"),
-        false => line,
     }
 }
 
-/// Streamed rows of a dry run: a planned skip already printed its decision
-/// on the plan line, so only skips with no plan behind them (no output path:
-/// the input is already in the target format) still report themselves.
-pub(crate) fn print_plan_row(row: &RunRow) {
-    match row {
-        RunRow::Record(record)
-            if record.status == FileStatus::Skipped && !record.output_path.is_empty() => {}
-        row => print_row(row),
+/// Streamed rows of a dry run that prints its whole plan at the end. `-q`
+/// hides that plan, so its failures are warned about here.
+pub(crate) fn planned_row(row: &RunRow) {
+    if crate::logging::is_quiet() {
+        print_row(row);
     }
 }
 
-/// Streamed rows: the plan lines of a recursive dry run and the per-file
-/// skips and failures each batch arm used to report about itself.
+/// Streamed rows: the plan lines of a dry run over several outputs and the
+/// per-file skips and failures each batch arm used to report about itself.
 pub(crate) fn print_row(row: &RunRow) {
     match row {
         RunRow::Plan(line) => info!("{}", plan_text(line)),
@@ -345,7 +345,7 @@ pub(crate) fn print_row(row: &RunRow) {
             record.input_path
         ),
         RunRow::Organize(row) => match row.status {
-            FileStatus::Failed if !row.planned => warn!("{}", organize_line(row)),
+            FileStatus::Failed => warn!("{}", organize_line(row)),
             _ => info!("{}", organize_line(row)),
         },
         _ => {}

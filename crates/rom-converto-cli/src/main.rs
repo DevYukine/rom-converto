@@ -25,6 +25,7 @@ mod dry_run;
 mod github;
 mod info_print;
 mod logging;
+mod plan_view;
 mod updater;
 mod util;
 // Mirrors the inline logic in build.rs; kept here so it is unit-testable.
@@ -57,6 +58,7 @@ async fn run() -> Result<()> {
     if let Commands::ShellCompletions(cmd) = &cli.command {
         return crate::commands::completions::run(cmd);
     }
+    logging::set_quiet(cli.quiet);
     let (project_level, global_level) = logging::resolve_log_levels(cli.quiet, cli.verbose);
 
     let debug_file = match cli.debug_log.as_deref() {

@@ -136,7 +136,7 @@ pub(super) fn expand_patched(
             patched.extend(paths.iter().map(|path| patched_variant(plan, path.clone())));
         }
         if patch_only {
-            plan.decision = Decision::Skip("patch-only".to_string());
+            plan.decision = Decision::Skip(super::detail::PATCH_ONLY.to_string());
         }
     }
     plans.extend(patched);

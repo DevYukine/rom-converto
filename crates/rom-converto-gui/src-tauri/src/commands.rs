@@ -4,6 +4,7 @@ use rom_converto_lib::info::{InfoDisplay, InfoOptions, InfoOutput, read_input_in
 use rom_converto_lib::keys::console::reroute_disc_key;
 use rom_converto_lib::nintendo::nx::{find_keys_file, keys_dirs};
 use rom_converto_lib::runner::models::{ComparisonData, RunData, RunRequest, RunStatus};
+use rom_converto_lib::runner::plan_entry::{PlanEntry, plan_entries};
 use rom_converto_lib::runner::{is_cancelled_error, run_request};
 use rom_converto_lib::util::HashCache;
 use rom_converto_lib::util::fs::{collect_all_files, collect_files_with_exts};
@@ -43,6 +44,9 @@ pub struct RunOutcome {
     /// so result cards read structured data instead of parsing a message.
     #[cfg_attr(feature = "ts-export", ts(type = "unknown"))]
     data: Option<serde_json::Value>,
+    /// What a dry run would do, one entry per ROM or game folder. Empty for
+    /// a real run.
+    entries: Vec<PlanEntry>,
 }
 
 /// Registry of the cancel tokens for every operation currently running,
@@ -199,29 +203,34 @@ pub async fn cmd_run(
     // in the user's config still wins.
     request.ctx.default_conflict = Some(ConflictPolicy::Overwrite);
     request.ctx.hash_cache = Some(Arc::clone(&cache));
+    let dry_run = request.dry_run;
     let token = begin(&state, &key).await;
     let runner_progress = Arc::clone(&progress);
     let outcome = on_dedicated_runtime(move |rt| {
-        rt.block_on(run_request(request, runner_progress.as_ref(), token))
+        let response = rt
+            .block_on(run_request(request, runner_progress.as_ref(), token))
             .map_err(|err| {
                 if is_cancelled_error(&err) {
                     "operation cancelled".to_string()
                 } else {
                     err.to_string()
                 }
-            })
+            })?;
+        // Listing a folder input reads the disk, so it stays on this thread.
+        let entries = if dry_run {
+            plan_entries(&response)
+        } else {
+            Vec::new()
+        };
+        Ok((response, entries))
     })
     .await;
     // Ops whose outer bar counts units (the dat batches) leave it open; the
     // frontend's running flag clears on this.
     progress.finish();
     finish(&state, &key).await;
-    let mut response = outcome?;
-    // A partial failure is a completed run that carries records for the files
-    // that did work; only a hard failure or a rejected request is an error.
-    if response.status == RunStatus::Failed.as_i32()
-        || response.status == RunStatus::InvalidArgument.as_i32()
-    {
+    let (mut response, entries) = outcome?;
+    if is_run_error(response.status, &entries) {
         return Err(response.message);
     }
     let data = response.data.take();
@@ -272,7 +281,16 @@ pub async fn cmd_run(
         output_bytes,
         comparison,
         data: json,
+        entries,
     })
+}
+
+/// Whether a run that ended in `status` is an error for the frontend. A
+/// partial failure is a completed run that carries records for the files that
+/// did work. So is a dry run whose every file fails: its `entries` say why.
+fn is_run_error(status: i32, entries: &[PlanEntry]) -> bool {
+    status == RunStatus::InvalidArgument.as_i32()
+        || (status == RunStatus::Failed.as_i32() && entries.is_empty())
 }
 
 #[derive(serde::Deserialize)]
@@ -494,6 +512,7 @@ mod comparison_tests {
             output_bytes: 0,
             comparison: None,
             data: None,
+            entries: Vec::new(),
         };
         let v = serde_json::to_value(&outcome).unwrap();
         assert_keys(
@@ -506,9 +525,33 @@ mod comparison_tests {
                 "output_bytes",
                 "comparison",
                 "data",
+                "entries",
             ],
         );
         assert_eq!(v["status"], RunStatus::PartialFailure.as_i32());
+    }
+
+    #[test]
+    fn a_failed_dry_run_with_entries_is_not_an_error() {
+        use rom_converto_lib::runner::plan_entry::PlanStatus;
+
+        let entries = [PlanEntry {
+            status: PlanStatus::Attention,
+            label: "Fails".into(),
+            source: PathBuf::from("/in/a.iso"),
+            files: None,
+            output: None,
+            note: None,
+        }];
+        for (status, without, with) in [
+            (RunStatus::Ok, false, false),
+            (RunStatus::PartialFailure, false, false),
+            (RunStatus::Failed, true, false),
+            (RunStatus::InvalidArgument, true, true),
+        ] {
+            assert_eq!(is_run_error(status.as_i32(), &[]), without, "{status:?}");
+            assert_eq!(is_run_error(status.as_i32(), &entries), with, "{status:?}");
+        }
     }
 }
 

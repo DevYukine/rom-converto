@@ -36,7 +36,9 @@ fn cso_compress_dry_run_writes_nothing() {
     assert!(output.status.success(), "{}", combined(&output));
     assert!(no_files_with_ext(dir.path(), "cso"));
     let text = combined(&output);
-    assert!(text.contains("Would compress"), "{text}");
+    assert!(text.contains("from a.iso"), "{text}");
+    assert!(text.contains("from b.iso"), "{text}");
+    assert!(text.contains("2 to write"), "{text}");
     assert!(text.contains("Dry run:"), "{text}");
 }
 
@@ -62,7 +64,7 @@ fn cso_compress_dry_run_single_matches_real_path() {
     assert!(text.contains("[new]"), "{text}");
 }
 
-/// A planned skip is one line: the plan line carries the decision, so the
+/// A planned skip is reported once: the plan carries the decision, so the
 /// record behind it must not print a second skip note or the runner's
 /// "Dry run planned." message.
 #[test]
@@ -95,7 +97,8 @@ fn cso_compress_dry_run_skip_prints_one_line() {
 
         assert!(output.status.success(), "{}", combined(&output));
         let text = combined(&output);
-        assert!(text.contains("[skip]"), "{args:?}: {text}");
+        let decision = if recursive { "1 skipped" } else { "[skip]" };
+        assert!(text.contains(decision), "{args:?}: {text}");
         assert!(!text.contains("Dry run planned."), "{args:?}: {text}");
         assert!(!text.contains("Skipped, output exists"), "{args:?}: {text}");
     }
@@ -174,7 +177,9 @@ fn chd_compress_dry_run_writes_nothing() {
 
     assert!(output.status.success(), "{}", combined(&output));
     assert!(no_files_with_ext(dir.path(), "chd"));
-    assert!(combined(&output).contains("Would compress"));
+    let text = combined(&output);
+    assert!(text.contains("from disc.iso"), "{text}");
+    assert!(text.contains("1 to write"), "{text}");
 }
 
 #[test]
@@ -190,7 +195,8 @@ fn ctr_decrypt_dry_run_recursive_writes_nothing() {
 
     assert!(output.status.success(), "{}", combined(&output));
     let text = combined(&output);
-    assert!(text.contains("Would decrypt"), "{text}");
+    assert!(text.contains("from game.3ds"), "{text}");
+    assert!(text.contains("1 to write"), "{text}");
 }
 
 fn iso_payload(len: usize) -> Vec<u8> {
@@ -539,7 +545,7 @@ fn cdn_to_cia_recursive_dry_run_skip_on_existing() {
     assert!(output.status.success(), "{}", combined(&output));
     assert_eq!(fs::read(&existing).unwrap(), b"original");
     assert!(
-        combined(&output).contains("[skip]"),
+        combined(&output).contains("1 skipped"),
         "{}",
         combined(&output)
     );
@@ -563,7 +569,7 @@ fn cdn_to_cia_recursive_dry_run_error_on_existing() {
     assert!(output.status.success(), "{}", combined(&output));
     assert_eq!(fs::read(&existing).unwrap(), b"original");
     let text = combined(&output);
-    assert!(text.contains("output already exists"), "{text}");
+    assert!(text.contains("Already there (1)"), "{text}");
     assert!(text.contains("1 skipped"), "{text}");
 }
 
@@ -624,7 +630,8 @@ fn cue_to_iso_recursive_dry_run_writes_nothing() {
     assert!(no_files_with_ext(&dir.path().join("disc_a"), "iso"));
     assert!(no_files_with_ext(&dir.path().join("disc_b"), "iso"));
     let text = combined(&output);
-    assert!(text.contains("Would to-iso"), "{text}");
+    assert!(text.contains("from disc_a/game.cue"), "{text}");
+    assert!(text.contains("from disc_b/game.cue"), "{text}");
     assert!(text.contains("Dry run:"), "{text}");
 }
 
@@ -686,7 +693,8 @@ fn dol_migrate_dry_run_recursive_writes_nothing() {
     assert!(no_files_with_ext(src.path(), "rvz"));
     assert!(no_files_with_ext(out.path(), "rvz"));
     let text = combined(&output);
-    assert!(text.contains("Would migrate"), "{text}");
+    assert!(text.contains("game.rvz"), "{text}");
+    assert!(text.contains("from game.gcz"), "{text}");
     assert!(text.contains("Dry run:"), "{text}");
 }
 
@@ -831,6 +839,39 @@ fn already_done_single_reports_the_skip_reason() {
     let text = combined(&output);
     assert!(text.contains("too small for a secure area"), "{text}");
     assert!(!text.contains("1 skipped"), "{text}");
+}
+
+/// `-q` hides the plan, so a file that fails is warned about on its own, with
+/// `--debug-log` as well.
+#[test]
+fn quiet_recursive_dry_run_warns_about_a_failed_file() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("broken.chd"), b"junk").unwrap();
+    let log = dir.path().join("debug.log");
+
+    for debug_log in [false, true] {
+        let mut cmd = bin();
+        cmd.args(["-q", "--dry-run", "chd", "extract", "-R"])
+            .arg(dir.path());
+        if debug_log {
+            cmd.arg("--debug-log").arg(&log);
+        }
+        let output = cmd.output().unwrap();
+
+        assert!(!output.status.success(), "{}", combined(&output));
+        let text = combined(&output);
+        assert!(
+            text.lines()
+                .any(|line| line.contains("WARN") && line.contains("broken.chd")),
+            "{text}"
+        );
+        assert!(!text.contains("Needs attention"), "{text}");
+    }
+    assert!(
+        fs::read_to_string(&log)
+            .unwrap()
+            .contains("Needs attention")
+    );
 }
 
 #[test]

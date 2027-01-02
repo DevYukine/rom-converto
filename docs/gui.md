@@ -80,7 +80,11 @@ The app finds key files the same way as the CLI. See [Key files](keys.md). Put k
 
 **Dry run and free space.**
 
-- Most write pages provide Dry run. It uses the same planning as CLI `--dry-run`, writes no conversion output, and lists every planned row in a scrollable dialog.
+- Most write pages provide Dry run. It uses the same planning as CLI `--dry-run` and writes no conversion output.
+- While it runs, the button shows a spinner with the progress beside it. Cancel stops it.
+- The result opens in a window with two views. Each ROM or game folder is one entry.
+  - **Games** shows each name, what happens to it, and its name after the run. Entries that need attention come first, and skipped ones are grouped by reason. The buttons at the top filter the list.
+  - **Final layout** shows the output folder as a tree, with the source of every result. Files the run does not touch are not listed.
 - An archive dry run may extract a file into a temporary folder, which is cleaned up afterward.
 - The app checks free space before a write. It needs the input size plus 256 MiB, a conservative floor. The **Skip free-space check** toggle skips the check.
 

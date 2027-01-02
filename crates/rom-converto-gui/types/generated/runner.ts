@@ -153,6 +153,20 @@ export type FixdatWrittenData = { dat_file: DatFileSummary, total_games: number,
 export type GameAndRelationMatchResult = { gameMatchType: GameMatchType, game: PlaymatchGame | null, platform: PlaymatchPlatform | null, company: PlaymatchCompany | null, signatureGroup: PlaymatchSignatureGroup | null, datFile: PlaymatchDatFile | null, datFileImport: PlaymatchDatFileImport | null, gameFiles: Array<PlaymatchGameFile>, externalMetadata: Array<ExternalMetadata>, };
 
 /**
+ * The folder an [`OrganizeRow`] stands for: a CDN title, an extracted game,
+ * or a folder that holds nothing organize reads.
+ */
+export type GameFolderData = { path: string, 
+/**
+ * Files the row covers, a ticket beside the folder included.
+ */
+files: number, 
+/**
+ * How many of `files` the run does not read. They stay where they are.
+ */
+unused: number, };
+
+/**
  * How a file matched: by hash tier (SHA-256/SHA-1/MD5/CRC), by file name
  * and size only, or not at all.
  */
@@ -238,7 +252,15 @@ detail: string | null,
  * stale), while `unverified` means the check never produced a verdict
  * and the path keeps its clean protection. `None` means no check ran.
  */
-verify?: VerifyVerdict, input_bytes: number, output_bytes: number, elapsed_ms: number, };
+verify?: VerifyVerdict, input_bytes: number, output_bytes: number, elapsed_ms: number, 
+/**
+ * Set in a dry run when the item is a game folder rather than one file.
+ */
+folder?: GameFolderData, 
+/**
+ * The keys a real run needs and a dry run did not find.
+ */
+missing_keys?: string, };
 
 /**
  * What a dry-run planner decided to do with one input, before any file is
@@ -247,10 +269,41 @@ verify?: VerifyVerdict, input_bytes: number, output_bytes: number, elapsed_ms: n
 export type PlanDecision = "New" | "Overwrite" | { "Rename": string } | "Skip" | "KeepValid" | "RewriteInvalid";
 
 /**
+ * What a run would do with one ROM or game folder.
+ */
+export type PlanEntry = { status: PlanStatus, 
+/**
+ * What happens, short enough to group by: "Compress to .rvz",
+ * "Not recognized".
+ */
+label: string, 
+/**
+ * The ROM file, or the game folder when `files` is set.
+ */
+source: string, 
+/**
+ * How many files the game folder holds. `None` for a single file.
+ */
+files: number | null, 
+/**
+ * Where the result is after the run. `None` when nothing lands there.
+ */
+output: string | null, 
+/**
+ * The reason or detail only this entry has.
+ */
+note: string | null, };
+
+/**
  * One rendered line of a dry-run preview: an operation, its input/output
  * paths, and the decision made for it.
  */
 export type PlanLine = { operation: string, input: string, output: string, decision: PlanDecision, media: string | null, missing_keys: string | null, };
+
+/**
+ * How a [`PlanEntry`] ends.
+ */
+export type PlanStatus = "write" | "attention" | "skip";
 
 /**
  * One planned or written `.m3u` playlist.
@@ -425,7 +478,12 @@ status: number, records: Array<ReportRecord>, input_bytes: number, output_bytes:
  * The runner's operation-specific payload, handed to the frontend as is
  * so result cards read structured data instead of parsing a message.
  */
-data: unknown, };
+data: unknown, 
+/**
+ * What a dry run would do, one entry per ROM or game folder. Empty for
+ * a real run.
+ */
+entries: Array<PlanEntry>, };
 
 /**
  * Dry-run plan lines for an operation that plans to a list of actions.

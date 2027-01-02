@@ -343,6 +343,7 @@ Records:
   - A cancel during that pass ends the run as `cancelled`.
 - `hash` returns the digests. A recursive `hash` returns an array of `{ "path", "digests" }` rows.
 - `info` returns the info object with its `display` block. See [JSON output](library-tools.md#json-output).
+- `organize` returns `rows`, one per library item. In a dry run, a game folder is one row. Its `folder` object holds the folder's `path`, the number of `files` it covers, and how many of them stay `unused`. A dry-run row whose keys are missing says so in `missing_keys`.
 - Verify, playlist, and `dat.*` operations return their own structures.
 
 | Status | Code |

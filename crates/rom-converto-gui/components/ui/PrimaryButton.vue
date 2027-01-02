@@ -3,6 +3,8 @@ withDefaults(
 	defineProps<{
 		variant?: "primary" | "destructive" | "outlined";
 		disabled?: boolean;
+		// Working on the last click: stays focusable and ignores further clicks.
+		busy?: boolean;
 		type?: "button" | "submit";
 	}>(),
 	{ variant: "primary", type: "button" },
@@ -17,10 +19,15 @@ defineEmits<{
 	<button
 		:type="type"
 		:disabled="disabled"
+		:aria-busy="busy || undefined"
+		:aria-disabled="busy || undefined"
 		class="rc-btn"
 		:class="`rc-btn--${variant}`"
-		@click="(e: MouseEvent) => !disabled && $emit('click', e)"
+		@click="(e: MouseEvent) => !disabled && !busy && $emit('click', e)"
 	>
+		<svg v-if="busy" class="rc-btn__spin" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true">
+			<path d="M21 12a9 9 0 1 1-6.2-8.5" />
+		</svg>
 		<slot />
 	</button>
 </template>
@@ -46,6 +53,15 @@ defineEmits<{
 	cursor: not-allowed;
 }
 
+.rc-btn[aria-busy] {
+	cursor: progress;
+}
+
+.rc-btn__spin {
+	flex: none;
+	animation: rcspin 1s linear infinite;
+}
+
 .rc-btn--primary {
 	background: var(--fill);
 	color: var(--on-fill);
@@ -56,7 +72,7 @@ defineEmits<{
 	color: var(--t5);
 }
 
-.rc-btn--primary:not(:disabled):hover {
+.rc-btn--primary:not(:disabled, [aria-busy]):hover {
 	background: var(--fill-hover);
 }
 
@@ -65,7 +81,7 @@ defineEmits<{
 	color: var(--on-fill);
 }
 
-.rc-btn--destructive:not(:disabled):hover {
+.rc-btn--destructive:not(:disabled, [aria-busy]):hover {
 	filter: brightness(1.08);
 }
 
@@ -75,8 +91,13 @@ defineEmits<{
 	color: var(--t2);
 }
 
-.rc-btn--outlined:not(:disabled):hover {
+.rc-btn--outlined:not(:disabled):hover,
+.rc-btn--outlined[aria-busy] {
 	border-color: var(--a40);
+}
+
+.rc-btn--outlined[aria-busy] {
+	color: var(--t0);
 }
 
 .rc-btn--outlined:disabled {

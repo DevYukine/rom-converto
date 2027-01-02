@@ -2,6 +2,7 @@
 //! ordering across the whole library. Option parsing and validation live
 //! here alongside the filter, best-release, and dedupe passes.
 
+use super::detail::{self, DUPLICATE_OF, DUPLICATE_OUTPUT, FILTER_NO_TYPE};
 use super::plan::{Action, Decision, GameRef, UnitPlan};
 use crate::dat::tags::{GameKind, GameTags, Revision};
 use crate::runner::invalid_arg;
@@ -222,10 +223,10 @@ pub(super) fn apply_filters(plans: &mut [UnitPlan], filters: &Filters) {
 /// The first filter the name/tags fail, as a skip reason.
 fn filter_skip_reason(name: &str, tags: &GameTags, filters: &Filters) -> Option<String> {
     if !filters.include.is_empty() && !filters.include.iter().any(|re| re.is_match(name)) {
-        return Some("filtered: no filter_regex match".to_string());
+        return Some(detail::FILTER_REGEX.to_string());
     }
     if filters.exclude.iter().any(|re| re.is_match(name)) {
-        return Some("filtered: filter_regex_exclude match".to_string());
+        return Some(detail::FILTER_REGEX_EXCLUDE.to_string());
     }
     if !filters.languages.is_empty() {
         let tagged = tags
@@ -236,7 +237,7 @@ fn filter_skip_reason(name: &str, tags: &GameTags, filters: &Filters) -> Option<
             .primary_language()
             .is_some_and(|lang| code_in(&filters.languages, lang));
         if !tagged && !fallback {
-            return Some("filtered: no filter_language match".to_string());
+            return Some(detail::FILTER_LANGUAGE.to_string());
         }
     }
     if !filters.regions.is_empty()
@@ -245,10 +246,10 @@ fn filter_skip_reason(name: &str, tags: &GameTags, filters: &Filters) -> Option<
             .iter()
             .any(|region| code_in(&filters.regions, region))
     {
-        return Some("filtered: no filter_region match".to_string());
+        return Some(detail::FILTER_REGION.to_string());
     }
     if let Some(kind) = filters.no_type.iter().find(|kind| kind_matches(kind, tags)) {
-        return Some(format!("filtered: no_type {}", kind.name()));
+        return Some(format!("{FILTER_NO_TYPE}{}", kind.name()));
     }
     // `only_type` is a list: any kind in it matching the name satisfies
     // the filter (OR, not AND).
@@ -258,10 +259,10 @@ fn filter_skip_reason(name: &str, tags: &GameTags, filters: &Filters) -> Option<
             .iter()
             .any(|kind| kind_matches(kind, tags))
     {
-        return Some("filtered: only_type unmatched".to_string());
+        return Some(detail::FILTER_ONLY_TYPE.to_string());
     }
     if filters.only_retail && !tags.is_retail() {
-        return Some("filtered: only_retail".to_string());
+        return Some(detail::FILTER_ONLY_RETAIL.to_string());
     }
     None
 }
@@ -332,7 +333,7 @@ pub(super) fn apply_single(
         }) else {
             continue;
         };
-        let detail = format!("duplicate of {}", input_display(&plans[winner]));
+        let detail = format!("{DUPLICATE_OF}{}", input_display(&plans[winner]));
         for &index in indices {
             if index != winner {
                 dropped_bases.extend(bundle_title(&plans[index]).map(super::bundle::title_key));
@@ -350,7 +351,7 @@ pub(super) fn apply_single(
     for index in followers {
         let key = bundle_title(&plans[index]).map(super::bundle::title_key);
         if key.is_some_and(|key| dropped_bases.contains(&key) && !kept_bases.contains(&key)) {
-            plans[index].decision = Decision::Skip("single dropped its base".to_string());
+            plans[index].decision = Decision::Skip(detail::DROPPED_BASE.to_string());
         }
     }
 }
@@ -672,7 +673,7 @@ pub(super) fn dedupe_by_path(
         }
         // Report the winner's original path, not the folded group key.
         let detail = format!(
-            "duplicate output {}",
+            "{DUPLICATE_OUTPUT}{}",
             plans[winner]
                 .desired
                 .as_deref()
@@ -699,7 +700,7 @@ fn reduce_duplicates(
             continue;
         }
         let winner = pick_winner(plans, &indices, preferences);
-        let detail = format!("duplicate of {}", input_display(&plans[winner]));
+        let detail = format!("{DUPLICATE_OF}{}", input_display(&plans[winner]));
         for index in indices {
             if index != winner {
                 plans[index].decision = Decision::Skip(detail.clone());

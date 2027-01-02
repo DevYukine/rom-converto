@@ -1,6 +1,7 @@
 //! The organize output-cleaning pass: remove stale files the run did not
 //! place, and delete source directories emptied by `move_source`.
 
+use super::detail::BACK_UP_TO;
 use crate::runner::invalid_arg;
 use crate::runner::models::{OrganizeRow, RunOptions};
 #[cfg(not(unix))]
@@ -757,7 +758,7 @@ fn remove_candidate(
                     let (target, _) =
                         backup_target(backup, path, &planned, options.backup_folds_case);
                     planned.insert(target.clone());
-                    format!("would back up to {}", target.display())
+                    format!("{BACK_UP_TO}{}", target.display())
                 }
                 None => "would delete".to_string(),
             }),
@@ -823,6 +824,8 @@ fn remove_candidate(
             input_bytes: size,
             output_bytes: 0,
             elapsed_ms: 0,
+            folder: None,
+            missing_keys: None,
         }),
         Ok((None, _)) => None,
         Err(err) => Some(failed_clean_row(path.to_path_buf(), err, dry_run)),
@@ -843,6 +846,8 @@ fn failed_clean_row(path: PathBuf, err: impl std::fmt::Display, dry_run: bool) -
         input_bytes: 0,
         output_bytes: 0,
         elapsed_ms: 0,
+        folder: None,
+        missing_keys: None,
     }
 }
 

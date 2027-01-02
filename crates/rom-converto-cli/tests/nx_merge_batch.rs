@@ -104,12 +104,8 @@ fn batch_dry_run_skips_a_game_whose_output_exists() {
     assert_no_stray_games(&text);
     assert_eq!(fs::read(&existing).unwrap(), b"already merged");
     // A game that is skipped is not planned as a write.
-    for line in text.lines().filter(|l| l.contains("Game A (Merged).nsp")) {
-        assert!(
-            !line.contains("[new]") && !line.contains("[overwrite]") && !line.contains("[rename"),
-            "Game A planned as a write: {line}"
-        );
-    }
+    assert!(!text.contains("from Game A/"), "{text}");
+    assert!(text.contains("1 skipped"), "{text}");
 }
 
 #[test]
@@ -128,9 +124,13 @@ fn batch_dry_run_places_outputs_in_output_dir_and_ignores_it_as_a_game() {
     assert!(output.status.success(), "{text}");
     assert!(!text.contains("merged (Merged)"), "{text}");
     assert_no_stray_games(&text);
+    assert!(
+        text.lines().any(|l| l == out.display().to_string()),
+        "{text}"
+    );
     for game in ["Game A", "Game B"] {
-        let planned = out.join(format!("{game} (Merged).nsp"));
-        assert!(text.contains(&planned.display().to_string()), "{text}");
+        let planned = format!("{game} (Merged).nsp");
+        assert!(text.lines().any(|l| l.trim() == planned), "{text}");
     }
     assert!(!fx.base.join("Game A (Merged).nsp").exists());
 }

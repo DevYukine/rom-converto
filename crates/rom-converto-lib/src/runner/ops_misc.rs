@@ -1378,6 +1378,67 @@ mod tests {
         run_json(&req.to_string(), CancelToken::new()).await
     }
 
+    /// A recursive run keeps every line of a child that plans several files,
+    /// so an overwrite among them still shows, and streams each once.
+    #[tokio::test]
+    async fn a_recursive_nx_split_template_keeps_every_plan_line() {
+        use crate::runner::models::{RunData, RunRow};
+        use crate::util::{PlanDecision, ProgressReporter};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        #[derive(Default)]
+        struct PlanRows(AtomicUsize);
+        impl ProgressReporter for PlanRows {
+            fn start(&self, _: u64, _: &str) {}
+            fn inc(&self, _: u64) {}
+            fn finish(&self) {}
+            fn row(&self, row: &RunRow) {
+                if matches!(row, RunRow::Plan(_)) {
+                    self.0.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let keys = write_keys_file(dir.path());
+        let games = dir.path().join("games");
+        let out = dir.path().join("out");
+        std::fs::create_dir(&games).unwrap();
+        std::fs::create_dir(&out).unwrap();
+        write_super_nsp(&games);
+        let taken = out.join(format!("{SPLIT_APP:016X}.nsp"));
+        std::fs::write(&taken, b"old").unwrap();
+        let req = serde_json::from_value(json!({
+            "operation": "nx.split",
+            "input": games,
+            "dry_run": true,
+            "options": {
+                "recursive": true,
+                "keys": keys,
+                "output_dir": out,
+                "output_template": "{titleId}.{ext}",
+                "on_conflict": "overwrite"
+            }
+        }))
+        .unwrap();
+        let rows = PlanRows::default();
+
+        let res = crate::runner::run_request(req, &rows, CancelToken::new())
+            .await
+            .unwrap();
+
+        let Some(RunData::Plans(data)) = res.data else {
+            panic!("expected plan lines: {res:?}");
+        };
+        assert_eq!(data.plans.len(), 3, "{:?}", data.plans);
+        let replaced: Vec<_> = data
+            .plans
+            .iter()
+            .filter(|line| line.decision == PlanDecision::Overwrite)
+            .map(|line| line.output.as_path())
+            .collect();
+        assert_eq!(replaced, [taken.as_path()]);
+        assert_eq!(rows.0.load(Ordering::Relaxed), 3);
+    }
+
     #[tokio::test]
     async fn nx_split_template_refuses_two_titles_or_the_input_on_one_name() {
         let dir = tempfile::tempdir().unwrap();

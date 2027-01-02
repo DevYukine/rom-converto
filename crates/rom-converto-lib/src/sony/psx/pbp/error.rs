@@ -4,6 +4,9 @@ use std::path::PathBuf;
 
 use thiserror::Error;
 
+/// The text of [`PsxPbpError::EbootExists`] after its path.
+pub(crate) const EBOOT_EXISTS: &str = " already exists";
+
 /// Errors from building a PS1 `EBOOT.PBP`.
 #[derive(Debug, Error)]
 pub enum PsxPbpError {
@@ -156,7 +159,7 @@ pub enum PsxPbpError {
 
     /// The game's EBOOT already exists and the caller asked not to replace
     /// it.
-    #[error("{0} already exists")]
+    #[error("{}{}", .0.display(), EBOOT_EXISTS)]
     EbootExists(PathBuf),
 
     /// An output file was asked of more discs than one EBOOT holds.

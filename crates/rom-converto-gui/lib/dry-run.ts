@@ -1,84 +1,99 @@
-import type { OrganizeData, PlanDecision, PlanLine, RunPlansData } from "~/types";
+import { dirName } from "~/composables/useDerivedPath";
+import { relativePath } from "~/lib/scan-stats";
+import type { PlanEntry, PlanStatus } from "~/types";
 
-// One row of a dry-run plan: source path, planned output, and the planner's
-// note. Shared by the dry-run modal and the organize plan builder.
-export interface DryRunLine {
-	source: string;
-	output: string;
-	note: string;
-	conflict?: boolean;
-	// Nothing would happen for this line (skipped or already in place).
-	muted?: boolean;
+export function planCounts(entries: PlanEntry[]): Record<PlanStatus, number> {
+	const counts = { write: 0, attention: 0, skip: 0 };
+	for (const entry of entries) counts[entry.status]++;
+	return counts;
 }
 
-// The shapes a cmd_run dry run can carry: a single plan line, a batch of
-// them, or organize's row list (whose rows carry their own conflicts).
-type DryRunData = PlanLine | RunPlansData | OrganizeData;
-
-// Decisions that touch an existing target count as conflicts; "New" writes a
-// fresh file and keeps nothing.
-function planConflicts(plans: PlanLine[]): boolean {
-	return plans.some((plan) => plan.decision !== "New");
+export interface PlanGroup {
+	label: string;
+	entries: PlanEntry[];
 }
 
-// Skip details that mean an existing output was kept, exact or as a prefix:
-// the planner's two skip decisions and the on-conflict error refusals.
-const PLAN_SKIP_DETAILS = ["output exists", "existing output verified valid", "output already exists", "output path exists"];
-
-// True when a dry-run outcome would keep or replace an existing target, or
-// when the run itself failed or partly failed.
-export function outcomeConflicts(outcome: {
-	status?: number;
-	data?: unknown;
-	records?: { status: string; error: string | null }[];
-}): boolean {
-	// Runner status: 0 = ok, anything else failed the run or parts of it.
-	if (outcome.status !== undefined && outcome.status !== 0) return true;
-	if (outcome.records?.some((record) => record.status === "failed")) return true;
-	// cmd_run's payload is typed unknown across the IPC boundary; the `in`
-	// checks below validate the shape before any member is read.
-	const data = outcome.data as DryRunData | undefined;
-	let planConflict = false;
-	if (data) {
-		if ("rows" in data) planConflict = false;
-		else if ("decision" in data) planConflict = data.decision !== "New";
-		else if ("plans" in data) planConflict = planConflicts(data.plans);
+export function groupByLabel(entries: PlanEntry[]): PlanGroup[] {
+	const groups = new Map<string, PlanEntry[]>();
+	for (const entry of entries) {
+		const group = groups.get(entry.label);
+		if (group) group.push(entry);
+		else groups.set(entry.label, [entry]);
 	}
-	const skipConflict = !!outcome.records?.some((record) => {
-		const error = record.error;
-		return (
-			record.status === "skipped"
-			&& error !== null
-			&& PLAN_SKIP_DETAILS.some((detail) => error === detail || error.startsWith(detail))
-		);
-	});
-	return planConflict || skipConflict;
+	return [...groups].map(([label, entries]) => ({ label, entries }));
 }
 
-// One-line resolution text for a plan decision, in the planner's own terms.
-export function decisionNote(decision: PlanDecision): string {
-	if (decision === "Overwrite") return "Overwrite";
-	if (decision === "KeepValid") return "Existing output verified valid";
-	if (decision === "RewriteInvalid") return "Rewrite (invalid)";
-	if (decision === "Skip") return "Skip (output exists)";
-	if (typeof decision === "object") return `Rename to ${decision.Rename}`;
-	return "";
+export interface LayoutRow {
+	depth: number;
+	name: string;
+	// Relative to the root with "/" separators; the collapse key of a folder.
+	path: string;
+	folder: boolean;
+	results: number;
+	entries: PlanEntry[];
 }
 
-// Summary note for a dry run: the decision that resolves the existing
-// target for a single plan, the runner's message plus a conflict count for
-// a batch, and the runner message otherwise (organize summarizes in its
-// plan rows).
-export function outcomeNote(outcome: { data?: unknown; message?: string }): string {
-	const message = outcome.message ?? "";
-	const data = outcome.data as DryRunData | undefined;
-	if (data && "decision" in data) {
-		const note = decisionNote(data.decision);
-		if (note) return note;
+interface Folder {
+	folders: Map<string, Folder>;
+	results: Map<string, PlanEntry[]>;
+}
+
+const newFolder = (): Folder => ({ folders: new Map(), results: new Map() });
+
+function resultCount(folder: Folder): number {
+	let count = folder.results.size;
+	for (const sub of folder.folders.values()) count += resultCount(sub);
+	return count;
+}
+
+function byName<T>(map: Map<string, T>): [string, T][] {
+	return [...map].sort(([a], [b]) => a.localeCompare(b, undefined, { sensitivity: "base" }));
+}
+
+export function layoutRows(entries: PlanEntry[], root: string, collapsed: ReadonlySet<string>): LayoutRow[] {
+	const top = newFolder();
+	for (const entry of entries) {
+		if (!entry.output) continue;
+		const relative = relativePath(entry.output, root, "path");
+		const outside = relative === relativePath(entry.output, "", "path");
+		const parts = outside ? [entry.output] : relative.split("/");
+		const name = parts.pop()!;
+		let folder = top;
+		for (const part of parts) {
+			let sub = folder.folders.get(part);
+			if (!sub) folder.folders.set(part, (sub = newFolder()));
+			folder = sub;
+		}
+		const shared = folder.results.get(name);
+		if (shared) shared.push(entry);
+		else folder.results.set(name, [entry]);
 	}
-	if (data && "plans" in data) {
-		const conflicts = data.plans.filter((plan) => plan.decision !== "New").length;
-		if (conflicts) return `${message} (${conflicts} ${conflicts === 1 ? "conflict" : "conflicts"})`;
+
+	const rows: LayoutRow[] = [];
+	function walk(folder: Folder, depth: number, prefix: string) {
+		const pathOf = (name: string) => (prefix ? `${prefix}/${name}` : name).replace(/\\/g, "/");
+		for (const [name, sub] of byName(folder.folders)) {
+			const path = pathOf(name);
+			rows.push({ depth, name, path, folder: true, results: resultCount(sub), entries: [] });
+			if (!collapsed.has(path)) walk(sub, depth + 1, path);
+		}
+		for (const [name, shared] of byName(folder.results)) {
+			rows.push({ depth, name, path: pathOf(name), folder: false, results: 1, entries: shared });
+		}
 	}
-	return message;
+	walk(top, 0, "");
+	return rows;
+}
+
+function holds(folder: string, path: string): boolean {
+	return path.startsWith(folder) && (/[\\/]$/.test(folder) || /^[\\/]/.test(path.slice(folder.length)));
+}
+
+export function commonFolder(paths: string[]): string {
+	let folder = dirName(paths[0] ?? "");
+	while (folder && !paths.every((path) => holds(folder, path))) {
+		const parent = dirName(folder);
+		folder = parent === folder ? "" : parent;
+	}
+	return folder;
 }

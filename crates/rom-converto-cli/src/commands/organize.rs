@@ -9,6 +9,7 @@ use crate::config::policy_fallback;
 use crate::util::{CliProgress, policy_name, resolve_policy};
 use anyhow::Result;
 use rom_converto_lib::runner::models::{RunOptions, RunRequest};
+use rom_converto_lib::runner::plan_entry::plan_entries;
 use rom_converto_lib::runner::run_request;
 
 /// Sort a ROM library into per-console folders and compress every file into its best format
@@ -380,6 +381,7 @@ pub async fn run(cmd: OrganizeCommand, ctx: DispatchCtx<'_>) -> Result<()> {
     require_dir(&cmd.input)?;
     let mut options = effective_options(&cmd, effective)?;
     options.skip_space_check = Some(skip_space_check);
+    let planned = dry_run.then(|| (cmd.input.clone(), options.output_dir.clone()));
     let mut req = RunRequest {
         schema: None,
         operation: "organize".to_string(),
@@ -396,7 +398,7 @@ pub async fn run(cmd: OrganizeCommand, ctx: DispatchCtx<'_>) -> Result<()> {
         file: &progress,
         total: &total_progress,
         print_row: if dry_run {
-            batch::print_plan_row
+            batch::planned_row
         } else {
             batch::print_row
         },
@@ -405,6 +407,9 @@ pub async fn run(cmd: OrganizeCommand, ctx: DispatchCtx<'_>) -> Result<()> {
     let started = Instant::now();
     let response = run_request(req, &reporter, cancel).await?;
     total_progress.finish_bar();
+    if let Some((library, output_dir)) = planned {
+        crate::plan_view::print(&library, output_dir.as_deref(), &plan_entries(&response));
+    }
     // Organize is a batch operation even though it takes no --recursive
     // flag, so it always closes with the batch tally and failed-file bail.
     if let Some(totals) = &response.totals {

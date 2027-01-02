@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 
 pub use blocks::BlockEncoding;
 pub use disc::DiscId;
+pub(crate) use error::EBOOT_EXISTS;
 pub use error::{PsxPbpError, PsxPbpResult};
 
 #[cfg(test)]

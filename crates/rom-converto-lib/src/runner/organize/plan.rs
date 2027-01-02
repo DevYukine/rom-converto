@@ -4,6 +4,7 @@
 
 use super::cdn::Platform;
 use super::dat_match::StagedDigests;
+use super::detail::{UNRECOGNIZED, UNSUPPORTED};
 use super::ext_of;
 use super::headers;
 use super::place::LinkMode;
@@ -182,7 +183,8 @@ impl UnitPlan {
 /// Plans every unit and retains staged archive members for execution within
 /// the [`RETAIN_CAP`] budget. DAT digests and patch CRCs are computed before
 /// retention. Under `bundle`, each unit's 3DS title is read while its
-/// staging lives, indexed like `units`.
+/// staging lives, indexed like `units`. A dry run advances `progress` here,
+/// since this is where it spends its time.
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn plan_units(
     req: &RunRequest,
@@ -264,6 +266,10 @@ pub(super) async fn plan_units(
             }
         }
         plans.push(plan);
+        if req.dry_run {
+            progress.batch_advance(unit.size_bytes());
+            progress.inc(1);
+        }
     }
     Ok((plans, stagings, titles))
 }
@@ -427,10 +433,10 @@ async fn plan_unit(
                 version,
                 &req.options,
             ),
-            Ok(None) => skip_plan(index, unit, root, &primary, "unrecognized".to_string()),
+            Ok(None) => skip_plan(index, unit, root, &primary, UNRECOGNIZED.to_string()),
             Err(err) => {
                 progress.warn(&format!("{}: {err:#}", primary.display()));
-                skip_plan(index, unit, root, &primary, "unrecognized".to_string())
+                skip_plan(index, unit, root, &primary, UNRECOGNIZED.to_string())
             }
         };
         return Ok((plan, None));
@@ -474,12 +480,12 @@ async fn plan_unit(
                     "holds several CDN titles; an archive converts only one".to_string(),
                 ),
                 Ok(super::cdn::ArchiveProbe::NotCdn) => {
-                    skip_plan(index, unit, root, &primary, "unrecognized".to_string())
+                    skip_plan(index, unit, root, &primary, UNRECOGNIZED.to_string())
                 }
                 Err(_) if cancel.is_cancelled() => return Err(Cancelled.into()),
                 Err(err) => {
                     progress.warn(&format!("{}: {err:#}", primary.display()));
-                    skip_plan(index, unit, root, &primary, "unrecognized".to_string())
+                    skip_plan(index, unit, root, &primary, UNRECOGNIZED.to_string())
                 }
             };
             return Ok((plan, None));
@@ -523,7 +529,7 @@ async fn plan_unit(
     .unwrap_or_default();
     let Some(kind) = kind else {
         return Ok((
-            skip_plan(index, unit, root, &primary, "unrecognized".to_string()),
+            skip_plan(index, unit, root, &primary, UNRECOGNIZED.to_string()),
             None,
         ));
     };
@@ -987,7 +993,7 @@ pub(super) fn classify(
                 format: None,
             }),
             "rvz" => Ok(Action::Copy),
-            _ => Err("unrecognized"),
+            _ => Err(UNRECOGNIZED),
         },
         DetectedConsole::Rvl => match ext.as_str() {
             "iso" | "wbfs" if no_compress => Ok(Action::Copy),
@@ -999,10 +1005,10 @@ pub(super) fn classify(
                 format: None,
             }),
             "rvz" => Ok(Action::Copy),
-            _ => Err("unrecognized"),
+            _ => Err(UNRECOGNIZED),
         },
         // A Wii CDN folder converts before detection; a `.wad` stays as it is.
-        DetectedConsole::Wad => Err("unrecognized"),
+        DetectedConsole::Wad => Err(UNRECOGNIZED),
         DetectedConsole::Ctr => match ext.as_str() {
             "cia" | "cci" | "3ds" | "cxi" | "3dsx" => {
                 // AM6: the compressed extension comes from the z3ds map
@@ -1053,7 +1059,7 @@ pub(super) fn classify(
             "zcia" | "zcci" | "zcxi" | "z3dsx" | "ncch" | "bcia" | "bcci" | "bcxi" => {
                 Ok(Action::Copy)
             }
-            _ => Err("unrecognized"),
+            _ => Err(UNRECOGNIZED),
         },
         DetectedConsole::Nx => match ext.as_str() {
             "nsp" | "xci" if no_compress => Ok(Action::Copy),
@@ -1068,11 +1074,11 @@ pub(super) fn classify(
                 format: None,
             }),
             "nsz" | "xcz" | "nca" => Ok(Action::Copy),
-            _ => Err("unrecognized"),
+            _ => Err(UNRECOGNIZED),
         },
         // Decrypted Switch archives are never recompressed or DAT-matched.
-        DetectedConsole::Nup | DetectedConsole::Nxar => Err("unsupported"),
-        DetectedConsole::NxRaw => Err("unrecognized"),
+        DetectedConsole::Nup | DetectedConsole::Nxar => Err(UNSUPPORTED),
+        DetectedConsole::NxRaw => Err(UNRECOGNIZED),
         DetectedConsole::Wup => match ext.as_str() {
             // A WUA is decrypted and compressed, so either flag keeps the
             // disc image.
@@ -1083,7 +1089,7 @@ pub(super) fn classify(
                 format: None,
             }),
             "wua" => Ok(Action::Copy),
-            _ => Err("unrecognized"),
+            _ => Err(UNRECOGNIZED),
         },
         DetectedConsole::Chd => match info {
             Some(InfoResult::Chd(chd)) if chd.version < 5 && !no_migrate => Ok(Action::Convert {
@@ -1102,7 +1108,7 @@ pub(super) fn classify(
                 ext: "chd".to_string(),
                 format: None,
             }),
-            _ => Err("unrecognized"),
+            _ => Err(UNRECOGNIZED),
         },
         // A generic cue keeps the CHD route it had as a PlayStation
         // fallback; a generic iso stays unrecognized.
@@ -1113,7 +1119,7 @@ pub(super) fn classify(
                 ext: "chd".to_string(),
                 format: None,
             }),
-            _ => Err("unrecognized"),
+            _ => Err(UNRECOGNIZED),
         },
         DetectedConsole::Psp => match ext.as_str() {
             "iso" if no_compress => Ok(Action::Copy),
@@ -1122,7 +1128,7 @@ pub(super) fn classify(
                 ext: "cso".to_string(),
                 format: Some("cso"),
             }),
-            _ => Err("unrecognized"),
+            _ => Err(UNRECOGNIZED),
         },
         DetectedConsole::Xbox => match ext.as_str() {
             "xiso" => Ok(Action::Copy),
@@ -1164,12 +1170,12 @@ pub(super) fn classify(
                 ext: "chd".to_string(),
                 format: None,
             }),
-            _ => Err("unrecognized"),
+            _ => Err(UNRECOGNIZED),
         },
         DetectedConsole::Ntr => match ext.as_str() {
             "nds" | "dsi" if no_compress => Ok(Action::Copy),
             "nds" | "dsi" => Ok(Action::Zip),
-            _ => Err("unrecognized"),
+            _ => Err(UNRECOGNIZED),
         },
         DetectedConsole::Retro => match ext.as_str() {
             // A .gdi sheet converts (or copies) together with its track
@@ -1182,7 +1188,7 @@ pub(super) fn classify(
                 format: None,
             }),
             // A headerless Lynx dump is only ever organize's own output.
-            "lyx" => Err("unrecognized"),
+            "lyx" => Err(UNRECOGNIZED),
             ext if crate::info::retro::RETRO_EXTENSIONS.contains(&ext) => Ok(if no_compress {
                 Action::Copy
             } else {
@@ -1201,9 +1207,9 @@ pub(super) fn classify(
         | DetectedConsole::Pkg
         | DetectedConsole::Ps4Pkg
         | DetectedConsole::Ps5Pkg => Ok(Action::Copy),
-        DetectedConsole::Playlist => Err("unrecognized"),
+        DetectedConsole::Playlist => Err(UNRECOGNIZED),
         DetectedConsole::XboxFolder | DetectedConsole::God | DetectedConsole::X1z => {
-            Err("unrecognized")
+            Err(UNRECOGNIZED)
         }
     }
 }

@@ -10,14 +10,15 @@ use crate::commands::support::{
     resolve_chd_codecs, resolved_dvd_mode,
 };
 use crate::util::{WriteDecision, ensure_input_exists, resolve_policy};
-use crate::{batch, config, dry_run, info_print};
+use crate::{batch, config, dry_run, info_print, plan_view};
 use anyhow::Result;
 use rom_converto_lib::disc::chd::{
     ChdOptions, DiscMode, migrate_chd_to_v5_batch, verify_chd, verify_chd_batch,
 };
 use rom_converto_lib::runner::models::RunOptions;
+use rom_converto_lib::runner::plan_entry::PlanEntry;
 use rom_converto_lib::util::fs::collect_files_with_exts;
-use rom_converto_lib::util::{CancelToken, Tally};
+use rom_converto_lib::util::{CancelToken, PlanLine, Tally};
 
 /// A parsed `-c/--codecs` value. Aliased (rather than spelled as `Vec<ChdCodec>`
 /// on the arg field) so clap-derive treats it as an opaque single value instead
@@ -417,12 +418,21 @@ pub async fn run(command: ChdCommands, ctx: DispatchCtx<'_>) -> Result<()> {
                 if dry_run {
                     let mut tally = Tally::new();
                     let mut records = Vec::with_capacity(inputs.len());
+                    let mut entries = Vec::with_capacity(inputs.len());
                     for file in &inputs {
                         let decision = WriteDecision::Write(file.clone());
-                        dry_run::log_plan("migrate", file, file, &decision, None, None);
+                        entries.push(PlanEntry::from_line(&PlanLine {
+                            operation: "chd.migrate".to_string(),
+                            input: file.clone(),
+                            output: file.clone(),
+                            decision: dry_run::classify(file, &decision),
+                            media: None,
+                            missing_keys: None,
+                        }));
                         dry_run::record(&mut tally, file, &decision);
                         records.push(dry_run::report_record("migrate", file, file, &decision));
                     }
+                    plan_view::print(&cmd.input, None, &entries);
                     return dry_run::finish(&tally, &records, report.as_deref());
                 }
                 let (ok, failed) = migrate_chd_to_v5_batch(

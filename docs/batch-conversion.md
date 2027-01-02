@@ -33,7 +33,7 @@ A batch cannot predict templated names in advance, so use a template with a uniq
 
 ## Preview with a dry run
 
-Add `--dry-run` before you convert. The CLI resolves inputs and output paths, checks conflicts, and prints one plan line per file. It writes no converted ROMs and deletes nothing.
+Add `--dry-run` before you convert. The CLI resolves inputs and output paths, checks conflicts, and prints the final folder layout, what it skips, and what needs attention. It writes no converted ROMs and deletes nothing.
 
 ```sh
 # Preview a recursive conversion without writing anything

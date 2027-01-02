@@ -1,7 +1,7 @@
 import type { InvokeArgs } from "@tauri-apps/api/core";
 import type { Event, EventCallback, UnlistenFn } from "@tauri-apps/api/event";
 import type { OpenDialogOptions, SaveDialogOptions } from "@tauri-apps/plugin-dialog";
-import type { RunOutcome } from "~/types";
+import type { PlanEntry, PlanStatus, RunOutcome } from "~/types";
 
 // Dev-browser stand-in for the Tauri IPC: a command handler table plus a fake
 // event emitter so every UI path is exercisable without a Tauri window. Canned
@@ -33,9 +33,9 @@ const delay = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 // events go out on the separate progress key, exactly as the backend does.
 const cancelled = new Set<string>();
 
-async function fakeProgress(taskId: string, progressKey: string, ms = 1500, total = 100) {
+async function fakeProgress(taskId: string, progressKey: string, ms = 1500, total = 100, message = "") {
 	cancelled.delete(taskId);
-	emit("progress", { task_id: progressKey, kind: "start", total, current: 0, message: "" });
+	emit("progress", { task_id: progressKey, kind: "start", total, current: 0, message });
 	const steps = 10;
 	for (let i = 1; i <= steps; i++) {
 		await delay(ms / steps);
@@ -100,6 +100,7 @@ function runOutcome(): RunOutcome {
 			output_sha1: HEX40,
 		},
 		data: null,
+		entries: [],
 	};
 }
 
@@ -1324,9 +1325,8 @@ function datRename(dir: string, dry: boolean): unknown {
 // --- organize samples ---
 
 // One organized library: conversions, a zip, a copy, one skip and one failure
-// so every status chip has something to show. Dry-run rows are `planned` and
-// carry the planner's decision as their detail, as the runner does.
-async function organizeRun(taskId: string, progressKey: string, input: string, dry: boolean): Promise<unknown> {
+// so every status chip has something to show.
+async function organizeRun(taskId: string, progressKey: string, input: string): Promise<unknown> {
 	const out = "~/roms/organized";
 	const unit = (
 		input: string,
@@ -1341,8 +1341,8 @@ async function organizeRun(taskId: string, progressKey: string, input: string, d
 		console: label,
 		action,
 		status,
-		detail: dry && status === "ok" ? "New" : detail,
-		planned: dry,
+		detail,
+		planned: false,
 		input_bytes: 734_003_200,
 		output_bytes: status === "ok" ? 366_000_000 : 0,
 		elapsed_ms: 1_250,
@@ -1362,21 +1362,19 @@ async function organizeRun(taskId: string, progressKey: string, input: string, d
 	await streamRows(taskId, progressKey, rows, (row) => ({ kind: "organize", ...row }));
 	return {
 		rows,
-		dry_run: dry,
+		dry_run: false,
 		ok: rows.filter((r) => r.status === "ok").length,
 		skipped: rows.filter((r) => r.status === "skipped").length,
 		failed: rows.filter((r) => r.status === "failed").length,
-		playlists: dry
-			? []
-			: [
-					{
-						base_title: "Panzer Dragoon",
-						output: `${out}/Saturn/Panzer Dragoon.m3u`,
-						contents: "Panzer Dragoon.chd",
-						disc_count: 1,
-						has_duplicate_numbers: false,
-					},
-				],
+		playlists: [
+			{
+				base_title: "Panzer Dragoon",
+				output: `${out}/Saturn/Panzer Dragoon.m3u`,
+				contents: "Panzer Dragoon.chd",
+				disc_count: 1,
+				has_duplicate_numbers: false,
+			},
+		],
 	};
 }
 
@@ -1392,6 +1390,148 @@ function hashDigests(algo: string): Record<string, unknown> {
 	const digests: Record<string, unknown> = { size_bytes: 12_400_000_000 };
 	for (const name of asked) if (values[name]) digests[name] = values[name];
 	return digests;
+}
+
+// --- dry-run samples ---
+
+// Folder, source extension, result extension, action and titles per console.
+const PLAN_LIBRARY: [string, string, string, string, string[]][] = [
+	["3ds", "cci", "zcci", "Decrypt and compress to .zcci", [
+		"Animal Crossing - New Leaf (USA)", "Fire Emblem - Awakening (USA)", "Kid Icarus - Uprising (Europe) (En,Fr,De,Es,It)",
+		"Luigi's Mansion - Dark Moon (Europe) (En,Fr,De,Es,It)", "Mario Kart 7 (USA) (Rev 1)", "Metroid - Samus Returns (World)",
+		"Monster Hunter 4 Ultimate (USA) (En,Fr,Es)", "Pokemon X (World) (En,Ja,Fr,De,Es,It,Ko)", "Super Mario 3D Land (USA)",
+		"The Legend of Zelda - A Link Between Worlds (USA)", "Xenoblade Chronicles 3D (USA)",
+	]],
+	["gc", "iso", "rvz", "Compress to .rvz", [
+		"F-Zero GX (USA)", "Luigi's Mansion (USA)", "Metroid Prime (USA) (Rev 2)", "Paper Mario - The Thousand-Year Door (USA)",
+		"Pikmin 2 (USA)", "Resident Evil 4 (USA) (Disc 1)", "Resident Evil 4 (USA) (Disc 2)", "Soulcalibur II (USA)",
+		"Super Mario Sunshine (USA)", "Super Smash Bros. Melee (USA) (En,Ja) (Rev 2)", "The Legend of Zelda - The Wind Waker (USA)",
+	]],
+	["gba", "gba", "zip", "Zip", [
+		"Advance Wars 2 - Black Hole Rising (USA, Australia)", "Castlevania - Aria of Sorrow (USA)", "Golden Sun (USA, Europe)",
+		"Kirby & The Amazing Mirror (USA)", "Mario & Luigi - Superstar Saga (USA, Australia)", "Metroid Fusion (USA)",
+		"Pokemon - Emerald Version (USA, Europe)", "Super Mario Advance 4 - Super Mario Bros. 3 (USA, Australia) (Rev 1)",
+		"The Legend of Zelda - The Minish Cap (USA)", "WarioWare, Inc. - Mega Microgames! (USA)", "Wario Land 4 (USA, Europe)",
+	]],
+	["psx", "cue", "chd", "Compress to .chd", [
+		"Castlevania - Symphony of the Night (USA)", "Chrono Cross (USA) (Disc 1)", "Crash Bandicoot - Warped (USA)",
+		"Final Fantasy VII (USA) (Disc 1)", "Final Fantasy VII (USA) (Disc 2)", "Final Fantasy VII (USA) (Disc 3)",
+		"Metal Gear Solid (USA) (Disc 1) (Rev 1)", "Silent Hill (USA)", "Spyro - Year of the Dragon (USA) (Rev 1)",
+		"Tekken 3 (USA)", "Vagrant Story (USA)",
+	]],
+	["wiiu", "wua", "wua", "Copy", [
+		"Bayonetta 2 (USA) (En,Fr,Es)", "Donkey Kong Country - Tropical Freeze (USA) (En,Fr,Es)",
+		"Pikmin 3 (USA) (En,Fr,Es)", "Splatoon (USA) (En,Fr,Es)", "Super Mario 3D World (USA) (En,Fr,Es)",
+		"The Legend of Zelda - Breath of the Wild (USA) (En,Fr,Es)", "Xenoblade Chronicles X (USA) (En,Fr,Es)",
+	]],
+];
+
+function organizePlan(input: string, out: string): PlanEntry[] {
+	const entry = (
+		status: PlanStatus,
+		label: string,
+		source: string,
+		output: string | null,
+		note: string | null = null,
+		files: number | null = null,
+	): PlanEntry => ({ status, label, source: `${input}/${source}`, files, output: output && `${out}/${output}`, note });
+	const games = PLAN_LIBRARY.flatMap(([folder, from, to, label, titles]) =>
+		titles.map((title) => entry("write", label, `${folder}/${title}.${from}`, `${folder}/${title}.${to}`)),
+	);
+	const bundle = "3ds/Super Smash Bros. for Nintendo 3DS (USA).bcci";
+	return [
+		...games,
+		entry(
+			"write",
+			"Convert CDN files to .zcia",
+			"3ds/0004000000125600",
+			"3ds/0004000000125600 The Legend of Zelda - Majora's Mask 3D (CTR-P-AJRP) (v0.0.0) (E).legit.decrypted.zcia",
+			"3 files are not needed and stay where they are",
+			12,
+		),
+		entry(
+			"write",
+			"Convert CDN files to .zcia",
+			"3ds/00040000000EE000",
+			"3ds/00040000000EE000 Super Mario Maker for Nintendo 3DS (CTR-P-AJHE) (v0.0.0) (U).legit.decrypted.zcia",
+			null,
+			9,
+		),
+		entry("skip", "Extracted game folder", "wiiu/Mario Kart 8 (USA) [AMKE01]", null, "Organize does not convert extracted games", 1834),
+		entry("skip", "Duplicate", "gc/Metroid Prime (USA) (Rev 2) copy.iso", null, "Same game as Metroid Prime (USA) (Rev 2).iso"),
+		entry("skip", "Duplicate", "gba/metroid_fusion.gba", null, "Same game as Metroid Fusion (USA).gba"),
+		entry("skip", "Already there", "psx/Ridge Racer Type 4 (USA).chd", "psx/Ridge Racer Type 4 (USA).chd"),
+		entry("skip", "Already there", "gc/Star Fox Adventures (USA).rvz", "gc/Star Fox Adventures (USA).rvz"),
+		entry("skip", "Not recognized", "readme.txt", null),
+		entry("skip", "Not recognized", "gba/saves/backup.sav", null),
+		entry("attention", "Compress to .rvz", "gc/Mario Kart - Double Dash!! (USA).iso", "gc/Mario Kart - Double Dash!! (USA).rvz", "Replaces the existing file"),
+		entry("attention", "Fails", "psx/Gran Turismo 2 (USA) (Disc 1).cue", null, "Cannot read Gran Turismo 2 (USA) (Disc 1).bin"),
+		entry("write", "Bundle to .bcci", "3ds/Super Smash Bros. for Nintendo 3DS (USA).cci", bundle),
+		entry("write", "Bundle to .bcci", "3ds/Super Smash Bros. for Nintendo 3DS (USA) (Update).cia", bundle),
+		entry("write", "Bundle to .bcci", "3ds/Super Smash Bros. for Nintendo 3DS (USA) (DLC).cia", bundle),
+		entry("write", "Playlist", "psx", "psx/Final Fantasy VII (USA).m3u", "Lists 3 discs"),
+	];
+}
+
+async function organizeDryRun(taskId: string, progressKey: string, entries: PlanEntry[]): Promise<void> {
+	const total = entries.length;
+	const progress = (kind: string, current: number, message = "") =>
+		emit("progress", { task_id: progressKey, kind, total, current, message });
+	const step = async (ms: number) => {
+		await delay(ms);
+		if (cancelled.has(taskId)) {
+			cancelled.delete(taskId);
+			throw "operation cancelled";
+		}
+	};
+	cancelled.delete(taskId);
+	progress("start", 0, "Reading games");
+	for (let i = 1; i <= total; i++) {
+		await step(2400 / total);
+		progress("inc", i);
+	}
+	progress("phase", total, "Checking the output folder");
+	await step(600);
+	progress("finish", total);
+}
+
+const PLAN_VERBS: Record<string, string> = {
+	cdn_to_cia: "Convert CDN files",
+	gba_to_cia: "Convert to a Virtual Console title",
+};
+
+// Every op but organize plans one result from its first input.
+async function dryRun(op: string, a: Record<string, unknown>): Promise<RunOutcome> {
+	const options = (a.options ?? {}) as Record<string, unknown>;
+	const inputs = Array.isArray(options.inputs) ? options.inputs.map((i) => String(i?.path ?? i)) : [];
+	const source = String(a.input ?? inputs[0] ?? FAKE_LIB);
+	maybeFail({ input: [source, ...inputs].join("\n") });
+	const taskId = String(a.taskId);
+	const progressKey = String(a.progressKey);
+	const outDir = options.output_dir ? String(options.output_dir) : "";
+	let entries: PlanEntry[];
+	if (op === "organize") {
+		entries = organizePlan(source, outDir || "~/roms/organized");
+		await organizeDryRun(taskId, progressKey, entries);
+	} else {
+		await fakeProgress(taskId, progressKey, 700, 10, "Reading the input");
+		const stem = source.replace(/\.[^./\\]*$/, "");
+		const output = String(a.output ?? `${outDir ? `${outDir}/${baseName(stem)}` : stem}_converted`);
+		const name = op.slice(op.lastIndexOf(".") + 1);
+		const verb = PLAN_VERBS[name] ?? `${name.charAt(0).toUpperCase()}${name.slice(1).replace(/_/g, " ")}`;
+		const ext = extOf(output);
+		entries = [
+			{
+				status: "write",
+				label: ext ? `${verb} to .${ext}` : verb,
+				source,
+				files: name === "cdn_to_cia" ? 12 : null,
+				output,
+				note: null,
+			},
+		];
+	}
+	return { ...runOutcome(), message: "Dry run planned.", comparison: null, entries };
 }
 
 // --- handler table ---
@@ -1462,7 +1602,7 @@ async function runRun(a: Record<string, unknown>): Promise<unknown> {
 	const op = String(req.operation ?? "");
 	const taskId = typeof a.taskId === "string" ? a.taskId : op;
 	const progressKey = typeof a.progressKey === "string" ? a.progressKey : taskId;
-	const flat = { ...req, taskId, progressKey, dryRun: req.dry_run };
+	const flat = { ...req, taskId, progressKey };
 	if (op.startsWith("dat.")) {
 		maybeFail(flat);
 		const input = String(req.input ?? FAKE_LIB);
@@ -1475,10 +1615,11 @@ async function runRun(a: Record<string, unknown>): Promise<unknown> {
 		await fakeProgress(taskId, progressKey, 600);
 		return { ...runOutcome(), comparison: null, data: datRename(input, req.dry_run !== false) };
 	}
+	if (req.dry_run === true) return dryRun(op, flat);
 	if (op === "organize") {
 		maybeFail(flat);
 		const input = String(req.input ?? FAKE_LIB);
-		return { ...runOutcome(), comparison: null, data: await organizeRun(taskId, progressKey, input, req.dry_run === true) };
+		return { ...runOutcome(), comparison: null, data: await organizeRun(taskId, progressKey, input) };
 	}
 	if (op.endsWith(".verify")) {
 		maybeFail(flat);
@@ -1504,8 +1645,7 @@ async function runRun(a: Record<string, unknown>): Promise<unknown> {
 
 // Convert-family fallback: emit fake progress on the job's key, then resolve a
 // plausible RunOutcome so savings tally.
-async function convertRun(a: Record<string, unknown>): Promise<RunOutcome | { message: string }> {
-	if (a.dryRun) return { message: "ok" };
+async function convertRun(a: Record<string, unknown>): Promise<RunOutcome> {
 	maybeFail(a);
 	if (typeof a.taskId === "string") {
 		await fakeProgress(a.taskId, typeof a.progressKey === "string" ? a.progressKey : a.taskId);

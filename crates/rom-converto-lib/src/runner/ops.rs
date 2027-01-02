@@ -4,9 +4,9 @@
 
 use super::dat::{dat_fixdat, dat_identify, dat_rename, dat_scan, dat_verify};
 use super::models::{
-    COULD_NOT_VERIFY, ComparisonData, HashRow, PlaylistPlanData, PlaylistsData, RunComparisonData,
-    RunData, RunOptions, RunPlansData, RunRequest, RunResponse, RunRow, RunStatus, VERIFIED_VALID,
-    VerifyReport, VerifyVerdict, WupTitleInputOption,
+    COULD_NOT_VERIFY, ComparisonData, HashRow, OUTPUT_EXISTS, PlaylistPlanData, PlaylistsData,
+    RunComparisonData, RunData, RunOptions, RunPlansData, RunRequest, RunResponse, RunRow,
+    RunStatus, VERIFIED_VALID, VerifyReport, VerifyVerdict, WupTitleInputOption,
 };
 use super::ops_misc::{
     ctr_bundle, ctr_unbundle, cue_to_cso, cue_to_iso, game_scan, ntr_decrypt, ntr_encrypt,
@@ -51,6 +51,10 @@ use anyhow::{Context, Result};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
+
+/// Record error of a batch child whose output an earlier one claimed, before
+/// that one's input.
+pub(crate) const SAME_OUTPUT_AS: &str = "would write the same output as ";
 
 /// The case-folded output one batch child would claim, for duplicate
 /// detection: the derived directory of a directory-output operation, else
@@ -1984,7 +1988,7 @@ pub(crate) async fn run_batch_request(
             claimed
                 .get(key)
                 .cloned()
-                .map(|winner| format!("would write the same output as {winner}"))
+                .map(|winner| format!("{SAME_OUTPUT_AS}{winner}"))
                 .or_else(|| {
                     destination
                         .as_ref()
@@ -2047,6 +2051,10 @@ pub(crate) async fn run_batch_request(
                             Some(RunData::Plan(line)) if req.dry_run => {
                                 progress.row(&RunRow::Plan(line.clone()));
                                 plans.push(line);
+                            }
+                            // The child streamed these lines itself.
+                            Some(RunData::Plans(data)) if req.dry_run => {
+                                plans.extend(data.plans);
                             }
                             Some(RunData::Hash(digests)) => {
                                 let row = HashRow {
@@ -4489,7 +4497,7 @@ pub(crate) fn planned(line: PlanLine) -> RunResponse {
 /// its reason, everything else is ok with nothing written yet.
 pub(crate) fn plan_record(line: &PlanLine) -> ReportRecord {
     let (status, error) = match line.decision {
-        PlanDecision::Skip => (FileStatus::Skipped, Some("output exists")),
+        PlanDecision::Skip => (FileStatus::Skipped, Some(OUTPUT_EXISTS)),
         PlanDecision::KeepValid => (FileStatus::Skipped, Some(VERIFIED_VALID)),
         _ => (FileStatus::Ok, None),
     };
@@ -4806,6 +4814,13 @@ pub(crate) fn output_exists(desired: &Path, message: String) -> anyhow::Error {
     .context(message)
 }
 
+/// Refusal of a directory output whose path is a file, before that path.
+pub(crate) const OUTPUT_IS_FILE: &str =
+    "output path exists and is a file, use --on-conflict overwrite to replace it: ";
+/// Refusal of a directory output that holds files, before its path.
+pub(crate) const OUTPUT_DIR_IN_USE: &str =
+    "output directory is not empty, use overwrite to replace it: ";
+
 /// Whether `policy` lets a write replace an occupied directory output:
 /// `overwrite` does, `skip` and `overwrite-invalid` keep it, `rename` and
 /// `error` refuse. The caller decides what counts as occupied; nothing is
@@ -4817,10 +4832,7 @@ pub(crate) fn dir_conflict_write(desired: &Path, policy: ConflictPolicy) -> Resu
             ConflictPolicy::Skip | ConflictPolicy::OverwriteInvalid => Ok(false),
             _ => Err(output_exists(
                 desired,
-                format!(
-                    "output path exists and is a file, use --on-conflict overwrite to replace it: {}",
-                    desired.display()
-                ),
+                format!("{OUTPUT_IS_FILE}{}", desired.display()),
             )),
         }
     } else {
@@ -4833,10 +4845,7 @@ pub(crate) fn dir_conflict_write(desired: &Path, policy: ConflictPolicy) -> Resu
             ),
             ConflictPolicy::Error => Err(output_exists(
                 desired,
-                format!(
-                    "output directory is not empty, use overwrite to replace it: {}",
-                    desired.display()
-                ),
+                format!("{OUTPUT_DIR_IN_USE}{}", desired.display()),
             )),
         }
     }

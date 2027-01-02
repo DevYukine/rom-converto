@@ -4,6 +4,7 @@ import { invoke, open, save } from "~/lib/ipc";
 import { basename, deriveWuaPath } from "~/composables/useDerivedPath";
 import { formatBytes } from "~/lib/inspect/shared";
 import { buildCliCommand } from "~/composables/useCliEcho";
+import type { DryRunJob } from "~/composables/useDryRun";
 import { useQueueStore } from "~/stores/queue";
 import { isDiscInput } from "~/stores/wup-compress";
 import CliChip from "~/components/ui/CliChip.vue";
@@ -15,10 +16,9 @@ import ConflictPopover from "~/components/modals/ConflictPopover.vue";
 import PrimaryButton from "~/components/ui/PrimaryButton.vue";
 import KvRow from "~/components/ui/KvRow.vue";
 import TemplateEditorModal from "~/components/modals/TemplateEditorModal.vue";
-import DryRunModal from "~/components/modals/DryRunModal.vue";
-import { outcomeConflicts, outcomeNote, type DryRunLine } from "~/lib/dry-run";
-import type { InfoResult, RunOutcome, WupInfo } from "~/types";
-import { deleteSourceField, dryRunArgs, opCommand, opProgressKey, runArgs, templateIsActive, withTemplate } from "~/lib/opdefs/types";
+import DryRunButton from "~/components/op/DryRunButton.vue";
+import type { InfoResult, WupInfo } from "~/types";
+import { deleteSourceField, opCommand, opProgressKey, runArgs, templateIsActive, withTemplate } from "~/lib/opdefs/types";
 import type { OpDef } from "~/lib/opdefs/types";
 
 const props = defineProps<{ def: OpDef }>();
@@ -255,33 +255,9 @@ function addBundles() {
 	queued.value = true;
 }
 
-const dryLines = ref<DryRunLine[]>([]);
-const dryCommand = ref("");
-const dryOpen = ref(false);
-
-async function dryRun() {
-	if (!readyBundles.value.length) return;
-	const lines: DryRunLine[] = [];
-	let cmd = "";
-	for (const b of readyBundles.value) {
-		const args = bundleArgs(b);
-		if (!cmd) cmd = buildCliCommand(args);
-		let note = "ok";
-		let conflict = false;
-		try {
-			const command = opCommand(props.def, store);
-			const res = await invoke<RunOutcome>(command, dryRunArgs(args));
-			note = outcomeNote(res) || "ok";
-			conflict = outcomeConflicts(res);
-		} catch (e) {
-			note = String(e);
-			conflict = true;
-		}
-		lines.push({ source: bundleName(b), output: bundleOutput(b), note, conflict });
-	}
-	dryLines.value = lines;
-	dryCommand.value = cmd;
-	dryOpen.value = true;
+function dryRunJobs(): DryRunJob[] {
+	const command = opCommand(props.def, store);
+	return readyBundles.value.map((b) => ({ command, args: bundleArgs(b), source: (b.base as Part).path }));
 }
 
 function copied() {
@@ -446,13 +422,7 @@ function copied() {
 					<path d="m5 13 4 4 10-10" />
 				</svg>
 			</PrimaryButton>
-			<PrimaryButton
-				variant="outlined"
-				:disabled="readyBundles.length === 0"
-				@click="dryRun"
-			>
-				Dry run
-			</PrimaryButton>
+			<DryRunButton :disabled="readyBundles.length === 0" :jobs="dryRunJobs" />
 			<span class="rc-actions__note">{{ def.actionNote }}</span>
 		</div>
 
@@ -463,7 +433,6 @@ function copied() {
 			@update:model-value="tmplRow.set!(store, $event)"
 			@close="tmplOpen = false"
 		/>
-		<DryRunModal v-if="dryOpen" :command="dryCommand" :lines="dryLines" @close="dryOpen = false" />
 	</div>
 </template>
 

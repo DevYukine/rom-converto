@@ -1,7 +1,20 @@
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+static QUIET: AtomicBool = AtomicBool::new(false);
+
+pub fn set_quiet(quiet: bool) {
+    QUIET.store(quiet, Ordering::Relaxed);
+}
+
+/// Whether `-q` hides the plain lines on the console. `log::max_level` cannot
+/// tell, since `--debug-log` raises it.
+pub fn is_quiet() -> bool {
+    QUIET.load(Ordering::Relaxed)
+}
 
 pub fn resolve_log_levels(quiet: bool, verbose: u8) -> (log::LevelFilter, log::LevelFilter) {
     use log::LevelFilter::{Debug, Info, Trace, Warn};

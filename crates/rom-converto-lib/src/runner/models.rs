@@ -387,6 +387,10 @@ pub struct VerifyReport {
 /// not run".
 pub(crate) const COULD_NOT_VERIFY: &str = "Could not verify: ";
 
+/// Row detail and record error of an output that is kept because it is
+/// already there.
+pub(crate) const OUTPUT_EXISTS: &str = "output exists";
+
 /// Row detail of a placement skipped because its existing output verified
 /// valid under `overwrite-invalid`, and of the conversion records that fold
 /// into the same spelling. The CLI detects a kept valid output by this text.
@@ -491,6 +495,27 @@ pub struct OrganizeRow {
     pub input_bytes: u64,
     pub output_bytes: u64,
     pub elapsed_ms: u64,
+    /// Set in a dry run when the item is a game folder rather than one file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub folder: Option<GameFolderData>,
+    /// The keys a real run needs and a dry run did not find.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub missing_keys: Option<String>,
+}
+
+/// The folder an [`OrganizeRow`] stands for: a CDN title, an extracted game,
+/// or a folder that holds nothing organize reads.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-export", ts(export_to = "runner.ts"))]
+pub struct GameFolderData {
+    pub path: PathBuf,
+    /// Files the row covers, a ticket beside the folder included.
+    pub files: u64,
+    /// How many of `files` the run does not read. They stay where they are.
+    pub unused: u64,
 }
 
 /// Result of an `organize` run: one row per library item.
