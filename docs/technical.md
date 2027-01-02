@@ -118,7 +118,7 @@ The run reports `kept <dir>: it holds <name>, which the output does not include`
 
 With `--verify-after`, the source goes only after the output passed its check. Some formats have no output check, so they fail as unverified and keep their source:
 
-- 3DS, Wii U, Xbox, Xbox 360, PS3, and PS5
+- 3DS, Wii U, Xbox, Xbox 360, PS3 `.iso` and `.zar`, and PS5
 - decompressed or extracted outputs: `cso`, `dol`/`rvl`, and `nx decompress`
 
 X1Z output has a check: `--verify-after` runs `x1z verify` on it.

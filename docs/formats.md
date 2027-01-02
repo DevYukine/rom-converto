@@ -7,7 +7,7 @@ Each console page lists the commands, tasks and format details for its console. 
 ## Recommended formats
 
 Choose a format for the emulator or loader you use. These recommendations cover
-rom-converto's compression and disc-conversion targets. Every row and link was checked again on December 7, 2026. The X1Z row was added and checked on December 25, 2026.
+rom-converto's compression and disc-conversion targets. Every row and link was checked again on December 7, 2026. The X1Z row was added and checked on December 25, 2026, and the PlayStation 3 row on January 2, 2027.
 
 | Console / media | Recommended format | Target and limits |
 |---|---|---|
@@ -18,6 +18,7 @@ rom-converto's compression and disc-conversion targets. Every row and link was c
 | Switch 2 | `.nx` or `.nup` | [Lichii](https://github.com/zortos293/Lichii/blob/nx2/src/core/loader/loader.cpp) and [Orchid](https://github.com/MythosOfs/Orchid/blob/main/src/core/loader/loader.cpp) load `.nx` and `.nup`; [Eglantine](https://github.com/Eglantine-Community/Eglantine/blob/nx2/src/core/loader/loader.cpp) loads `.nup`. Decrypted dumps only. |
 | PlayStation | CHD | [DuckStation](https://github.com/stenzek/duckstation/blob/master/README.md) loads CHD. For LibCrypt games, keep the `.sbi` file next to the CHD ([details](https://github.com/stenzek/duckstation/blob/master/README.md#libcrypt-protection-and-sbi-files)). |
 | PlayStation 2 | CHD for emulation; ZSO for hardware | [PCSX2](https://github.com/PCSX2/pcsx2/blob/master/pcsx2/VMManager.cpp) loads CHD and ZSO. [Open PS2 Loader](https://github.com/ps2homebrew/Open-PS2-Loader/blob/master/README.md) loads ZSO in its `latest` build; its v1.1.0 stable release needs ISO. |
+| PlayStation 3 | CHD | [RPCS3](https://rpcs3.net/) 0.0.44-20801 and newer [loads CHD](https://github.com/RPCS3/rpcs3/blob/master/rpcs3/Loader/CHD.cpp). Decrypted discs only. `organize` and `chd compress --decrypt` decrypt an encrypted ISO with its disc key. |
 | PSP | CSO | [PPSSPP](https://www.ppsspp.org/docs/getting-started/dumping-games/) and custom firmware on a real PSP load CSO. PPSSPP 1.17+ also loads DVD-mode CHD. |
 | Saturn | CHD | [Beetle Saturn](https://docs.libretro.com/library/beetle_saturn/) loads CHD. Convert from the CUE sheet to keep the track layout. |
 | Dreamcast | CHD | [Flycast](https://github.com/flyinghead/flycast/blob/master/core/imgread/chd.cpp) loads GD-ROM CHDs. Convert from the `.gdi` set or the [Redump](http://redump.org/) `.cue` and keep it; extracting gives back a new CUE sheet, not the original set. |
@@ -27,7 +28,7 @@ rom-converto's compression and disc-conversion targets. Every row and link was c
 | PlayStation 5 | ZAR | [SharpEmu](https://github.com/sharpemu/sharpemu), with a [macOS build](https://github.com/sharpemu/sharpemu-mac), opens ZAR without unpacking it. SharpEmu is experimental. Decrypted game folders only. |
 | LaserDisc | CHD | [MAME](https://docs.mamedev.org/tools/chdman.html) loads LaserDisc CHDs made from a supported AVI. |
 
-PS3 ISOs compress to CHD, which [RPCS3](https://rpcs3.net/) 0.0.44-20801 and newer loads. PS3 game folders compress to ZAR, but no RPCS3 release loads ZAR yet ([PR 19437](https://github.com/RPCS3/rpcs3/pull/19437)). `organize` and the app's best-format conversion keep PS3 games as decrypted ISOs. DS and Vita operations do not produce compressed formats.
+PS3 game folders compress to ZAR, but no RPCS3 release loads ZAR yet ([PR 19437](https://github.com/RPCS3/rpcs3/pull/19437)). DS and Vita operations do not produce compressed formats.
 
 ## Conversion formats
 

@@ -1,7 +1,10 @@
 use rom_converto_lib::util::aes::aes128_cbc_encrypt_nopad;
 use serde_json::{Value, json};
 use std::fs;
-use std::path::Path;
+use std::io::Write;
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 const SECTOR: usize = 2048;
@@ -224,6 +227,23 @@ fn build_plain_iso() -> Vec<u8> {
     iso
 }
 
+/// `build_plain_iso` with the noise behind each encrypted file's magic zeroed.
+/// The disc key probe accepts a key only when a decrypted sample reads as
+/// plaintext, so the noise from `build_plain_iso` cannot verify one.
+fn build_probe_iso() -> Vec<u8> {
+    let mut iso = build_plain_iso();
+    for lba in ENC_FIRST..=ENC_LAST {
+        let magic_len = match lba {
+            LIC_LBA => 8,
+            EBOOT_LBA => 4,
+            _ => 0,
+        };
+        let at = lba as usize * SECTOR;
+        iso[at + magic_len..at + SECTOR].fill(0);
+    }
+    iso
+}
+
 fn encrypt_regions(plain: &[u8], key: &[u8; 16]) -> Vec<u8> {
     let mut iso = plain.to_vec();
     for lba in ENC_FIRST..=ENC_LAST {
@@ -434,19 +454,7 @@ fn info_on_ps3_chd_shows_root_files_and_that_it_is_decrypted() {
     let dir = tempfile::tempdir().unwrap();
     let iso = dir.path().join("game.iso");
     let chd = dir.path().join("game.chd");
-    // The disc key proves a decrypted disc only from samples that read as
-    // plaintext, so the noise behind the file magics is zeroed.
-    let mut plain = build_plain_iso();
-    for lba in ENC_FIRST..=ENC_LAST {
-        let magic_len = match lba {
-            LIC_LBA => 8,
-            EBOOT_LBA => 4,
-            _ => 0,
-        };
-        let at = lba as usize * SECTOR;
-        plain[at + magic_len..at + SECTOR].fill(0);
-    }
-    fs::write(&iso, plain).unwrap();
+    fs::write(&iso, build_probe_iso()).unwrap();
     let output = compress(&[], &iso, &chd);
     assert!(output.status.success(), "{}", combined(&output));
     write_dkey(&chd, &KEY);
@@ -564,4 +572,588 @@ fn ps3_info_json_fails_without_json_when_metadata_read_fails() {
         "{}",
         combined(&output)
     );
+}
+
+/// Runs `organize` over `dir/lib` into `dir/out`, with a run report at
+/// `dir/report.json`. Returns the process output and the report rows.
+fn organize(dir: &Path, extra: &[&str]) -> (Output, Vec<Value>) {
+    let report = dir.join("report.json");
+    let output = bin()
+        .arg("organize")
+        .arg(dir.join("lib"))
+        .arg("--output-dir")
+        .arg(dir.join("out"))
+        .arg("--report")
+        .arg(&report)
+        .args(extra)
+        .output()
+        .unwrap();
+    let bytes = fs::read(&report).unwrap_or_else(|_| panic!("{}", combined(&output)));
+    let json: Value = serde_json::from_slice(&bytes).unwrap();
+    (output, json["files"].as_array().unwrap().clone())
+}
+
+/// The report row whose input path ends with `name`.
+fn report_row<'a>(rows: &'a [Value], name: &str) -> &'a Value {
+    rows.iter()
+        .find(|row| {
+            row["input_path"]
+                .as_str()
+                .is_some_and(|p| p.ends_with(name))
+        })
+        .unwrap_or_else(|| panic!("no report row for {name}: {rows:?}"))
+}
+
+/// Writes `bytes` as `dir/lib/Game.iso` and returns its path.
+fn library_iso(dir: &Path, bytes: &[u8]) -> PathBuf {
+    let lib = dir.join("lib");
+    fs::create_dir_all(&lib).unwrap();
+    let iso = lib.join("Game.iso");
+    fs::write(&iso, bytes).unwrap();
+    iso
+}
+
+/// Every file under `dir`, or none when `dir` does not exist.
+fn files_under(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut files = Vec::new();
+    for entry in entries {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            files.extend(files_under(&path));
+        } else {
+            files.push(path);
+        }
+    }
+    files
+}
+
+#[test]
+fn organize_encrypted_iso_with_sibling_key_becomes_a_decrypted_chd() {
+    let dir = tempfile::tempdir().unwrap();
+    let plain = build_probe_iso();
+    let iso = library_iso(dir.path(), &encrypt_regions(&plain, &KEY));
+    write_dkey(&iso, &KEY);
+
+    let (output, rows) = organize(dir.path(), &[]);
+
+    assert!(output.status.success(), "{}", combined(&output));
+    let chd = dir.path().join("out/PS3/Game.chd");
+    assert_eq!(files_under(&dir.path().join("out")), vec![chd.clone()]);
+    let row = report_row(&rows, "Game.iso");
+    assert_eq!(row["operation"], "decrypt", "{row}");
+    assert_eq!(row["status"], "ok", "{row}");
+    assert_eq!(extract(&chd, &dir.path().join("extracted.iso")), plain);
+}
+
+#[test]
+fn organize_decrypted_iso_without_key_becomes_a_chd() {
+    let dir = tempfile::tempdir().unwrap();
+    let plain = build_probe_iso();
+    library_iso(dir.path(), &plain);
+
+    let (output, rows) = organize(dir.path(), &[]);
+
+    assert!(output.status.success(), "{}", combined(&output));
+    let chd = dir.path().join("out/PS3/Game.chd");
+    assert_eq!(files_under(&dir.path().join("out")), vec![chd.clone()]);
+    let row = report_row(&rows, "Game.iso");
+    assert_eq!(row["operation"], "compress", "{row}");
+    assert_eq!(row["status"], "ok", "{row}");
+    assert_eq!(extract(&chd, &dir.path().join("extracted.iso")), plain);
+}
+
+#[test]
+fn organize_flags_pick_the_output_file_and_its_content() {
+    let plain = build_probe_iso();
+    let encrypted = encrypt_regions(&plain, &KEY);
+    // (encrypted source, flags, output file, content the output decodes to)
+    let cases: [(bool, &[&str], &str, &[u8]); 5] = [
+        (true, &["--no-decrypt"], "Game.iso", &encrypted),
+        (false, &["--no-decrypt"], "Game.chd", &plain),
+        (true, &["--no-compress"], "Game.iso", &plain),
+        (false, &["--no-compress"], "Game.iso", &plain),
+        (
+            true,
+            &["--no-decrypt", "--no-compress"],
+            "Game.iso",
+            &encrypted,
+        ),
+    ];
+    for (is_encrypted, flags, name, expected) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let source = if is_encrypted { &encrypted } else { &plain };
+        let iso = library_iso(dir.path(), source);
+        if is_encrypted {
+            write_dkey(&iso, &KEY);
+        }
+
+        let (output, _) = organize(dir.path(), flags);
+
+        assert!(output.status.success(), "{flags:?}: {}", combined(&output));
+        let written = files_under(&dir.path().join("out/PS3"));
+        assert_eq!(written.len(), 1, "{flags:?}: {written:?}");
+        assert_eq!(written[0].file_name().unwrap(), name, "{flags:?}");
+        let content = if name.ends_with(".chd") {
+            extract(&written[0], &dir.path().join("extracted.iso"))
+        } else {
+            fs::read(&written[0]).unwrap()
+        };
+        assert!(content == expected, "{flags:?}: content differs");
+    }
+}
+
+#[test]
+fn organize_key_list_outside_the_library_decrypts_an_iso() {
+    let dir = tempfile::tempdir().unwrap();
+    let plain = build_probe_iso();
+    library_iso(dir.path(), &encrypt_regions(&plain, &KEY));
+    let keys = dir.path().join("ps3_disc.keys");
+    fs::write(
+        &keys,
+        format!(
+            "Other disc = {}\nThis disc = {}\n",
+            hex(&WRONG_KEY),
+            hex(&KEY)
+        ),
+    )
+    .unwrap();
+
+    let (output, _) = organize(dir.path(), &["--key", keys.to_str().unwrap()]);
+
+    assert!(output.status.success(), "{}", combined(&output));
+    let chd = dir.path().join("out/PS3/Game.chd");
+    assert_eq!(files_under(&dir.path().join("out")), vec![chd.clone()]);
+    assert_eq!(extract(&chd, &dir.path().join("extracted.iso")), plain);
+}
+
+#[test]
+fn organize_encrypted_iso_without_key_fails_its_row_and_keeps_the_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let encrypted = encrypt_regions(&build_probe_iso(), &KEY);
+    let iso = library_iso(dir.path(), &encrypted);
+
+    let (_, rows) = organize(dir.path(), &["--move"]);
+
+    let row = report_row(&rows, "Game.iso");
+    assert_eq!(row["status"], "failed", "{row}");
+    assert!(
+        row["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("no PS3 disc key found")),
+        "{row}"
+    );
+    let written = files_under(&dir.path().join("out"));
+    assert!(written.is_empty(), "{written:?}");
+    assert_eq!(fs::read(&iso).unwrap(), encrypted);
+}
+
+#[test]
+fn organize_verify_after_passes_and_move_releases_only_the_iso() {
+    let dir = tempfile::tempdir().unwrap();
+    let iso = library_iso(dir.path(), &encrypt_regions(&build_probe_iso(), &KEY));
+    write_dkey(&iso, &KEY);
+
+    let (output, rows) = organize(dir.path(), &["--move", "--verify-after"]);
+
+    assert!(output.status.success(), "{}", combined(&output));
+    assert!(dir.path().join("out/PS3/Game.chd").exists());
+    assert!(!iso.exists());
+    assert!(iso.with_extension("dkey").exists());
+    // The report has no verify field. Under --verify-after a row stays ok only
+    // with a verified verdict, and --move releases the source only for an ok row.
+    let row = report_row(&rows, "Game.iso");
+    assert_eq!(row["status"], "ok", "{row}");
+}
+
+#[test]
+fn organize_dry_run_plans_the_real_output_and_writes_nothing() {
+    let plain = build_probe_iso();
+    let encrypted = encrypt_regions(&plain, &KEY);
+    for is_encrypted in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let source = if is_encrypted { &encrypted } else { &plain };
+        let iso = library_iso(dir.path(), source);
+        if is_encrypted {
+            write_dkey(&iso, &KEY);
+        }
+
+        let (dry, planned) = organize(dir.path(), &["--dry-run"]);
+
+        assert!(dry.status.success(), "{}", combined(&dry));
+        let written = files_under(&dir.path().join("out"));
+        assert!(written.is_empty(), "{written:?}");
+        if is_encrypted {
+            assert!(
+                combined(&dry).contains("Decrypt and compress to .chd"),
+                "{}",
+                combined(&dry)
+            );
+        }
+
+        let (real, actual) = organize(dir.path(), &[]);
+
+        assert!(real.status.success(), "{}", combined(&real));
+        assert!(dir.path().join("out/PS3/Game.chd").exists());
+        let plan = report_row(&planned, "Game.iso");
+        let run = report_row(&actual, "Game.iso");
+        assert_eq!(plan["output_path"], run["output_path"], "{plan}");
+        assert_eq!(
+            plan["operation"]
+                .as_str()
+                .unwrap()
+                .trim_end_matches(" (dry run)"),
+            run["operation"],
+            "{plan}"
+        );
+    }
+}
+
+#[test]
+fn organize_same_named_images_keep_the_decrypted_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let plain = build_probe_iso();
+    let lib = dir.path().join("lib");
+    for (folder, bytes) in [("a", encrypt_regions(&plain, &KEY)), ("b", plain.clone())] {
+        fs::create_dir_all(lib.join(folder)).unwrap();
+        fs::write(lib.join(folder).join("Game.iso"), bytes).unwrap();
+    }
+
+    organize(dir.path(), &[]);
+
+    let chd = dir.path().join("out/PS3/Game.chd");
+    assert_eq!(files_under(&dir.path().join("out")), vec![chd.clone()]);
+    assert_eq!(extract(&chd, &dir.path().join("extracted.iso")), plain);
+}
+
+#[test]
+fn organize_hardlink_with_no_compress_places_a_decrypted_iso_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    let plain = build_probe_iso();
+    let source = library_iso(dir.path(), &plain);
+
+    let (output, _) = organize(dir.path(), &["--link-mode", "hardlink", "--no-compress"]);
+
+    assert!(output.status.success(), "{}", combined(&output));
+    let iso = dir.path().join("out/PS3/Game.iso");
+    assert_eq!(files_under(&dir.path().join("out")), vec![iso.clone()]);
+    assert_eq!(fs::read(&iso).unwrap(), plain);
+    #[cfg(unix)]
+    assert_eq!(
+        fs::metadata(&iso).unwrap().ino(),
+        fs::metadata(&source).unwrap().ino()
+    );
+}
+
+#[test]
+fn organize_hardlink_alone_still_compresses_a_decrypted_iso() {
+    let dir = tempfile::tempdir().unwrap();
+    let plain = build_probe_iso();
+    library_iso(dir.path(), &plain);
+
+    let (output, _) = organize(dir.path(), &["--link-mode", "hardlink"]);
+
+    assert!(output.status.success(), "{}", combined(&output));
+    let chd = dir.path().join("out/PS3/Game.chd");
+    assert_eq!(files_under(&dir.path().join("out")), vec![chd.clone()]);
+    assert_eq!(extract(&chd, &dir.path().join("extracted.iso")), plain);
+}
+
+/// An encrypted Game.iso with its key, beside an existing `out/PS3/Game.chd`.
+fn keyed_iso_over_a_chd(dir: &Path) -> PathBuf {
+    let iso = library_iso(dir, &encrypt_regions(&build_probe_iso(), &KEY));
+    write_dkey(&iso, &KEY);
+    let chd = dir.join("out/PS3/Game.chd");
+    fs::create_dir_all(chd.parent().unwrap()).unwrap();
+    fs::write(&chd, b"existing").unwrap();
+    chd
+}
+
+#[test]
+fn organize_on_conflict_skip_keeps_an_existing_chd() {
+    let dir = tempfile::tempdir().unwrap();
+    let chd = keyed_iso_over_a_chd(dir.path());
+
+    let (output, rows) = organize(dir.path(), &["--on-conflict", "skip"]);
+
+    assert!(output.status.success(), "{}", combined(&output));
+    let row = report_row(&rows, "Game.iso");
+    assert_eq!(row["status"], "skipped", "{row}");
+    assert_eq!(fs::read(&chd).unwrap(), b"existing");
+}
+
+#[test]
+fn organize_on_conflict_overwrite_replaces_an_existing_chd() {
+    let dir = tempfile::tempdir().unwrap();
+    let plain = build_probe_iso();
+    let chd = keyed_iso_over_a_chd(dir.path());
+
+    let (output, _) = organize(dir.path(), &["--on-conflict", "overwrite"]);
+
+    assert!(output.status.success(), "{}", combined(&output));
+    assert_eq!(extract(&chd, &dir.path().join("extracted.iso")), plain);
+}
+
+#[test]
+fn organize_wrong_sibling_key_fails_the_row_and_keeps_the_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let iso = library_iso(dir.path(), &encrypt_regions(&build_probe_iso(), &KEY));
+    write_dkey(&iso, &WRONG_KEY);
+
+    let (output, rows) = organize(dir.path(), &["--move"]);
+
+    assert!(!output.status.success(), "{}", combined(&output));
+    let row = report_row(&rows, "Game.iso");
+    assert_eq!(row["status"], "failed", "{row}");
+    let written = files_under(&dir.path().join("out"));
+    assert!(written.is_empty(), "{written:?}");
+    assert!(iso.exists());
+}
+
+/// Writes `lib/Game.zip` holding `iso` as Game.iso and returns the zip path.
+fn game_zip(dir: &Path, iso: &[u8]) -> PathBuf {
+    let lib = dir.join("lib");
+    fs::create_dir_all(&lib).unwrap();
+    let zip_path = lib.join("Game.zip");
+    let mut zip = zip::ZipWriter::new(fs::File::create(&zip_path).unwrap());
+    zip.start_file("Game.iso", zip::write::SimpleFileOptions::default())
+        .unwrap();
+    zip.write_all(iso).unwrap();
+    zip.finish().unwrap();
+    zip_path
+}
+
+/// `game_zip` with the key as Game.dkey beside the zip.
+fn keyed_zip(dir: &Path, iso: &[u8]) {
+    write_dkey(&game_zip(dir, iso), &KEY);
+}
+
+#[test]
+fn organize_zip_with_encrypted_iso_follows_no_decrypt_and_no_compress() {
+    let plain = build_probe_iso();
+    let encrypted = encrypt_regions(&plain, &KEY);
+    for (flag, expected) in [("--no-decrypt", &encrypted), ("--no-compress", &plain)] {
+        let dir = tempfile::tempdir().unwrap();
+        keyed_zip(dir.path(), &encrypted);
+
+        let (output, _) = organize(dir.path(), &[flag]);
+
+        assert!(output.status.success(), "{flag}: {}", combined(&output));
+        let iso = dir.path().join("out/PS3/Game.iso");
+        assert_eq!(files_under(&dir.path().join("out")), vec![iso.clone()]);
+        assert_eq!(fs::read(&iso).unwrap(), *expected);
+    }
+}
+
+#[test]
+fn organize_zip_dry_run_plans_a_chd_and_writes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    keyed_zip(dir.path(), &encrypt_regions(&build_probe_iso(), &KEY));
+
+    let (output, rows) = organize(dir.path(), &["--dry-run"]);
+
+    assert!(output.status.success(), "{}", combined(&output));
+    let written = files_under(&dir.path().join("out"));
+    assert!(written.is_empty(), "{written:?}");
+    let row = report_row(&rows, "Game.zip");
+    let planned = Path::new(row["output_path"].as_str().unwrap());
+    assert!(planned.ends_with("PS3/Game.chd"), "{row}");
+}
+
+/// Encrypted A.iso and B.iso with B's key beside it, and an `out/PS3` from an
+/// earlier run that holds a plain A.iso and a Stale.iso.
+fn clean_library(dir: &Path) {
+    let encrypted = encrypt_regions(&build_probe_iso(), &KEY);
+    let lib = dir.join("lib");
+    let out = dir.join("out/PS3");
+    fs::create_dir_all(&lib).unwrap();
+    fs::create_dir_all(&out).unwrap();
+    fs::write(lib.join("A.iso"), &encrypted).unwrap();
+    fs::write(lib.join("B.iso"), &encrypted).unwrap();
+    write_dkey(&lib.join("B.iso"), &KEY);
+    fs::write(out.join("A.iso"), build_probe_iso()).unwrap();
+    fs::write(out.join("Stale.iso"), b"stale").unwrap();
+}
+
+#[test]
+fn organize_clean_keeps_a_failed_rows_output_and_drops_stale_files() {
+    let dir = tempfile::tempdir().unwrap();
+    clean_library(dir.path());
+
+    let (_, rows) = organize(dir.path(), &["--clean"]);
+
+    let out = dir.path().join("out/PS3");
+    let row = report_row(&rows, "A.iso");
+    assert_eq!(row["status"], "failed", "{row}");
+    assert_eq!(fs::read(out.join("A.iso")).unwrap(), build_probe_iso());
+    assert!(out.join("B.chd").exists());
+    assert!(!out.join("Stale.iso").exists());
+}
+
+#[test]
+fn organize_clean_drops_an_iso_once_its_chd_is_written() {
+    let dir = tempfile::tempdir().unwrap();
+    clean_library(dir.path());
+    write_dkey(&dir.path().join("lib/A.iso"), &KEY);
+
+    let (output, _) = organize(dir.path(), &["--clean"]);
+
+    assert!(output.status.success(), "{}", combined(&output));
+    let out = dir.path().join("out/PS3");
+    assert!(out.join("A.chd").exists());
+    assert!(!out.join("A.iso").exists());
+}
+
+/// The probe image with only its last encrypted sector encrypted, so the disc
+/// is partly decrypted. `build_probe_iso` zeroes that sector in plaintext.
+fn partly_decrypted_image() -> Vec<u8> {
+    let mut partly = build_probe_iso();
+    let encrypted = encrypt_regions(&partly, &KEY);
+    let at = ENC_LAST as usize * SECTOR;
+    partly[at..at + SECTOR].copy_from_slice(&encrypted[at..at + SECTOR]);
+    partly
+}
+
+/// `partly_decrypted_image` as `lib/Game.iso`, with its key beside it.
+fn partly_decrypted_iso(dir: &Path) -> PathBuf {
+    let iso = library_iso(dir, &partly_decrypted_image());
+    write_dkey(&iso, &KEY);
+    iso
+}
+
+#[test]
+fn organize_move_fails_a_partly_decrypted_iso_and_keeps_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let iso = partly_decrypted_iso(dir.path());
+
+    let (output, rows) = organize(dir.path(), &["--move"]);
+
+    assert!(
+        combined(&output).contains("partly decrypted"),
+        "{}",
+        combined(&output)
+    );
+    let row = report_row(&rows, "Game.iso");
+    assert_eq!(row["status"], "failed", "{row}");
+    let written = files_under(&dir.path().join("out"));
+    assert!(written.is_empty(), "{written:?}");
+    assert!(iso.exists());
+}
+
+#[test]
+fn organize_no_decrypt_still_succeeds_on_a_partly_decrypted_iso() {
+    let dir = tempfile::tempdir().unwrap();
+    let iso = partly_decrypted_iso(dir.path());
+    let source = fs::read(&iso).unwrap();
+
+    let (output, rows) = organize(dir.path(), &["--no-decrypt"]);
+
+    assert!(output.status.success(), "{}", combined(&output));
+    let row = report_row(&rows, "Game.iso");
+    assert_eq!(row["status"], "ok", "{row}");
+    let chd = dir.path().join("out/PS3/Game.chd");
+    assert_eq!(files_under(&dir.path().join("out")), vec![chd.clone()]);
+    assert_eq!(extract(&chd, &dir.path().join("extracted.iso")), source);
+}
+
+/// Runs `organize` with `extra` and checks that `out/PS3` holds only Game.iso,
+/// byte for byte `source`.
+fn assert_copied_iso(dir: &Path, extra: &[&str], source: &[u8]) {
+    let (output, _) = organize(dir, extra);
+
+    assert!(output.status.success(), "{}", combined(&output));
+    let iso = dir.join("out/PS3/Game.iso");
+    assert_eq!(files_under(&dir.join("out")), vec![iso.clone()]);
+    assert_eq!(fs::read(&iso).unwrap(), source);
+}
+
+#[test]
+fn organize_no_decrypt_copies_a_3k3y_partly_decrypted_iso() {
+    let dir = tempfile::tempdir().unwrap();
+    let marked = build_3k3y(&partly_decrypted_image());
+    let iso = library_iso(dir.path(), &marked);
+    write_dkey(&iso, &KEY);
+
+    assert_copied_iso(dir.path(), &["--no-decrypt"], &marked);
+}
+
+#[test]
+fn organize_no_decrypt_copies_a_3k3y_partly_decrypted_iso_from_a_zip() {
+    let dir = tempfile::tempdir().unwrap();
+    let marked = build_3k3y(&partly_decrypted_image());
+    keyed_zip(dir.path(), &marked);
+
+    assert_copied_iso(dir.path(), &["--no-decrypt"], &marked);
+}
+
+#[test]
+fn organize_no_decrypt_copies_a_3k3y_zip_with_a_key_from_outside_the_library() {
+    let dir = tempfile::tempdir().unwrap();
+    let marked = build_3k3y(&partly_decrypted_image());
+    game_zip(dir.path(), &marked);
+    let key = dir.path().join("game.dkey");
+    fs::write(&key, hex(&KEY)).unwrap();
+
+    let key_arg = key.to_str().unwrap();
+    assert_copied_iso(dir.path(), &["--no-decrypt", "--key", key_arg], &marked);
+}
+
+/// A decrypted disc whose EBOOT.BIN is a plain ELF and whose LIC.DAT entry is
+/// renamed away.
+fn elf_iso_without_lic_dat() -> Vec<u8> {
+    let mut iso = build_probe_iso();
+    let at = EBOOT_LBA as usize * SECTOR;
+    iso[at..at + SECTOR].fill(0);
+    iso[at..at + 4].copy_from_slice(b"\x7FELF");
+    let name = iso.windows(9).position(|w| w == b"LIC.DAT;1").unwrap();
+    iso[name..name + 9].copy_from_slice(b"LIC.BAK;1");
+    iso
+}
+
+#[test]
+fn organize_elf_iso_without_lic_dat_or_key_becomes_a_chd() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = elf_iso_without_lic_dat();
+    library_iso(dir.path(), &source);
+
+    let (output, _) = organize(dir.path(), &[]);
+
+    assert!(output.status.success(), "{}", combined(&output));
+    let chd = dir.path().join("out/PS3/Game.chd");
+    assert_eq!(files_under(&dir.path().join("out")), vec![chd.clone()]);
+    assert_eq!(extract(&chd, &dir.path().join("extracted.iso")), source);
+}
+
+#[test]
+fn organize_no_compress_copies_an_elf_iso_without_lic_dat() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = elf_iso_without_lic_dat();
+    library_iso(dir.path(), &source);
+
+    assert_copied_iso(dir.path(), &["--no-compress"], &source);
+}
+
+#[test]
+fn organize_clean_keeps_a_partly_decrypted_rows_earlier_output() {
+    let dir = tempfile::tempdir().unwrap();
+    let lib = dir.path().join("lib");
+    let out = dir.path().join("out/PS3");
+    fs::create_dir_all(&lib).unwrap();
+    fs::create_dir_all(&out).unwrap();
+    let a = lib.join("A.iso");
+    fs::write(&a, partly_decrypted_image()).unwrap();
+    write_dkey(&a, &KEY);
+    let b = lib.join("B.iso");
+    fs::write(&b, encrypt_regions(&build_probe_iso(), &KEY)).unwrap();
+    write_dkey(&b, &KEY);
+    fs::write(out.join("A.iso"), b"earlier run").unwrap();
+
+    let (_, rows) = organize(dir.path(), &["--clean"]);
+
+    let row = report_row(&rows, "A.iso");
+    assert_eq!(row["status"], "failed", "{row}");
+    assert_eq!(fs::read(out.join("A.iso")).unwrap(), b"earlier run");
+    assert!(out.join("B.chd").exists());
 }

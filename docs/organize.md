@@ -2,7 +2,7 @@
 
 `rom-converto organize` sorts a messy ROM library into per-console folders and converts each file to the best archival format for its console. Run it from the CLI, or use the **Organize** page in the desktop app. Both take the same options.
 
-Each console gets its default compressed format: CHD for PS1, PS2, Saturn, Sega CD, and Dreamcast, RVZ for GameCube and Wii, NSZ or XCZ for Switch, Z3DS for 3DS, WUA for Wii U, CSO for PSP, and zipped cartridge ROMs. See [Targets by console](organize-reference.md#targets-by-console) for the full list.
+Each console gets its default compressed format: CHD for PS1, PS2, PS3, Saturn, Sega CD, and Dreamcast, RVZ for GameCube and Wii, NSZ or XCZ for Switch, Z3DS for 3DS, WUA for Wii U, CSO for PSP, and zipped cartridge ROMs. See [Targets by console](organize-reference.md#targets-by-console) for the full list.
 
 Organize can also:
 
@@ -80,8 +80,8 @@ See [One release per game](organize-reference.md#one-release-per-game) for the f
 
 All of these flags are off by default.
 
-- `--no-compress` copies files in their current format instead of compressing them. An NSP stays an NSP and cartridge ROMs stay unzipped.
-- `--no-decrypt` never decrypts. It keeps 3DS, PS3, and Wii U dumps encrypted. An encrypted 3DS ROM is still compressed, as it is.
+- `--no-compress` copies files in their current format instead of compressing them. An NSP stays an NSP and cartridge ROMs stay unzipped. An encrypted 3DS ROM or PS3 ISO is only decrypted.
+- `--no-decrypt` never decrypts. It keeps 3DS, PS3, and Wii U dumps encrypted. An encrypted 3DS ROM is still compressed, as it is. An encrypted PS3 ISO is copied.
 - `--no-trim` leaves Xbox disc images untrimmed.
 - `--no-migrate` leaves old CHD, GCZ, and WIA files as they are.
 
@@ -248,7 +248,7 @@ The remaining options mirror the CLI flags. The page shows the common ones first
 - **Headers, trimming, and patching**: header stripping (`nes`, `fds`, `a78`, `lnx`, `smc`/`sfc`), re-padding trimmed GBA/NDS dumps, and CRC32-matched patch application with a patch-only mode.
 - **Cleaning up**: delete files in written output folders that the run did not produce, with exclusion globs and a flat backup folder. Empty folders, shown with Move files, controls source-folder deletion after moves.
 
-**Verify after organize**, under Safety, checks archives, copies, and conversions after they are written. A conversion whose format has no output check (3DS, Wii U, Xbox, Xbox 360, and PS3) fails as unverified and keeps its source.
+**Verify after organize**, under Safety, checks archives, copies, and conversions after they are written. A conversion whose format has no output check (3DS, Wii U, Xbox, Xbox 360, and PS3 ISOs that are only decrypted) fails as unverified and keeps its source.
 
 The conversion pages of the same operations have a **Delete originals after success** toggle. It maps to `--delete-source` and follows the same rules (see [Delete sources after conversion](batch-conversion.md#delete-sources-after-conversion)), including the [cleanup of emptied folders](technical.md#empty-folders-and-messages).
 

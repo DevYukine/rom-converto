@@ -70,11 +70,11 @@ pub struct OrganizeCommand {
     #[arg(long, require_equals = true, default_missing_value = "true", num_args = 0..=1)]
     pub no_migrate: Option<bool>,
 
-    /// Never decrypt: keep 3DS, PS3, and Wii U dumps encrypted. Wii U CDN titles and split .wud sets are skipped. Cannot be combined with --bundle. Bare flag or =true enables; =false disables, overriding the config
+    /// Never decrypt: keep 3DS, PS3, and Wii U dumps encrypted. An encrypted PS3 ISO is copied instead of becoming a decrypted CHD; a decrypted one still becomes a CHD. Wii U CDN titles and split .wud sets are skipped. Cannot be combined with --bundle. Bare flag or =true enables; =false disables, overriding the config
     #[arg(long, require_equals = true, default_missing_value = "true", num_args = 0..=1)]
     pub no_decrypt: Option<bool>,
 
-    /// Copy files in their current format instead of compressing them (NSP stays NSP, carts stay unzipped, a cue or gdi set is copied with its tracks renamed to match the sheet). Files inside archives are extracted and copied uncompressed. An encrypted 3DS ROM is only decrypted, a 3DS CDN title becomes a .cia, and Wii U CDN titles are skipped. Cannot be combined with --bundle. Bare flag or =true enables; =false disables, overriding the config
+    /// Copy files in their current format instead of compressing them (NSP stays NSP, carts stay unzipped, a cue or gdi set is copied with its tracks renamed to match the sheet). Files inside archives are extracted and copied uncompressed. An encrypted 3DS ROM or PS3 ISO is only decrypted, a 3DS CDN title becomes a .cia, and Wii U CDN titles are skipped. Cannot be combined with --bundle. Bare flag or =true enables; =false disables, overriding the config
     #[arg(long, require_equals = true, default_missing_value = "true", num_args = 0..=1)]
     pub no_compress: Option<bool>,
 
@@ -253,7 +253,7 @@ pub struct OrganizeCommand {
     #[arg(long, value_parser = ["never", "auto", "always"])]
     pub move_delete_dirs: Option<String>,
 
-    /// Re-verify each written archive, copy, or converted output after writing it (size and CRC32 for archives and copies plus TorrentZip or RVZSTD structure for zips; the format's own verify for conversions). An archive, copy, or conversion whose post-write verification fails fails its row, and conversions whose format has no output check (3DS, Wii U, Xbox, Xbox 360, and PS3) fail as unverified and keep their source
+    /// Re-verify each written archive, copy, or converted output after writing it (size and CRC32 for archives and copies plus TorrentZip or RVZSTD structure for zips; the format's own verify for conversions). An archive, copy, or conversion whose post-write verification fails fails its row, and conversions whose format has no output check (3DS, Wii U, Xbox, Xbox 360, and PS3 ISOs that --no-compress only decrypts) fail as unverified and keep their source
     #[arg(long, default_value_t = false)]
     pub verify_after: bool,
 }

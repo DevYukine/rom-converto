@@ -274,7 +274,7 @@ Per-disc `.dkey` and `.key` files keep working. They win over list files and emb
 
 ## PS3 disc keys
 
-rom-converto checks each candidate against the disc with the sector probe and uses the first one that is accepted. `ps3 decrypt` and `chd compress --decrypt` resolve the key in this order:
+rom-converto checks each candidate against the disc with the sector probe and uses the first one that is accepted. `ps3 decrypt`, `chd compress --decrypt` and `organize` resolve the key in this order:
 
 1. `--key FILE`. Only that file is used. An error names the file when it is missing or when no key in it is accepted.
 2. `<name>.dkey` beside the input, then `<name>.key`.

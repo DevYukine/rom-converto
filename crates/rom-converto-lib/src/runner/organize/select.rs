@@ -735,7 +735,8 @@ fn in_place(plan: &UnitPlan) -> bool {
 
 /// Tie-break between inputs competing for the same game id or output path:
 /// an already-placed unit first, then a full ROM over one that stays trimmed,
-/// then best format (copy/link beats re-zip beats convert), then a preferred
+/// then best format (copy/link beats re-zip beats convert, and a decrypted
+/// PS3 image beats one that needs its disc key), then a preferred
 /// filename match, then the plain-file preference (a plain file beats an
 /// archive input), then input path order. The earlier plan wins a full tie.
 fn dedupe_prefer(a: &UnitPlan, b: &UnitPlan, preferences: &Preferences) -> Ordering {
@@ -776,6 +777,9 @@ fn action_rank(action: &Action) -> u8 {
     match action {
         Action::Copy | Action::Link => 0,
         Action::Zip => 1,
+        Action::Convert {
+            op: "ps3.decrypt", ..
+        } => 3,
         Action::Convert { .. } => 2,
     }
 }

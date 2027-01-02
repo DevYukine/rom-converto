@@ -15,7 +15,7 @@ For PS1 and PS2 discs as CHD, see [CD and DVD games to CHD](cd-dvd.md).
 
 | | |
 |---|---|
-| Recommended format | CSO for PSP ([PPSSPP](https://www.ppsspp.org/)). CHD for PS1, see [CD and DVD games to CHD](cd-dvd.md). A decrypted ISO for PS3, or a CHD with [RPCS3](https://rpcs3.net/) 0.0.44-20801 or newer. No RPCS3 release loads ZAR. ZAR for PS5 with [SharpEmu](https://github.com/sharpemu/sharpemu), which is experimental. See [Recommended formats](../formats.md#recommended-formats). |
+| Recommended format | CSO for PSP ([PPSSPP](https://www.ppsspp.org/)). CHD for PS1, see [CD and DVD games to CHD](cd-dvd.md). CHD for PS3 with [RPCS3](https://rpcs3.net/) 0.0.44-20801 or newer. No RPCS3 release loads ZAR. ZAR for PS5 with [SharpEmu](https://github.com/sharpemu/sharpemu), which is experimental. See [Recommended formats](../formats.md#recommended-formats). |
 | Key files | An encrypted PS4 PKG needs your [`ps4.keys`](../keys.md#ps4-ps4keys). Normal builds embed every other key. Keyless builds also need `psp.keys`, `vita.keys` or a PS3 disc key file. See [Builds without embedded keys](../keys.md#builds-without-embedded-keys). |
 | CLI commands | [`cso`](#cso-command), [`ps3`](#ps3-command), [`ps4`](#ps4-command), [`ps5`](#ps5-command), [`psp`](#psp-command), [`psx`](#psx-command), [`vita`](#vita-command) |
 | In the app | Compress, Extract, Verify, Convert > PSP / PS2. Extract, Convert > PSP. Extract > PS Vita. Convert > PS1. Convert, Extract, Verify > PS4. Compress, Extract, Verify > PS5. Decrypt, Compress, Extract, Verify > PlayStation 3. Compress > CD / DVD (PS3 to CHD) |
@@ -138,6 +138,8 @@ For many ISOs at once, see [Batch conversion](../batch-conversion.md).
 
 ### Compress a PS3 ISO to CHD
 
+CHD is the recommended format for PS3 discs. RPCS3 opens it in version 0.0.44-20801 or newer.
+
 Run `chd compress` on a decrypted PS3 `.iso` to write a DVD-mode CHD. Add `--decrypt` to decrypt an encrypted ISO while compressing. This needs a disc key. See [PS3 ISO to CHD rules](#ps3-iso-to-chd-rules).
 
 ```sh
@@ -147,6 +149,8 @@ rom-converto chd compress game.iso
 # Decrypt while compressing
 rom-converto chd compress game.iso --decrypt --key game.dkey
 ```
+
+To convert a whole library, use [`organize`](../organize.md). It decrypts PS3 ISOs and compresses them to CHD by default.
 
 ### Pack a PS3 game folder into ZAR
 
@@ -329,9 +333,10 @@ These rules apply when `chd compress` (or the app's Compress to CHD page) reads 
 
 - A decrypted PS3 `.iso` (`PS3_DISC.SFB` in the root) is written as a DVD-mode CHD with 2048-byte units. The default is a 4096-byte hunk and the lzma, zlib, huff, flac codecs.
 - RPCS3 opens that CHD in version 0.0.44-20801 or newer.
+- `organize` follows these rules and turns `--decrypt` on, unless `--no-decrypt` is given. See [Targets by console](../organize-reference.md#targets-by-console).
 - An encrypted PS3 ISO is refused unless `--decrypt` is given. `--decrypt` needs a disc key (`--key`, a `.dkey` or `.key` beside the ISO, `ps3_disc.keys`, or the embedded database). See [Key files](../keys.md).
 - `--decrypt` is ignored for other consoles. `--cd` on a PS3 ISO is refused.
-- With `--decrypt` and a disc key, an ISO found to be partly decrypted is refused.
+- An ISO found to be partly decrypted is refused. Some of them are only found with `--decrypt` and a disc key.
 - A 3k3y image the key shows to be only partly decrypted is refused. An image that still holds encrypted regions needs `--decrypt`.
 - Without `--decrypt`, a 3k3y image whose regions are already decrypted (for example one written by `ps3 decrypt`) is accepted. Its watermark holds the 3k3y key data.
 - That watermark is zeroed in the CHD in two cases. A key for this disc finds no region still encrypted, or the regions marked encrypted read as plain data. Otherwise the image is compressed as is, watermark included.

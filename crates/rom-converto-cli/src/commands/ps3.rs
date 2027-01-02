@@ -88,7 +88,8 @@ pub struct DecryptPs3Command {
 Packs the unpacked, decrypted files of a PS3 disc into one .zar. No RPCS3 release opens a .zar \
 yet, so keep the folder. ps3 extract writes it back. The folder is packed as it is, and needs \
 PS3_DISC.SFB and PS3_GAME/PARAM.SFO inside. \
-A disc image is not taken: chd compress packs an ISO.\n\n\
+A disc image is not taken: chd compress packs an ISO into a CHD, which RPCS3 0.0.44-20801 and \
+newer opens.\n\n\
 Output defaults to the folder's name with .zar appended.",
     after_long_help = "EXAMPLES:\n  rom-converto ps3 compress ./BLES00000\n  \
 rom-converto ps3 compress ./BLES00000 game.zar\n  \

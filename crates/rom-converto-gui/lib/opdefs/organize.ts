@@ -84,14 +84,14 @@ const fields: FieldDef[] = [
 		key: "noDecrypt",
 		label: "Keep 3DS, PS3, and Wii U dumps encrypted",
 		tooltip:
-			"Never decrypts: encrypted 3DS ROMs are compressed as they are, 3DS CDN titles become encrypted .cia files, and encrypted PS3 ISOs and Wii U .wud or .wux images are copied. Wii U CDN titles and split .wud sets are skipped. Bundling 3DS updates and DLC is off while this is on.",
+			"Never decrypts: encrypted 3DS ROMs are compressed as they are, 3DS CDN titles become encrypted .cia files, encrypted PS3 ISOs are copied instead of converted to decrypted CHDs, and Wii U .wud or .wux images are copied instead of converted to WUA. Decrypted PS3 ISOs still become CHDs. Wii U CDN titles and split .wud sets are skipped. Bundling 3DS updates and DLC is off while this is on.",
 	},
 	{
 		kind: "toggle",
 		key: "noCompress",
 		label: "Keep files in their current format",
 		tooltip:
-			"Copies files as they are instead of compressing them: NSP stays NSP, cartridge ROMs stay unzipped, Wii U .wud or .wux images are copied, and cue or gdi sets are copied with their tracks renamed to match the sheet. Files inside archives are extracted and copied uncompressed. Encrypted 3DS ROMs are only decrypted, and 3DS CDN titles become .cia files. Wii U CDN titles and split .wud sets are skipped. Bundling 3DS updates and DLC is off while this is on.",
+			"Copies files as they are instead of compressing them: NSP stays NSP, cartridge ROMs stay unzipped, Wii U .wud or .wux images are copied, and cue or gdi sets are copied with their tracks renamed to match the sheet. Files inside archives are extracted and copied uncompressed. Encrypted 3DS ROMs and PS3 ISOs are only decrypted, and 3DS CDN titles become .cia files. Wii U CDN titles and split .wud sets are skipped. Bundling 3DS updates and DLC is off while this is on.",
 	},
 	{
 		kind: "number",
@@ -519,7 +519,7 @@ export const organizeOps: OpDef[] = [
 		showVerify: true,
 		verifyLabel: "Verify after organize",
 		verifyTooltip:
-			"Re-verifies each written archive, copy, or converted output right after writing it: size and CRC32 for archives and copies plus TorrentZip or RVZSTD structure for zips, and the format's own verify for conversions. A failed check fails that item. Conversions whose format has no output check (3DS, Wii U, Xbox, Xbox 360, PS3) fail as unverified and keep their source.",
+			"Re-verifies each written archive, copy, or converted output right after writing it: size and CRC32 for archives and copies plus TorrentZip or RVZSTD structure for zips, and the format's own verify for conversions. A failed check fails that item. Conversions whose format has no output check (3DS, Wii U, Xbox, Xbox 360, and PS3 ISOs that are only decrypted) fail as unverified and keep their source.",
 		showDryRun: true,
 		actionNote: "Runs in the global queue. Rows appear below as they stream in.",
 		buildArgs: (store, item, taskId) =>

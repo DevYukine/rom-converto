@@ -651,7 +651,7 @@ export const compressOps: OpDef[] = [
 		browseDirectory: true,
 		folderMarker: "PS3_DISC.SFB",
 		fields: [...recursiveFields("game folder"), deleteSourceField(true)],
-		note: "No RPCS3 release opens a .zar yet, so keep the original folder. A game folder is the one that holds PS3_DISC.SFB and PS3_GAME, from a decrypted disc. For an ISO, use the CD / DVD page.",
+		note: "No RPCS3 release opens a .zar yet, so keep the original folder. A game folder is the one that holds PS3_DISC.SFB and PS3_GAME, from a decrypted disc. For an ISO, use the CD / DVD page. It writes a CHD, which RPCS3 0.0.44-20801 and newer opens.",
 		outputRows: outputRows({ template: true, report: "field" }),
 		showVerify: true,
 		verifyLabel: "Compute output hash",

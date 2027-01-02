@@ -16,6 +16,7 @@ use crate::info::{DetectedConsole, InfoOptions, InfoResult, SUPPORTED_INFO_EXTEN
 use crate::microsoft::xdvdfs::PartitionKind;
 use crate::runner::is_cancelled_error;
 use crate::runner::models::{RunOptions, RunRequest};
+use crate::sony::ps3::{Ps3Error, Ps3KeySource, Ps3Result};
 use crate::trim::{Restore, TRIM_EXTS, detect_restore};
 use crate::util::hash::Reshape;
 use crate::util::template::{base_title_id, ctr_display_version, retro_label_for_ext};
@@ -177,6 +178,27 @@ impl UnitPlan {
             &self.action,
             Action::Convert { op: "ctr.decrypt", ext, .. } if *ext == self.source_ext
         )
+    }
+
+    /// The compress op that also decrypts, when the plan decrypts a 3DS or
+    /// PS3 image to a compressed format.
+    pub(super) fn decrypting_compress_op(&self) -> Option<&'static str> {
+        match &self.action {
+            Action::Convert { ext, .. } if *ext == self.source_ext => None,
+            Action::Convert {
+                op: "ctr.decrypt", ..
+            } => Some("ctr.compress"),
+            Action::Convert {
+                op: "ps3.decrypt", ..
+            } => Some("chd.compress"),
+            _ => None,
+        }
+    }
+
+    /// Whether the plan converts a PS3 ISO to CHD, decrypting it or not.
+    pub(super) fn converts_ps3_to_chd(&self) -> bool {
+        self.tokens.console.as_deref() == Some("PS3")
+            && matches!(&self.action, Action::Convert { ext, .. } if ext == "chd")
     }
 }
 
@@ -511,8 +533,13 @@ async fn plan_unit(
     let info_key = req.options.key.clone();
     let info_seeddb = req.options.seeddb.clone();
     let info_basis = primary.clone();
-    let (kind, info) = tokio::task::spawn_blocking(move || {
+    let is_iso = source_ext == "iso";
+    let (kind, info, ps3_iso) = tokio::task::spawn_blocking(move || {
         let kind = crate::info::detect_console(&info_source).ok();
+        let ps3_iso = (is_iso && kind == Some(DetectedConsole::Ps3)).then(|| {
+            let key = Ps3KeySource::new(&info_basis, &info_source, info_key.clone());
+            crate::sony::ps3::check_decrypted(&info_source, &key)
+        });
         let info = crate::info::read_info(
             &info_source,
             &InfoOptions {
@@ -523,7 +550,7 @@ async fn plan_unit(
                 seeddb: info_seeddb,
             },
         );
-        (kind, info.ok())
+        (kind, info.ok(), ps3_iso)
     })
     .await
     .unwrap_or_default();
@@ -533,7 +560,11 @@ async fn plan_unit(
             None,
         ));
     };
-    let action = match classify(kind, info.as_ref(), source, &req.options) {
+    let classified = match &ps3_iso {
+        Some(decrypted) => Ok(classify_ps3_iso(decrypted, &req.options)),
+        None => classify(kind, info.as_ref(), source, &req.options),
+    };
+    let action = match classified {
         Ok(action) => action,
         Err(reason) => {
             // The classify-skip row still carries the console column.
@@ -1153,16 +1184,8 @@ pub(super) fn classify(
                 format: None,
             }),
         },
-        DetectedConsole::Ps3 => match info {
-            Some(InfoResult::Ps3(ps3)) if ps3.encrypted == Some(true) && !no_decrypt => {
-                Ok(Action::Convert {
-                    op: "ps3.decrypt",
-                    ext: "iso".to_string(),
-                    format: None,
-                })
-            }
-            _ => Ok(Action::Copy),
-        },
+        // An `.iso` goes through `classify_ps3_iso`; a `.zar` stays as it is.
+        DetectedConsole::Ps3 => Ok(Action::Copy),
         DetectedConsole::LaserDisc => match ext.as_str() {
             "avi" if no_compress => Ok(Action::Copy),
             "avi" => Ok(Action::Convert {
@@ -1211,6 +1234,29 @@ pub(super) fn classify(
         DetectedConsole::XboxFolder | DetectedConsole::God | DetectedConsole::X1z => {
             Err(UNRECOGNIZED)
         }
+    }
+}
+
+/// The action for a PS3 `.iso`, from whether it is `decrypted`. An encrypted
+/// one goes to a compress child with decrypt on (`run_conversion`); under
+/// `no_compress` it is only decrypted, and under `no_decrypt` it is copied,
+/// since `chd.compress` refuses to keep it encrypted. A partly decrypted one
+/// is left to the compress child, whose error says what is wrong with it.
+fn classify_ps3_iso(decrypted: &Ps3Result<()>, options: &RunOptions) -> Action {
+    let no_decrypt = options.no_decrypt == Some(true);
+    let no_compress = options.no_compress == Some(true);
+    let encrypted = matches!(decrypted, Err(Ps3Error::StillEncrypted));
+    let (op, ext) = match (no_decrypt, no_compress) {
+        (false, false) if encrypted => ("ps3.decrypt", "chd"),
+        (false, false) => ("chd.compress", "chd"),
+        (false, true) if encrypted => ("ps3.decrypt", "iso"),
+        (true, false) if decrypted.is_ok() => ("chd.compress", "chd"),
+        _ => return Action::Copy,
+    };
+    Action::Convert {
+        op,
+        ext: ext.to_string(),
+        format: None,
     }
 }
 
@@ -1800,21 +1846,9 @@ mod tests {
         assert!(copy(classify(
             DetectedConsole::Ps3,
             None,
-            &path("iso"),
+            &path("zar"),
             &opts
         )));
-        assert_eq!(
-            convert(classify(
-                DetectedConsole::Ps3,
-                Some(&InfoResult::Ps3(crate::sony::ps3::Ps3Info {
-                    encrypted: Some(true),
-                    ..Default::default()
-                })),
-                &path("iso"),
-                &opts
-            )),
-            ("ps3.decrypt", "iso".to_string(), None)
-        );
         assert_eq!(
             convert(classify(
                 DetectedConsole::LaserDisc,
@@ -1918,15 +1952,46 @@ mod tests {
         );
     }
 
-    /// `no_decrypt` copies an encrypted PS3 ISO and a Wii U disc image, and
-    /// compresses an encrypted 3DS image as it is; off, they decrypt.
+    /// A PS3 `.iso` ends up as a decrypted CHD. `no_compress` only decrypts
+    /// it, `no_decrypt` keeps an encrypted one, and a partly decrypted one is
+    /// never decrypted.
+    #[test]
+    fn classify_ps3_iso_follows_no_decrypt_and_no_compress() {
+        let images = [
+            Ok(()),
+            Err(Ps3Error::StillEncrypted),
+            Err(Ps3Error::PartlyDecrypted),
+        ];
+        let rows = [
+            (
+                (false, false),
+                ["chd.compress chd", "ps3.decrypt chd", "chd.compress chd"],
+            ),
+            ((true, false), ["chd.compress chd", "copy", "copy"]),
+            ((false, true), ["copy", "ps3.decrypt iso", "copy"]),
+            ((true, true), ["copy", "copy", "copy"]),
+        ];
+        for ((no_decrypt, no_compress), expected) in rows {
+            let options = RunOptions {
+                no_decrypt: Some(no_decrypt),
+                no_compress: Some(no_compress),
+                ..Default::default()
+            };
+            for (image, expected) in images.iter().zip(expected) {
+                let action = match classify_ps3_iso(image, &options) {
+                    Action::Convert { op, ext, .. } => format!("{op} {ext}"),
+                    action => action_label(&action),
+                };
+                assert_eq!(action, expected, "{image:?} {no_decrypt} {no_compress}");
+            }
+        }
+    }
+
+    /// `no_decrypt` copies a Wii U disc image, and compresses an encrypted
+    /// 3DS image as it is; off, they decrypt.
     #[test]
     fn classify_never_decrypts_with_no_decrypt() {
         let path = |ext: &str| PathBuf::from(format!("game.{ext}"));
-        let ps3 = InfoResult::Ps3(crate::sony::ps3::info::Ps3Info {
-            encrypted: Some(true),
-            ..Default::default()
-        });
         let ctr = InfoResult::Ctr(crate::nintendo::ctr::info::CtrInfo {
             ncch_encrypted: true,
             ..Default::default()
@@ -1944,9 +2009,8 @@ mod tests {
             Ok(Action::Copy) => "copy",
             other => panic!("{kind:?} {ext}: {other:?}"),
         };
-        use DetectedConsole::{Ctr, Ps3, Rvl, Wup};
+        use DetectedConsole::{Ctr, Rvl, Wup};
         let rows = [
-            (Ps3, Some(&ps3), "iso", "ps3.decrypt", "copy"),
             (Ctr, Some(&ctr), "cia", "ctr.decrypt", "ctr.compress"),
             (Ctr, Some(&ctr), "cci", "ctr.decrypt", "ctr.compress"),
             (Ctr, Some(&ctr), "3ds", "ctr.decrypt", "ctr.compress"),
@@ -2081,10 +2145,6 @@ mod tests {
     #[test]
     fn classify_copies_with_no_compress() {
         let path = |ext: &str| PathBuf::from(format!("game.{ext}"));
-        let ps3 = InfoResult::Ps3(crate::sony::ps3::info::Ps3Info {
-            encrypted: Some(true),
-            ..Default::default()
-        });
         let ctr = InfoResult::Ctr(crate::nintendo::ctr::info::CtrInfo {
             ncch_encrypted: true,
             ..Default::default()
@@ -2107,7 +2167,7 @@ mod tests {
             Err(reason) => panic!("{kind:?} {ext}: {reason}"),
         };
         use DetectedConsole::{
-            Chd, Ctr, Dol, LaserDisc, Ntr, Nx, Ps3, Psp, Psx, Retro, Rvl, Wup, Xbox, Xenon,
+            Chd, Ctr, Dol, LaserDisc, Ntr, Nx, Psp, Psx, Retro, Rvl, Wup, Xbox, Xenon,
         };
         let rows = [
             (Dol, None, "iso", "dol.compress rvz", "copy"),
@@ -2168,7 +2228,6 @@ mod tests {
                 "chd.migrate chd",
             ),
             (Xbox, None, "iso", "xbox.convert xiso", "xbox.convert xiso"),
-            (Ps3, Some(&ps3), "iso", "ps3.decrypt iso", "ps3.decrypt iso"),
         ];
         for (kind, info, ext, converts, kept) in rows {
             assert_eq!(target(kind, info, ext, &off), converts, "{kind:?} {ext}");
@@ -2185,7 +2244,6 @@ mod tests {
             (Ctr, Some(&ctr), "cia"),
             (Ctr, Some(&ctr), "cci"),
             (Ctr, Some(&ctr), "3ds"),
-            (Ps3, Some(&ps3), "iso"),
             (Wup, None, "wud"),
         ] {
             assert_eq!(target(kind, info, ext, &both), "copy", "{kind:?} {ext}");

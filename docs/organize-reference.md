@@ -76,17 +76,18 @@ rom-converto organize <INPUT> --output-dir <DIR> [--dat] [--single] [--prefer-re
 - `--key`: each disc takes the key from the file that decrypts it.
 - `--allow-encrypted`: without it, an encrypted `.cia`, `.3ds`, or `.cci` is decrypted first when 3DS keys are available, and refused when they are not.
 - `--verify-after` checks size and CRC32 for archives (zip, 7z, tar, tar.gz) and copies, plus TorrentZip/RVZSTD structure for zips. Conversions run the format's own verify. A failed post-write check fails the row. Links are not checked, since they write no new data.
-- `--verify-after`: conversions whose format has no output check (3DS, Wii U, Xbox, Xbox 360, and PS3) fail as unverified and keep their source.
+- `--verify-after`: conversions whose format has no output check (3DS, Wii U, Xbox, Xbox 360, and PS3 ISOs that `--no-compress` only decrypts) fail as unverified and keep their source.
 - `--verify-after`: a failed check also drops the output's `--clean` protection, so the same or a later `--clean` run sweeps the invalid output as stale. An output whose check could not run is kept.
 
 ### No-decrypt and no-compress notes
 
 Both flags cannot be combined with `--bundle`.
 
-- `--no-decrypt`: an encrypted 3DS ROM is compressed as it is, a 3DS CDN title becomes an encrypted `.cia`, and an encrypted PS3 ISO or a Wii U `.wud` or `.wux` is copied.
+- `--no-decrypt`: an encrypted 3DS ROM is compressed as it is, a 3DS CDN title becomes an encrypted `.cia`, and an encrypted PS3 ISO or a Wii U `.wud` or `.wux` is copied. A decrypted PS3 ISO still becomes a CHD.
 - `--no-decrypt`: a Wii U CDN title and a split `.wud` set are skipped with a reason, since they only convert to WUA.
 - `--no-compress`: an NSP stays an NSP, a cartridge ROM stays unzipped, and a disc image stays an ISO, `.wud`, or `.wux`.
 - `--no-compress`: an encrypted 3DS ROM is only decrypted, keeping its extension. It is copied as is with `--no-decrypt`, or under `--allow-encrypted` when it cannot be decrypted. A 3DS CDN title becomes a `.cia`.
+- `--no-compress`: an encrypted PS3 ISO is only decrypted to an `.iso`. It is copied as is with `--no-decrypt`.
 - `--no-compress`: a Wii U CDN title and a split `.wud` set are skipped with a reason, since they only convert to WUA.
 - `--no-compress`: a cue or gdi set is copied with all its tracks next to the sheet, and the sheet is rewritten to name them. `--link-mode` copies such a set, since its sheet changes.
   - A set with one track file takes the sheet's name.
@@ -112,7 +113,7 @@ Both flags cannot be combined with `--bundle`.
 | PSP | CSO, or copied as is with `--no-compress` |
 | Xbox (full disc image) | XISO (the game partition), or copied as is with `--no-trim` |
 | Xbox 360 disc | ZAR, or copied as is with `--no-compress` |
-| PS3 (encrypted ISO) | Decrypted ISO. Copied as is with `--no-decrypt` |
+| PS3 (`.iso`) | CHD, decrypted |
 | CHD v1-v4 | CHD v5, or copied as is with `--no-migrate` |
 | Cartridge ROMs, Nintendo DS | ZIP, or another archive format |
 | Already in its target format | Copied unchanged, or hardlinked, symlinked, or reflinked with `--link-mode` |
@@ -127,7 +128,11 @@ Both flags cannot be combined with `--bundle`.
 - Nintendo 3DS with `--no-compress`: an encrypted ROM is only decrypted, anything else is copied as is, and CDN dumps become a `.cia`.
 - Wii U with `--no-decrypt` or `--no-compress`: a `.wud` or `.wux` is copied as is, and CDN dumps and split `.wud` sets are skipped.
 - PS1, PS2, Saturn, Sega CD, Dreamcast, LaserDisc: with `--no-compress` the image is copied as is. A cue or gdi set keeps its tracks, renamed to match the sheet, also out of an archive.
-- PS3: the disc key comes from `--key`, a sibling `.dkey` or `.key`, `ps3_disc.keys`, or the embedded key database.
+- PS3: an encrypted ISO is decrypted while it is compressed. The disc key comes from `--key`, a sibling `.dkey` or `.key`, `ps3_disc.keys`, or the embedded key database. Without a key that fits, the file fails and its source stays. See [PS3 disc keys](keys.md#ps3-disc-keys).
+- PS3 with `--no-decrypt`: an encrypted ISO is copied as is, a decrypted one becomes a CHD.
+- PS3 with `--no-compress`: an encrypted ISO is only decrypted, a decrypted one is copied as is.
+- PS3: an ISO found to be partly decrypted fails and its source stays. With `--no-decrypt` or `--no-compress` its data is kept as it is. See [PS3 ISO to CHD rules](consoles/playstation.md#ps3-iso-to-chd-rules).
+- PS3: an `.iso` of the same game in the output folder stays beside the `.chd`. `--clean` removes it from a folder the run wrote to, unless that game failed to convert.
 - Cartridge ROMs and Nintendo DS: ZIP is TorrentZip, or RVZSTD with `--zip-format rvzstd`. Use `--archive-format` for 7z, tar, or tar.gz.
 - Cartridge ROMs and Nintendo DS with `--no-compress`: copied unzipped, also out of an archive, under the headerless extension when `--remove-headers` strips a header.
 

@@ -1802,16 +1802,13 @@ async fn run_conversion(
         RefusalCause::Source(_) => detail::KEPT_OTHER_SOURCE,
         RefusalCause::Realized => unreachable!("realized keeps return above"),
     });
-    // A plan-time encrypted 3DS image goes to one compress child with decrypt
-    // on, unless `no_compress` decrypts it straight to its output. The child
-    // settles the conflict before it decrypts, and under `allow_encrypted`
-    // compresses an image it cannot decrypt as it is.
-    let decrypting = operation == "ctr.decrypt" && !plan.decrypts_only();
-    let child_op = if decrypting {
-        "ctr.compress"
-    } else {
-        operation
-    };
+    // A plan-time encrypted 3DS or PS3 image goes to one compress child with
+    // decrypt on, unless `no_compress` decrypts it straight to its output. The
+    // child settles the conflict before it decrypts, and under
+    // `allow_encrypted` compresses a 3DS image it cannot decrypt as it is.
+    let decrypting_op = plan.decrypting_compress_op();
+    let decrypting = decrypting_op.is_some();
+    let child_op = decrypting_op.unwrap_or(operation);
     let warn_on_run = WarnOnRun {
         file: file_progress,
         run: progress,
@@ -1850,7 +1847,9 @@ async fn run_conversion(
                 child.options.decrypt = Some(decrypt);
                 child.options.ensure_ticket_exists = Some(true);
             }
-            if decrypting {
+            // `chd.compress` only reads it for a PS3 disc, where it also lets
+            // the disc key find regions an earlier decrypt left encrypted.
+            if decrypting || (child_op == "chd.compress" && req.options.no_decrypt != Some(true)) {
                 child.options.decrypt = Some(true);
             }
             // A guarded conversion keeps the existing output instead of
@@ -2093,7 +2092,9 @@ fn keep_satisfied(row: &OrganizeRow, action: &Action) -> bool {
 /// The clean keep-set over placed rows: every Keep plan's desired path and
 /// every realized output survive; a failed row's too, because an untouched
 /// previous output survives a transient failure and a written output whose
-/// source removal failed survives. The exception is a verify-failed row:
+/// source removal failed survives. When a PS3 ISO failed to become a CHD, the
+/// `.iso` an earlier run placed for it survives as well. The exception is a
+/// verify-failed row:
 /// its output is invalid, so only the desired path is kept when it differs
 /// from the written output (an `on_conflict rename` slot from an earlier
 /// run), and the invalid write itself stays swept as stale. A copied set's
@@ -2118,6 +2119,16 @@ fn clean_keep_set(
         }
         if !verify_failed && let Some(output) = &row.output {
             keep_output(output);
+        }
+        if row.status == FileStatus::Failed
+            && plan.converts_ps3_to_chd()
+            && let Some(desired) = &plan.desired
+        {
+            // A copy keeps its source's extension as it is spelled.
+            let source = plan.member.as_ref().map_or(&plan.source, |m| &m.basis);
+            for ext in ["iso", ext_of(source)] {
+                keep_output(&desired.with_extension(ext));
+            }
         }
     }
     keep
@@ -3987,8 +3998,19 @@ mod tests {
         let row = row_for(&data, "Game.zip");
         assert_eq!(row.status, FileStatus::Ok, "{:?}", row.detail);
         assert_eq!(row.action, "ps3.decrypt");
-        let output = row.output.as_ref().unwrap();
-        assert!(std::fs::read(output).unwrap() == plain);
+        let chd = row.output.clone().unwrap();
+        assert_eq!(chd, out.path().join("PS3").join("Game.chd"));
+        let iso = out.path().join("Game.iso");
+        crate::disc::chd::extract_from_chd(
+            &RecordingProgress::default(),
+            chd,
+            iso.clone(),
+            None,
+            CancelToken::new(),
+        )
+        .await
+        .unwrap();
+        assert!(std::fs::read(iso).unwrap() == plain);
     }
 
     fn organize_request(input: &Path, output_dir: Option<&Path>, dry_run: bool) -> RunRequest {
@@ -5776,6 +5798,20 @@ mod tests {
             &units,
         );
         assert!(keep.contains(Path::new("/out/Game.zip")));
+        // The `.iso` an earlier run placed survives a failed PS3 conversion to
+        // CHD, also when it was copied with an oddly spelled extension.
+        let mut ps3 = plan("/out/PS3/Game.chd");
+        ps3.source = PathBuf::from("lib/Game.Iso");
+        ps3.tokens.console = Some("PS3".to_string());
+        ps3.action = Action::Convert {
+            op: "chd.compress",
+            ext: "chd".to_string(),
+            format: None,
+        };
+        let keep = clean_keep_set(&[ps3], &[row("/out/PS3/Game.chd", None, None)], &units);
+        for name in ["Game.chd", "Game.iso", "Game.Iso"] {
+            assert!(keep.contains(&Path::new("/out/PS3").join(name)), "{name}");
+        }
     }
 
     /// With `--dir-letter --dir-letter-limit 2`, dedupe_by_path runs before

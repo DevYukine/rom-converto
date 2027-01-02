@@ -553,7 +553,7 @@ fn action_label(op: &str, source: &Path, output: &Path) -> String {
         "zip" if ext == "gz" => "Pack to .tar.gz".to_string(),
         "zip" if ext != "zip" => to_format("Pack"),
         "convert" | "migrate" => to_format("Convert"),
-        "decrypt" if matches!(ext.as_str(), "zcia" | "zcci" | "zcxi" | "z3dsx") => {
+        "decrypt" if matches!(ext.as_str(), "zcia" | "zcci" | "zcxi" | "z3dsx" | "chd") => {
             to_format("Decrypt and compress")
         }
         // Its output is a folder as well.
@@ -780,6 +780,12 @@ mod tests {
         ("trim", "a.nds", "a.trimmed.nds", "Trim"),
         ("untrim", "a.nds", "a.untrimmed.nds", "Untrim"),
         ("ps3.decrypt", "a.iso", "a.decrypted.iso", "Decrypt"),
+        (
+            "ps3.decrypt",
+            "a.iso",
+            "a.chd",
+            "Decrypt and compress to .chd",
+        ),
         ("ps3.compress", "a", "a.zar", "Compress to .zar"),
         ("ps3.extract", "a.iso", "a", "Extract"),
         ("ps4.to_zar", "a.pkg", "a.zar", "Convert to .zar"),
