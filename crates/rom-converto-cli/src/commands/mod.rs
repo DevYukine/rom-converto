@@ -42,7 +42,8 @@ macro_rules! output_template_help {
             "{title}, {titleId}, and {serial} fall back to the input basename, {baseTitleId} to ",
             "{titleId}, {displayVersion} to {version}, {latestVersion} (newest update version) to ",
             "{version}, and the other tokens to an empty string. {contentCounts} is the Switch ",
-            "title counts such as 1G+1U+8D, empty elsewhere.",
+            "title counts such as 1G+1U+8D, empty elsewhere. Add :lower to a token to lowercase its ",
+            "value, such as {title:lower}.",
             $tail
         )
     };

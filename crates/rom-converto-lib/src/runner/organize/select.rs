@@ -6,6 +6,7 @@ use super::plan::{Action, Decision, GameRef, UnitPlan};
 use crate::dat::tags::{GameKind, GameTags, Revision};
 use crate::runner::invalid_arg;
 use crate::runner::models::RunOptions;
+use crate::util::path::fold_name_case;
 use anyhow::Result;
 use regex::{Regex, RegexBuilder};
 use std::cmp::Ordering;
@@ -611,7 +612,7 @@ fn same_dir_entry(a: &Path, b: &Path) -> bool {
 pub(super) fn path_key(path: &Path, fold_case: bool) -> String {
     let path = path.to_string_lossy();
     if fold_case {
-        path.to_lowercase()
+        fold_name_case(&path)
     } else {
         path.into_owned()
     }
@@ -619,10 +620,9 @@ pub(super) fn path_key(path: &Path, fold_case: bool) -> String {
 
 /// Reduces plans whose resolved output path collides to one winner. On
 /// case-insensitive file systems paths group case-folded (`Game.zip` and
-/// `game.zip` are the same name); elsewhere grouping is exact. Folding is a
-/// plain ASCII/Unicode lowercase (`str::to_lowercase`), not Unicode
-/// normalization: NFC/NFD variants of the same visual name still group
-/// separately. Plans of the winner's 3DS title (`bundle_title`, see
+/// `game.zip` are the same name); elsewhere grouping is exact. Folding is
+/// [`fold_name_case`], not Unicode normalization: NFC/NFD variants of the
+/// same visual name still group separately. Plans of the winner's 3DS title (`bundle_title`, see
 /// [`super::bundle::bundle_title`]) may bundle with it, so each of its title
 /// IDs keeps a winner: its newest version, as a bundle takes, then the
 /// usual preference.
@@ -1405,6 +1405,13 @@ mod tests {
             plans[1].decision,
             Decision::Skip("duplicate output out/Game.zip".to_string())
         );
+    }
+
+    #[test]
+    fn path_key_folds_both_lowercase_sigmas() {
+        let key = |name: &str| path_key(Path::new(name), true);
+        assert_eq!(key("out/σας.zip"), key("out/σασ.zip"));
+        assert_eq!(key("out/σας.zip"), key("out/ΣΑΣ.zip"));
     }
 
     /// On case-sensitive file systems grouping is exact: `Game.zip` and

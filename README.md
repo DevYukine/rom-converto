@@ -125,7 +125,7 @@ rom-converto organize ./library --output-dir ./sorted --dry-run
 rom-converto organize ./library --output-dir /userdata/roms --output-template "{batocera}/{basename}.{ext}"
 ```
 
-The desktop app has the same options on its **Organize** page. See [Organize a ROM library](docs/organize.md) for every option.
+The desktop app has the same options on its **Organize** page. See [Organize a ROM library](docs/organize.md) for common tasks, and the [organize reference](docs/organize-reference.md) for every option.
 
 ## Used by
 

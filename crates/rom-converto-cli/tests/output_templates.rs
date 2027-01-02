@@ -319,6 +319,27 @@ fn split_template_with_a_slash_writes_into_a_subfolder() {
 }
 
 #[test]
+fn split_lowercases_a_template_token() {
+    let fx = Fx::new();
+    let out = fx.root().join("split-out");
+
+    let output = fx.split(
+        &out,
+        &["--output-template", "{titleId:lower} [v{version}].{ext}"],
+    );
+
+    assert!(output.status.success(), "{}", combined(&output));
+    assert_eq!(
+        listing(&out),
+        [
+            format!("{} [v0].nsp", APP.to_lowercase()),
+            format!("{PATCH_ID:016x} [v{V1}].nsp"),
+            format!("{} [v0].nsp", DLC.to_lowercase()),
+        ]
+    );
+}
+
+#[test]
 fn folder_output_command_plans_the_templated_folder_without_output_dir() {
     let fx = Fx::new();
     let iso = fx.root().join("game.iso");
@@ -365,6 +386,34 @@ fn folder_output_command_places_the_template_under_output_dir() {
         "{text}"
     );
     assert!(!out.exists());
+}
+
+#[test]
+fn folder_output_command_lowercases_a_template_token() {
+    let fx = Fx::new();
+    let iso = fx.root().join("Big Game.iso");
+    fs::write(&iso, b"placeholder").unwrap();
+    let out = fx.root().join("out");
+
+    let output = fx
+        .cmd()
+        .args(["--dry-run", "xbox", "extract"])
+        .arg(&iso)
+        .args([
+            "--output-template",
+            "{basename:lower} Files",
+            "--output-dir",
+        ])
+        .arg(&out)
+        .output()
+        .unwrap();
+
+    let text = combined(&output);
+    assert!(output.status.success(), "{text}");
+    assert!(
+        text.contains(&format!("-> {}", out.join("big game Files").display())),
+        "{text}"
+    );
 }
 
 #[test]

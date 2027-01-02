@@ -23,6 +23,7 @@ use crate::nintendo::wup::nus::layout::{file_names, packed_names, pick_nus_names
 use crate::nintendo::wup::nus::read_tmd_file;
 use crate::nintendo::wup::{TitleInputFormat, detect_title_format};
 use crate::util::fs::{has_ext, is_os_junk_file};
+use crate::util::path::fold_name_case;
 use crate::util::{
     CancelToken, Cancelled, FileStatus, NoMatchingMember, ProgressReporter, is_archive_path,
 };
@@ -88,9 +89,9 @@ pub(crate) const PLANNED_PART: &str = "would be deleted with the source set it b
 /// Outputs the runs of this process claimed, from where each resolved its
 /// output until its write landed, and for good once a `delete_source` run
 /// deleted its source: another source written onto one would replace the
-/// only copy of a source already gone. Keyed by the output's lowercased own location, the way the batch dedupe
-/// keys outputs, so a case variant on a case-insensitive volume is the same
-/// output. On a case-sensitive volume a false match keeps the source of a
+/// only copy of a source already gone. Keyed by the output's own location
+/// with its case folded, so a case variant on a case-insensitive volume is
+/// the same output. On a case-sensitive volume a false match keeps the source of a
 /// `delete_source` run, and fails a run that keeps its own. It spans one
 /// CLI run, or one GUI session, where each queued file is a run of its own.
 static CLAIMS: Mutex<BTreeMap<String, Claim>> = Mutex::new(BTreeMap::new());
@@ -108,7 +109,7 @@ struct Claim {
 }
 
 fn output_key(output: &Path) -> String {
-    real_layout(output).to_string_lossy().to_lowercase()
+    fold_name_case(&real_layout(output).to_string_lossy())
 }
 
 /// Why `claim` holds `output` against any writer: a run is writing it, or
@@ -2882,6 +2883,23 @@ mod tests {
         );
         assert_eq!(refused(&lower, &output), format!("source kept: {only}"));
         assert_eq!(check_output(&output, false).unwrap_err().to_string(), only);
+    }
+
+    /// Lowercasing ends a word in the final sigma, and a case-insensitive
+    /// volume opens the same file under the plain one.
+    #[test]
+    fn a_claim_holds_against_the_other_lowercase_sigma() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("A.iso");
+        let output = dir.path().join("out/σας.cso");
+        let variant = dir.path().join("out/σασ.cso");
+
+        let pending = claim_output(&source, &output, true).unwrap();
+        assert!(check_output(&variant, false).is_err());
+
+        write(&output);
+        pending.commit();
+        assert!(check_output(&variant, false).is_err());
     }
 
     /// The single record of a run that wrote `output` from `input`.

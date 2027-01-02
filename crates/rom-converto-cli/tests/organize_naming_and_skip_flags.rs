@@ -181,6 +181,27 @@ fn tokens_name_an_nds_cart() {
 }
 
 #[test]
+fn output_template_lowercases_a_token_from_the_flag() {
+    let input = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    fs::write(input.path().join("Some Game (USA).gba"), gba_cart()).unwrap();
+
+    let output = organize(
+        input.path(),
+        out.path(),
+        &["--output-template", "{romm}/{basename:lower}.{ext}"],
+    );
+
+    assert!(output.status.success(), "{}", combined(&output));
+    let outputs = files_under(out.path());
+    assert_eq!(outputs.len(), 1, "{outputs:?}");
+    assert_eq!(
+        outputs[0].strip_prefix(out.path()).unwrap(),
+        Path::new("gba/some game (usa).zip")
+    );
+}
+
+#[test]
 fn no_compress_copies_a_cart_unzipped() {
     let input = tempfile::tempdir().unwrap();
     let out = tempfile::tempdir().unwrap();
@@ -352,5 +373,28 @@ fn no_compress_from_the_config_file() {
     assert_eq!(
         only_output(out.path(), ".zip").file_name().unwrap(),
         "Game.zip"
+    );
+}
+
+#[test]
+fn output_template_lowercases_a_token_from_the_config_file() {
+    let input = tempfile::tempdir().unwrap();
+    let config_dir = tempfile::tempdir().unwrap();
+    let config = config_dir.path().join("rom-converto.toml");
+    fs::write(input.path().join("Some Game (USA).gba"), gba_cart()).unwrap();
+    fs::write(
+        &config,
+        "[organize]\noutput_template = \"{romm}/{basename:lower}.{ext}\"\n",
+    )
+    .unwrap();
+
+    let out = tempfile::tempdir().unwrap();
+    let output = organize_with_config(&config, input.path(), out.path(), &[]);
+    assert!(output.status.success(), "{}", combined(&output));
+    let outputs = files_under(out.path());
+    assert_eq!(outputs.len(), 1, "{outputs:?}");
+    assert_eq!(
+        outputs[0].strip_prefix(out.path()).unwrap(),
+        Path::new("gba/some game (usa).zip")
     );
 }

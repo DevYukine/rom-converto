@@ -357,7 +357,7 @@ export function templateIsActive(store: OpStore): boolean {
 }
 
 export const OUTPUT_TEMPLATE_TOOLTIP =
-	"Optional name pattern built from tokens like {title}, {titleId}, {region}, {console}, {serial}, {version}, {displayVersion}, {latestVersion}, {contentType}, {contentCounts}, {baseTitleId}, {disc}, {contentId}, {ext}, and {basename}. Values come from the file's extracted metadata; a token that can't be resolved falls back to the input's plain name. With a Directory set, the name goes inside it.";
+	"Optional name pattern built from tokens like {title}, {titleId}, {region}, {console}, {serial}, {version}, {displayVersion}, {latestVersion}, {contentType}, {contentCounts}, {baseTitleId}, {disc}, {contentId}, {ext}, and {basename}. Values come from the file's extracted metadata; a token that can't be resolved falls back to the input's plain name. Add :lower to a token to lowercase its value, such as {title:lower}. With a Directory set, the name goes inside it.";
 
 // The Template row every page that writes output shows. `note` adds a
 // page-specific sentence after the shared token list.

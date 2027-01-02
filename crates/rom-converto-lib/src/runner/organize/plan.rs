@@ -1252,7 +1252,8 @@ pub(super) fn resolve_paths(
         // A template naming {dat} without a DAT match would silently drop
         // the segment and place the unit under a path the user did not
         // ask for: that is an unresolved output, recorded as a failure.
-        if template.contains("{dat}") && plan.tokens.dat.is_none() {
+        let names_dat = template.contains("{dat}") || template.contains("{dat:lower}");
+        if names_dat && plan.tokens.dat.is_none() {
             plan.output_error =
                 Some("output template uses {dat} but the unit has no DAT match".to_string());
             continue;
@@ -2334,6 +2335,31 @@ mod tests {
         assert!(plans[1].desired.is_none());
         let error = plans[1].output_error.as_deref().expect("recorded error");
         assert!(error.contains("output template"), "{error}");
+    }
+
+    /// A lowercased `{dat}` names the match's folder in lowercase, and fails
+    /// a plan without a match like the plain token does.
+    #[test]
+    fn a_lowercased_dat_token_still_needs_a_match() {
+        let mut matched = plan_with_stem(0);
+        matched.tokens.dat = Some("No-Intro Gameboy".to_string());
+        let mut plans = vec![matched, plan_with_stem(1)];
+        let out = tempfile::tempdir().unwrap();
+
+        resolve_paths(
+            &mut plans,
+            out.path(),
+            "{dat:lower}/{basename}.{ext}",
+            "zip",
+            None,
+            None,
+        );
+
+        let desired = plans[0].desired.as_deref().expect("resolved path");
+        assert!(desired.starts_with(out.path().join("no-intro gameboy")));
+        assert!(plans[1].desired.is_none());
+        let error = plans[1].output_error.as_deref().expect("recorded error");
+        assert!(error.contains("no DAT match"), "{error}");
     }
 
     /// The written payload's extension: the headerless extension under a

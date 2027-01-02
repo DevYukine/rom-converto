@@ -40,7 +40,8 @@ pub struct OrganizeCommand {
     /// {titleId}, {displayVersion} to {version}, and {latestVersion} (newest update
     /// version) to {version}; {contentCounts} is the Switch title counts such as
     /// 1G+1U+8D; the other tokens resolve to an empty string when their value is
-    /// unknown. Joined under --output-dir
+    /// unknown. Add :lower to a token to lowercase its value, such as
+    /// {basename:lower}. Joined under --output-dir
     #[arg(long = "output-template", value_name = "TEMPLATE")]
     pub output_template: Option<String>,
 

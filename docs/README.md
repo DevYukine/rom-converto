@@ -32,6 +32,7 @@ Each console page has the same parts: common tasks with commands, the desktop ap
 | Page | Contents |
 |---|---|
 | [CLI reference](cli.md) | Which command to use, global flags, and behavior most commands share: conflicts, dry runs, archives, output templates, reports, cancellation |
+| [Organize](organize-reference.md) | Every `organize` flag with its exact rules, and the organize template tokens |
 | [Formats](formats.md) | Recommended formats, every supported conversion, inspection support |
 | [Desktop app](gui.md) | The queue, every page, safety controls, settings, CLI-only features |
 | [Key files](keys.md) | What you need, search order, file formats, disc keys, builds without embedded keys |

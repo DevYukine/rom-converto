@@ -180,8 +180,8 @@ fn member_order(member: &Member) -> (&OsStr, &OsStr) {
 /// without a disc token never joins a set, even when its stem equals a
 /// set's base title, and a set whose parent already is its game folder (a
 /// re-run over an organized tree, or an `{input_dir}` template mirroring
-/// per-game input folders) is left alone; `fold_case` compares that name
-/// the way the output volume does. Only Keep plans count and move: a
+/// per-game input folders) is left alone; `fold_case` matches that name
+/// in any letter case. Only Keep plans count and move: a
 /// dedupe loser shares its winner's path and must stay on it, since the
 /// rejoin in `organize` maps it through the winner's flat path. Runs after
 /// the letter pass, so the game folder sits below the letter folder.
@@ -730,9 +730,9 @@ mod tests {
         );
     }
 
-    /// On a case-insensitive output volume the nesting guard folds case,
-    /// so a `game/` input folder mirrored by `{input_dir}` is not nested
-    /// again under `Game/`; on a case-sensitive one the names differ.
+    /// With `fold_case` a `game/` folder is the game folder of `Game`;
+    /// without it, as for a letter folder on a case-sensitive volume, the
+    /// names differ.
     #[test]
     fn nesting_guard_follows_the_volume_case_rule() {
         let make = || {

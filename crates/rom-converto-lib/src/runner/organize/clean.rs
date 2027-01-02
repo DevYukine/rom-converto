@@ -3,6 +3,8 @@
 
 use crate::runner::invalid_arg;
 use crate::runner::models::{OrganizeRow, RunOptions};
+#[cfg(not(unix))]
+use crate::util::path::fold_name_case;
 use crate::util::{CancelToken, Cancelled, ConflictPolicy, FileStatus, ProgressReporter};
 use anyhow::{Context, Result};
 use globset::{GlobSet, GlobSetBuilder};
@@ -1026,11 +1028,11 @@ impl KeepSet {
                 // symlink spelled with different casing (the filesystem's
                 // own case-insensitivity) still counts as kept.
                 if cfg!(windows) {
-                    let lower = path.to_string_lossy().to_lowercase();
+                    let folded = fold_name_case(&path.to_string_lossy());
                     return self
                         .raw
                         .iter()
-                        .any(|kept| kept.to_string_lossy().to_lowercase() == lower);
+                        .any(|kept| fold_name_case(&kept.to_string_lossy()) == folded);
                 }
                 return false;
             }

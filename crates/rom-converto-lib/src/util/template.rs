@@ -24,7 +24,8 @@
 //! and `{latestVersion}` to `{version}`; every other missing token
 //! (`{contentCounts}` outside Switch inputs included) resolves to the empty
 //! string, and a template whose every component resolves empty is an error.
-//! Unknown tokens are left as literal text.
+//! `{token:lower}` resolves to the token's value in lowercase. Unknown tokens
+//! are left as literal text, and so is a token with any other modifier.
 
 use crate::info::{
     ContentKind, DetectedConsole, InfoResult, NupInfo, NxRawInfo, Ps3Info, PspInfo, PsxInfo,
@@ -781,7 +782,12 @@ fn substitute(template: &str, tokens: &TemplateTokens) -> String {
         match after.find('}') {
             Some(close) => {
                 let name = &after[..close];
-                match resolve_token(name, tokens) {
+                let (token, lower) = match name.strip_suffix(":lower") {
+                    Some(token) => (token, true),
+                    None => (name, false),
+                };
+                match resolve_token(token, tokens) {
+                    Some(value) if lower => out.push_str(&value.to_lowercase()),
                     Some(value) => out.push_str(&value),
                     None => {
                         out.push('{');
@@ -1103,6 +1109,19 @@ mod tests {
         let t = tokens(Some("Mario"));
         let p = apply_template("{bogus}-{title}.{ext}", &t).unwrap();
         assert_eq!(p, PathBuf::from("{bogus}-Mario.rvz"));
+    }
+
+    /// Lowercasing happens before the path is split and sanitized, so no
+    /// guard sees a value it did not check.
+    #[test]
+    fn a_lowercased_value_is_still_sanitized() {
+        let render = |title: &str| apply_template("{title:lower}", &tokens(Some(title)));
+        assert!(render("..").is_err());
+        assert_eq!(render("CON").unwrap(), PathBuf::from("con_"));
+        assert_eq!(render("A/B:C").unwrap(), PathBuf::from("a_b_c"));
+        // This letter grows from two bytes to three in lowercase.
+        let long = render(&"İ".repeat(100)).unwrap();
+        assert!(long.as_os_str().len() <= MAX_COMPONENT_BYTES);
     }
 
     #[test]

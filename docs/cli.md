@@ -262,6 +262,20 @@ places it beside the input when no Directory is chosen.
 | `{disc}` | The disc number counted from 1 for GameCube, Wii, Xbox, and Xbox 360 |
 | `{contentId}` | The content id of a PlayStation `.pkg` or a Vita `.vpk`, of a PS4 title folder or `.zar` whose `param.sfo` states one, and of a PS5 game folder or `.zar` whose `param.json` states one |
 
+Add `:lower` to any token to write its value in lowercase:
+
+```sh
+# Lowercase the console folders and the file names
+rom-converto dol compress -R roms/ --output-dir organized/ --output-template "{console:lower}/{title:lower}.{ext}"
+```
+
+- Accented letters are lowercased too, so `É` becomes `é`.
+- Only the token's value changes. Text you type in the template keeps its case.
+- The track files of a disc take the lowercase name but keep their own ending, such as `game (Track 1).bin`.
+- Names that differ only in letter case resolve to the same output. See [Template conflict rules](#template-conflict-rules).
+- Windows and macOS usually ignore letter case in names, so a folder or file that exists there in another case can keep its old name. Write to an empty output folder to change the case of a whole library.
+- `:lower` is the only modifier. A token with any other one is kept as text, like an unknown token, so `{title:upper}` names the file `{title_upper}`.
+
 Where each token reads from:
 
 - `{title}`: 3DS SMDH short title, GameCube banner or header name, Wii IMET or header name, Wii U meta.xml long name, Switch NACP title, Switch 1 or 2 NUP package name, Xbox XBE or Xbox 360 XEX title, cartridge and Sega disc header titles, and the PlayStation title inside a CHD or CSO. For X1Z and Xbox One / Series X|S dump folders it is the manifest title, else the identity name.
@@ -277,7 +291,7 @@ Where each token reads from:
   - X1Z and Xbox One / Series X\|S dump folder package version
 - `{contentType}`: set for 3DS, Wii U, NUP, PS3, PSP, Vita, PS4, PS5, and X1Z. Switch also names `Delta` and its system title kinds.
 - `{latestVersion}`: the highest update version among the titles a Switch container holds. A container with no update gives the same as `{version}`.
-- `{contentCounts}`: games, updates, and DLC in a Switch container, as `1G`, `1G+1U`, or `1G+1U+8D`. A part with a count of zero is left out. Each title counts once, at its newest version. For [`nx merge`](consoles/switch.md#merge-a-base-game-with-updates-and-dlc), `nx split`, and `nx rebuild`, see [Merge and split rules](consoles/switch.md#merge-and-split-rules). Both tokens also work in [`organize`](organize.md).
+- `{contentCounts}`: games, updates, and DLC in a Switch container, as `1G`, `1G+1U`, or `1G+1U+8D`. A part with a count of zero is left out. Each title counts once, at its newest version. For [`nx merge`](consoles/switch.md#merge-a-base-game-with-updates-and-dlc), `nx split`, and `nx rebuild`, see [Merge and split rules](consoles/switch.md#merge-and-split-rules). Both tokens also work in [`organize`](organize-reference.md#output-tokens).
 
 Fallbacks and naming rules:
 
@@ -302,7 +316,7 @@ Every command that writes output takes `--output-template`, in the app as a Temp
 - `dat fixdat` and `dat rename`
 - `playlist`
 
-`organize` takes the flag too and adds its own tokens. See [Output tokens](organize.md#output-tokens).
+`organize` takes the flag too and adds its own tokens. See [Output tokens](organize-reference.md#output-tokens).
 
 #### Folder outputs
 

@@ -38,6 +38,7 @@ use crate::nintendo::disc::partitions::PartitionRemoval;
 use crate::nintendo::disc::rvz::RvzCompressOptions;
 use crate::nintendo::disc::wia::{WiaCompressOptions, WiaCompression};
 use crate::util::fs::{file_len, has_ext};
+use crate::util::path::fold_name_case;
 use crate::util::verify::unverifiable;
 use crate::util::{
     CancelToken, Cancelled, ConflictPolicy, ConflictResolution, DEFAULT_SPACE_HEADROOM, FileStatus,
@@ -5754,11 +5755,12 @@ fn ancestor_in(path: &Path, ids: &HashSet<FileIdentity>) -> Option<PathBuf> {
 /// maps such spellings to one file.
 fn output_key(path: &Path) -> String {
     use unicode_normalization::UnicodeNormalization;
-    real_layout(path)
-        .to_string_lossy()
-        .nfc()
-        .collect::<String>()
-        .to_lowercase()
+    fold_name_case(
+        &real_layout(path)
+            .to_string_lossy()
+            .nfc()
+            .collect::<String>(),
+    )
 }
 
 /// Refuses templated `paths` that would replace an input or one another.

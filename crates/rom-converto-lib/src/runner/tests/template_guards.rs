@@ -295,6 +295,36 @@ async fn a_name_an_earlier_child_took_is_refused_only_when_the_policy_overwrites
     assert_eq!(res.records.len(), 2, "{res:?}");
 }
 
+/// A lowercased capital sigma becomes the final sigma at the end of a name,
+/// which a case-insensitive volume does not tell from the plain one.
+#[tokio::test]
+async fn lowercased_names_that_differ_only_in_sigma_are_one_output() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    for sub in ["a/ΣΑΣ.iso", "b/σασ.iso"] {
+        write(&dir.path().join(sub), &[0u8; 4096]);
+    }
+    let res = run(json!({
+        "operation": "cso.compress",
+        "input": dir.path(),
+        "dry_run": true,
+        "options": {
+            "recursive": true,
+            "output_dir": out.path(),
+            "output_template": "{basename:lower}.{ext}",
+            "on_conflict": "overwrite",
+            "skip_space_check": true
+        }
+    }))
+    .await;
+    let failed = failures(&res);
+    assert_eq!(failed.len(), 1, "{res:?}");
+    assert!(
+        failed[0].1.contains("of this run already writes"),
+        "{res:?}"
+    );
+}
+
 #[tokio::test]
 async fn a_bundle_template_onto_a_later_input_is_refused_under_overwrite() {
     let dir = tempfile::tempdir().unwrap();

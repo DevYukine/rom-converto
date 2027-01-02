@@ -27,6 +27,14 @@ fn expand_tilde_with(path: &Path, home: Option<&Path>) -> PathBuf {
     path.to_path_buf()
 }
 
+/// Lowercases `path` to compare names the way a case-insensitive volume
+/// does. Such a volume takes the final sigma, which lowercasing writes at the
+/// end of a word, and the plain one for the same letter, so both fold to the
+/// plain one.
+pub(crate) fn fold_name_case(path: &str) -> String {
+    path.to_lowercase().replace('ς', "σ")
+}
+
 /// Inserts `tag` before the file extension, so `game.cia` with tag
 /// `decrypted` becomes `game.decrypted.cia`. An input without an
 /// extension gets `stem.tag`.

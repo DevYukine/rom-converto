@@ -19,7 +19,7 @@ const emit = defineEmits<{
 // The per-file output template tokens of the backend's `util/template.rs`;
 // organize's layout adds DAT and frontend tokens that have no value here.
 const SAMPLE: Record<string, string> = {
-	console: "switch",
+	console: "Switch",
 	title: "Example Game",
 	titleId: "0100000000000000",
 	region: "World",
@@ -40,7 +40,11 @@ const TOKENS = Object.keys(SAMPLE).map((key) => `{${key}}`);
 const text = ref(props.modelValue);
 
 const preview = computed(() =>
-	text.value.replace(/\{([A-Za-z]+)\}/g, (match, key: string) => SAMPLE[key] ?? match),
+	text.value.replace(/\{([A-Za-z]+)(:lower)?\}/g, (match, key: string, lower?: string) => {
+		const value = Object.hasOwn(SAMPLE, key) ? SAMPLE[key] : undefined;
+		if (value === undefined) return match;
+		return lower ? value.toLowerCase() : value;
+	}),
 );
 
 function update(value: string) {

@@ -4,9 +4,10 @@ use crate::runner::cli_echo::manifest;
 use crate::runner::models::{RunData, RunResponse};
 use crate::runner::ops::{batch_exts, find_op, operation_names};
 use crate::runner::run_json;
+use crate::util::frontends;
 use crate::util::{CancelToken, TemplateTokens, apply_template};
 use serde_json::json;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Output-writing ops that take no `--output-template`, by design.
 const EXEMPT_OPS: &[&str] = &[
@@ -121,11 +122,38 @@ fn related(title_id: u64, kind: CnmtTitleKind, version: u32) -> RelatedTitleSumm
 }
 
 fn resolve(template: &str, info: Option<&InfoResult>, input: &str, ext: &str) -> String {
-    let tokens = TemplateTokens::new(info, Path::new(input), ext);
-    apply_template(template, &tokens)
+    render(template, &TemplateTokens::new(info, Path::new(input), ext))
+}
+
+fn render(template: &str, tokens: &TemplateTokens) -> String {
+    apply_template(template, tokens)
         .unwrap()
         .to_string_lossy()
         .into_owned()
+}
+
+fn mixed_case_tokens() -> TemplateTokens {
+    let mut tokens = TemplateTokens::new(None, Path::new("ÉTOILE Game.NSP"), "NSZ");
+    tokens.title = Some("Super ÉTOILE".to_string());
+    tokens.title_id = Some("0100AAAA00010000".to_string());
+    tokens.region = Some("PAL Europe".to_string());
+    tokens.console = Some("Game Boy Advance".to_string());
+    tokens.frontend_console = Some("NES".to_string());
+    tokens.serial = Some("AGB-AXVE".to_string());
+    tokens.version = Some("Rev A".to_string());
+    tokens.display_version = Some("1.0.2 Beta".to_string());
+    tokens.latest_version = Some("Rev B".to_string());
+    tokens.content_counts = Some("1G+1U+2D".to_string());
+    tokens.content_type = Some("Update".to_string());
+    tokens.base_title_id = Some("0100AAAA00000000".to_string());
+    tokens.disc = Some("Disc 2".to_string());
+    tokens.content_id = Some("UP0001-ABCD00000_00-0000000000000000".to_string());
+    tokens.language = Some("EN-Us".to_string());
+    tokens.game_type = Some("Retail".to_string());
+    tokens.dat = Some("Nintendo - Wii".to_string());
+    tokens.game = Some("Mario Kart Wii".to_string());
+    tokens.input_dir = Some("Wii/Mario Folder".to_string());
+    tokens
 }
 
 #[test]
@@ -190,6 +218,65 @@ fn non_switch_inputs_fall_back_to_version_and_no_counts() {
             "ab.cia"
         );
     }
+}
+
+#[test]
+fn lower_modifier_lowercases_every_token() {
+    let tokens = mixed_case_tokens();
+    let names = [
+        "title",
+        "titleId",
+        "region",
+        "console",
+        "serial",
+        "ext",
+        "basename",
+        "version",
+        "displayVersion",
+        "latestVersion",
+        "contentCounts",
+        "contentType",
+        "baseTitleId",
+        "disc",
+        "contentId",
+        "language",
+        "type",
+        "dat",
+        "game",
+        "input_dir",
+    ];
+    for name in names
+        .into_iter()
+        .chain(frontends::FRONTENDS.iter().copied())
+    {
+        assert_eq!(
+            render(&format!("x{{{name}:lower}}x"), &tokens),
+            render(&format!("x{{{name}}}x"), &tokens).to_lowercase(),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn lower_modifier_renders_basename_and_input_dir_verbatim() {
+    let tokens = mixed_case_tokens();
+    assert_eq!(
+        apply_template("{basename:lower}.{ext:lower}", &tokens).unwrap(),
+        PathBuf::from("étoile game.nsz")
+    );
+    assert_eq!(
+        apply_template("{input_dir:lower}/{title:lower}", &tokens).unwrap(),
+        PathBuf::from("wii/mario folder/super étoile")
+    );
+}
+
+#[test]
+fn unknown_modifier_stays_literal_text() {
+    let tokens = mixed_case_tokens();
+    assert_eq!(
+        render("{bogus:lower}-{title:upper}-{title:lower}.{ext}", &tokens),
+        "{bogus_lower}-{title_upper}-super étoile.NSZ"
+    );
 }
 
 /// Canonical op names that write output, minus the exempt set.
@@ -257,7 +344,7 @@ async fn every_output_writing_op_plans_the_templated_name() {
         let dir = root.path().join(name.replace('.', "_"));
         std::fs::create_dir_all(&dir).unwrap();
         let sample = if FOLDER_INPUT_OPS.contains(&name) {
-            let folder = dir.join("game");
+            let folder = dir.join("Game");
             std::fs::create_dir_all(&folder).unwrap();
             std::fs::write(folder.join("title.bin"), vec![0u8; 4096]).unwrap();
             folder
@@ -266,7 +353,7 @@ async fn every_output_writing_op_plans_the_templated_name() {
                 .ok()
                 .and_then(|exts| exts.first().copied())
                 .unwrap_or_else(|| sample_ext(name));
-            let file = dir.join(format!("game.{ext}"));
+            let file = dir.join(format!("Game.{ext}"));
             std::fs::write(&file, vec![0u8; 4096]).unwrap();
             file
         };
@@ -291,7 +378,7 @@ async fn every_output_writing_op_plans_the_templated_name() {
             &sample,
             None,
             json!({
-                "output_template": "{basename} T.{ext}",
+                "output_template": "{basename:lower} T.{ext}",
                 "skip_space_check": true,
                 "on_conflict": "overwrite"
             }),

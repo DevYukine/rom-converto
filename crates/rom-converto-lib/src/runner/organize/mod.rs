@@ -41,6 +41,8 @@ use super::ops::{
 use super::{RUN_SCHEMA, invalid_arg, is_cancelled_error, planned_verb};
 use crate::dat::units::DatUnit;
 use crate::playlist::{PlaylistMode, PlaylistOptions, PlaylistPlan, plan_playlists};
+#[cfg(not(unix))]
+use crate::util::path::fold_name_case;
 use crate::util::{
     ArchiveFormat, CancelToken, Cancelled, ConflictPolicy, FileStatus, OutputExists, PlanDecision,
     ProgressReporter, ReportRecord, ReportRecordInput, ResolvedInput,
@@ -341,7 +343,10 @@ pub(crate) async fn organize(
             layout::apply_letter_dirs(&mut plans, layout);
         }
         if multi_disc_dirs {
-            layout::apply_multi_disc_dirs(&mut plans, fold_case);
+            // A template can lowercase the folder or the title alone, so its
+            // folder matches the title in any letter case. A letter folder
+            // keeps the volume's rule: `GAME` is not the folder of `Game`.
+            layout::apply_multi_disc_dirs(&mut plans, fold_case || letter_layout.is_none());
         }
         let mut laid_out: HashMap<String, PathBuf> = HashMap::new();
         for (key, (plan, &loser)) in flat.iter().zip(plans.iter().zip(&losers)) {
@@ -2256,8 +2261,8 @@ fn same_location(a: &Path, b: &Path) -> bool {
         && meta_b.is_file()
         && FileIdentity::of(a) == FileIdentity::of(b)
     {
-        return entry_location(a).to_string_lossy().to_lowercase()
-            == entry_location(b).to_string_lossy().to_lowercase();
+        return fold_name_case(&entry_location(a).to_string_lossy())
+            == fold_name_case(&entry_location(b).to_string_lossy());
     }
     false
 }
@@ -4626,6 +4631,54 @@ mod tests {
             assert_eq!(row.status, FileStatus::Skipped, "{row:?}");
             assert_eq!(row.detail.as_deref(), Some("already in place"), "{row:?}");
         }
+    }
+
+    /// A template that lowercases the file name alone keeps a set in its own
+    /// input folder, also where `Game` and `game` are two folders.
+    #[tokio::test]
+    async fn multi_disc_dirs_match_a_template_folder_in_any_letter_case() {
+        let lib = TempDir::new().unwrap();
+        let out = TempDir::new().unwrap();
+        let game = lib.path().join("Game");
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::write(game.join("Game (Disc 1).rvz"), gcm_bytes()).unwrap();
+        std::fs::write(game.join("Game (Disc 2).rvz"), gcm_bytes()).unwrap();
+
+        let mut req = organize_request(lib.path(), Some(out.path()), false);
+        req.options.multi_disc_dirs = Some(true);
+        req.options.output_template = Some("{input_dir}/{basename:lower}.{ext}".to_string());
+        organize(req, &RecordingProgress::default(), CancelToken::new())
+            .await
+            .unwrap();
+        let folder = out.path().join("Game");
+        assert!(folder.join("game (disc 1).rvz").is_file());
+        assert!(folder.join("game (disc 2).rvz").is_file());
+    }
+
+    /// A letter folder is the game folder only where the volume takes both
+    /// names for one.
+    #[tokio::test]
+    async fn multi_disc_dirs_compare_a_letter_folder_by_the_volume_rule() {
+        let lib = TempDir::new().unwrap();
+        let out = TempDir::new().unwrap();
+        std::fs::write(lib.path().join("Game (Disc 1).rvz"), gcm_bytes()).unwrap();
+        std::fs::write(lib.path().join("Game (Disc 2).rvz"), gcm_bytes()).unwrap();
+
+        let mut req = organize_request(lib.path(), Some(out.path()), false);
+        req.options.multi_disc_dirs = Some(true);
+        req.options.dir_letter = Some(true);
+        req.options.dir_letter_count = Some(4);
+        req.options.output_template = Some("{basename}.{ext}".to_string());
+        // Probed before the run, as `organize` does.
+        let mut folder = out.path().join("GAME");
+        if !select::probe_case_insensitive(out.path()) {
+            folder.push("Game");
+        }
+        organize(req, &RecordingProgress::default(), CancelToken::new())
+            .await
+            .unwrap();
+        assert!(folder.join("Game (Disc 1).rvz").is_file());
+        assert!(folder.join("Game (Disc 2).rvz").is_file());
     }
 
     /// A duplicated disc (the same `(Disc 1)` in two input folders) loses

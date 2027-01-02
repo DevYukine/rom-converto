@@ -16,7 +16,7 @@ else contains conversion logic.
 | `crates/rom-converto-gui` | Nuxt 4 + Vue + Pinia frontend. `src-tauri/` is the Tauri 2 shell and the Cargo member. |
 | `crates/rom-converto-ffi` | C ABI (`cdylib`). Header `include/rom_converto.h` is hand-maintained. |
 | `crates/rom-converto-benchmark` | Reference-tool comparison harness. CI compiles and lints it but never runs a benchmark. |
-| `docs/` | User docs, indexed in `docs/README.md`. `consoles/*.md` has one page per console family; `cli.md`, `formats.md`, `gui.md`, `keys.md`, `install.md`, `batch-conversion.md`, `organize.md`, `library-tools.md`, `configuration.md`, `technical.md`, `ffi.md` and `development.md` cover the rest. |
+| `docs/` | User docs, indexed in `docs/README.md`. `consoles/*.md` has one page per console family; `cli.md`, `formats.md`, `gui.md`, `keys.md`, `install.md`, `batch-conversion.md`, `organize.md`, `organize-reference.md`, `library-tools.md`, `configuration.md`, `technical.md`, `ffi.md` and `development.md` cover the rest. |
 | `resources/` | Embedded key tables and cert chains. Key files keep the names and formats the key search reads. `docs/development.md` explains how `nds_blowfish.bin` is regenerated. |
 | `benchmark/` | Published benchmark results. |
 
@@ -144,7 +144,7 @@ This rule does not apply to `docs/*.md`, the README, clap help text, UI strings,
 - Reuse the shared groups in `commands/mod.rs`: `OutputArgs`, `ConflictArgs` (`--on-conflict`, `-f/--force`), `BatchArgs` (`--max-depth`, `--report`). Declare `-R/--recursive` per command with help text that names the extensions it scans. Precedence is flag, then preset, then config file, then built-in default.
 - `--dry-run` plans through the same code as a real run and writes no conversion output. Reports and logs that the user asked for are still written.
 - `--report` chooses CSV, JSON, or HTML from the file extension.
-- Document every new flag or subcommand in the same PR, in the command reference of its page (`docs/consoles/*.md`, `docs/organize.md` or `docs/library-tools.md`). A flag shared by most commands goes in `docs/cli.md` under Shared behaviors. Keep sibling commands consistent: same flag names, same wording, same grouping.
+- Document every new flag or subcommand in the same PR, in the command reference of its page (`docs/consoles/*.md`, `docs/organize-reference.md` or `docs/library-tools.md`). A flag shared by most commands goes in `docs/cli.md` under Shared behaviors. Keep sibling commands consistent: same flag names, same wording, same grouping.
 
 ## Adding or changing an operation
 
@@ -221,7 +221,7 @@ Run `pnpm dev` and open the page in a browser, then `pnpm tauri dev` for the nat
 
 - Docs must match the code. Update them in the same PR as the change that affects them, never in a later one. When you notice a doc that is wrong or out of date, fix it right away, in its own `docs` commit when it is unrelated to your change. Check a technical claim against the code before you write it.
 - Each fact lives on one page; link to it instead of repeating it.
-  - The console page (`docs/consoles/*.md`) for a console's tasks, app pages, format notes, and command reference. `docs/organize.md` and `docs/library-tools.md` hold the tasks and command reference for their commands.
+  - The console page (`docs/consoles/*.md`) for a console's tasks, app pages, format notes, and command reference. `docs/library-tools.md` holds the tasks and command reference for its commands. For `organize`, `docs/organize.md` holds the tasks and `docs/organize-reference.md` the command reference.
   - `docs/cli.md` for the command index, behavior shared by most commands, and the utility commands.
   - `docs/technical.md` for the exact archive rules, source deletion rules, and memory and size limits.
   - `docs/batch-conversion.md` for folder workflows, `docs/gui.md` for app behavior shared by every page.
