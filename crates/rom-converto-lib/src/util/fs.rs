@@ -145,6 +145,40 @@ pub fn collect_all_files(
     Ok(out)
 }
 
+/// Every folder below `root` that `is_match` accepts, up to `max_depth`
+/// levels deep, sorted by path. A found folder is not searched for more, OS
+/// junk folders are skipped, and links are not followed.
+///
+/// # Errors
+/// Fails when a folder cannot be listed or the search is cancelled.
+pub(crate) fn find_matching_folders(
+    root: &Path,
+    max_depth: Option<usize>,
+    cancel: &CancelToken,
+    is_match: impl Fn(&Path) -> bool,
+) -> std::io::Result<Vec<PathBuf>> {
+    let mut found = Vec::new();
+    let mut stack = vec![(root.to_path_buf(), 1usize)];
+    while let Some((current, depth)) = stack.pop() {
+        for entry in std::fs::read_dir(&current)? {
+            cancelled(cancel)?;
+            let entry = entry?;
+            let junk = entry.file_name().to_str().is_some_and(is_os_junk_dir);
+            if junk || !entry.file_type()?.is_dir() {
+                continue;
+            }
+            let path = entry.path();
+            if is_match(&path) {
+                found.push(path);
+            } else if max_depth.is_none_or(|limit| depth < limit) {
+                stack.push((path, depth + 1));
+            }
+        }
+    }
+    found.sort();
+    Ok(found)
+}
+
 fn cancelled(cancel: &CancelToken) -> std::io::Result<()> {
     if cancel.is_cancelled() {
         return Err(std::io::Error::new(

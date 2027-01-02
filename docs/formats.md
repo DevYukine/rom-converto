@@ -24,6 +24,7 @@ rom-converto's compression and disc-conversion targets. Every row and link was c
 | Xbox | XISO (`.iso`) | [xemu](https://github.com/xemu-project/xemu-website/blob/master/docs/docs/disc-images.md) needs the game partition, not a full [Redump](http://redump.org/) ISO. XISO trims the image but does not compress it. |
 | Xbox 360 | ZAR | [Xenia Canary](https://github.com/xenia-canary/xenia-canary/blob/canary_experimental/src/xenia/emulator.cc) loads ZAR; upstream Xenia does not. |
 | Xbox One / Series X\|S | X1Z | [Mezcal](https://mezcal-emu.org) runs X1Z without unpacking it. Base games and DLC from decrypted dumps only. |
+| PlayStation 5 | ZAR | [SharpEmu](https://github.com/sharpemu/sharpemu), with a [macOS build](https://github.com/sharpemu/sharpemu-mac), opens ZAR without unpacking it. SharpEmu is experimental. Decrypted game folders only. |
 | LaserDisc | CHD | [MAME](https://docs.mamedev.org/tools/chdman.html) loads LaserDisc CHDs made from a supported AVI. |
 
 PS3 ISOs compress to CHD, which [RPCS3](https://rpcs3.net/) 0.0.44-20801 and newer loads. PS3 game folders compress to ZAR, but no RPCS3 release loads ZAR yet ([PR 19437](https://github.com/RPCS3/rpcs3/pull/19437)). `organize` and the app's best-format conversion keep PS3 games as decrypted ISOs. DS and Vita operations do not produce compressed formats.
@@ -52,6 +53,7 @@ Each console links to its page.
 | [PS1 to PSP](consoles/playstation.md) (`psx`) | `.cue` with raw 2352-byte sectors, CD-mode `.chd`, or an `.m3u` of either | `EBOOT.PBP` game folders, or one `.pbp` | to-pbp |
 | [PS Vita](consoles/playstation.md) (`vita`) | `.pkg` | extracted files | extract |
 | [PlayStation 4](consoles/playstation.md) (`ps4`) | Fake-signed `.pkg` or unpacked title folder; `.zar` | `.zar`; title folder | to-zar; extract |
+| [PlayStation 5](consoles/playstation.md) (`ps5`) | Decrypted game folder; `.zar` | `.zar`; game folder | compress; extract |
 | [GBA and DS trimming](library-tools.md#trim-and-untrim-commands) (`trim`, `untrim`) | `.gba`, `.nds`, `.dsi` | Same extension | trim, untrim |
 | [ROM patches](library-tools.md) (`patch`) | A plain ROM file plus a `.aps`, `.bps`, `.ebp`, `.ips`, `.ips32`, `.ppf`, `.rup`, `.ups`, `.vcdiff`, `.xd3`, `.xdelta`, or `.xdelta3` patch | Patched copy of the ROM | apply; also `organize --patch` |
 
@@ -77,7 +79,7 @@ Notes on the table:
 | Switch 2 | `.nup`, `.nx`; RAW dump folders |
 | CHD and CSO | `.chd` of a CD, GD-ROM, DVD, LaserDisc, or hard disk; `.cso`, `.zso`, `.dax`. Both also read the PlayStation, Sega, or other ISO9660 disc inside |
 | CD discs | `.cue` sheets and `.iso` images of any CD system, with the ISO9660 volume fields when the data track has them; Saturn, Sega CD, and Dreamcast `.cue` and `.iso`; Dreamcast `.gdi` sets |
-| PlayStation | PS1, PS2, PSP, and PS3 `.iso`; PS1 and PS2 `.cue`; a PS3 game folder and a `.zar` of one; `EBOOT.PBP` and `.pbp`; PKG for PSP, PS3, PS Vita, PS4, and PS5; Vita `.vpk`; a game folder holding an `EBOOT.PBP`, a folder of such game folders as `psx to-pbp` writes them, read as its first game, a `psp extract` folder, a Vita or PS4 title folder holding `sce_sys/param.sfo`, and a `.zar` of a PS4 one |
+| PlayStation | PS1, PS2, PSP, and PS3 `.iso`; PS1 and PS2 `.cue`; a PS3 game folder and a `.zar` of one; `EBOOT.PBP` and `.pbp`; PKG for PSP, PS3, PS Vita, PS4, and PS5; Vita `.vpk`; a game folder holding an `EBOOT.PBP`, a folder of such game folders as `psx to-pbp` writes them, read as its first game, a `psp extract` folder, a Vita or PS4 title folder holding `sce_sys/param.sfo`, a `.zar` of a PS4 one, and a PS5 game folder and a `.zar` of one |
 | Xbox and Xbox 360 | XDVDFS `.iso` and `.xiso`; `.zar` of Xbox 360 and original Xbox games; a folder written by `xbox extract` or `xenon extract`; a Games on Demand install: the folder `xenon convert` writes, the title folder in it, its `00007000` folder, or the header file |
 | Xbox One and Series X\|S | `.x1z`, including updates and bundles; dump folders |
 | LaserDisc | `.avi` |
@@ -110,6 +112,6 @@ Format-specific notes live on the console pages, under "Format notes".
 | WUA and WUX | [Wii U](consoles/wii-u.md#format-notes) |
 | Z3DS and bundle ROMs | [Nintendo 3DS and DS](consoles/3ds-ds.md#format-notes) |
 | NSZ, XCZ, NUP and NX | [Switch](consoles/switch.md#format-notes) |
-| XISO, ZAR, GoD, X1Z | [Xbox](consoles/xbox.md#format-notes). PS3 ZAR rules are on the [PlayStation page](consoles/playstation.md#ps3-game-folder-to-zar-rules). |
+| XISO, ZAR, GoD, X1Z | [Xbox](consoles/xbox.md#format-notes). PS3 ZAR rules are on the [PlayStation page](consoles/playstation.md#ps3-game-folder-to-zar-rules), and so are the [PS5 ZAR rules](consoles/playstation.md#ps5-game-folder-to-zar-rules). |
 
 The `organize` command picks the recommended formats for you. See [organize](organize.md).

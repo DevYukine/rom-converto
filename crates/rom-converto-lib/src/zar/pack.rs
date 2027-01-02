@@ -103,7 +103,7 @@ pub fn pack_dir<W: Write>(
 /// path, absolute path, type)` for every entry. Each directory is
 /// listed before its children, so callers get parents-before-children
 /// order for free.
-fn walk_fs_dir(root: &Path) -> std::io::Result<Vec<(String, PathBuf, FileType)>> {
+pub(crate) fn walk_fs_dir(root: &Path) -> std::io::Result<Vec<(String, PathBuf, FileType)>> {
     let mut out = Vec::new();
     walk_fs_dir_into(root, root, &mut out)?;
     Ok(out)

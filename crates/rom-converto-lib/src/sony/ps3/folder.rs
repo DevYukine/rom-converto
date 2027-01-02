@@ -16,9 +16,9 @@ use super::fs::{
 use super::info::{Ps3Info, Ps3Source, fill_metadata};
 use super::sfb::Sfb;
 
-use crate::util::fs::{file_len, is_os_junk_dir, read_capped};
+use crate::util::fs::{file_len, find_matching_folders, read_capped};
 use crate::util::sfo::Sfo;
-use crate::util::{CancelToken, Cancelled, ProgressReporter, run_scratch_write};
+use crate::util::{CancelToken, ProgressReporter, run_scratch_write};
 use crate::zar::{ZarReader, ZarResult, ZarVerifyResult, dir_bytes, pack_dir};
 
 /// Whether `path` is a PS3 disc folder: its root holds the `PS3_DISC.SFB`
@@ -43,28 +43,7 @@ pub fn find_disc_folders(
     max_depth: Option<usize>,
     cancel: &CancelToken,
 ) -> io::Result<Vec<PathBuf>> {
-    let mut found = Vec::new();
-    let mut stack = vec![(root.to_path_buf(), 1usize)];
-    while let Some((current, depth)) = stack.pop() {
-        for entry in std::fs::read_dir(&current)? {
-            if cancel.is_cancelled() {
-                return Err(io::Error::new(io::ErrorKind::Interrupted, Cancelled));
-            }
-            let entry = entry?;
-            let junk = entry.file_name().to_str().is_some_and(is_os_junk_dir);
-            if junk || !entry.file_type()?.is_dir() {
-                continue;
-            }
-            let path = entry.path();
-            if is_disc_folder(&path) {
-                found.push(path);
-            } else if max_depth.is_none_or(|limit| depth < limit) {
-                stack.push((path, depth + 1));
-            }
-        }
-    }
-    found.sort();
-    Ok(found)
+    find_matching_folders(root, max_depth, cancel, is_disc_folder)
 }
 
 /// Packs the disc folder at `input` into a ZArchive at `output`, with the
@@ -232,8 +211,8 @@ fn listed_size(size: u64) -> u32 {
 pub(crate) mod tests {
     use super::*;
     use crate::info::ContentKind;
-    use crate::util::NoProgress;
     use crate::util::sfo::test_fixtures::{Val, build_sfo};
+    use crate::util::{Cancelled, NoProgress};
 
     const FILES: [&str; 5] = [
         DISC_SFB,

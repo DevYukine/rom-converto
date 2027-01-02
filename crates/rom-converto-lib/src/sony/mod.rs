@@ -1,6 +1,6 @@
 //! Sony disc and container formats: PS1/PS2, PSP and PS3 disc metadata, PSP
 //! PBP/EBOOT containers, PS3 disc decryption, PS Vita VPK/PKG packages,
-//! and PS4/PS5 PKG inspection.
+//! PS4/PS5 PKG inspection, and ZArchives of PS3, PS4 and PS5 games.
 //!
 //! One ISO9660 probe covers PS1, PS2, PSP, and PS3 disc metadata: PS1 and
 //! PS2 identify themselves through `SYSTEM.CNF`, PSP through

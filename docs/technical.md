@@ -101,6 +101,7 @@ A source stays when:
 - the source is outside the input folder;
 - the folder is a symlink;
 - a Wii U title folder holds something the WUA does not include, a Wii CDN folder something the WAD does not include, or an Xbox One or Series X|S dump folder something the X1Z file does not include (see below);
+- a file of a PS5 game folder was added or changed while `ps5 compress` packed it (see below);
 - a track is reached through a linked folder, or a folder that could hold another sheet naming it cannot be listed;
 - the folder input is the current folder or one of its parents, your home folder or a folder holding it, or a drive root;
 - another input in the same run already wrote that output and had its source deleted. The item fails, so `--on-conflict overwrite` never replaces the only copy of a game.
@@ -111,12 +112,13 @@ What the output does not include:
 - For a NUS title, an older `tmd.<N>`, a content file the chosen TMD does not list, or any subfolder.
 - For a Wii CDN folder (`rvl cdn-to-wad`), any file or folder the WAD does not use, such as an older `tmd.<N>` or a `notes.txt`.
 - For an Xbox One or Series X|S dump folder, a file added or changed after `x1z compress` read it. Files are compared by size and modification time. OS junk files do not count.
+- For a PS5 game folder, a file added or changed since `ps5 compress` started. Files are compared the same way.
 
-The run reports `kept <dir>: it holds <name>, which the output does not include`, and `--dry-run` reports the same. `x1z compress` reports `kept <dir>: <name> was added or changed after it was packed`. A dry run of it cannot, since it has no output to compare with.
+The run reports `kept <dir>: it holds <name>, which the output does not include`, and `--dry-run` reports the same. `x1z compress` and `ps5 compress` report `kept <dir>: <name> was added or changed after it was packed`. A dry run of them cannot, since it packs nothing.
 
 With `--verify-after`, the source goes only after the output passed its check. Some formats have no output check, so they fail as unverified and keep their source:
 
-- 3DS, Wii U, Xbox, Xbox 360, and PS3
+- 3DS, Wii U, Xbox, Xbox 360, PS3, and PS5
 - decompressed or extracted outputs: `cso`, `dol`/`rvl`, and `nx decompress`
 
 X1Z output has a check: `--verify-after` runs `x1z verify` on it.
@@ -134,7 +136,7 @@ A source that cannot be removed fails its row. The output stays.
 | `ps3 decrypt` `.iso` | The `.iso` and its key file. See below |
 | `wup compress` | Every input of the bundle and the key file a disc was read with. See below |
 | `wup to-wux`, `wup to-wud` | The image only. Key files stay, because the output is still encrypted |
-| Folder (Wii U title folder, Wii CDN folder, extracted Xbox or Xbox 360 tree, PS3 game folder, Xbox One or Series X\|S dump folder) | The whole folder, unless the output was written inside it. A Wii U title folder, Wii CDN folder or Xbox One or Series X\|S dump folder stays when it holds anything the output does not include (see [When a source is kept](#when-a-source-is-kept)) |
+| Folder (Wii U title folder, Wii CDN folder, extracted Xbox or Xbox 360 tree, PS3 or PS5 game folder, Xbox One or Series X\|S dump folder) | The whole folder, unless the output was written inside it. A Wii U title folder, Wii CDN folder, PS5 game folder or Xbox One or Series X\|S dump folder stays when it holds anything the output does not include (see [When a source is kept](#when-a-source-is-kept)) |
 | Archive | The archive, when the conversion used every entry in it. See below |
 
 Details for the rows above:

@@ -6,7 +6,7 @@ use std::path::Path;
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::info::{ContentKind, Image};
 use crate::sony::ps4::cnt::{
@@ -28,12 +28,30 @@ pub enum Ps5PkgImage {
     Lih,
 }
 
+/// What a [`Ps5PkgInfo`] was read from.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-export", ts(export_to = "info.ts"))]
+pub enum Ps5Source {
+    /// A `.pkg` file.
+    #[default]
+    Package,
+    /// An unpacked game folder.
+    Folder,
+    /// A ZArchive of a game folder.
+    Zar,
+}
+
 /// Metadata read from a PS5 package header, entry table and plaintext
-/// `param.json`. Nothing here needs a key.
+/// `param.json`. Nothing here needs a key. A game folder and a `.zar` of one
+/// have no header or entries, so those fields are 0 or empty.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts-export", ts(export_to = "info.ts"))]
 pub struct Ps5PkgInfo {
+    #[serde(default)]
+    pub source: Ps5Source,
     pub content_id: String,
     pub image: Ps5PkgImage,
     /// FIH or LIH signed byte 0x80; `None` for a bare CNT.
@@ -72,7 +90,9 @@ pub struct Ps5PkgInfo {
     pub entries: Vec<CntEntry>,
     pub pfs_image_offset: u64,
     pub pfs_image_size: u64,
+    /// Header `package_size`; [`Ps5PkgInfo::file_size`] when there is none.
     pub package_size: u64,
+    /// Length of the file, or of every file in a game folder.
     pub file_size: u64,
 }
 
@@ -113,10 +133,27 @@ pub fn read_info(path: &Path) -> Result<Ps5PkgInfo> {
         ..Default::default()
     };
 
-    if let Some(param) = cnt
+    let param = cnt
         .read_named("param.json", ENTRY_PARAM_JSON, MAX_JSON_BYTES)
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-    {
+        .and_then(|bytes| parse_param(&bytes));
+    fill_metadata(&mut info, param.as_ref());
+    info.icon = cnt.read_image("icon0.png", ENTRY_ICON0);
+    info.background = cnt.read_image("pic0.png", ENTRY_PIC0);
+
+    Ok(info)
+}
+
+/// Parses a `param.json`, with or without a UTF-8 byte order mark. `None`
+/// when it is not a JSON object.
+pub(super) fn parse_param(bytes: &[u8]) -> Option<Map<String, Value>> {
+    let json = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    serde_json::from_slice(json).ok()
+}
+
+/// Fills the fields that come from `param.json`, then the content kind,
+/// which also depends on the source and the header fields set before.
+pub(super) fn fill_metadata(info: &mut Ps5PkgInfo, param: Option<&Map<String, Value>>) {
+    if let Some(param) = param {
         let string = |key: &str| param.get(key).and_then(Value::as_str).map(str::to_string);
         info.title_id = string("titleId");
         info.content_version = string("contentVersion");
@@ -155,11 +192,7 @@ pub fn read_info(path: &Path) -> Result<Ps5PkgInfo> {
     }
 
     info.application_category_label = info.application_category_type.and_then(category_label);
-    info.content_kind = content_kind(&info);
-    info.icon = cnt.read_image("icon0.png", ENTRY_ICON0);
-    info.background = cnt.read_image("pic0.png", ENTRY_PIC0);
-
-    Ok(info)
+    info.content_kind = content_kind(info);
 }
 
 /// Picks the title from `localizedParameters`: the default language, else
@@ -203,9 +236,12 @@ fn category_label(category: u32) -> Option<String> {
     Some(label.to_string())
 }
 
-/// Normalizes a package into the shared [`ContentKind`] vocabulary.
+/// Normalizes a title into the shared [`ContentKind`] vocabulary.
 fn content_kind(info: &Ps5PkgInfo) -> Option<ContentKind> {
-    if cnt::is_patch(info.content_flags) || info.target_content_version.is_some() {
+    // A dumped game with a patch installed holds the patch's param.json, and
+    // it is still the game.
+    let is_update = info.source == Ps5Source::Package && info.target_content_version.is_some();
+    if cnt::is_patch(info.content_flags) || is_update {
         return Some(ContentKind::Update);
     }
     if info.application_drm_type.as_deref() == Some("demo") {
@@ -220,14 +256,14 @@ fn content_kind(info: &Ps5PkgInfo) -> Option<ContentKind> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::sony::ps4::cnt::test_fixtures::{
         CNT_PFS_OFFSET, CNT_PFS_SIZE, Entry, build_cnt, wrap_fih, wrap_lih,
     };
 
     /// A PNG whose signature and IHDR are real; the rest is not read.
-    fn png(width: u32, height: u32) -> Vec<u8> {
+    pub(crate) fn png(width: u32, height: u32) -> Vec<u8> {
         let mut out = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
         out.extend_from_slice(&13u32.to_be_bytes());
         out.extend_from_slice(b"IHDR");

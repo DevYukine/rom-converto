@@ -392,7 +392,7 @@ pub(crate) const COULD_NOT_VERIFY: &str = "Could not verify: ";
 /// into the same spelling. The CLI detects a kept valid output by this text.
 pub const VERIFIED_VALID: &str = "existing output verified valid";
 
-/// Result of a `xenon.verify`, `ps3.verify` or `ps4.verify` run.
+/// Result of a `xenon.verify`, `ps3.verify`, `ps4.verify` or `ps5.verify` run.
 #[derive(Debug, Serialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts-export", ts(export_to = "runner.ts"))]
@@ -670,6 +670,10 @@ pub struct RunContext {
     /// claim lives until the release decides whether the source went.
     pub(crate) output_claim:
         Option<std::sync::Arc<std::sync::Mutex<Option<super::release::OutputClaim>>>>,
+    /// The listing of the folder a `delete_source` run of `ps5.compress`
+    /// packs, taken before the pack: the release keeps a folder that gained
+    /// or changed a file since.
+    pub(crate) listed_folder: Option<std::sync::Arc<super::release::FolderListing>>,
     /// The path keys and seeds are looked up beside when `input` is a temp
     /// copy of it: the organize unit behind a staged member or patched ROM.
     pub(crate) key_basis: Option<PathBuf>,
@@ -699,6 +703,7 @@ impl std::fmt::Debug for RunContext {
             .field("archive_selection", &self.archive_selection.is_some())
             .field("release", &self.release.is_some())
             .field("output_claim", &self.output_claim.is_some())
+            .field("listed_folder", &self.listed_folder.is_some())
             .field("key_basis", &self.key_basis)
             .field("ps3_key_file", &self.ps3_key_file)
             .field("key_notes", &self.key_notes)

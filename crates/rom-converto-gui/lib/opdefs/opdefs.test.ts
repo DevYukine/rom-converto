@@ -79,6 +79,17 @@ describe("op registry", () => {
 		expect(def.deriveOutput!("/roms/Game v1.02/", store, true)).toBe("/roms/Game v1.02.zar");
 	});
 
+	it("takes a PS5 game folder and keeps its whole name", () => {
+		const def = defs.find((def) => def.storeId === "ps5-compress")!;
+		const store = def.useStore();
+		expect(acceptsInput(def, "/roms/Game v1.02", true)).toBe(true);
+		expect(acceptsInput(def, "/roms/Game.pkg", false)).toBe(false);
+		const args = def.buildArgs(store, { ...ITEM, path: "/roms/Game v1.02", dir: true }, "task-1");
+		expect(args.request.output).toBe("/roms/Game v1.02.zar");
+		expect(def.deriveOutput!("/roms/Game v1.02/", store, true)).toBe("/roms/Game v1.02.zar");
+		expect(buildCliCommand(args)).toContain("rom-converto ps5 compress");
+	});
+
 	it("sends the picked ps4.keys and echoes it as --keys", () => {
 		const def = defs.find((def) => def.storeId === "ps4-to-zar")!;
 		const store = def.useStore();
@@ -107,6 +118,7 @@ describe("op registry", () => {
 			"x1z-extract",
 			"ps3-extract",
 			"ps4-extract",
+			"ps5-extract",
 			"psp-extract",
 			"vita-extract",
 		]) {

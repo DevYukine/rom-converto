@@ -495,6 +495,9 @@ fn read_info_cancellable(
             InfoResult::Ps4Pkg(crate::sony::ps4::read_folder_info(path)?),
         ),
         DetectedConsole::Ps4Pkg => Ok(InfoResult::Ps4Pkg(crate::sony::ps4::pkg::read_info(path)?)),
+        DetectedConsole::Ps5Pkg if path.is_dir() || is_zar_extension(path) => Ok(
+            InfoResult::Ps5Pkg(crate::sony::ps5::read_folder_info(path)?),
+        ),
         DetectedConsole::Ps5Pkg => Ok(InfoResult::Ps5Pkg(crate::sony::ps5::pkg::read_info(path)?)),
         DetectedConsole::Disc => Ok(InfoResult::Disc(crate::disc::info::read_info(path)?)),
         DetectedConsole::Playlist => Ok(InfoResult::Playlist(crate::playlist::info::read_info(
@@ -620,7 +623,10 @@ pub fn detect_console(path: &Path) -> Result<DetectedConsole> {
         Some("gcz") | Some("wia") => return sniff_legacy_disc(path),
         Some("xiso") => return Ok(DetectedConsole::Xbox),
         Some("zar") if crate::sony::ps3::is_disc_zar(path) => return Ok(DetectedConsole::Ps3),
+        // PS4 goes first, since a PS4 title of a game that is also out on PS5
+        // can hold a `param.json` beside its `param.sfo`.
         Some("zar") if crate::sony::ps4::is_title_zar(path) => return Ok(DetectedConsole::Ps4Pkg),
+        Some("zar") if crate::sony::ps5::is_game_zar(path) => return Ok(DetectedConsole::Ps5Pkg),
         Some("zar") => return Ok(DetectedConsole::Xenon),
         Some("x1z") => return Ok(DetectedConsole::X1z),
         Some("cue") => return Ok(sniff_cue(path)),
@@ -733,8 +739,12 @@ fn detect_listed_dir(path: &Path, listing: &FolderListing) -> Option<DetectedCon
     if crate::sony::ps3::is_disc_folder(path) {
         return Some(DetectedConsole::Ps3);
     }
+    // PS4 before PS5, as for a `.zar` in [`detect_console`].
     if crate::sony::ps4::is_title_folder(path) {
         return Some(DetectedConsole::Ps4Pkg);
+    }
+    if crate::sony::ps5::is_game_folder(path) {
+        return Some(DetectedConsole::Ps5Pkg);
     }
     let tmd = pick_nus_names(&listing.files)?.tmd;
     // Wii and 3DS CDN folders hold a TMD under the same names.
@@ -779,7 +789,7 @@ fn detect_unclaimed_dir(path: &Path, listing: &FolderListing) -> Result<Detected
          and Wii NUS or CDN folders, Switch RAW dumps and firmware folders, extracted Xbox \
          and Xbox 360 games, Games on Demand trees, Xbox One and Xbox Series X|S dump \
          folders, psx to-pbp and PSP extract folders, Vita extract folders, PS3 disc \
-         folders, and PS4 title folders",
+         folders, PS4 title folders, and PS5 game folders",
         path.display()
     ))
 }
@@ -1908,6 +1918,50 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(detect_console(&xbox).unwrap(), DetectedConsole::Xenon);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn detect_routes_ps5_folders_and_tells_their_zar_from_an_xbox_one() {
+        let work = tempfile::tempdir().unwrap();
+        let game = work.path().join("game");
+        crate::sony::ps5::folder::tests::write_game_folder(&game);
+        assert_eq!(detect_dir(&game), Some(DetectedConsole::Ps5Pkg));
+
+        let ps5 = work.path().join("ps5.zar");
+        let cancel = crate::util::CancelToken::new();
+        crate::sony::ps5::to_zar(&game, &ps5, &crate::util::NoProgress, cancel.clone())
+            .await
+            .unwrap();
+        for path in [&game, &ps5] {
+            let info = read_info(path, &InfoOptions::default()).unwrap();
+            assert!(matches!(info, InfoResult::Ps5Pkg(_)), "{info:?}");
+        }
+
+        std::fs::write(game.join("default.xex"), b"x").unwrap();
+        std::fs::remove_file(game.join("sce_sys/param.json")).unwrap();
+        let xbox = work.path().join("xbox.zar");
+        crate::microsoft::xenon::pack_zar(&game, &xbox, &crate::util::NoProgress, cancel)
+            .await
+            .unwrap();
+        assert_eq!(detect_console(&xbox).unwrap(), DetectedConsole::Xenon);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_ps4_title_that_also_holds_a_param_json_stays_ps4() {
+        let work = tempfile::tempdir().unwrap();
+        let game = work.path().join("game");
+        crate::sony::ps5::folder::tests::write_game_folder(&game);
+        crate::sony::ps4::tests::write_title_folder(&game, "gd");
+        assert!(!crate::sony::ps5::is_game_folder(&game));
+
+        let zar = work.path().join("game.zar");
+        let cancel = crate::util::CancelToken::new();
+        crate::sony::ps4::to_zar(&game, &zar, &crate::util::NoProgress, cancel)
+            .await
+            .unwrap();
+        for path in [&game, &zar] {
+            assert_eq!(detect_console(path).unwrap(), DetectedConsole::Ps4Pkg);
+        }
     }
 
     #[test]

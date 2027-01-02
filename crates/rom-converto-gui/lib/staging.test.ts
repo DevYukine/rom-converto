@@ -108,6 +108,32 @@ describe("useStaging", () => {
 		]);
 	});
 
+	it("takes only folders that hold both files when the op names a second one", async () => {
+		const games = {
+			...def,
+			acceptedExts: [],
+			folderMarker: "eboot.bin",
+			folderAlsoHolds: "sce_sys/param.json",
+			useStore: () => ({ output: "", recursive: true, maxDepth: null }),
+		};
+		// "/lib/outer" and "/lib/other" hold eboot.bin only, so neither is a game.
+		const marked = ["/drop", "/lib/A", "/lib/other", "/lib/outer", "/lib/outer/B"].map((dir) => `${dir}/eboot.bin`);
+		const held = new Set(
+			["/drop", "/lib/A", "/lib/outer/B"].map((dir) => `${dir}/sce_sys/param.json`).concat(marked),
+		);
+		invoke.mockImplementation(async (cmd: string, args: { dir?: string; path?: string; exts?: string[] }) => {
+			if (cmd !== "cmd_scan_dir") return held.has(args.path!) ? 512 : 0;
+			return args.dir === "/lib" && args.exts?.length ? marked.filter((f) => f.startsWith("/lib/")) : [];
+		});
+		const { staged, add } = useStaging(games);
+		await add(["/drop", "/lib"]);
+		expect(staged.value.map((s) => [s.path, s.dir])).toEqual([
+			["/drop", true],
+			["/lib/A", true],
+			["/lib/outer/B", true],
+		]);
+	});
+
 	it("skips a path that is already staged", async () => {
 		invoke.mockImplementation(async (cmd: string) => {
 			if (cmd === "cmd_scan_dir") throw new Error("not a directory");

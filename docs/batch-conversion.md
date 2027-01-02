@@ -4,7 +4,7 @@ This page shows how to convert many ROMs at once with the CLI or the app. It cov
 
 ## Pick the input
 
-Pass a folder and add `-R` to process every supported file under it. `--max-depth <N>` limits how deep the scan goes. `1` scans only the input folder. `--max-depth` needs `-R` unless the command is always recursive. `ps3 compress -R` looks for [game folders](consoles/playstation.md#pack-a-ps3-game-folder-into-zar) instead of files.
+Pass a folder and add `-R` to process every supported file under it. `--max-depth <N>` limits how deep the scan goes. `1` scans only the input folder. `--max-depth` needs `-R` unless the command is always recursive. `ps3 compress -R` and `ps5 compress -R` look for game folders instead of files. See [PS3](consoles/playstation.md#pack-a-ps3-game-folder-into-zar) and [PS5](consoles/playstation.md#pack-a-ps5-game-folder-into-zar).
 
 ```sh
 # Compress every supported file in ./ps1 and its subfolders
@@ -77,6 +77,7 @@ These commands accept both flags:
 - `x1z compress`
 - `xbox convert`
 - `ps3 decrypt` and `compress`
+- `ps5 compress`
 
 Other commands reject the flags.
 
@@ -92,7 +93,7 @@ What stays on disk:
   - the file failed or was skipped
   - the output already existed and was kept, which includes `--on-conflict skip` and `overwrite-invalid` with a valid output (`overwrite`, `-f`, and `rename` replace or avoid the existing file, so the source goes)
   - a Wii U title folder or a Wii CDN folder holds files the WUA or WAD does not include
-  - an Xbox One or Series X|S dump folder changed while it was being packed
+  - an Xbox One or Series X|S dump folder or a PS5 game folder changed while it was being packed
   - another sheet still uses its tracks
 - `--verify-after` keeps the source of a format that has no output check.
 - Each deletion prints `Deleted source: <path>`. A dry run prints `Would delete <path>` for each file and deletes nothing. A kept source prints a warning with the reason.

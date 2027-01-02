@@ -15,6 +15,7 @@ Find your console or task, then follow the command link to its page. To convert 
 | PSP EBOOT | [`psp`](consoles/playstation.md#psp-command) | Inspect and extract PSP `EBOOT.PBP` containers |
 | PS3 | [`ps3`](consoles/playstation.md#ps3-command) | Decrypt and inspect PlayStation 3 disc images, pack a game folder into ZAR, and extract and verify a ZAR |
 | PS4 | [`ps4`](consoles/playstation.md#ps4-command) | Inspect PS4 packages, convert a fake-signed PKG or a game folder to ZAR, and extract and verify a ZAR |
+| PS5 | [`ps5`](consoles/playstation.md#ps5-command) | Inspect PS5 packages and game folders, pack a game folder into ZAR, and extract and verify a ZAR |
 | PS Vita | [`vita`](consoles/playstation.md#vita-command) | Inspect PS Vita VPK/PKG packages and extract a PKG |
 | GameCube | [`dol`](consoles/gamecube-wii.md#dol-command) | Convert, compress, decompress, migrate, and verify GameCube disc images (ISO/GCZ/RVZ) |
 | Wii | [`rvl`](consoles/gamecube-wii.md#rvl-command) | Convert, compress, decompress, migrate, and verify Wii disc images (ISO/WBFS/GCZ/WIA/RVZ) |
@@ -178,7 +179,7 @@ Every command that takes one input file can read `.zip`, `.7z`, `.rar`, `.tar`, 
 and `.tgz` archives. That covers:
 
 - conversion, extraction, verification, and info under `ctr`, `dol`, `rvl`, `nx`, `nx2`,
-  `chd`, `cso`, `wup`, `ntr`, `cue`, `ps3`, `ps4`, `psp`, `psx`, `vita`, `xbox`, `xenon`, and `x1z`,
+  `chd`, `cso`, `wup`, `ntr`, `cue`, `ps3`, `ps4`, `ps5`, `psp`, `psx`, `vita`, `xbox`, `xenon`, and `x1z`,
   including `nx merge`, `nx split`, `nx extract`, and `xenon convert`
 - `trim`, `untrim`, `hash`, `info`, `dat verify`, and `dat identify`
 
@@ -248,7 +249,7 @@ places it beside the input when no Directory is chosen.
 | `{title}` | The title from the ROM metadata. Prefers the English entry. See below |
 | `{titleId}` | The title id or game id. See below |
 | `{region}` | The region from the ROM metadata. See below |
-| `{console}` | The console name, for example `3DS`, `GameCube`, `Wii`, `WiiU`, `Switch`, `NDS`, `Xbox`, `Xbox 360`, `Xbox One / Series X\|S` (`Xbox One _ Series X_S` in a path), `PS1`, `PS2`, `PS3`, `PSP`, `Vita`, `CHD`, `CSO`, or a retro system name |
+| `{console}` | The console name, for example `3DS`, `GameCube`, `Wii`, `WiiU`, `Switch`, `NDS`, `Xbox`, `Xbox 360`, `Xbox One / Series X\|S` (`Xbox One _ Series X_S` in a path), `PS1`, `PS2`, `PS3`, `PS4`, `PS5`, `PSP`, `Vita`, `CHD`, `CSO`, or a retro system name |
 | `{serial}` | The serial or product code. See below. Falls back to the basename otherwise |
 | `{ext}` | The output extension for the operation, for example `rvz`, `iso`, `chd`, `nsz` |
 | `{basename}` | The input filename without its extension |
@@ -259,7 +260,7 @@ places it beside the input when no Directory is chosen.
 | `{contentCounts}` | Switch title counts as `<n>G+<n>U+<n>D` (games, updates, DLC). See below. Empty for other consoles |
 | `{baseTitleId}` | The base game's title id for a Switch, 3DS, or Wii U update or DLC, else the title's own id, written like `{titleId}` |
 | `{disc}` | The disc number counted from 1 for GameCube, Wii, Xbox, and Xbox 360 |
-| `{contentId}` | The content id of a PlayStation `.pkg` or a Vita `.vpk`, and of a PS4 title folder or `.zar` whose `param.sfo` states one |
+| `{contentId}` | The content id of a PlayStation `.pkg` or a Vita `.vpk`, of a PS4 title folder or `.zar` whose `param.sfo` states one, and of a PS5 game folder or `.zar` whose `param.json` states one |
 
 Where each token reads from:
 
@@ -305,11 +306,11 @@ Every command that writes output takes `--output-template`, in the app as a Temp
 
 #### Folder outputs
 
-Some commands write a folder: `nx extract`, `nx unpack`, `nx2 unpack`, `xbox extract`, `xenon extract`, `x1z extract`, `ps3 extract`, `ps4 extract`, `psp extract`, `vita extract`, `ctr unbundle`, `wup decrypt`, `xenon convert`, and `psx to-pbp`. `chd extract` writes files, not a folder.
+Some commands write a folder: `nx extract`, `nx unpack`, `nx2 unpack`, `xbox extract`, `xenon extract`, `x1z extract`, `ps3 extract`, `ps4 extract`, `ps5 extract`, `psp extract`, `vita extract`, `ctr unbundle`, `wup decrypt`, `xenon convert`, and `psx to-pbp`. `chd extract` writes files, not a folder.
 
 - The template names the output folder, and `{ext}` is empty.
 - `--output-dir` becomes the parent folder, not the folder itself.
-- A command that needs an output folder (`xbox extract`, `xenon extract`, `x1z extract`, `ps3 extract`, `ps4 extract`, `psp extract`, `vita extract`, and `wup decrypt`) does not need it when you give a template. The same goes for `wup compress -o`, which writes a file.
+- A command that needs an output folder (`xbox extract`, `xenon extract`, `x1z extract`, `ps3 extract`, `ps4 extract`, `ps5 extract`, `psp extract`, `vita extract`, and `wup decrypt`) does not need it when you give a template. The same goes for `wup compress -o`, which writes a file.
 - A template that resolves to the input itself is refused.
 
 #### Per-title files
@@ -324,7 +325,7 @@ With a template, a batch cannot predict names in advance. Pick a template with a
 
 - Two inputs of one run that resolve to the same output: under `overwrite` the later one is refused. Under `skip` it is skipped, under `error` it errors, and under `rename` it gets a numbered name.
 - Under `overwrite`, an output that would replace an input of the run is refused.
-- A template that names a folder never replaces an existing file at that path. Under `overwrite` it also refuses an existing folder that is not empty. `skip` and `error` behave as usual. To redo a templated extract or unpack, delete the old folder first or pick another template. This covers `nx unpack`, `nx2 unpack`, `xbox extract`, `xenon extract`, `x1z extract`, `ps3 extract`, `ps4 extract`, `psp extract`, `vita extract`, `xenon convert`, `ctr unbundle`, and `wup decrypt`.
+- A template that names a folder never replaces an existing file at that path. Under `overwrite` it also refuses an existing folder that is not empty. `skip` and `error` behave as usual. To redo a templated extract or unpack, delete the old folder first or pick another template. This covers `nx unpack`, `nx2 unpack`, `xbox extract`, `xenon extract`, `x1z extract`, `ps3 extract`, `ps4 extract`, `ps5 extract`, `psp extract`, `vita extract`, `xenon convert`, `ctr unbundle`, and `wup decrypt`.
 - An output inside a folder input, such as a CDN title folder or a merge game folder, is always refused.
 - A template whose last part resolves to nothing, for example a title of only dots, is an error. It does not write into the parent folder.
 

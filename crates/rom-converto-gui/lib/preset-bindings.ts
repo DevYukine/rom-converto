@@ -15,7 +15,7 @@ interface PresetBinding {
 }
 
 // Maps a compress console to its preset table plus the config-key -> store-field
-// translation. ctr, cue, ps3 and xenon have no config table, so a preset applies
+// translation. ctr, cue, ps3, ps5 and xenon have no config table, so a preset applies
 // nothing on those pages.
 export const PRESET_BINDINGS: Record<string, PresetBinding> = {
 	nx: {

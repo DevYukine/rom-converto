@@ -18,6 +18,7 @@ import { useCtrCompressStore } from "~/stores/ctr-compress";
 import { useDolCompressStore } from "~/stores/dol-compress";
 import { isXciInput, useNxCompressStore } from "~/stores/nx-compress";
 import { usePs3CompressStore } from "~/stores/ps3-compress";
+import { usePs5CompressStore } from "~/stores/ps5-compress";
 import { useRvlCompressStore } from "~/stores/rvl-compress";
 import { useWupCompressStore } from "~/stores/wup-compress";
 import { useXenonCompressStore } from "~/stores/xenon-compress";
@@ -660,6 +661,42 @@ export const compressOps: OpDef[] = [
 		buildArgs: (store, item, taskId) =>
 			runArgs(
 				"ps3.compress",
+				item.path,
+				outPath(store, deriveFolderZarPath(item.path)),
+				commonOptions(store, true),
+				false,
+				taskId,
+				store.reportFile || null,
+			),
+		chips: () => "",
+	},
+
+	{
+		op: "compress",
+		console: "ps5",
+		opLabel: "ps5 compress",
+		storeId: "ps5-compress",
+		useStore: usePs5CompressStore,
+		command: "cmd_run",
+		resultKind: "convert",
+		title: "Compress to ZAR",
+		subtitle: "Packs the folder of an unpacked PS5 game into one .zar.",
+		dropText: "Drop PS5 game folders, or a folder of them",
+		acceptedExts: [],
+		browseDirectory: true,
+		folderMarker: "eboot.bin",
+		folderAlsoHolds: "sce_sys/param.json",
+		fields: [...recursiveFields("game folder"), deleteSourceField(true)],
+		note: "SharpEmu opens the .zar without unpacking it. A game folder is the one that holds eboot.bin and sce_sys/param.json, from a decrypted dump. PS5 .pkg files are not converted.",
+		outputRows: outputRows({ template: true, report: "field" }),
+		showVerify: true,
+		verifyLabel: "Compute output hash",
+		actionNote:
+			"Jobs start automatically. Parameters can't be changed after queuing. Remove it and add it again.",
+		deriveOutput: (input) => deriveFolderZarPath(input),
+		buildArgs: (store, item, taskId) =>
+			runArgs(
+				"ps5.compress",
 				item.path,
 				outPath(store, deriveFolderZarPath(item.path)),
 				commonOptions(store, true),

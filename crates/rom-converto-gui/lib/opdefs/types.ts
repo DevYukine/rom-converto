@@ -163,6 +163,9 @@ export interface OpDef {
 	// holds files the scan would pick up. An op that takes folders only also
 	// looks for it below a dropped folder, and stages each folder that holds it.
 	folderMarker?: string;
+	// A second file such a folder must hold, for a marker that another
+	// console's game folder has too.
+	folderAlsoHolds?: string;
 	// false: a dropped folder is ignored instead of scanned for inputs.
 	scanFolders?: boolean;
 	// True while the input is a base folder (Merge Switch game folders): a

@@ -19,7 +19,7 @@ use super::ops_ms::{
 use super::ops_nx_pack::{derive_pack_path, derive_unpack_dir, nx_pack, nx_rebuild, nx_unpack};
 use super::ops_sony::{
     ps3_compress, ps3_decrypt, ps3_extract, ps3_verify, ps4_extract, ps4_to_zar, ps4_verify,
-    psp_extract, psp_to_iso, psx_to_pbp, vita_extract,
+    ps5_compress, ps5_extract, ps5_verify, psp_extract, psp_to_iso, psx_to_pbp, vita_extract,
 };
 use super::organize::cdn::Platform;
 use super::organize::{
@@ -989,6 +989,39 @@ pub(crate) static OPS: &[OpSpec] = &[
         run: |req, progress, cancel| Box::pin(ps4_verify(req, progress, cancel)),
     },
     OpSpec {
+        name: "ps5.compress",
+        aliases: &[],
+        batch_exts: None,
+        input_exts: None,
+        batch_output_dir: None,
+        writes_output: true,
+        derive_output: Some(|_, basis| crate::zar::folder_zar_path(basis)),
+        required_bytes: Some(|_, source, _| input_size(source)),
+        run: |req, progress, cancel| Box::pin(ps5_compress(req, progress, cancel)),
+    },
+    OpSpec {
+        name: "ps5.extract",
+        aliases: &[],
+        batch_exts: None,
+        input_exts: Some(&["zar"]),
+        batch_output_dir: None,
+        writes_output: true,
+        derive_output: None,
+        required_bytes: None,
+        run: |req, progress, cancel| Box::pin(ps5_extract(req, progress, cancel)),
+    },
+    OpSpec {
+        name: "ps5.verify",
+        aliases: &[],
+        batch_exts: None,
+        input_exts: Some(&["zar"]),
+        batch_output_dir: None,
+        writes_output: false,
+        derive_output: None,
+        required_bytes: None,
+        run: |req, progress, cancel| Box::pin(ps5_verify(req, progress, cancel)),
+    },
+    OpSpec {
         name: "psp.to_iso",
         aliases: &["psp.to-iso"],
         batch_exts: Some(&["pbp", "pkg"]),
@@ -1402,7 +1435,21 @@ pub(crate) async fn run_single_request(
         return Ok(skipped_already_done(input, op.name, reason, &reason));
     }
     req.ctx.output_claim = Some(Default::default());
-    let release = req.clone();
+    let mut release = req.clone();
+    if op.name == "ps5.compress"
+        && !req.dry_run
+        && let Some(input) = req.input.clone()
+    {
+        // Without a listing the release keeps the folder, so an error here
+        // must not fail a run that skips its output.
+        let listed = tokio::task::spawn_blocking(move || {
+            crate::sony::ps5::is_game_folder(&input)
+                .then(|| super::release::list_folder(&input).ok())
+                .flatten()
+        })
+        .await?;
+        release.ctx.listed_folder = listed.map(std::sync::Arc::new);
+    }
     let mut response = (op.run)(req, progress, cancel.clone()).await?;
     super::release::release_after(
         &release,
@@ -1427,12 +1474,17 @@ pub(crate) async fn run_batch_request(
     if op.name == "xenon.convert" && req.options.title.is_some() {
         return Err(invalid_arg("title cannot be combined with recursive"));
     }
+    let is_game_folder = match op.name {
+        "ps3.compress" => crate::sony::ps3::is_disc_folder(&root),
+        "ps5.compress" => crate::sony::ps5::is_game_folder(&root),
+        _ => false,
+    };
     // A recursive run staged onto a single file, or onto the folder of one
     // game, still processes that input, and directory-output ops still name
     // the output the batch way so one file and a folder run agree on the
     // layout. An explicit `output` stays, and an output template names the
     // folder itself.
-    if !root.is_dir() || (op.name == "ps3.compress" && crate::sony::ps3::is_disc_folder(&root)) {
+    if !root.is_dir() || is_game_folder {
         if let Some(derive) = op.batch_output_dir
             && req.output.is_none()
             && req.options.output_template.is_none()
@@ -1544,21 +1596,23 @@ pub(crate) async fn run_batch_request(
         })
         .await??;
         (files, "game folders with NSP or XCI files".to_string())
-    } else if op.name == "ps3.compress" {
+    } else if matches!(op.name, "ps3.compress" | "ps5.compress") {
         // A game is a folder here too, at any depth.
+        let (find, wanted): (fn(&Path, _, &_) -> _, _) = match op.name {
+            "ps3.compress" => (crate::sony::ps3::find_disc_folders, "PS3 disc folders"),
+            _ => (crate::sony::ps5::find_game_folders, "PS5 game folders"),
+        };
         let scan_root = root.clone();
         let max_depth = req.options.max_depth;
         let scan_cancel = cancel.clone();
-        let files = tokio::task::spawn_blocking(move || {
-            crate::sony::ps3::find_disc_folders(&scan_root, max_depth, &scan_cancel)
-        })
-        .await?
-        .with_context(|| format!("scanning {}", root.display()))?;
+        let files = tokio::task::spawn_blocking(move || find(&scan_root, max_depth, &scan_cancel))
+            .await?
+            .with_context(|| format!("scanning {}", root.display()))?;
         let files = files
             .into_iter()
             .map(crate::util::CollectedInput::plain)
             .collect::<Vec<_>>();
-        (files, "PS3 disc folders".to_string())
+        (files, wanted.to_string())
     } else if op.name == "hash" {
         // Hashing is the CLI's plain digest walk: every file hashes as
         // itself, and an archive through the member the hash operation
@@ -3460,7 +3514,8 @@ where
         (None, Platform::Ctr) => (false, None),
         (None, Platform::Wup | Platform::Rvl) => {
             let (_, failures, kept) =
-                super::release::release_folder(input, operation, &[resolved], false, cancel).await;
+                super::release::release_folder(input, operation, &[resolved], None, false, cancel)
+                    .await;
             for note in &kept {
                 progress.warn(note);
             }
@@ -4251,7 +4306,7 @@ where
     refuse_overwriting_input(conflict_policy(req)?, input, &desired)?;
     // The archive would hold its own unfinished copy. The first path catches
     // a link in the folder that leads out, the second a folder not made yet.
-    if matches!(operation, "ps3.compress" | "ps4.to_zar") && input.is_dir() {
+    if matches!(operation, "ps3.compress" | "ps4.to_zar" | "ps5.compress") && input.is_dir() {
         let folder = real_layout(input);
         if location_under_root(&desired, &folder)
             || location_under_root(&real_layout(&desired), &folder)
@@ -5391,7 +5446,7 @@ pub(crate) fn output_or(
         if source.is_dir()
             && matches!(
                 req.operation.as_str(),
-                "x1z.compress" | "ps3.compress" | "ps4.to_zar" | "ps4.to-zar"
+                "x1z.compress" | "ps3.compress" | "ps4.to_zar" | "ps4.to-zar" | "ps5.compress"
             )
             && let Some(name) = derived.file_stem().and_then(|name| name.to_str())
         {

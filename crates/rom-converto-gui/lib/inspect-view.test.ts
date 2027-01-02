@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { buildInspectView, moduleFor, pkgPlatformBadge, quickActionDef, wupEncryption } from "./inspect-view";
 import { chd } from "./inspect/chd";
+import { ps5Pkg } from "./inspect/ps5-pkg";
 import type { InfoOf } from "./inspect/types";
+import type { Ps5Source } from "../types/generated/info";
 import type { InfoOutput, InfoResult, NxFullInfo, XciHeaderSummary } from "~/types";
 
 function view(info: Partial<InfoResult> & { kind: InfoResult["kind"] }) {
@@ -719,6 +721,49 @@ describe("buildInspectView ps4_pkg", () => {
 	});
 });
 
+describe("buildInspectView ps5_pkg", () => {
+	const ps5 = (source: Ps5Source) =>
+		({
+			kind: "ps5_pkg",
+			source,
+			title_id: "PPSA00001",
+			image: "cnt",
+			signed: null,
+			finalized: false,
+			drm_type: 0,
+			content_flags: 0,
+			content_flag_labels: [],
+			version_date: 0,
+			file_size: 4096,
+			package_size: 8192,
+			entry_count: 0,
+			entries: [],
+			pfs_image_offset: 0,
+			pfs_image_size: 0,
+		}) as unknown as InfoOf<"ps5_pkg">;
+
+	it("labels the format by source", () => {
+		for (const [source, format] of [["package", "PKG"], ["folder", "FOLDER"], ["zar", "ZAR"]] as const) {
+			expect(ps5Pkg.format(ps5(source))).toBe(format);
+		}
+	});
+
+	it("leaves the package rows out for a game folder or a .zar of one", () => {
+		const labels = ["Image", "Package size", "Entries", "DRM type", "Finalized", "PFS image"];
+		for (const source of ["folder", "zar"] as const) {
+			const v = view(ps5(source));
+			for (const label of labels) {
+				expect(row(v.rom, label), `${source} ${label}`).toBeUndefined();
+			}
+			expect(row(v.rom, "Title ID")).toBe("PPSA00001");
+		}
+		const pkg = view(ps5("package"));
+		for (const label of labels) {
+			expect(row(pkg.rom, label), label).toBeDefined();
+		}
+	});
+});
+
 describe("quickActionDef", () => {
 	it("offers nothing for a 3DS CDN folder", () => {
 		expect(quickActions({ kind: "ctr", bundle_kind: null }, "/roms/0004000000030800", true)).toEqual([]);
@@ -738,6 +783,12 @@ describe("quickActionDef", () => {
 		expect(quickActions({ kind: "ps3" }, "/roms/Game", true)).toEqual(["compress"]);
 		expect(quickActions({ kind: "ps3" }, "/roms/Game.zar")).toEqual(["verify"]);
 		expect(quickActions({ kind: "ps3" }, "/roms/Game.iso")).toEqual([]);
+	});
+
+	it("offers compress for a PS5 game folder and verify for its .zar", () => {
+		expect(quickActions({ kind: "ps5_pkg" }, "/roms/Game", true)).toEqual(["compress"]);
+		expect(quickActions({ kind: "ps5_pkg" }, "/roms/Game.zar")).toEqual(["verify"]);
+		expect(quickActions({ kind: "ps5_pkg" }, "/roms/Game.pkg")).toEqual([]);
 	});
 
 	it("offers nothing for a .wbf1 part", () => {

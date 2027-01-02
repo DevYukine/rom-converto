@@ -39,13 +39,17 @@ function subfoldersOf(base: string, files: string[]): string[] {
 	return [...dirs];
 }
 
-// The game folders below `base`: each one that holds the file `marker`. One
-// inside another belongs to the outer game.
-async function markedFolders(base: string, marker: string, maxDepth: number | null): Promise<string[]> {
+// The game folders below `base`: each one that holds the file `marker` and, if
+// set, `also`. One inside another belongs to the outer game.
+async function markedFolders(base: string, marker: string, also: string | undefined, maxDepth: number | null): Promise<string[]> {
 	// The scan counts down to the file, one level below its folder.
 	const depth = maxDepth === null ? null : maxDepth + 1;
 	const files = await useFolderScan([extOf(marker)], false).expand(base, depth);
-	const found = (files ?? []).filter((f) => basename(f) === marker).map((f) => f.slice(0, -marker.length - 1));
+	let found = (files ?? []).filter((f) => basename(f) === marker).map((f) => f.slice(0, -marker.length - 1));
+	if (also) {
+		const sizes = await Promise.all(found.map((dir) => fileSize(`${dir}/${also}`)));
+		found = found.filter((_, i) => sizes[i]! > 0);
+	}
 	const inside = (dir: string, outer: string) => dir.startsWith(outer) && /^[\\/]/.test(dir.slice(outer.length));
 	return found.filter((dir) => !found.some((outer) => inside(dir, outer)));
 }
@@ -56,6 +60,10 @@ async function fileSize(path: string): Promise<number> {
 	} catch {
 		return 0;
 	}
+}
+
+async function isGameFolder(path: string, marker: string, also: string | undefined): Promise<boolean> {
+	return (await fileSize(`${path}/${marker}`)) > 0 && (!also || (await fileSize(`${path}/${also}`)) > 0);
 }
 
 export function useStaging(def: OpDef) {
@@ -75,13 +83,13 @@ export function useStaging(def: OpDef) {
 		const dirs = new Set<string>();
 		const roots = new Map<string, string>();
 		for (const p of paths) {
-			if (def.folderMarker && (await fileSize(`${p}/${def.folderMarker}`)) > 0) {
+			if (def.folderMarker && (await isGameFolder(p, def.folderMarker, def.folderAlsoHolds))) {
 				dirs.add(p);
 				if (!files.includes(p)) files.push(p);
 				continue;
 			}
 			if (def.folderMarker && !def.acceptedExts.length && recursive) {
-				const games = await markedFolders(p, def.folderMarker, maxDepth);
+				const games = await markedFolders(p, def.folderMarker, def.folderAlsoHolds, maxDepth);
 				for (const game of games) {
 					dirs.add(game);
 					if (!roots.has(game)) roots.set(game, p);

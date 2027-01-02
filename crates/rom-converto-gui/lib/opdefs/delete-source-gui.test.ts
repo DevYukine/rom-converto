@@ -26,7 +26,7 @@ describe("delete-source gating", () => {
 		expect(withSourceRoot(payload({ delete_source: true }), { ...ITEM, sourceRoot: undefined }).request.options.source_root).toBeUndefined();
 	});
 
-	it.each(["xbox-convert", "wup-convert", "xenon-compress", "ps3-compress"])("%s drops delete while Compute output hash is on", (id) => {
+	it.each(["xbox-convert", "wup-convert", "xenon-compress", "ps3-compress", "ps5-compress"])("%s drops delete while Compute output hash is on", (id) => {
 		const a = sent(id, { verifyAfter: true });
 		expect(a.disabled).toBe(true);
 		expect(a.options.delete_source).toBe(false);

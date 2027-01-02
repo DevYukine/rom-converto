@@ -1,4 +1,4 @@
-//! PS1, PS3, PS4, PSP and Vita handlers.
+//! PS1, PS3, PS4, PS5, PSP and Vita handlers.
 
 use super::invalid_arg;
 use super::models::{RunRequest, RunResponse};
@@ -197,6 +197,72 @@ pub(crate) async fn ps4_verify(
     let resolved = stage_input(&input, "ps4.verify", &cancel).await?;
     let source = staged_path(&resolved, &input);
     let result = crate::sony::ps4::verify_zar(source, progress, cancel).await?;
+    Ok(zar_verified(result))
+}
+
+pub(crate) async fn ps5_compress(
+    req: RunRequest,
+    progress: &dyn ProgressReporter,
+    cancel: CancelToken,
+) -> Result<RunResponse> {
+    let input = required_input(&req)?;
+    // Packing refuses any other input too, but a dry run never packs.
+    let folder = input.clone();
+    if !tokio::task::spawn_blocking(move || crate::sony::ps5::is_game_folder(&folder)).await? {
+        return Err(crate::sony::ps5::Ps5Error::NotGameFolder(input).into());
+    }
+    convert_op(
+        progress,
+        &req,
+        ConvertTarget {
+            skip_if_already: None,
+            input: &input,
+            derive: &|basis, _| crate::zar::folder_zar_path(basis),
+            operation: "ps5.compress",
+            verify: OutputVerify::None,
+        },
+        cancel,
+        |input, output, cancel| async move {
+            crate::sony::ps5::to_zar(&input, &output, progress, cancel)
+                .await
+                .map_err(anyhow::Error::from)
+        },
+    )
+    .await
+}
+
+pub(crate) async fn ps5_extract(
+    req: RunRequest,
+    progress: &dyn ProgressReporter,
+    cancel: CancelToken,
+) -> Result<RunResponse> {
+    let input = required_input(&req)?;
+    dir_op(
+        &req,
+        &input,
+        || required_output_dir(&req),
+        "ps5.extract",
+        |source| crate::zar::logical_size(source).unwrap_or_else(|_| file_len(source)),
+        cancel,
+        |source, output, cancel| async move {
+            crate::sony::ps5::extract_zar(&source, &output, progress, cancel)
+                .await
+                .map(|_| (0, None))
+                .map_err(anyhow::Error::from)
+        },
+    )
+    .await
+}
+
+pub(crate) async fn ps5_verify(
+    req: RunRequest,
+    progress: &dyn ProgressReporter,
+    cancel: CancelToken,
+) -> Result<RunResponse> {
+    let input = required_input(&req)?;
+    let resolved = stage_input(&input, "ps5.verify", &cancel).await?;
+    let source = staged_path(&resolved, &input);
+    let result = crate::sony::ps5::verify_zar(source, progress, cancel).await?;
     Ok(zar_verified(result))
 }
 
@@ -442,11 +508,14 @@ pub(crate) async fn vita_extract(
 #[cfg(test)]
 mod tests {
     use super::super::models::ProgressEvent;
-    use super::super::run_json;
+    use super::super::release::{list_folder, release_folder};
+    use super::super::{run_json, run_json_with_progress};
     use crate::sony::ps3::folder::tests::write_disc_folder;
-    use crate::util::CancelToken;
+    use crate::sony::ps5::folder::tests::write_game_folder;
+    use crate::util::{CancelToken, ProgressReporter};
     use serde_json::{Value, json};
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
+    use std::sync::{Arc, Mutex};
 
     #[tokio::test]
     async fn sony_ops_dry_run_plans() {
@@ -463,6 +532,8 @@ mod tests {
         crate::sony::ps4::tests::write_title_folder(&folder, "gd");
         let disc = dir.path().join("Disc v1.02");
         write_disc_folder(&disc);
+        let game = dir.path().join("Title v1.02");
+        write_game_folder(&game);
         let out_dir = dir.path().join("out");
         let cases = [
             (
@@ -486,6 +557,13 @@ mod tests {
                 dir.path().join("Game v1.02.zar"),
             ),
             ("ps4.extract", &zar, Some(&out_dir), out_dir.clone()),
+            (
+                "ps5.compress",
+                &game,
+                None,
+                dir.path().join("Title v1.02.zar"),
+            ),
+            ("ps5.extract", &zar, Some(&out_dir), out_dir.clone()),
             ("psp.to_iso", &pbp, None, dir.path().join("EBOOT.iso")),
             ("psp.extract", &pbp, Some(&out_dir), out_dir.clone()),
             ("psx.to_pbp", &cue, None, dir.path().join("game_psp")),
@@ -554,7 +632,40 @@ mod tests {
         }
     }
 
-    async fn ps3_compress(
+    /// A console whose games are packed as folders, and what its tests expect.
+    struct FolderConsole {
+        name: &'static str,
+        write_game: fn(&Path),
+        title_id: &'static str,
+        not_a_game: &'static str,
+        none_found: &'static str,
+        file: &'static str,
+        empty_folder: &'static str,
+    }
+
+    const FOLDER_CONSOLES: [FolderConsole; 2] = [
+        FolderConsole {
+            name: "ps3",
+            write_game: write_disc_folder,
+            title_id: "BLES00000",
+            not_a_game: "is not a PS3 disc folder",
+            none_found: "no PS3 disc folders found",
+            file: "PS3_GAME/PARAM.SFO",
+            empty_folder: "PS3_UPDATE",
+        },
+        FolderConsole {
+            name: "ps5",
+            write_game: write_game_folder,
+            title_id: "PPSA00001",
+            not_a_game: "is not a PS5 game folder",
+            none_found: "no PS5 game folders found",
+            file: "sce_sys/param.json",
+            empty_folder: "sce_module",
+        },
+    ];
+
+    async fn compress(
+        console: &FolderConsole,
         input: &Path,
         output: Option<&Path>,
         dry_run: bool,
@@ -562,7 +673,7 @@ mod tests {
     ) -> super::RunResponse {
         options["skip_space_check"] = json!(true);
         let req = json!({
-            "operation": "ps3.compress",
+            "operation": format!("{}.compress", console.name),
             "input": input,
             "output": output,
             "dry_run": dry_run,
@@ -572,118 +683,223 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn ps3_compress_keeps_the_whole_folder_name_in_every_output_mode() {
-        let dir = tempfile::tempdir().unwrap();
-        let game = dir.path().join("Game v1.02");
-        write_disc_folder(&game);
-        let out = dir.path().join("out");
-        for (options, name) in [
-            (json!({}), "Game v1.02.zar"),
-            (json!({ "output_dir": out }), "out/Game v1.02.zar"),
-            (
-                json!({ "output_template": "{basename} [{titleId}].{ext}" }),
-                "Game v1.02 [BLES00000].zar",
-            ),
-        ] {
-            let res = ps3_compress(&game, None, false, options).await;
-            assert!(res.ok, "{res:?}");
-            assert_eq!(
-                Path::new(&res.records[0].output_path),
-                dir.path().join(name)
-            );
-            assert!(dir.path().join(name).is_file(), "{name}");
-            let data = serde_json::to_value(res.data.unwrap()).unwrap();
-            assert_eq!(data["comparison"]["input_format"], "");
-        }
-        assert!(game.join("PS3_DISC.SFB").is_file());
-    }
-
-    #[tokio::test(flavor = "multi_thread")]
-    async fn ps3_compress_refuses_to_write_inside_the_folder() {
-        let dir = tempfile::tempdir().unwrap();
-        let game = dir.path().join("game");
-        write_disc_folder(&game);
-        let inside = game.join("zar/game.zar");
-        for dry_run in [true, false] {
-            let res = ps3_compress(&game, Some(&inside), dry_run, json!({})).await;
-            assert!(!res.ok && res.message.contains("inside the game folder"));
-            assert!(!inside.parent().unwrap().exists());
-        }
-    }
-
-    #[tokio::test(flavor = "multi_thread")]
-    async fn ps3_compress_refuses_a_folder_that_is_no_game_in_a_dry_run_too() {
-        let dir = tempfile::tempdir().unwrap();
-        let other = dir.path().join("other");
-        std::fs::create_dir(&other).unwrap();
-        for dry_run in [true, false] {
-            let res = ps3_compress(&other, None, dry_run, json!({})).await;
-            assert!(!res.ok && res.message.contains("is not a PS3 disc folder"));
-            assert!(!dir.path().join("other.zar").exists());
-        }
-    }
-
-    #[tokio::test(flavor = "multi_thread")]
-    async fn ps3_compress_packs_every_game_of_a_tree() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("games");
-        for game in ["Game v1.02", "shelf/other"] {
-            write_disc_folder(&root.join(game));
-        }
-        std::fs::create_dir(root.join("notes")).unwrap();
-        let out = dir.path().join("out");
-
-        let options = json!({ "recursive": true, "output_dir": out });
-        let res = ps3_compress(&root, None, false, options).await;
-        assert!(res.ok, "{res:?}");
-        assert_eq!(res.records.len(), 2);
-        for name in ["Game v1.02.zar", "shelf/other.zar"] {
-            assert!(out.join(name).is_file(), "{name}");
-        }
-
-        let options = json!({ "recursive": true, "max_depth": 1, "delete_source": true });
-        let res = ps3_compress(&root, None, false, options).await;
-        assert!(res.ok, "{res:?}");
-        assert!(root.join("Game v1.02.zar").is_file() && !root.join("Game v1.02").exists());
-        assert!(root.join("shelf/other").is_dir() && !root.join("shelf/other.zar").exists());
-
-        // The folder of one game is that game.
-        let game = root.join("shelf/other");
-        let res = ps3_compress(&game, None, false, json!({ "recursive": true })).await;
-        assert!(res.ok, "{res:?}");
-        assert!(root.join("shelf/other.zar").is_file());
-
-        let options = json!({ "recursive": true });
-        let res = ps3_compress(&root.join("notes"), None, false, options).await;
-        assert!(!res.ok && res.message.contains("no PS3 disc folders found"));
-    }
-
-    #[tokio::test(flavor = "multi_thread")]
-    async fn ps3_verify_and_extract_read_the_archive_of_a_folder() {
-        let dir = tempfile::tempdir().unwrap();
-        let game = dir.path().join("game");
-        write_disc_folder(&game);
-        let zar = dir.path().join("game.zar");
-        let out = dir.path().join("out");
-        let res = ps3_compress(&game, Some(&zar), false, json!({})).await;
-        assert!(res.ok, "{res:?}");
-
-        for operation in ["ps3.verify", "ps3.extract"] {
-            assert!(!out.exists());
-            let req = json!({
-                "operation": operation,
-                "input": zar,
-                "output": out,
-                "options": { "skip_space_check": true }
-            });
-            let res = run_json(&req.to_string(), CancelToken::new()).await;
-            assert!(res.ok, "{res:?}");
-            if operation == "ps3.verify" {
+    async fn folder_compress_keeps_the_whole_folder_name_in_every_output_mode() {
+        for console in &FOLDER_CONSOLES {
+            let dir = tempfile::tempdir().unwrap();
+            let game = dir.path().join("Game v1.02");
+            (console.write_game)(&game);
+            let out = dir.path().join("out");
+            let templated = format!("Game v1.02 [{}].zar", console.title_id);
+            for (options, name) in [
+                (json!({}), "Game v1.02.zar"),
+                (json!({ "output_dir": out }), "out/Game v1.02.zar"),
+                (
+                    json!({ "output_template": "{basename} [{titleId}].{ext}" }),
+                    templated.as_str(),
+                ),
+            ] {
+                let res = compress(console, &game, None, false, options).await;
+                assert!(res.ok, "{res:?}");
+                assert_eq!(
+                    Path::new(&res.records[0].output_path),
+                    dir.path().join(name)
+                );
+                assert!(dir.path().join(name).is_file(), "{name}");
                 let data = serde_json::to_value(res.data.unwrap()).unwrap();
-                assert_eq!(data["hash_ok"], true);
+                assert_eq!(data["comparison"]["input_format"], "");
+            }
+            assert!(game.join(console.file).is_file());
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn folder_compress_refuses_to_write_inside_the_folder() {
+        for console in &FOLDER_CONSOLES {
+            let dir = tempfile::tempdir().unwrap();
+            let game = dir.path().join("game");
+            (console.write_game)(&game);
+            let inside = game.join("zar/game.zar");
+            for dry_run in [true, false] {
+                let res = compress(console, &game, Some(&inside), dry_run, json!({})).await;
+                assert!(!res.ok && res.message.contains("inside the game folder"));
+                assert!(!inside.parent().unwrap().exists());
             }
         }
-        assert!(out.join("PS3_UPDATE").is_dir() && out.join("PS3_GAME/PARAM.SFO").is_file());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn folder_compress_refuses_a_folder_that_is_no_game_in_a_dry_run_too() {
+        for console in &FOLDER_CONSOLES {
+            let dir = tempfile::tempdir().unwrap();
+            let other = dir.path().join("other");
+            std::fs::create_dir(&other).unwrap();
+            for dry_run in [true, false] {
+                let res = compress(console, &other, None, dry_run, json!({})).await;
+                assert!(
+                    !res.ok && res.message.contains(console.not_a_game),
+                    "{res:?}"
+                );
+                assert!(!dir.path().join("other.zar").exists());
+            }
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn folder_compress_packs_every_game_of_a_tree() {
+        for console in &FOLDER_CONSOLES {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().join("games");
+            for game in ["Game v1.02", "shelf/other"] {
+                (console.write_game)(&root.join(game));
+            }
+            std::fs::create_dir(root.join("notes")).unwrap();
+            let out = dir.path().join("out");
+
+            let options = json!({ "recursive": true, "output_dir": out });
+            let res = compress(console, &root, None, false, options).await;
+            assert!(res.ok, "{res:?}");
+            assert_eq!(res.records.len(), 2);
+            for name in ["Game v1.02.zar", "shelf/other.zar"] {
+                assert!(out.join(name).is_file(), "{name}");
+            }
+
+            let options = json!({ "recursive": true, "max_depth": 1, "delete_source": true });
+            let res = compress(console, &root, None, false, options).await;
+            assert!(res.ok, "{res:?}");
+            assert!(root.join("Game v1.02.zar").is_file() && !root.join("Game v1.02").exists());
+            assert!(root.join("shelf/other").is_dir() && !root.join("shelf/other.zar").exists());
+
+            // The folder of one game is that game.
+            let game = root.join("shelf/other");
+            let res = compress(console, &game, None, false, json!({ "recursive": true })).await;
+            assert!(res.ok, "{res:?}");
+            assert!(root.join("shelf/other.zar").is_file());
+
+            let options = json!({ "recursive": true });
+            let res = compress(console, &root.join("notes"), None, false, options).await;
+            assert!(
+                !res.ok && res.message.contains(console.none_found),
+                "{res:?}"
+            );
+        }
+    }
+
+    /// Writes the file `changed` once the pack is done, and keeps the
+    /// warnings.
+    struct ChangeAfterPack {
+        changed: Option<PathBuf>,
+        warnings: Mutex<Vec<String>>,
+    }
+
+    impl ProgressReporter for ChangeAfterPack {
+        fn start(&self, _: u64, _: &str) {}
+        fn inc(&self, _: u64) {}
+        fn finish(&self) {
+            let Some(path) = &self.changed else {
+                return;
+            };
+            // A file that was there keeps its size, so only its time tells.
+            let size = std::fs::metadata(path).map_or(4, |meta| meta.len());
+            let file = std::fs::File::create(path).unwrap();
+            file.set_len(size).unwrap();
+            file.set_modified(std::time::UNIX_EPOCH).unwrap();
+        }
+        fn warn(&self, message: &str) {
+            self.warnings.lock().unwrap().push(message.to_string());
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ps5_compress_keeps_a_folder_that_changed_after_it_was_packed() {
+        let added = Path::new("sce_module").join("save.dat");
+        for (changed, kept) in [
+            (Some(added.as_path()), true),
+            (Some(Path::new("eboot.bin")), true),
+            (Some(Path::new(".DS_Store")), false),
+            (None, false),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let game = dir.path().join("game");
+            write_game_folder(&game);
+            let progress = ChangeAfterPack {
+                changed: changed.map(|name| game.join(name)),
+                warnings: Mutex::default(),
+            };
+            let request = json!({
+                "operation": "ps5.compress",
+                "input": game,
+                "options": { "delete_source": true, "skip_space_check": true }
+            });
+            let res =
+                run_json_with_progress(&request.to_string(), &progress, CancelToken::new()).await;
+            assert!(res.ok, "{res:?}");
+            assert!(dir.path().join("game.zar").is_file());
+            assert_eq!(game.exists(), kept, "{changed:?}");
+            let notes: Vec<String> = changed
+                .filter(|_| kept)
+                .map(|name| {
+                    format!(
+                        "kept {}: {} was added or changed after it was packed",
+                        game.display(),
+                        name.display()
+                    )
+                })
+                .into_iter()
+                .collect();
+            assert_eq!(*progress.warnings.lock().unwrap(), notes);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_ps5_folder_stays_without_a_listing_or_after_a_cancel() {
+        let dir = tempfile::tempdir().unwrap();
+        let game = dir.path().join("game");
+        write_game_folder(&game);
+        let zar = dir.path().join("game.zar");
+        std::fs::write(&zar, b"x").unwrap();
+        let outputs = std::slice::from_ref(&zar);
+        let listed = Some(Arc::new(list_folder(&game).unwrap()));
+        let cancel = CancelToken::new();
+
+        let (removed, failures, _) =
+            release_folder(&game, "ps5.compress", outputs, None, false, &cancel).await;
+        assert_eq!((removed.len(), failures.len()), (0, 1));
+
+        cancel.cancel();
+        let (removed, _, kept) =
+            release_folder(&game, "ps5.compress", outputs, listed, false, &cancel).await;
+        assert_eq!((removed.len(), kept.len()), (0, 1));
+        assert!(game.exists());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn folder_verify_and_extract_read_the_archive_of_a_folder() {
+        for console in &FOLDER_CONSOLES {
+            let dir = tempfile::tempdir().unwrap();
+            let game = dir.path().join("game");
+            (console.write_game)(&game);
+            let zar = dir.path().join("game.zar");
+            let out = dir.path().join("out");
+            let res = compress(console, &game, Some(&zar), false, json!({})).await;
+            assert!(res.ok, "{res:?}");
+
+            for operation in ["verify", "extract"] {
+                assert!(!out.exists());
+                let req = json!({
+                    "operation": format!("{}.{operation}", console.name),
+                    "input": zar,
+                    "output": out,
+                    "options": { "skip_space_check": true }
+                });
+                let res = run_json(&req.to_string(), CancelToken::new()).await;
+                assert!(res.ok, "{res:?}");
+                if operation == "verify" {
+                    let data = serde_json::to_value(res.data.unwrap()).unwrap();
+                    assert_eq!(data["hash_ok"], true);
+                }
+            }
+            assert!(out.join(console.empty_folder).is_dir() && out.join(console.file).is_file());
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]

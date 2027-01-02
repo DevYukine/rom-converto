@@ -556,6 +556,6 @@ content_id: string, };
 export type XenonConvertData = { title_id: number, media_id: number, part_count: number, total_bytes: number, };
 
 /**
- * Result of a `xenon.verify`, `ps3.verify` or `ps4.verify` run.
+ * Result of a `xenon.verify`, `ps3.verify`, `ps4.verify` or `ps5.verify` run.
  */
 export type XenonVerifyData = { blocks: number, logical_bytes: number, hash_ok: boolean, };

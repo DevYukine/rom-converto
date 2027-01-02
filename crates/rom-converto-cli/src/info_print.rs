@@ -3,6 +3,7 @@ use rom_converto_lib::info::{ArchiveMemberInfo, DiscContent, InfoOutput, InfoRes
 use rom_converto_lib::microsoft::xex::XexInfo;
 use rom_converto_lib::sony::ps3::Ps3Source;
 use rom_converto_lib::sony::ps4::Ps4Source;
+use rom_converto_lib::sony::ps5::Ps5Source;
 use std::fmt::Write;
 
 pub struct KeyValueTable {
@@ -3251,37 +3252,48 @@ fn render_ps5_pkg(info: &rom_converto_lib::info::Ps5PkgInfo) -> String {
     };
 
     let mut c = KeyValueTable::new();
-    c.push("Format", "PS5 PKG");
     c.push(
-        "Image",
-        match info.signed {
-            Some(true) => format!("{image_label} (retail)"),
-            Some(false) => format!("{image_label} (debug)"),
-            None => image_label.to_string(),
+        "Format",
+        match info.source {
+            Ps5Source::Package => "PS5 PKG",
+            Ps5Source::Folder => "PS5 game folder",
+            Ps5Source::Zar => "PS5 ZArchive",
         },
     );
-    c.push("Finalized", if info.finalized { "yes" } else { "no" });
-    c.push("DRM type", format!("{}", info.drm_type));
-    c.push(
-        "Content type",
-        content_type_row(&info.content_type_label, info.content_type),
-    );
-    c.push(
-        "Content flags",
-        content_flags_row(info.content_flags, &info.content_flag_labels),
-    );
-    if let Some(date) = format_version_date(info.version_date) {
-        c.push("Version date", date);
+    if info.source == Ps5Source::Package {
+        c.push(
+            "Image",
+            match info.signed {
+                Some(true) => format!("{image_label} (retail)"),
+                Some(false) => format!("{image_label} (debug)"),
+                None => image_label.to_string(),
+            },
+        );
+        c.push("Finalized", if info.finalized { "yes" } else { "no" });
+        c.push("DRM type", format!("{}", info.drm_type));
+        c.push(
+            "Content type",
+            content_type_row(&info.content_type_label, info.content_type),
+        );
+        c.push(
+            "Content flags",
+            content_flags_row(info.content_flags, &info.content_flag_labels),
+        );
+        if let Some(date) = format_version_date(info.version_date) {
+            c.push("Version date", date);
+        }
+        c.push("Entries", format!("{}", info.entry_count));
+        c.push(
+            "PFS image",
+            format!(
+                "offset=0x{:X} size={}",
+                info.pfs_image_offset, info.pfs_image_size
+            ),
+        );
+        c.push("Package size", format!("{} bytes", info.package_size));
+    } else {
+        c.push("Size", format!("{} bytes", info.file_size));
     }
-    c.push("Entries", format!("{}", info.entry_count));
-    c.push(
-        "PFS image",
-        format!(
-            "offset=0x{:X} size={}",
-            info.pfs_image_offset, info.pfs_image_size
-        ),
-    );
-    c.push("Package size", format!("{} bytes", info.package_size));
 
     let mut t = KeyValueTable::new();
     if let Some(v) = &info.title {
@@ -3290,7 +3302,9 @@ fn render_ps5_pkg(info: &rom_converto_lib::info::Ps5PkgInfo) -> String {
     if let Some(v) = &info.title_id {
         t.push("Title ID", v.clone());
     }
-    t.push("Content ID", info.content_id.clone());
+    if !info.content_id.is_empty() {
+        t.push("Content ID", info.content_id.clone());
+    }
     if let Some(v) = &info.content_version {
         t.push("Content version", v.clone());
     }
@@ -5226,5 +5240,27 @@ mod tests {
         assert!(
             out.contains("icon0.png") && out.contains("1024 bytes") && out.contains("[encrypted]")
         );
+    }
+
+    #[test]
+    fn render_ps5_leaves_the_header_rows_out_without_a_package() {
+        for (source, format) in [
+            (Ps5Source::Folder, "PS5 game folder"),
+            (Ps5Source::Zar, "PS5 ZArchive"),
+        ] {
+            let info = rom_converto_lib::info::Ps5PkgInfo {
+                source,
+                title: Some("Example Game".to_string()),
+                file_size: 4096,
+                ..Default::default()
+            };
+            let out = render_ps5_pkg(&info);
+            assert!(has_field(&out, "Format", format), "{out}");
+            assert!(has_field(&out, "Title", "Example Game"), "{out}");
+            assert!(has_field(&out, "Size", "4096 bytes"), "{out}");
+            for row in ["Image", "DRM type", "PFS image", "Content ID"] {
+                assert!(!out.contains(row), "{out}");
+            }
+        }
     }
 }

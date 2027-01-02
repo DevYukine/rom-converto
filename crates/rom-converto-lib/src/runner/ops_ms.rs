@@ -497,7 +497,7 @@ mod tests {
         let cancel = CancelToken::new();
         let release = async || {
             let outputs = std::slice::from_ref(&output);
-            release_folder(&dump, "x1z.compress", outputs, false, &cancel).await
+            release_folder(&dump, "x1z.compress", outputs, None, false, &cancel).await
         };
 
         let added = dump.join("Mount/save.bin");
@@ -523,7 +523,7 @@ mod tests {
         cancelled.cancel();
         let outputs = std::slice::from_ref(&output);
         let (removed, _, kept) =
-            release_folder(&dump, "x1z.compress", outputs, false, &cancelled).await;
+            release_folder(&dump, "x1z.compress", outputs, None, false, &cancelled).await;
         assert_eq!((removed.len(), kept.len()), (0, 1));
 
         let packed = std::fs::read(&output).unwrap();

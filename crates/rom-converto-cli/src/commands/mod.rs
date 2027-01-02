@@ -16,6 +16,7 @@ use crate::commands::patch::PatchCommands;
 use crate::commands::playlist::PlaylistCommand;
 use crate::commands::ps3::Ps3Commands;
 use crate::commands::ps4::Ps4Commands;
+use crate::commands::ps5::Ps5Commands;
 use crate::commands::psp::PspCommands;
 use crate::commands::psx::PsxCommands;
 use crate::commands::rvl::RvlCommands;
@@ -74,6 +75,7 @@ pub mod patch;
 pub mod playlist;
 pub mod ps3;
 pub mod ps4;
+pub mod ps5;
 pub mod psp;
 pub mod psx;
 pub mod rvl;
@@ -92,7 +94,7 @@ pub mod xenon;
 	author,                   // pulls env!("CARGO_PKG_AUTHORS")
 	version = env!("ROM_CONVERTO_DISPLAY_VERSION"),
 	about,                    // doc-comment or Cargo.toml description
-	long_about = "Encrypt, decrypt, compress, convert, and verify ROMs and disc images\n\nEach top-level command is a console/format family (ctr, dol, rvl, wup, nx, nx2, chd, cso, cue, ps3, ps4, psp, psx, vita, ntr, xbox, xenon, x1z, patch); each has operations like compress, decompress, verify and info. Output is auto-derived from the input unless you pass an explicit OUTPUT, -o/--output, or --output-dir. Pass -R/--recursive to process every matching file in a directory.",
+	long_about = "Encrypt, decrypt, compress, convert, and verify ROMs and disc images\n\nEach top-level command is a console/format family (ctr, dol, rvl, wup, nx, nx2, chd, cso, cue, ps3, ps4, ps5, psp, psx, vita, ntr, xbox, xenon, x1z, patch); each has operations like compress, decompress, verify and info. Output is auto-derived from the input unless you pass an explicit OUTPUT, -o/--output, or --output-dir. Pass -R/--recursive to process every matching file in a directory.",
 	help_template = "\
 {before-help}{name} {version}\n\
 {about-with-newline}\n\
@@ -180,6 +182,9 @@ pub enum Commands {
 
     #[command(subcommand)]
     Ps4(Ps4Commands),
+
+    #[command(subcommand)]
+    Ps5(Ps5Commands),
 
     #[command(subcommand)]
     Psp(PspCommands),
@@ -400,6 +405,7 @@ mod tests {
         ("x1z extract", &[&["out"], &[]]),
         ("ps3 extract", &[&["out"], &[]]),
         ("ps4 extract", &[&["out"], &[]]),
+        ("ps5 extract", &[&["out"], &[]]),
         ("nx pack", &[&["--format", "nup"]]),
         ("nx2 pack", &[&["--format", "nup"]]),
         ("wup compress", &[&["--output", "out"], &[]]),

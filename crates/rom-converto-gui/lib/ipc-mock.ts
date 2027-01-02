@@ -766,6 +766,7 @@ const PS4_FILES_INFO = {
 
 const PS5_PKG_INFO = {
 	kind: "ps5_pkg",
+	source: "package",
 	content_id: "UP9000-PPSA00001_00-SAMPLEPS5GAME000",
 	image: "cnt",
 	signed: true,
@@ -801,6 +802,23 @@ const PS5_PKG_INFO = {
 	package_size: 9_200_100_000,
 	file_size: 9_200_100_000,
 	display: { title: "Sample PS5 Title", publisher: null, description: null, icon: null, background: null },
+};
+
+// A game folder and a .zar of one have no package header.
+const PS5_FILES_INFO = {
+	...PS5_PKG_INFO,
+	signed: null,
+	finalized: false,
+	drm_type: 0,
+	content_type: 0,
+	content_type_label: null,
+	version_date: 0,
+	entry_count: 0,
+	entries: [],
+	pfs_image_offset: 0,
+	pfs_image_size: 0,
+	package_size: 9_600_000_000,
+	file_size: 9_600_000_000,
 };
 
 const NX_FIRMWARE_INFO = {
@@ -1041,20 +1059,24 @@ const INFO_SAMPLES: Record<string, unknown> = {
 	ps4_folder: { ...PS4_FILES_INFO, source: "folder" },
 	ps4_zar: { ...PS4_FILES_INFO, source: "zar" },
 	ps5_pkg: PS5_PKG_INFO,
+	ps5_folder: { ...PS5_FILES_INFO, source: "folder" },
+	ps5_zar: { ...PS5_FILES_INFO, source: "zar" },
 	disc: DISC_INFO,
 	playlist: PLAYLIST_INFO,
 };
 
 const PS3_TITLE = /^B[CL][A-Z]{2}\d{5}/i;
 const PS4_TITLE = /^CUSA\d{5}/i;
+const PS5_TITLE = /^PPSA\d{5}/i;
 
 function infoKindFor(path: string): string {
 	if (baseName(path).toLowerCase().includes("firmware")) return "nx_firmware";
 	if (/\braw\b/i.test(baseName(path))) return "nx_raw";
 	const e = extOf(path);
-	// PS3 and PS4 titles are named after their title ID in the docs examples.
+	// PS3, PS4 and PS5 titles are named after their title ID in the docs examples.
 	if (PS3_TITLE.test(baseName(path))) return e === "zar" ? "ps3_zar" : "ps3_folder";
 	if (PS4_TITLE.test(baseName(path))) return e === "zar" ? "ps4_zar" : e === "pkg" ? "ps4_pkg" : "ps4_folder";
+	if (PS5_TITLE.test(baseName(path))) return e === "zar" ? "ps5_zar" : e === "pkg" ? "ps5_pkg" : "ps5_folder";
 	if (["nsp", "xci", "nsz", "xcz"].includes(e)) return "nx";
 	if (e === "nup") return "nup";
 	if (e === "nx") return "nxar";
@@ -1124,6 +1146,7 @@ function verifyResult(console: string): unknown {
 			return pass ? { ok: true, mismatches: 0 } : { ok: false, mismatches: 3 };
 		case "ps3":
 		case "ps4":
+		case "ps5":
 		case "xenon":
 			return { blocks: 28_100, logical_bytes: 7_200_000_000, hash_ok: pass };
 		case "x1z":
@@ -1394,9 +1417,9 @@ export const handlers: Record<string, Handler> = {
 	cmd_save_icon: async () => null,
 	cmd_write_report: async () => null,
 	cmd_file_size: async (a) => {
-		// Only a PS3 or PS4 title folder holds the file its page looks for.
+		// Only a PS3, PS4 or PS5 title folder holds the files its page looks for.
 		const path = String(a.path ?? "");
-		for (const [marker, title] of [["/PS3_DISC.SFB", PS3_TITLE], ["/sce_sys/param.sfo", PS4_TITLE]] as const) {
+		for (const [marker, title] of [["/PS3_DISC.SFB", PS3_TITLE], ["/sce_sys/param.sfo", PS4_TITLE], ["/eboot.bin", PS5_TITLE], ["/sce_sys/param.json", PS5_TITLE]] as const) {
 			if (path.endsWith(marker) && !title.test(baseName(path.slice(0, -marker.length)))) return 0;
 		}
 		return 12_400_000_000;
@@ -1410,6 +1433,8 @@ export const handlers: Record<string, Handler> = {
 		if (Array.isArray(a.exts) && a.exts.length === 0) return [];
 		// What the PS3 page looks for in a folder of games.
 		if (Array.isArray(a.exts) && a.exts.includes("sfb")) return [1, 2].map((n) => `${dir}/BLES0000${n}/PS3_DISC.SFB`);
+		// What the PS5 page looks for in a folder of games.
+		if (Array.isArray(a.exts) && a.exts.includes("bin")) return [1, 2].map((n) => `${dir}/PPSA0000${n}/eboot.bin`);
 		// Two files sit in subfolders so Merge Switch game folders has games to stage.
 		return [`${dir}/a.nsp`, `${dir}/Game A/b.nsp`, `${dir}/Game B/c.nsp`];
 	},

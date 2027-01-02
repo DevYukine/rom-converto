@@ -1264,9 +1264,10 @@ export type Ps5PkgImage = "cnt" | "fih" | "lih";
 
 /**
  * Metadata read from a PS5 package header, entry table and plaintext
- * `param.json`. Nothing here needs a key.
+ * `param.json`. Nothing here needs a key. A game folder and a `.zar` of one
+ * have no header or entries, so those fields are 0 or empty.
  */
-export type Ps5PkgInfo = { content_id: string, image: Ps5PkgImage, 
+export type Ps5PkgInfo = { source: Ps5Source, content_id: string, image: Ps5PkgImage, 
 /**
  * FIH or LIH signed byte 0x80; `None` for a bare CNT.
  */
@@ -1302,7 +1303,20 @@ icon: Image | null,
 /**
  * `pic0.png`.
  */
-background: Image | null, entry_count: number, entries: Array<CntEntry>, pfs_image_offset: number, pfs_image_size: number, package_size: number, file_size: number, };
+background: Image | null, entry_count: number, entries: Array<CntEntry>, pfs_image_offset: number, pfs_image_size: number, 
+/**
+ * Header `package_size`; [`Ps5PkgInfo::file_size`] when there is none.
+ */
+package_size: number, 
+/**
+ * Length of the file, or of every file in a game folder.
+ */
+file_size: number, };
+
+/**
+ * What a [`Ps5PkgInfo`] was read from.
+ */
+export type Ps5Source = "package" | "folder" | "zar";
 
 /**
  * The image `DATA.PSAR` carries, identified by its first 8 bytes.

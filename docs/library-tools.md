@@ -416,7 +416,7 @@ Text output uses `Container`, `ROM`, and `Inner files` sections when relevant. `
 
 **Notes**
 
-- `--save-icon` is supported for `ctr`, `dol`, `rvl`, `nx`, `wup`, `xbox`, `xenon`, `x1z`, `ps3` (a disc image, a game folder or its `.zar`), PSP images, VPK, PKG files (PSP, PS3, Vita, PS4, PS5), and a PS4 title folder or `.zar`. The generic `info` also supports it for CHD and CSO files that hold a PSP or PS3 disc with an icon. It writes the `display.icon` PNG, named after the title id.
+- `--save-icon` is supported for `ctr`, `dol`, `rvl`, `nx`, `wup`, `xbox`, `xenon`, `x1z`, `ps3` (a disc image, a game folder or its `.zar`), PSP images, VPK, PKG files (PSP, PS3, Vita, PS4, PS5), a PS4 title folder or `.zar`, and a PS5 game folder or `.zar`. The generic `info` also supports it for CHD and CSO files that hold a PSP or PS3 disc with an icon. It writes the `display.icon` PNG, named after the title id.
 - `chd info` and `cso info` reject `--save-icon`. Use the generic `info` for those files.
 - `--save-icon` is unavailable for PS1, PS2, retro cartridge, and LaserDisc inputs, including a PS1 or PS2 disc inside a CHD or CSO. A supported file that carries no icon prints a warning and writes nothing.
 - `--keys`: a disc key here still works on `info`, `ps3 info`, and `wup info`, but is deprecated. Use `--key`.
@@ -491,7 +491,7 @@ Cartridge and disc header names fill `title` when nothing better exists. These c
 | Vita VPK and Vita PKG | `sce_sys/pic0.png` |
 | PSP, PS3, and PS4 PKG | `pic1.png`, else `pic0.png` |
 | PS4 title folder and `.zar` | `sce_sys/pic1.png`, else `sce_sys/pic0.png` |
-| PS5 PKG | `pic0.png` |
+| PS5 PKG, game folder and `.zar` | `pic0.png` (`sce_sys/pic0.png` in a folder or `.zar`) |
 | Wii U | `meta/bootTvTex.tga` |
 
 For Wii U, only an uncompressed TGA is read. An input without a readable `meta` folder has no background.

@@ -26,12 +26,14 @@ use crate::util::fs::{has_ext, is_os_junk_file};
 use crate::util::{
     CancelToken, Cancelled, FileStatus, NoMatchingMember, ProgressReporter, is_archive_path,
 };
+use crate::zar::walk_fs_dir;
 use anyhow::{Result, bail};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::SystemTime;
 
 /// Canonical names of the operations that accept `delete_source`: each
 /// writes the copy the user keeps in place of its input.
@@ -58,6 +60,7 @@ pub(crate) const DELETE_SOURCE_OPS: &[&str] = &[
     "xbox.convert",
     "ps3.compress",
     "ps3.decrypt",
+    "ps5.compress",
 ];
 
 /// The operations of [`DELETE_SOURCE_OPS`] whose output `verify_after`
@@ -778,7 +781,10 @@ async fn release_sources(
     for (source, how) in sorted {
         let (removed, failures, kept) = match how {
             Source::Kept(note) => (Vec::new(), Vec::new(), vec![note]),
-            Source::Folder => release_folder(source, operation, outputs, req.dry_run, cancel).await,
+            Source::Folder => {
+                let listed = req.ctx.listed_folder.clone();
+                release_folder(source, operation, outputs, listed, req.dry_run, cancel).await
+            }
             Source::Files(unit, own) => {
                 // A sheet naming an earlier child's output must not take it
                 // after that child's own sources already went.
@@ -983,11 +989,13 @@ async fn whole_tracks(sheet: &Path) -> std::result::Result<Vec<PathBuf>, String>
 /// Deletes a folder input whole, never one holding an output of this run,
 /// the current folder, or the home folder, and never a filesystem root, nor
 /// a Wii U or Wii title folder or a dump folder that holds an entry its WUA,
-/// WAD or `.x1z` file does not.
+/// WAD or `.x1z` file does not, nor a PS5 game folder with an entry added or
+/// changed since `listed`, its listing from before the pack.
 pub(crate) async fn release_folder(
     dir: &Path,
     operation: &str,
     outputs: &[PathBuf],
+    listed: Option<Arc<FolderListing>>,
     dry_run: bool,
     cancel: &CancelToken,
 ) -> Removal {
@@ -1024,23 +1032,15 @@ pub(crate) async fn release_folder(
         "rvl.cdn_to_wad" => Some(unpacked_rvl_entry(dir)),
         // A dry run has no output to compare with; packing refuses what it
         // cannot store.
-        "x1z.compress" if !dry_run => match unpacked_x1z_entry(dir, outputs, cancel).await {
-            // The output may not be on disk or not be readable, so the item
-            // must not count as done.
-            Err(err) if !cancel.is_cancelled() => {
-                removal
-                    .1
-                    .push((dir.to_path_buf(), std::io::Error::other(err)));
-                return removal;
-            }
-            unpacked => Some(unpacked),
-        },
+        "x1z.compress" if !dry_run => Some(unpacked_x1z_entry(dir, outputs, cancel).await),
+        "ps5.compress" if !dry_run => Some(unlisted_entry(dir, outputs, listed, cancel).await),
         _ => None,
     };
+    let rechecked = matches!(operation, "x1z.compress" | "ps5.compress");
     if let Some(unpacked) = unpacked {
         let reason = match unpacked {
             Ok(None) => None,
-            Ok(Some(name)) if operation == "x1z.compress" => Some(format!(
+            Ok(Some(name)) if rechecked => Some(format!(
                 "{} was added or changed after it was packed",
                 name.to_string_lossy()
             )),
@@ -1048,6 +1048,14 @@ pub(crate) async fn release_folder(
                 "it holds {}, which the output does not include",
                 name.to_string_lossy()
             )),
+            // The output may not be on disk or not be readable, so the item
+            // must not count as done.
+            Err(err) if rechecked && !cancel.is_cancelled() => {
+                removal
+                    .1
+                    .push((dir.to_path_buf(), std::io::Error::other(err)));
+                return removal;
+            }
             Err(err) => Some(format!("could not tell what the output includes: {err}")),
         };
         if let Some(reason) = reason {
@@ -1140,6 +1148,63 @@ async fn unpacked_x1z_entry(
     })
     .await??;
     Ok(entry.map(OsString::from))
+}
+
+/// The entries below a folder by path: size and modification time of a file,
+/// `None` for anything else.
+pub(crate) type FolderListing = BTreeMap<PathBuf, Option<(u64, SystemTime)>>;
+
+/// Lists every entry below `dir` but OS junk files. The time of a folder is
+/// left out, since it also changes with an OS junk file.
+///
+/// # Errors
+/// Errors when an entry cannot be read.
+pub(crate) fn list_folder(dir: &Path) -> std::io::Result<FolderListing> {
+    let mut listing = FolderListing::new();
+    for (_, path, file_type) in walk_fs_dir(dir)? {
+        let mut state = None;
+        if file_type.is_file() {
+            let name = path.file_name().and_then(|name| name.to_str());
+            if name.is_some_and(is_os_junk_file) {
+                continue;
+            }
+            let meta = std::fs::symlink_metadata(&path)?;
+            state = Some((meta.len(), meta.modified()?));
+        }
+        listing.insert(path, state);
+    }
+    Ok(listing)
+}
+
+/// The first entry below `dir` that `listed`, its listing from before it was
+/// packed, does not hold as it is on disk now. Packing can take hours, and a
+/// `.zar` stores no times to compare with.
+async fn unlisted_entry(
+    dir: &Path,
+    outputs: &[PathBuf],
+    listed: Option<Arc<FolderListing>>,
+    cancel: &CancelToken,
+) -> Result<Option<OsString>> {
+    let Some(listed) = listed else {
+        bail!("the folder was not listed before it was packed");
+    };
+    let (dir, outputs, cancel) = (dir.to_path_buf(), outputs.to_vec(), cancel.clone());
+    tokio::task::spawn_blocking(move || {
+        // Syncing a large file can take minutes, so it must not come between
+        // this comparison and the deletion.
+        sync_outputs(&outputs)?;
+        let entry = list_folder(&dir)?
+            .into_iter()
+            .find(|(path, state)| listed.get(path) != Some(state));
+        if cancel.is_cancelled() {
+            return Err(Cancelled.into());
+        }
+        anyhow::Ok(entry.map(|(path, _)| {
+            let name = path.strip_prefix(&dir).unwrap_or(&path);
+            OsString::from(name)
+        }))
+    })
+    .await?
 }
 
 /// The lowest-named entry of `dir` that is neither OS junk nor in `packed`.
@@ -2665,7 +2730,7 @@ mod tests {
         guarded.extend(dirs::home_dir().map(|home| (home, "holds the home folder")));
         for (dir, reason) in guarded {
             let (removed, _, kept) =
-                release_folder(&dir, "xbox.convert", &[], true, &CancelToken::new()).await;
+                release_folder(&dir, "xbox.convert", &[], None, true, &CancelToken::new()).await;
             assert!(removed.is_empty(), "{}", dir.display());
             assert!(
                 kept[0].starts_with(&format!("kept folder {}", dir.display()))

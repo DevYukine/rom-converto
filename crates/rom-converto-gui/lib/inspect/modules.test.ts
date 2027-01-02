@@ -219,6 +219,7 @@ const fixtures: Partial<{ [K in InfoKind]: InfoOf<K> }> = {
 	}),
 	ps5_pkg: fixture({
 		kind: "ps5_pkg",
+		source: "package",
 		title: "TEST PS5 GAME",
 		title_id: "PPSA00000",
 		file_size: 8192,

@@ -39,6 +39,7 @@ const READ_ONLY_OPS: &[&str] = &[
     "x1z.verify",
     "ps3.verify",
     "ps4.verify",
+    "ps5.verify",
     "dat.verify",
     "dat.scan",
     "dat.identify",
@@ -62,6 +63,7 @@ const FOLDER_OUTPUT_OPS: &[&str] = &[
     "x1z.extract",
     "ps3.extract",
     "ps4.extract",
+    "ps5.extract",
 ];
 
 /// Ops whose input is a title folder, not a file.
@@ -76,6 +78,7 @@ const FOLDER_INPUT_OPS: &[&str] = &[
     "nx.decrypt_firmware",
     "x1z.compress",
     "ps3.compress",
+    "ps5.compress",
 ];
 
 /// Input extension for writing ops that have no `batch_exts`.

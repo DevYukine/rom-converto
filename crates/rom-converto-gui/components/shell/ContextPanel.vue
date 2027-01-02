@@ -53,6 +53,7 @@ const CONSOLES: Record<string, ConsoleRow[]> = {
 		{ id: "xenon", name: "Xbox 360", hint: "→ ZAR" },
 		{ id: "x1z", name: "Xbox One / Series X|S", hint: "→ X1Z" },
 		{ id: "ps3", name: "PlayStation 3", hint: "→ ZAR" },
+		{ id: "ps5", name: "PS5", hint: "→ ZAR" },
 	],
 	extract: [
 		{ id: "ctr", name: "3DS", hint: "Z3DS →" },
@@ -69,6 +70,7 @@ const CONSOLES: Record<string, ConsoleRow[]> = {
 		{ id: "x1z", name: "Xbox One / Series X|S", hint: "X1Z →" },
 		{ id: "ps3", name: "PlayStation 3", hint: "ZAR →" },
 		{ id: "ps4", name: "PS4", hint: "ZAR →" },
+		{ id: "ps5", name: "PS5", hint: "ZAR →" },
 		{ id: "psp", name: "PSP", hint: "PBP →" },
 		{ id: "vita", name: "PS Vita", hint: "PKG →" },
 	],
@@ -85,6 +87,7 @@ const CONSOLES: Record<string, ConsoleRow[]> = {
 		{ id: "x1z", name: "Xbox One / Series X|S", hint: "" },
 		{ id: "ps3", name: "PlayStation 3", hint: "" },
 		{ id: "ps4", name: "PS4", hint: "" },
+		{ id: "ps5", name: "PS5", hint: "" },
 	],
 	decrypt: [
 		{ id: "ctr", name: "3DS", hint: ".3ds .cci .cia" },

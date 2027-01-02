@@ -102,6 +102,7 @@ function summarize(data: Record<string, any>, console: string): { ok: boolean; d
 		}
 		case "ps3":
 		case "ps4":
+		case "ps5":
 		case "xenon": {
 			const ok = data.hash_ok !== false;
 			const detail = `${data.blocks} block(s) · ${ok ? "hashes ok" : "hash mismatch"}`;

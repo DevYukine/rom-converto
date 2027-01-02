@@ -1,4 +1,4 @@
-# PlayStation: PSP, PS1 on PSP, PS3, PS4 and PS Vita (CSO, ZSO, EBOOT.PBP, PKG, ZAR)
+# PlayStation: PSP, PS1 on PSP, PS3, PS4, PS5 and PS Vita (CSO, ZSO, EBOOT.PBP, PKG, ZAR)
 
 rom-converto handles several PlayStation formats.
 
@@ -7,6 +7,7 @@ rom-converto handles several PlayStation formats.
 - `psp` and `vita` inspect and extract EBOOT.PBP and PKG files.
 - `ps3` decrypts PS3 disc ISOs, and packs a PS3 game folder into ZAR and back. `chd compress` writes the ISOs to CHD.
 - `ps4` converts fake-signed PS4 PKG files and unpacked game folders to ZAR, and a ZAR back to a folder.
+- `ps5` packs a PS5 game folder into ZAR and back, and inspects PS5 packages and game folders.
 
 For PS1 and PS2 discs as CHD, see [CD and DVD games to CHD](cd-dvd.md).
 
@@ -14,10 +15,10 @@ For PS1 and PS2 discs as CHD, see [CD and DVD games to CHD](cd-dvd.md).
 
 | | |
 |---|---|
-| Recommended format | CSO for PSP ([PPSSPP](https://www.ppsspp.org/)). CHD for PS1, see [CD and DVD games to CHD](cd-dvd.md). A decrypted ISO for PS3, or a CHD with [RPCS3](https://rpcs3.net/) 0.0.44-20801 or newer. No RPCS3 release loads ZAR. See [Recommended formats](../formats.md#recommended-formats). |
+| Recommended format | CSO for PSP ([PPSSPP](https://www.ppsspp.org/)). CHD for PS1, see [CD and DVD games to CHD](cd-dvd.md). A decrypted ISO for PS3, or a CHD with [RPCS3](https://rpcs3.net/) 0.0.44-20801 or newer. No RPCS3 release loads ZAR. ZAR for PS5 with [SharpEmu](https://github.com/sharpemu/sharpemu), which is experimental. See [Recommended formats](../formats.md#recommended-formats). |
 | Key files | An encrypted PS4 PKG needs your [`ps4.keys`](../keys.md#ps4-ps4keys). Normal builds embed every other key. Keyless builds also need `psp.keys`, `vita.keys` or a PS3 disc key file. See [Builds without embedded keys](../keys.md#builds-without-embedded-keys). |
-| CLI commands | [`cso`](#cso-command), [`ps3`](#ps3-command), [`ps4`](#ps4-command), [`psp`](#psp-command), [`psx`](#psx-command), [`vita`](#vita-command) |
-| In the app | Compress, Extract, Verify, Convert > PSP / PS2. Extract, Convert > PSP. Extract > PS Vita. Convert > PS1. Convert, Extract, Verify > PS4. Decrypt, Compress, Extract, Verify > PlayStation 3. Compress > CD / DVD (PS3 to CHD) |
+| CLI commands | [`cso`](#cso-command), [`ps3`](#ps3-command), [`ps4`](#ps4-command), [`ps5`](#ps5-command), [`psp`](#psp-command), [`psx`](#psx-command), [`vita`](#vita-command) |
+| In the app | Compress, Extract, Verify, Convert > PSP / PS2. Extract, Convert > PSP. Extract > PS Vita. Convert > PS1. Convert, Extract, Verify > PS4. Compress, Extract, Verify > PS5. Decrypt, Compress, Extract, Verify > PlayStation 3. Compress > CD / DVD (PS3 to CHD) |
 
 - [Compress an ISO to CSO or ZSO](#compress-an-iso-to-cso-or-zso)
 - [Restore an ISO from CSO, ZSO or DAX](#restore-an-iso-from-cso-zso-or-dax)
@@ -32,6 +33,8 @@ For PS1 and PS2 discs as CHD, see [CD and DVD games to CHD](cd-dvd.md).
 - [Extract a PS Vita PKG](#extract-a-ps-vita-pkg)
 - [Convert a PS4 PKG or folder to ZAR](#convert-a-ps4-pkg-or-folder-to-zar)
 - [Extract a PS4 ZAR to a folder](#extract-a-ps4-zar-to-a-folder)
+- [Pack a PS5 game folder into ZAR](#pack-a-ps5-game-folder-into-zar)
+- [Extract a PS5 ZAR to a folder](#extract-a-ps5-zar-to-a-folder)
 
 ## Common tasks
 
@@ -209,6 +212,27 @@ rom-converto ps4 verify game.zar
 rom-converto ps4 extract game.zar ./game
 ```
 
+### Pack a PS5 game folder into ZAR
+
+Run `ps5 compress` on the folder of an unpacked, decrypted PS5 game. It is the folder that holds `eboot.bin` and `sce_sys/param.json`. The command writes one `.zar`, which SharpEmu opens without unpacking it. SharpEmu is an experimental PS5 emulator for [Windows and Linux](https://github.com/sharpemu/sharpemu), with a [macOS build](https://github.com/sharpemu/sharpemu-mac). See [PS5 game folder to ZAR rules](#ps5-game-folder-to-zar-rules).
+
+```sh
+# Write PPSA00000.zar beside the folder
+rom-converto ps5 compress ./PPSA00000
+
+# Pack every game folder under a folder
+rom-converto ps5 compress -R ./games --output-dir ./zar
+```
+
+### Extract a PS5 ZAR to a folder
+
+Run `ps5 extract` to get the game folder back from a `.zar`. Run `ps5 verify` to check an archive for damage.
+
+```sh
+rom-converto ps5 verify PPSA00000.zar
+rom-converto ps5 extract PPSA00000.zar ./PPSA00000
+```
+
 ## Desktop app
 
 ### PSP and PS2 files in the app
@@ -241,6 +265,14 @@ It needs a disc key from the built-in database, or a `.dkey`, `.key` or `ps3_dis
 - **ps4.keys** is the `--keys` file. Leave it empty to use the `ps4.keys` beside the package or in the config folder.
 - Drop the game folder itself, the one that holds `sce_sys`. A folder that holds `sce_sys/param.sfo` is one job, even when it also holds `.pkg` files.
 - Any other folder is scanned, and each `.pkg` in it becomes its own job.
+
+### PS5 folders and ZAR in the app
+
+**PS5** under Compress takes PS5 game folders. **PS5** under Extract and Verify takes the `.zar` files.
+
+- Drop the game folder itself, the one that holds `eboot.bin` and `sce_sys/param.json`, and it is one job.
+- With **Recursive** on, any other folder is searched, and each game folder in it becomes its own job.
+- A PS4 title folder that also holds a `param.json` is staged too, and its job fails. The CLI skips it.
 
 ### PS1 EBOOT conversion
 
@@ -315,6 +347,16 @@ These rules apply when `chd compress` (or the app's Compress to CHD page) reads 
 - `OUTPUT` defaults to the folder's whole name with `.zar` appended, so `Game v1.02` gives `Game v1.02.zar`.
 - A folder that holds several games is refused without `-R`. `-R` packs each game folder it finds. It does not look inside a game folder or follow links.
 - With `--delete-source`, the whole folder goes. A ZAR has no output check, so `--verify-after` keeps the folder.
+
+### PS5 game folder to ZAR rules
+
+- A folder needs `eboot.bin` and `sce_sys/param.json` inside. An add-on folder has no `eboot.bin` and is refused.
+- A PS4 title folder is refused even when it also holds a `param.json`, and `-R` skips it. Use [`ps4 to-zar`](#ps4-command).
+- The files of the folder sit at the root of the archive.
+- The files must be decrypted. `ps5 compress` does not check that.
+- A PS5 `.pkg` is not converted. It is inspect-only.
+- Files, links, output paths and names, `-R` and `--delete-source` follow the [PS3 rules](#ps3-game-folder-to-zar-rules).
+- With `--delete-source`, a folder whose files were added or changed while it was packed stays. See [When a source is kept](../technical.md#when-a-source-is-kept).
 
 ### CSO and ZSO
 
@@ -441,6 +483,41 @@ rom-converto ps4 verify <INPUT>
 - `verify` checks a `.zar` against its stored SHA-256 and decodes every block.
 - `info` reads a `.pkg`, a title folder, or a `.zar` of one. The JSON field `source` is `package`, `folder` or `zar`. A folder and a `.zar` have no package header, so the text leaves its rows out. In JSON they are 0 or empty, and `package_size` equals `file_size`, the size on disk.
 - A folder that holds `sce_sys/param.sfo` is read as PS4 when its `CATEGORY` is a PS4 one and nothing in it names the PS Vita. Save data (`sd`) is not a title.
+
+### `ps5` command
+
+```sh
+rom-converto ps5 info <INPUT> [--json] [--save-icon DIR]
+rom-converto ps5 compress <INPUT> [OUTPUT] [-R] [--output-dir DIR] [--output-template TEMPLATE]
+rom-converto ps5 extract <INPUT> [OUTPUT_DIR] [--output-template TEMPLATE]
+rom-converto ps5 verify <INPUT>
+```
+
+| Subcommand | Description |
+|---|---|
+| `compress <INPUT> [OUTPUT]` | Pack a PS5 game folder into a `.zar`. |
+| `extract <INPUT> [OUTPUT_DIR]` | Extract a `.zar` back into a game folder. |
+| `verify <INPUT>` | Check a `.zar` against its stored SHA-256 and decode every block. |
+| `info <INPUT>` | Inspect the metadata of a PS5 `.pkg`, game folder or `.zar`. See [info](../library-tools.md#info-command). |
+
+| Flag | Applies to | Description |
+|---|---|---|
+| `--output-dir <DIR>` | `compress` | Write outputs under this directory instead of beside each input. See [Common output and batch flags](../cli.md#common-output-and-batch-flags). |
+| `--output-template <TEMPLATE>` | `compress` | Output path template applied per folder. See [Output path templates](../cli.md#output-path-templates). |
+| `--output-dir <DIR>` | `extract` | Folder the template result goes in. Requires `--output-template`. Conflicts with the positional `OUTPUT_DIR`. Defaults to the current directory. |
+| `--output-template <TEMPLATE>` | `extract` | Name the output folder from metadata tokens, with an empty `{ext}`. `OUTPUT_DIR` is not needed. See [Output path templates](../cli.md#output-path-templates) and [Template conflict rules](../cli.md#template-conflict-rules). |
+| `-R, --recursive` | `compress` | Pack every game folder found in `INPUT` and its subdirectories. See [Batch conversion](../batch-conversion.md). |
+| `--max-depth <N>` | `compress` | Maximum directory depth under `--recursive`. 1 = top level only. See [Common output and batch flags](../cli.md#common-output-and-batch-flags). |
+| `--on-conflict`, `-f`, `--report` | `compress` | See [Conflict policy](../cli.md#conflict-policy) and [Run reports](../cli.md#run-reports). |
+| `--delete-source`, `--verify-after` | `compress` | Delete the input after its output was written. See [Delete sources after conversion](../batch-conversion.md#delete-sources-after-conversion). |
+
+**Notes**
+
+- `info` reads a `.pkg`, a game folder, or a `.zar` of one. The JSON `kind` is `ps5_pkg`, and the field `source` is `package`, `folder` or `zar`.
+- A folder and a `.zar` have no package header, so the text leaves its rows out. In JSON they are 0 or empty, and `package_size` equals `file_size`, the size on disk.
+- The title, title ID, content ID and versions come from `sce_sys/param.json`. The icon is `sce_sys/icon0.png`, and the background is `sce_sys/pic0.png`.
+- A folder or `.zar` that holds a PS4 `sce_sys/param.sfo` is read as a [PS4 title](#ps4-command).
+- None of these commands needs a key.
 
 ### `psp` command
 
